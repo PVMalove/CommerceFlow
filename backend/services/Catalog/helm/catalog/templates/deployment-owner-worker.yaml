@@ -1,0 +1,59 @@
+{{- if .Values.ownerWorker.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "catalog.fullname" . }}-owner-worker
+  labels:
+    {{- include "catalog.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "catalog.fullname" . }}-owner-worker
+    app.kubernetes.io/component: worker
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  replicas: {{ .Values.ownerWorker.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "catalog.fullname" . }}-owner-worker
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        {{- include "catalog.labels" . | nindent 8 }}
+        app.kubernetes.io/name: {{ include "catalog.fullname" . }}-owner-worker
+        app.kubernetes.io/component: worker
+    spec:
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: owner-worker
+          image: {{ include "catalog.image" (dict "root" . "repository" .Values.ownerWorker.imageRepository) | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          env:
+            - name: DOTNET_GCHeapHardLimitPercent
+              value: {{ .Values.global.gcHeapHardLimitPercent | quote }}
+            - name: CatalogSqlServer__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.dbRuntimeSecretName }}
+                  key: {{ .Values.secrets.dbConnectionStringKey }}
+            - name: RabbitMq__Address
+              value: {{ .Values.config.rabbitMqAddress | quote }}
+            - name: RabbitMq__Username
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.rabbitMqSecretName }}
+                  key: {{ .Values.secrets.rabbitMqUsernameKey }}
+            - name: RabbitMq__Password
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.rabbitMqSecretName }}
+                  key: {{ .Values.secrets.rabbitMqPasswordKey }}
+          resources:
+            {{- toYaml .Values.ownerWorker.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+{{- end }}

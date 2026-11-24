@@ -1,0 +1,96 @@
+{{- if .Values.api.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "catalog.fullname" . }}-api
+  labels:
+    {{- include "catalog.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "catalog.fullname" . }}-api
+    app.kubernetes.io/component: api
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  replicas: {{ .Values.api.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "catalog.fullname" . }}-api
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        {{- include "catalog.labels" . | nindent 8 }}
+        app.kubernetes.io/name: {{ include "catalog.fullname" . }}-api
+        app.kubernetes.io/component: api
+    spec:
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: api
+          image: {{ include "catalog.image" (dict "root" . "repository" .Values.api.imageRepository) | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.api.ports.http }}
+            - name: grpc
+              containerPort: {{ .Values.api.ports.grpc }}
+          env:
+            - name: CatalogReadModelPostgres__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.readModelDbSecretName }}
+                  key: {{ .Values.secrets.dbConnectionStringKey }}
+            - name: CatalogSearch__OpenSearchAddress
+              value: {{ .Values.config.openSearchAddress | quote }}
+            - name: CatalogStorage__Endpoint
+              value: {{ .Values.config.storageEndpoint | quote }}
+            - name: CatalogStorage__PublicEndpoint
+              value: {{ .Values.config.storagePublicEndpoint | quote }}
+            - name: CatalogStorage__BucketName
+              value: {{ .Values.config.storageBucketName | quote }}
+            - name: CatalogSearch__RedisConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.redisSecretName }}
+                  key: {{ .Values.secrets.dbConnectionStringKey }}
+            - name: CatalogStorage__AccessKey
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.storageSecretName }}
+                  key: access-key
+            - name: CatalogStorage__SecretKey
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.storageSecretName }}
+                  key: secret-key
+            - name: ASPNETCORE_ENVIRONMENT
+              value: {{ .Values.config.environment | quote }}
+            - name: DOTNET_GCHeapHardLimitPercent
+              value: {{ .Values.global.gcHeapHardLimitPercent | quote }}
+            - name: Identity__BaseAddress
+              value: {{ .Values.config.identityBaseAddress | quote }}
+            - name: CatalogSqlServer__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.dbRuntimeSecretName }}
+                  key: {{ .Values.secrets.dbConnectionStringKey }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.api.probes.livenessPath }}
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.api.probes.readinessPath }}
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.api.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+{{- end }}

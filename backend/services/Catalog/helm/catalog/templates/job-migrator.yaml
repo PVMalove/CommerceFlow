@@ -1,0 +1,55 @@
+{{- if .Values.migrator.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "catalog.fullname" . }}-migrator
+  labels:
+    {{- include "catalog.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "catalog.fullname" . }}-migrator
+    app.kubernetes.io/component: migrator
+  annotations:
+    # ArgoCD PreSync + Helm pre-install/pre-upgrade hook:
+    # Сначала выполняется миграция БД, и только при exit 0 выкатываются API и воркеры.
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: {{ .Values.migrator.backoffLimit }}
+  ttlSecondsAfterFinished: {{ .Values.migrator.ttlSecondsAfterFinished }}
+  template:
+    metadata:
+      labels:
+        {{- include "catalog.labels" . | nindent 8 }}
+        app.kubernetes.io/name: {{ include "catalog.fullname" . }}-migrator
+        app.kubernetes.io/component: migrator
+    spec:
+      restartPolicy: OnFailure
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: migrator
+          image: {{ include "catalog.image" (dict "root" . "repository" .Values.migrator.imageRepository) | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          args:
+            {{- toYaml .Values.migrator.args | nindent 12 }}
+          env:
+            - name: CatalogReadModelPostgres__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.readModelMigratorSecretName }}
+                  key: {{ .Values.secrets.dbConnectionStringKey }}
+            - name: CatalogSqlServer__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.dbMigratorSecretName }}
+                  key: {{ .Values.secrets.dbConnectionStringKey }}
+          resources:
+            {{- toYaml .Values.migrator.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+{{- end }}

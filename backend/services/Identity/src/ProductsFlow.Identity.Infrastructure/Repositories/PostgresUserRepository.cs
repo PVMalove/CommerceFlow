@@ -1,0 +1,148 @@
+using EFCore.PostgresExtensions.Extensions;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using ProductsFlow.Identity.Domain.Aggregates;
+using ProductsFlow.Identity.Domain.Repositories;
+using ProductsFlow.Identity.Domain.Snapshots;
+using ProductsFlow.Identity.Domain.ValueObjects;
+using ProductsFlow.Identity.Infrastructure.Persistence;
+using ProductsFlow.Identity.Infrastructure.Persistence.Models;
+using ProductsFlow.Persistence.Postgres.EntityFramework;
+using ProductsFlow.Persistence.Postgres.Outbox;
+
+namespace ProductsFlow.Identity.Infrastructure.Repositories;
+
+/// <summary>
+/// Сохраняет пользователя, аудит и события через EF Core в общей транзакции.
+/// </summary>
+/// <param name="connection">Открытое подключение, принадлежащее unit of work.</param>
+/// <param name="transaction">Транзакция вызывающей стороны.</param>
+/// <param name="actorId">Инициатор; <c>null</c> выбирает самого пользователя.</param>
+/// <param name="traceContext">Контекст трассировки либо <c>null</c>.</param>
+public sealed class PostgresUserRepository(
+    NpgsqlConnection connection,
+    NpgsqlTransaction transaction,
+    Guid? actorId = null,
+    string? traceContext = null) : IUserRepository
+{
+    /// <inheritdoc />
+    public async Task<bool> ExistsByEmailAsync(Email email, CancellationToken ct = default)
+    {
+        await using var context = await IdentityDbContext.AttachAsync(connection, transaction, ct);
+        return await context.Users.AnyAsync(row => row.Email == email.Value, ct);
+    }
+
+    /// <inheritdoc />
+    public async Task<User?> GetByEmailAsync(Email email, CancellationToken ct = default)
+    {
+        await using var context = await IdentityDbContext.AttachAsync(connection, transaction, ct);
+        var row = await context.Users.AsNoTracking().SingleOrDefaultAsync(row => row.Email == email.Value, ct);
+        return row is null ? null : Restore(row);
+    }
+
+    /// <inheritdoc />
+    public async Task<User?> GetByIdAsync(Guid id, CancellationToken ct = default)
+    {
+        await using var context = await IdentityDbContext.AttachAsync(connection, transaction, ct);
+        var row = await context.Users.AsNoTracking().SingleOrDefaultAsync(row => row.Id == id, ct);
+        return row is null ? null : Restore(row);
+    }
+
+    /// <inheritdoc />
+    public async Task AddAsync(User user, CancellationToken ct = default)
+    {
+        await using var context = await IdentityDbContext.AttachAsync(connection, transaction, ct);
+        await PostgresAtomic.ExecuteAsync(context, async () =>
+        {
+            context.Users.Add(ToRow(user));
+            await context.SaveChangesAsync(ct);
+            Audit(context, user.Id, "registered", $"Зарегистрирован пользователь '{user.Email.Value}'");
+            await context.SaveChangesAsync(ct);
+            await PostgresEventOutbox.AppendAsync(connection, transaction, user.Events, traceContext, ct);
+            return true;
+        }, ct);
+        user.PullEvents();
+    }
+
+    /// <inheritdoc />
+    public async Task SaveAsync(User user, CancellationToken ct = default)
+    {
+        await using var context = await IdentityDbContext.AttachAsync(connection, transaction, ct);
+        await PostgresAtomic.ExecuteAsync(context, async () =>
+        {
+            var row = await context.Users.Where(row => row.Id == user.Id).ForUpdate().SingleOrDefaultAsync(ct);
+            if (row is null)
+            {
+                return false;
+            }
+
+            var previous = Restore(row);
+            row.Email = user.Email.Value;
+            row.PasswordHash = user.PasswordHash;
+            row.Role = user.Role.ToString().ToLowerInvariant();
+            row.IsActive = user.IsActive;
+            row.IsDeleted = user.IsDeleted;
+            row.UpdatedAt = DateTimeOffset.UtcNow;
+            if (!previous.IsDeleted && user.IsDeleted)
+            {
+                Audit(context, user.Id, "deleted", "Учётная запись удалена и анонимизирована");
+            }
+            else
+            {
+                if (previous.PasswordHash != user.PasswordHash)
+                {
+                    Audit(context, user.Id, "password_changed", "Изменён пароль пользователя");
+                }
+
+                if (previous.IsActive != user.IsActive)
+                {
+                    Audit(context, user.Id, user.IsActive ? "activated" : "deactivated",
+                        user.IsActive ? "Пользователь активирован" : "Пользователь деактивирован");
+                }
+
+                if (previous.Role != user.Role)
+                {
+                    Audit(context, user.Id, "role_changed",
+                        $"Роль пользователя изменена на '{user.Role.ToString().ToLowerInvariant()}'");
+                }
+            }
+
+            await context.SaveChangesAsync(ct);
+            await PostgresEventOutbox.AppendAsync(connection, transaction, user.Events, traceContext, ct);
+            user.PullEvents();
+            return true;
+        }, ct);
+    }
+
+    private void Audit(IdentityDbContext context, Guid userId, string action, string description) => context.Audit.Add(
+        new UserAuditRow
+            { UserId = userId, ActorUserId = actorId ?? userId, Action = action, Description = description });
+
+    private static UserRow ToRow(User user) => new()
+    {
+        Id = user.Id,
+        Email = user.Email.Value,
+        PasswordHash = user.PasswordHash,
+        Role = user.Role.ToString().ToLowerInvariant(),
+        IsActive = user.IsActive,
+        IsDeleted = user.IsDeleted,
+        UpdatedAt = DateTimeOffset.UtcNow
+    };
+
+    private static User Restore(UserRow row)
+    {
+        var email = Email.Create(row.Email);
+        if (email.IsFailure)
+        {
+            throw new InvalidDataException("Invalid email in stored user record.");
+        }
+
+        if (!Enum.TryParse<Role>(row.Role, true, out var role) || !Enum.IsDefined(role))
+        {
+            throw new InvalidDataException("Invalid role in stored user record.");
+        }
+
+        return User.Reconstitute(
+            new UserState(row.Id, email.Value, row.PasswordHash, role, row.IsActive, row.IsDeleted));
+    }
+}

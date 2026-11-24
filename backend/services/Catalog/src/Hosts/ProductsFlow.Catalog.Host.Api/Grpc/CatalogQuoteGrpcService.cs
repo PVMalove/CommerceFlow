@@ -1,0 +1,72 @@
+using Grpc.Core;
+using Microsoft.AspNetCore.Authorization;
+using ProductsFlow.Catalog.Api.Authentication;
+using ProductsFlow.Catalog.Application.Products;
+using ProductsFlow.Catalog.Application.Products.Queries;
+using ProductsFlow.Catalog.Contracts.Grpc;
+using ProductsFlow.Kernel.Domain.Errors;
+using ProductsFlow.Kernel.Platform.Cqrs;
+
+namespace ProductsFlow.Catalog.Api.Grpc;
+
+/// <summary>
+/// Серверная реализация gRPC-контракта <see cref="CatalogQuoteService"/> (порт <c>8081</c>, HTTP/2 h2c)
+/// для выдачи авторитетных котировок товаров микросервису <c>Order</c>.
+/// Работает поверх общего ASP.NET Core конвейера аутентификации (<c>Bearer JWT</c>) и декорированного CQRS-обработчика.
+/// </summary>
+[Authorize]
+public sealed class CatalogQuoteGrpcService(
+    IQueryHandler<GetCheckoutQuoteQuery, CheckoutQuoteView> handler,
+    CatalogActorAccessor actors) : CatalogQuoteService.CatalogQuoteServiceBase
+{
+    /// <inheritdoc />
+    public override async Task<GetCheckoutQuoteReply> GetCheckoutQuote(
+        GetCheckoutQuoteRequest request,
+        ServerCallContext context)
+    {
+        if (!Guid.TryParse(request.ProductId, out var productId) || productId == Guid.Empty)
+        {
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "invalid_product_id"));
+        }
+
+        var actor = actors.Required(context.GetHttpContext());
+        var result = await handler.Handle(
+            new GetCheckoutQuoteQuery(productId, request.Quantity, actor),
+            context.CancellationToken);
+
+        if (result.IsFailure)
+        {
+            throw ToRpcException(result.Error);
+        }
+
+        var quote = result.Value;
+        return new GetCheckoutQuoteReply
+        {
+            ProductId = quote.ProductId.ToString("D"),
+            Description = quote.Description,
+            UnitPriceKopecks = quote.UnitPriceKopecks,
+            Quantity = quote.Quantity,
+            DiscountAmount = quote.DiscountAmount
+        };
+    }
+
+    internal static RpcException ToRpcException(DomainError error)
+    {
+        if (string.Equals(error.Code, "IDENTITY_UNAVAILABLE", StringComparison.Ordinal))
+        {
+            return new RpcException(new Status(StatusCode.Unavailable, error.Code));
+        }
+
+        var statusCode = error.Type switch
+        {
+            ErrorType.Validation => StatusCode.InvalidArgument,
+            ErrorType.NotFound => StatusCode.NotFound,
+            ErrorType.Conflict => StatusCode.FailedPrecondition,
+            ErrorType.Forbidden => StatusCode.PermissionDenied,
+            ErrorType.Unauthorized => StatusCode.Unauthenticated,
+            _ => StatusCode.Internal
+        };
+
+        return new RpcException(new Status(statusCode, error.Code));
+    }
+}

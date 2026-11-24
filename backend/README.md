@@ -1,0 +1,189 @@
+# Backend ProductsFlow (.NET) — Памятка и архитектурные подсказки
+
+Этот файл — корневая шпаргалка по правилам, структуре и инженерным стандартам всей серверной части **ProductsFlow** (микросервисы `Catalog`, `Identity`, `Inventory`, `Order`, `Payment`, `Support` и общие библиотеки `libs/`).
+
+> Сквозной интерактивный справочник с разбором внутренностей .NET (стек, куча, GC, JIT, многопоточность):
+> [`_learning-catalog-dotnet/handbook.html`](../_learning-catalog-dotnet/handbook.html).
+
+---
+
+## 1. Карта директории `backend/`
+
+```text
+backend/
+├── README.md                        # Ты здесь: общие правила и подсказки для всех сервисов
+├── ProductsFlow.sln                 # Общее решение
+├── global.json                      # Фиксация .NET SDK 10.0.403 (LTS, rollForward: latestPatch)
+├── Directory.Build.props            # Единые свойства сборки: net10.0, Nullable, ImplicitUsings, CS1591
+├── Directory.Packages.props         # Central Package Management (CPM + Transitive Pinning против CVE)
+├── libs/                            # Платформенные библиотеки (НЕ зависят от конкретных сервисов!)
+│   ├── ProductsFlow.Kernel.Domain/          # DomainError, IDomainEvent, IUnitOfWork, базовые примитивы DDD
+│   ├── ProductsFlow.Kernel.Platform/        # BFF-конверты, Cursor, Outbox/Inbox, EventSourcing контракты
+│   ├── ProductsFlow.Persistence.Postgres/   # EF Core / Outbox / Inbox / EventStore для PostgreSQL (5 сервисов)
+│   ├── ProductsFlow.Persistence.SqlServer/  # EF Core / Outbox / Inbox / EventStore для MS SQL Server (Catalog)
+│   ├── ProductsFlow.Messaging.RabbitMq/     # Топология, publisher confirms, retry-лестница, DLQ
+│   ├── ProductsFlow.Security.Identity/      # Верификация JWT по JWKS (RS256)
+│   ├── ProductsFlow.Observability/          # OpenTelemetry (логи, трейсы, метрики), trace context
+│   └── ProductsFlow.TestSupport/            # Testcontainers и общие тестовые фикстуры
+├── services/                        # Независимые микросервисы (НЕ ссылаются на проекты друг друга!)
+│   ├── Catalog/                     # Эталонный сервис: MS SQL Server + Event Sourcing + gRPC + OpenSearch + Redis + MinIO
+│   ├── Identity/                    # PostgreSQL
+│   ├── Inventory/                   # PostgreSQL
+│   ├── Order/                       # PostgreSQL + MassTransit Saga + gRPC/HTTP клиент Catalog
+│   ├── Payment/                     # PostgreSQL
+│   └── Support/                     # PostgreSQL + MinIO + Telegram
+└── tests/                           # Межсервисные и общие инфраструктурные тесты
+```
+
+---
+
+## 2. Типовая структура микросервиса (эталон `Catalog`)
+
+Каждый микросервис делится на **3 зоны** (`Core/`, `Infrastructure/`, `Hosts/`):
+
+```text
+services/<Service>/
+├── README.md                                        # Контракты сервиса, запуск, переменные окружения
+├── Dockerfile                                       # Multi-stage сборка 6 образов хостов (--target)
+├── k8s/                                             # Базовые манифесты Kubernetes (Deployment/Service/Ingress/Job) + README.md
+├── helm/                                            # Helm chart + ArgoCD Applications (dev/prod, PreSync миграции) + README.md
+├── ci/                                              # Jenkinsfile (Declarative Pipeline) + README.md
+├── src/
+│   ├── Core/
+│   │   ├── ProductsFlow.<Service>.Domain/           # Чистый домен (0 инфраструктурных NuGet)
+│   │   ├── ProductsFlow.<Service>.Contracts/        # Внешние wire-контракты: AMQP Events, gRPC .proto, HTTP DTO
+│   │   └── ProductsFlow.<Service>.Application/      # CQRS-сценарии (Handlers), порты (интерфейсы), валидация
+│   ├── Infrastructure/
+│   │   ├── ProductsFlow.<Service>.Persistence.<Db>/ # EF Core DbContext, Configurations, Migrations, Repositories
+│   │   ├── ProductsFlow.<Service>.ReadModel.<Db>/   # (если нужен) Выделенная кросс-сервисная Read-Model БД (PostgreSQL + Dapper)
+│   │   ├── ProductsFlow.<Service>.Search/           # (если нужен) OpenSearch + Redis Cache Decorator
+│   │   ├── ProductsFlow.<Service>.Storage/          # (если нужен) MinIO / S3 клиент + presigned URLs
+│   │   └── ProductsFlow.<Service>.IdentityClient/   # (если нужен) Typed HttpClient к Identity
+│   └── Hosts/                                       # Независимые хосты (свой ThreadPool, GC и HPA в Kubernetes)
+│       ├── ProductsFlow.<Service>.Host.Api/         # HTTP/1.1 :8080 (IEndpoint + MultipartReader) + gRPC HTTP/2 :8081
+│       ├── ProductsFlow.<Service>.Host.Migrator/    # Отдельный K8s Job: миграции БД, bootstrap S3, zero-downtime reindex
+│       ├── ProductsFlow.<Service>.Host.OwnerWorker/ # RabbitMQ user.*.v1 → owner_read_model (write DB)
+│       ├── ProductsFlow.<Service>.Host.OutboxWorker/# Outbox Poller → RabbitMQ (publisher confirms)
+│       ├── ProductsFlow.<Service>.Host.SearchWorker/# RabbitMQ product.*.v2 + user.*.v1 → OpenSearch
+│       └── ProductsFlow.<Service>.Host.ReadModelWorker/ # RabbitMQ (4 сервиса) → PostgreSQL Read-Model БД
+└── tests/
+    ├── ProductsFlow.<Service>.Domain.Tests/
+    ├── ProductsFlow.<Service>.Application.Tests/
+    └── ProductsFlow.<Service>.Integration.Tests/
+```
+
+### Жёсткие правила зависимостей (Dependency Inversion)
+1. **`Domain`** зависит только от `ProductsFlow.Kernel.Domain` (и `CSharpFunctionalExtensions`). Никаких ссылок на EF Core, ASP.NET Core, RabbitMQ, JSON, gRPC или DI.
+2. **`Contracts`** НЕ ссылается на `Domain`. Это чистый внешний wire-контракт (AMQP-события, `.proto` для gRPC, публичные DTO), который могут безопасно подключать другие сервисы (например, `Order` → `Catalog.Contracts`).
+3. **`Application`** ссылается только на `Domain`, `Contracts` и `Kernel.Platform`. **Никогда не ссылается на `Infrastructure`!** Все внешние зависимости объявляются через интерфейсы-порты.
+4. **`Infrastructure.*`** ссылается на `Application` и `Domain` и реализует их порты.
+5. **`Hosts/*`** — Composition Root. Только здесь собираются DI-регистрации через `Inject.cs` и маппятся эндпоинты/консьюмеры.
+6. **Между сервисами** запрещены ссылки на чужие `Domain`, `Application`, `Infrastructure` и `DbContext`. Интеграция — только через `*.Contracts` (AMQP / gRPC / HTTP).
+
+---
+
+## 3. Единые правила кода и именования
+
+### 3.1. Асинхронность (`Async`) и `CancellationToken`
+
+| Сценарий | Суффикс `Async` | Сигнатура `CancellationToken` | Пример |
+| --- | --- | --- | --- |
+| Репозитории, клиенты, I/O-сервисы | **Обязателен** (`*Async`) | Последний, **`= default`** | `GetByIdAsync(ProductId id, CancellationToken cancellationToken = default)` |
+| CQRS Handlers (`ICommandHandler`, `IQueryHandler`) | **Без `Async`** (`Handle`) | Последний, **обязательный** (без `= default`) | `Handle(CreateProductCommand command, CancellationToken cancellationToken)` |
+| MassTransit / RabbitMQ Consumers | **Без `Async`** (`Consume`) | По контракту транспорта | `Consume(ConsumeContext<...> context)` |
+| HTTP Endpoints / Controllers / gRPC | **Без `Async`** | Из `HttpContext.RequestAborted` / `ServerCallContext.CancellationToken` | `CreateProduct(...)`, `GetById(...)` |
+
+> **Запрещено сокращать `CancellationToken` до `ct`!** Всегда используй полное имя `cancellationToken`.
+
+### 3.2. Стиль и организация файлов
+- **1 публичный тип = 1 файл** с точным совпадением имени.
+- **File-scoped namespaces**, соответствующие структуре папок.
+- **Приватные поля** — `camelCase` **без префикса `_`** (проверяется [`.editorconfig`](../.editorconfig)).
+- **Классы по умолчанию `sealed`** — помогает RyuJIT выполнять девиртуализацию и инлайнинг (Dynamic PGO).
+- **XML-документация на русском** обязательна для всех `public`/`protected` типов и членов (`CS1591` = ошибка сборки).
+- **Ожидаемые бизнес-ошибки** возвращаются через `Result<T, DomainError>` / `UnitResult<DomainError>` и именованные фабрики ошибок (`ProductErrors.AlreadyActive()`), а не через `throw`.
+
+---
+
+## 4. DI, CQRS и Конфигурация
+
+### 4.1. Регистрация зависимостей — файл `Inject.cs`
+В каждом слое/адаптере класс DI-регистраций называется **`Inject.cs`** (не `DependencyInjection.cs`):
+
+```csharp
+namespace ProductsFlow.Catalog.Application;
+
+/// <summary>
+/// Регистрирует прикладные сценарии и сервисы Catalog в DI-контейнере.
+/// </summary>
+public static class Inject
+{
+    public static IServiceCollection AddCatalogApplication(this IServiceCollection services)
+    {
+        // Регистрация конкретных хендлеров и сервисов
+        return services;
+    }
+}
+```
+
+### 4.2. CQRS без `MediatR` + декораторы через `Scrutor`
+Мы **не используем `MediatR`** внутри микросервисов:
+- `ISender.Send(...)` на каждый вызов делает lookup в `ConcurrentDictionary<Type, ...>`, резолвит сервисы через `IServiceProvider` и аллоцирует цепочку делегатов `RequestHandlerDelegate`.
+- Вместо этого внедряем явные обработчики (`ICommandHandler<TCommand, TResult>` / `IQueryHandler<TQuery, TResult>` или конкретный `sealed`-класс) напрямую в `IEndpoint` / gRPC-сервис.
+- Сквозные задачи (кэширование, логирование, метрики) подключаем декларативно через **`Scrutor`** внутри `Inject.cs`:
+  ```csharp
+  services.AddScoped<IProductSearch, OpenSearchProductSearch>();
+  services.Decorate<IProductSearch, CachedProductSearch>(); // Scrutor: без ручного new и без MediatR!
+  ```
+  *Под капотом Scrutor* подменяет `ServiceDescriptor` на этапе **старта контейнера** (1 раз при сборке DI!), поэтому в рантайме вызов декоратора стоит ровно столько же, сколько обычный DI-конструктор (0 лишних словарей и рефлексии на HTTP-запрос!).
+
+### 4.3. Конфигурация через `IOptionsMonitor<T>` (Singleton)
+Используем `IOptionsMonitor<T>` (а **не** `IOptionsSnapshot<T>`, который перебиндивает конфиг через рефлексию на каждый HTTP-запрос!):
+
+```csharp
+// IOptionsMonitor<T> (Singleton): кэширует текущий объект и пересоздаёт его
+// только в момент реального изменения файла/секрета. Идеально для hot-reload без штрафа на каждый запрос.
+public sealed class CatalogSearchOptions
+{
+    public const string SectionName = "CatalogSearch";
+
+    [Required, Url]
+    public required string OpenSearchUrl { get; init; }
+
+    [Range(1, 3600)]
+    public int FirstPageCacheTtlSeconds { get; init; } = 60;
+}
+
+// В Inject.cs:
+services.AddOptions<CatalogSearchOptions>()
+    .BindConfiguration(CatalogSearchOptions.SectionName)
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+```
+
+---
+
+## 5. Шпаргалка по памяти, GC и производительности (.NET)
+
+- **Не захватывай переменные в лямбдах hot-path** (Minimal API endpoints, Result→HTTP мапперы): используй `static async (...) => ...` и ветвление `if (result.IsFailure)` вместо делегатов `Match(onSuccess, onFailure)` — экономишь аллокацию `DisplayClass` + `Func<>` в Gen 0 на каждый запрос.
+- **Следи за DI-лайфтаймами:** никогда не инжекти `Scoped` (`DbContext`) в `Singleton` (Captive Dependency → утечка в Gen 2); никогда не резолви `IDisposable` `Transient` из root-провайдера.
+- **Не держи открытую транзакцию БД на время HTTP-вызова к другому сервису:** за время ожидания сети объекты переживут Gen 0 и попадут в Gen 1/Gen 2, а соединение БД будет простаивать занятым.
+- **LOH (>= 85 KB):** загрузку файлов/изображений в MinIO/S3 веди строго через `Stream` / `ArrayPool<byte>`, не читай весь файл в `byte[]` целиком.
+- **Отдельные процессы хостов:** API, Workers и Migrator запускаются отдельными процессами/подами — так фоновый всплеск сообщений RabbitMQ не создаёт GC-паузы и ThreadPool starvation для HTTP/gRPC-запросов.
+
+---
+
+## 6. Базовые команды проверки
+
+> Убедись, что в `PATH` используется установленный SDK из `~/.dotnet` (а не системный .NET 8 из `/usr/bin/dotnet`).
+
+```bash
+export DOTNET_ROOT="$HOME/.dotnet"
+export PATH="$DOTNET_ROOT:$PATH"
+
+# Сборка и юнит-тесты со строгой проверкой XML-документации
+dotnet test backend/ProductsFlow.sln -c Release -p:GenerateDocumentationFile=true -warnaserror
+
+# Интеграционные тесты (требуется Docker)
+dotnet test backend/tests/ProductsFlow.Infrastructure.IntegrationTests -c Release -p:GenerateDocumentationFile=true -warnaserror
+```

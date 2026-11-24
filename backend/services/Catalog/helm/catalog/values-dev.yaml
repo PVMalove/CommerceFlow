@@ -1,0 +1,33 @@
+# Переопределения для dev-окружения (обновляется Jenkins CI или вручную в GitOps)
+global:
+  imageTag: dev
+
+config:
+  environment: Development
+
+api:
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 192Mi
+    limits:
+      cpu: 300m
+      memory: 384Mi
+
+ingress:
+  enabled: true
+  hosts:
+    - host: dev.productsflow.local
+      paths:
+        - path: /api/v1/products
+          pathType: Prefix
+
+ownerWorker:
+  replicaCount: 1
+
+outboxWorker:
+  replicaCount: 1
+
+searchWorker:
+  replicaCount: 1

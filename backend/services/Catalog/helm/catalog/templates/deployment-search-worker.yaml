@@ -1,0 +1,66 @@
+{{- if .Values.searchWorker.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "catalog.fullname" . }}-search-worker
+  labels:
+    {{- include "catalog.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "catalog.fullname" . }}-search-worker
+    app.kubernetes.io/component: worker
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  replicas: {{ .Values.searchWorker.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "catalog.fullname" . }}-search-worker
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        {{- include "catalog.labels" . | nindent 8 }}
+        app.kubernetes.io/name: {{ include "catalog.fullname" . }}-search-worker
+        app.kubernetes.io/component: worker
+    spec:
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: search-worker
+          image: {{ include "catalog.image" (dict "root" . "repository" .Values.searchWorker.imageRepository) | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          ports:
+            - name: metrics
+              containerPort: {{ .Values.searchWorker.metricsPort }}
+          env:
+            - name: CatalogSqlServer__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.dbRuntimeSecretName }}
+                  key: {{ .Values.secrets.dbConnectionStringKey }}
+            - name: DOTNET_GCHeapHardLimitPercent
+              value: {{ .Values.global.gcHeapHardLimitPercent | quote }}
+            - name: CatalogSearch__OpenSearchAddress
+              value: {{ .Values.config.openSearchAddress | quote }}
+            - name: CatalogSearch__IndexAlias
+              value: {{ .Values.config.openSearchIndexAlias | quote }}
+            - name: CatalogSearchWorker__RabbitMqAddress
+              value: {{ .Values.config.rabbitMqAddress | quote }}
+            - name: CatalogSearchWorker__RabbitMqUsername
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.rabbitMqSecretName }}
+                  key: {{ .Values.secrets.rabbitMqUsernameKey }}
+            - name: CatalogSearchWorker__RabbitMqPassword
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.rabbitMqSecretName }}
+                  key: {{ .Values.secrets.rabbitMqPasswordKey }}
+          resources:
+            {{- toYaml .Values.searchWorker.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+{{- end }}

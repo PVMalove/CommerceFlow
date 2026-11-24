@@ -1,0 +1,144 @@
+# Базовые значения для всех окружений (переопределяются в values-dev.yaml / values-prod.yaml)
+global:
+  imageRegistry: ghcr.io/pvmalove/productsflow
+  imageTag: latest
+  imagePullPolicy: IfNotPresent
+  imagePullSecrets: []
+  gcHeapHardLimitPercent: "75"
+
+secrets:
+  # Секрет БД с DML-правами для API и воркеров
+  dbRuntimeSecretName: catalog-db-runtime-secret
+  dbConnectionStringKey: connection-string
+  # Отдельный секрет БД с DDL-правами для PreSync Job мигратора
+  dbMigratorSecretName: catalog-db-migrator-secret
+  # Отдельный секрет для кросс-сервисной PostgreSQL Read-Model БД
+  readModelDbSecretName: catalog-readmodel-db-secret
+  readModelMigratorSecretName: catalog-readmodel-migrator-secret
+  storageSecretName: catalog-storage-secret
+  redisSecretName: catalog-redis-secret
+  # Секрет учётных данных RabbitMQ
+  rabbitMqSecretName: catalog-rabbitmq-secret
+  rabbitMqUsernameKey: username
+  rabbitMqPasswordKey: password
+
+config:
+  environment: Production
+  identityBaseAddress: http://identity-api:8000
+  rabbitMqAddress: amqp://rabbitmq:5672/
+  openSearchAddress: http://opensearch:9200
+  openSearchIndexAlias: catalog-products
+  storageEndpoint: http://minio:9000
+  storagePublicEndpoint: http://minio:9000
+  storageBucketName: product-chunks
+
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+api:
+  enabled: true
+  replicaCount: 2
+  imageRepository: catalog-api
+  ports:
+    http: 8080
+    grpc: 8081
+  service:
+    type: ClusterIP
+    httpPort: 8000
+    grpcPort: 50051
+  probes:
+    livenessPath: /health/live
+    readinessPath: /health/ready
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+ingress:
+  enabled: true
+  className: nginx
+  annotations: {}
+  hosts:
+    - host: api.productsflow.local
+      paths:
+        - path: /api/v1/products
+          pathType: Prefix
+  tls: []
+
+migrator:
+  enabled: true
+  imageRepository: catalog-migrator
+  args:
+    - "--migrate"
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 600
+  resources:
+    requests:
+      cpu: 100m
+      memory: 192Mi
+    limits:
+      cpu: 500m
+      memory: 384Mi
+
+ownerWorker:
+  enabled: true
+  replicaCount: 1
+  imageRepository: catalog-owner-worker
+  resources:
+    requests:
+      cpu: 100m
+      memory: 192Mi
+    limits:
+      cpu: 400m
+      memory: 384Mi
+
+outboxWorker:
+  enabled: true
+  replicaCount: 2
+  imageRepository: catalog-outbox-worker
+  parallelPublishers: 2
+  resources:
+    requests:
+      cpu: 100m
+      memory: 192Mi
+    limits:
+      cpu: 400m
+      memory: 384Mi
+
+searchWorker:
+  enabled: true
+  replicaCount: 1
+  imageRepository: catalog-search-worker
+  metricsPort: 9100
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+readModelWorker:
+  enabled: true
+  replicaCount: 2
+  imageRepository: catalog-readmodel-worker
+  metricsPort: 9101
+  resources:
+    requests:
+      cpu: 100m
+      memory: 192Mi
+    limits:
+      cpu: 400m
+      memory: 384Mi

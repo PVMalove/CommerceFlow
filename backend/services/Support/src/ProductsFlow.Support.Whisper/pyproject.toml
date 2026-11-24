@@ -1,0 +1,29 @@
+[project]
+name = "productsflow-support-whisper"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi==0.156.8",
+    "openai-whisper==20250625",
+    "torch==2.14.1",
+    "uvicorn==0.54.0",
+]
+
+[tool.uv.sources]
+torch = { index = "cpu", marker = "sys_platform == 'linux'" }
+
+[[tool.uv.index]]
+name = "cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[dependency-groups]
+dev = [
+    "httpx==0.28.1",
+    "mypy==2.4.0",
+    "pytest==9.1.1",
+    "ruff==0.17.1",
+]
+
+[tool.ruff]
+target-version = "py312"

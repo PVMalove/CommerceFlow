@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog-owner-worker
+  labels:
+    app.kubernetes.io/name: catalog-owner-worker
+    app.kubernetes.io/part-of: productsflow
+    app.kubernetes.io/component: worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: catalog-owner-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: catalog-owner-worker
+        app.kubernetes.io/part-of: productsflow
+        app.kubernetes.io/component: worker
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: catalog-owner-worker
+          image: productsflow/catalog-owner-worker:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: DOTNET_GCHeapHardLimitPercent
+              value: "75"
+            - name: CatalogSqlServer__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: catalog-db-runtime-secret
+                  key: connection-string
+            - name: RabbitMq__Address
+              value: amqp://rabbitmq:5672/
+            - name: RabbitMq__Username
+              valueFrom:
+                secretKeyRef:
+                  name: catalog-rabbitmq-secret
+                  key: username
+            - name: RabbitMq__Password
+              valueFrom:
+                secretKeyRef:
+                  name: catalog-rabbitmq-secret
+                  key: password
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: 400m
+              memory: 384Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

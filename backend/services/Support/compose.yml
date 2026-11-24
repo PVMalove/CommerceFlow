@@ -1,0 +1,164 @@
+x-support: &support
+  image: productsflow-support:local
+  build:
+    context: ../..
+    dockerfile: services/Support/src/ProductsFlow.Support.Api/Dockerfile
+  environment: &support-settings
+    ASPNETCORE_URLS: http://+:8080
+    ConnectionStrings__Support: Host=postgres;Database=support;Username=support;Password=${SUPPORT_DB_PASSWORD:?Set SUPPORT_DB_PASSWORD}
+    RabbitMq__Address: rabbitmq://rabbitmq
+    RabbitMq__Username: support
+    RabbitMq__Password: ${SUPPORT_RABBIT_PASSWORD:?Set SUPPORT_RABBIT_PASSWORD}
+    Redis__Connection: redis:6379,password=${SUPPORT_REDIS_PASSWORD:?Set SUPPORT_REDIS_PASSWORD}
+    Audio__Endpoint: http://minio:9000
+    Audio__AccessKey: support-local
+    Audio__SecretKey: ${SUPPORT_S3_PASSWORD:?Set SUPPORT_S3_PASSWORD}
+    Audio__Bucket: support-voice
+    Whisper__BaseAddress: http://whisper:8090
+    Identity__BaseAddress: ${SUPPORT_IDENTITY_URL:-http://host.docker.internal:8000}
+    Support__PublicOrigin: ${SUPPORT_ORIGIN:-http://localhost:8088}
+  extra_hosts:
+    - host.docker.internal:host-gateway
+
+services:
+  postgres:
+    image: postgres:18.0
+    environment:
+      POSTGRES_DB: support
+      POSTGRES_USER: support
+      POSTGRES_PASSWORD: ${SUPPORT_DB_PASSWORD:?Set SUPPORT_DB_PASSWORD}
+    volumes:
+      - support_db:/var/lib/postgresql
+    healthcheck:
+      test: [CMD, pg_isready, -U, support, -d, support]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  rabbitmq:
+    image: rabbitmq:4.1-management
+    environment:
+      RABBITMQ_DEFAULT_USER: support
+      RABBITMQ_DEFAULT_PASS: ${SUPPORT_RABBIT_PASSWORD:?Set SUPPORT_RABBIT_PASSWORD}
+    volumes:
+      - support_rabbit:/var/lib/rabbitmq
+    healthcheck:
+      test: [CMD, rabbitmq-diagnostics, -q, ping]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  redis:
+    image: redis:8.2-alpine
+    environment:
+      REDISCLI_AUTH: ${SUPPORT_REDIS_PASSWORD:?Set SUPPORT_REDIS_PASSWORD}
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDISCLI_AUTH\""]
+    volumes:
+      - support_redis:/data
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 3s
+      timeout: 3s
+      retries: 12
+
+  minio:
+    image: ${SUPPORT_MINIO_IMAGE:-productsflow-support-minio:local}
+    build: ./infra/minio
+    command: [server, /data]
+    environment:
+      MINIO_ROOT_USER: support-local
+      MINIO_ROOT_PASSWORD: ${SUPPORT_S3_PASSWORD:?Set SUPPORT_S3_PASSWORD}
+    volumes:
+      - support_audio:/data
+
+  audio-bootstrap:
+    <<: *support
+    command: [--prepare-audio]
+    restart: on-failure:8
+    depends_on:
+      minio:
+        condition: service_started
+
+  migrate:
+    <<: *support
+    command: [--migrate]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *support
+    environment:
+      <<: *support-settings
+      Support__Mode: api
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      audio-bootstrap:
+        condition: service_completed_successfully
+
+  worker:
+    <<: *support
+    entrypoint: [dotnet, /worker/ProductsFlow.Support.Worker.dll]
+    environment:
+      <<: *support-settings
+      Support__Mode: worker
+      Telegram__Token: ${SUPPORT_TELEGRAM_TOKEN:-}
+      Telegram__BaseAddress: ${SUPPORT_TELEGRAM_URL:-https://api.telegram.org/}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      audio-bootstrap:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      whisper:
+        condition: service_healthy
+
+  whisper:
+    image: productsflow-support-whisper:local
+    build: ./src/ProductsFlow.Support.Whisper
+    environment:
+      WHISPER_MODEL: ${SUPPORT_WHISPER_MODEL:-small}
+    volumes:
+      - support_models:/models:ro
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8090/healthz')"]
+      interval: 4s
+      timeout: 3s
+      retries: 15
+
+  whisper-prepare:
+    profiles: [prepare]
+    image: productsflow-support-whisper:local
+    build: ./src/ProductsFlow.Support.Whisper
+    command:
+      - python
+      - -c
+      - import os, whisper; whisper.load_model(os.environ['WHISPER_MODEL'], device='cpu', download_root='/models')
+    environment:
+      WHISPER_MODEL: ${SUPPORT_WHISPER_MODEL:-small}
+    volumes:
+      - support_models:/models
+
+  web:
+    image: productsflow-support-web:local
+    build: ./web
+    ports:
+      - "127.0.0.1:${SUPPORT_PORT:-8088}:80"
+    depends_on:
+      api:
+        condition: service_started
+
+volumes:
+  support_db:
+  support_rabbit:
+  support_redis:
+  support_audio:
+  support_models:

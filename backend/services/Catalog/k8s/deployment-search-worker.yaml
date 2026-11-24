@@ -1,0 +1,67 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog-search-worker
+  labels:
+    app.kubernetes.io/name: catalog-search-worker
+    app.kubernetes.io/part-of: productsflow
+    app.kubernetes.io/component: worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: catalog-search-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: catalog-search-worker
+        app.kubernetes.io/part-of: productsflow
+        app.kubernetes.io/component: worker
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: catalog-search-worker
+          image: productsflow/catalog-search-worker:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: metrics
+              containerPort: 9100
+          env:
+            - name: CatalogSqlServer__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: catalog-db-runtime-secret
+                  key: connection-string
+            - name: DOTNET_GCHeapHardLimitPercent
+              value: "75"
+            - name: CatalogSearch__OpenSearchAddress
+              value: http://opensearch:9200
+            - name: CatalogSearch__IndexAlias
+              value: catalog-products
+            - name: CatalogSearchWorker__RabbitMqAddress
+              value: amqp://rabbitmq:5672/
+            - name: CatalogSearchWorker__RabbitMqUsername
+              valueFrom:
+                secretKeyRef:
+                  name: catalog-rabbitmq-secret
+                  key: username
+            - name: CatalogSearchWorker__RabbitMqPassword
+              valueFrom:
+                secretKeyRef:
+                  name: catalog-rabbitmq-secret
+                  key: password
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

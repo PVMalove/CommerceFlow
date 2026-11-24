@@ -1,0 +1,62 @@
+{{- if .Values.readModelWorker.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "catalog.fullname" . }}-readmodel-worker
+  labels:
+    {{- include "catalog.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "catalog.fullname" . }}-readmodel-worker
+    app.kubernetes.io/component: worker
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  replicas: {{ .Values.readModelWorker.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "catalog.fullname" . }}-readmodel-worker
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        {{- include "catalog.labels" . | nindent 8 }}
+        app.kubernetes.io/name: {{ include "catalog.fullname" . }}-readmodel-worker
+        app.kubernetes.io/component: worker
+    spec:
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: readmodel-worker
+          image: {{ include "catalog.image" (dict "root" . "repository" .Values.readModelWorker.imageRepository) | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          ports:
+            - name: metrics
+              containerPort: {{ .Values.readModelWorker.metricsPort }}
+          env:
+            - name: DOTNET_GCHeapHardLimitPercent
+              value: {{ .Values.global.gcHeapHardLimitPercent | quote }}
+            - name: CatalogReadModelPostgres__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.readModelDbSecretName }}
+                  key: {{ .Values.secrets.dbConnectionStringKey }}
+            - name: CatalogReadModelWorker__RabbitMqAddress
+              value: {{ .Values.config.rabbitMqAddress | quote }}
+            - name: CatalogReadModelWorker__RabbitMqUsername
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.rabbitMqSecretName }}
+                  key: {{ .Values.secrets.rabbitMqUsernameKey }}
+            - name: CatalogReadModelWorker__RabbitMqPassword
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.rabbitMqSecretName }}
+                  key: {{ .Values.secrets.rabbitMqPasswordKey }}
+          resources:
+            {{- toYaml .Values.readModelWorker.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+{{- end }}

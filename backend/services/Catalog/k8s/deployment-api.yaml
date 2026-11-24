@@ -1,0 +1,98 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog-api
+  labels:
+    app.kubernetes.io/name: catalog-api
+    app.kubernetes.io/part-of: productsflow
+    app.kubernetes.io/component: api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: catalog-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: catalog-api
+        app.kubernetes.io/part-of: productsflow
+        app.kubernetes.io/component: api
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: catalog-api
+          image: productsflow/catalog-api:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: grpc
+              containerPort: 8081
+          env:
+            - name: CatalogReadModelPostgres__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: catalog-readmodel-db-secret
+                  key: connection-string
+            - name: CatalogSearch__OpenSearchAddress
+              value: "http://opensearch:9200"
+            - name: CatalogStorage__Endpoint
+              value: "http://minio:9000"
+            - name: CatalogStorage__PublicEndpoint
+              value: "http://minio:9000"
+            - name: CatalogStorage__BucketName
+              value: "product-chunks"
+            - name: CatalogSearch__RedisConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: catalog-redis-secret
+                  key: connection-string
+            - name: CatalogStorage__AccessKey
+              valueFrom:
+                secretKeyRef:
+                  name: catalog-storage-secret
+                  key: access-key
+            - name: CatalogStorage__SecretKey
+              valueFrom:
+                secretKeyRef:
+                  name: catalog-storage-secret
+                  key: secret-key
+            - name: ASPNETCORE_ENVIRONMENT
+              value: Production
+            # Ограничиваем кучу GC 75% от cgroup memory limit, чтобы не ловить OOMKill
+            - name: DOTNET_GCHeapHardLimitPercent
+              value: "75"
+            - name: Identity__BaseAddress
+              value: http://identity-api:8000
+            - name: CatalogSqlServer__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: catalog-db-runtime-secret
+                  key: connection-string
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

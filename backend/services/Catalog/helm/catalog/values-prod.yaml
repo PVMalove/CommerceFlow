@@ -1,0 +1,33 @@
+# Переопределения для prod-окружения (выкатка через PR и подтверждение sync в ArgoCD)
+global:
+  imageTag: "1.0.0"
+
+config:
+  environment: Production
+
+api:
+  replicaCount: 3
+  resources:
+    requests:
+      cpu: 200m
+      memory: 384Mi
+    limits:
+      cpu: 1000m
+      memory: 768Mi
+
+ingress:
+  enabled: true
+  hosts:
+    - host: api.productsflow.example
+      paths:
+        - path: /api/v1/products
+          pathType: Prefix
+
+ownerWorker:
+  replicaCount: 2
+
+outboxWorker:
+  replicaCount: 2
+
+searchWorker:
+  replicaCount: 2

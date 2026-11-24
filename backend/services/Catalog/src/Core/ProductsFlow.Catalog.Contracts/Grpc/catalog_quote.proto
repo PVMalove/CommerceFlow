@@ -1,0 +1,33 @@
+syntax = "proto3";
+
+option csharp_namespace = "ProductsFlow.Catalog.Contracts.Grpc";
+
+package productsflow.catalog.v1;
+
+// Сервис выдачи авторитетной котировки товара для микросервиса Order (checkout).
+service CatalogQuoteService {
+  // Возвращает авторитетную цену в копейках и описание активного товара для оформления заказа.
+  rpc GetCheckoutQuote (GetCheckoutQuoteRequest) returns (GetCheckoutQuoteReply);
+}
+
+// Запрос котировки товара на этапе checkout.
+message GetCheckoutQuoteRequest {
+  // Идентификатор товара (UUID в строковом представлении).
+  string product_id = 1;
+  // Запрашиваемое количество единиц товара (должно быть больше 0).
+  int32 quantity = 2;
+}
+
+// Авторитетная котировка товара для фиксации цены заказа.
+message GetCheckoutQuoteReply {
+  // Идентификатор товара (UUID).
+  string product_id = 1;
+  // Описание товара на момент оформления заказа.
+  string description = 2;
+  // Цена за единицу товара в целых копейках.
+  int64 unit_price_kopecks = 3;
+  // Подтверждённое количество единиц.
+  int32 quantity = 4;
+  // Размер скидки в целых копейках.
+  int64 discount_amount = 5;
+}

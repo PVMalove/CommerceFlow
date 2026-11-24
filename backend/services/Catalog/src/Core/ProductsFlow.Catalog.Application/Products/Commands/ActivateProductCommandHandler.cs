@@ -1,0 +1,78 @@
+using CSharpFunctionalExtensions;
+using ProductsFlow.Catalog.Application.Authorization;
+using ProductsFlow.Catalog.Application.Errors;
+using ProductsFlow.Catalog.Domain.UnitOfWork;
+using ProductsFlow.Catalog.Domain.ValueObjects;
+using ProductsFlow.Kernel.Domain.Errors;
+using ProductsFlow.Kernel.Platform.Cqrs;
+
+namespace ProductsFlow.Catalog.Application.Products.Commands;
+
+/// <summary>
+/// Активирует товар после проверки прав вне транзакции БД и фиксирует событие активации.
+/// </summary>
+/// <param name="transactions">Фабрика изолированных транзакций Catalog.</param>
+/// <param name="authorizer">Проверка субъекта токена и полномочий.</param>
+/// <param name="mapper">Преобразование агрегата в прикладной ответ.</param>
+/// <param name="clock">Часы операции для явной передачи времени в доменную модель.</param>
+public sealed class ActivateProductCommandHandler(
+    ICatalogUnitOfWorkFactory transactions,
+    ProductAuthorizer authorizer,
+    ProductViewMapper mapper,
+    TimeProvider clock) : ICommandHandler<ActivateProductCommand, ProductView>
+{
+    /// <inheritdoc />
+    public async Task<Result<ProductView, DomainError>> Handle(
+        ActivateProductCommand command,
+        CancellationToken cancellationToken)
+    {
+        var productId = ProductId.Create(command.ProductId);
+        if (productId.IsFailure)
+        {
+            return Result.Failure<ProductView, DomainError>(CatalogApplicationErrors.ProductNotFound());
+        }
+
+        OwnerId ownerId;
+        await using (var readUnit = await transactions.BeginAsync(cancellationToken: cancellationToken))
+        {
+            var existing = await readUnit.Products.GetByIdAsync(productId.Value, forUpdate: false, cancellationToken);
+            if (existing is null)
+            {
+                return Result.Failure<ProductView, DomainError>(CatalogApplicationErrors.ProductNotFound());
+            }
+
+            ownerId = existing.OwnerId;
+        }
+
+        var access = await authorizer.RequireOwnerOrAdminAsync(command.Actor, ownerId, cancellationToken);
+        if (access.IsFailure)
+        {
+            return Result.Failure<ProductView, DomainError>(access.Error);
+        }
+
+        await using var unit = await transactions.BeginAsync(
+            actorUserId: command.Actor.Id,
+            cancellationToken: cancellationToken);
+
+        var product = await unit.Products.GetByIdAsync(productId.Value, forUpdate: true, cancellationToken);
+        if (product is null)
+        {
+            return Result.Failure<ProductView, DomainError>(CatalogApplicationErrors.ProductNotFound());
+        }
+
+        var activated = product.Activate(clock.GetUtcNow());
+        if (activated.IsFailure)
+        {
+            return Result.Failure<ProductView, DomainError>(activated.Error);
+        }
+
+        var saved = await unit.Products.SaveAsync(product, cancellationToken);
+        if (saved.IsFailure)
+        {
+            return Result.Failure<ProductView, DomainError>(saved.Error);
+        }
+
+        await unit.CommitAsync(cancellationToken);
+        return Result.Success<ProductView, DomainError>(mapper.Map(product));
+    }
+}

@@ -1,0 +1,63 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog-readmodel-worker
+  labels:
+    app.kubernetes.io/name: catalog-readmodel-worker
+    app.kubernetes.io/part-of: productsflow
+    app.kubernetes.io/component: worker
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: catalog-readmodel-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: catalog-readmodel-worker
+        app.kubernetes.io/part-of: productsflow
+        app.kubernetes.io/component: worker
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: catalog-readmodel-worker
+          image: productsflow/catalog-readmodel-worker:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: metrics
+              containerPort: 9101
+          env:
+            - name: DOTNET_GCHeapHardLimitPercent
+              value: "75"
+            - name: CatalogReadModelPostgres__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: catalog-readmodel-db-secret
+                  key: connection-string
+            - name: CatalogReadModelWorker__RabbitMqAddress
+              value: amqp://rabbitmq:5672/
+            - name: CatalogReadModelWorker__RabbitMqUsername
+              valueFrom:
+                secretKeyRef:
+                  name: catalog-rabbitmq-secret
+                  key: username
+            - name: CatalogReadModelWorker__RabbitMqPassword
+              valueFrom:
+                secretKeyRef:
+                  name: catalog-rabbitmq-secret
+                  key: password
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: 400m
+              memory: 384Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

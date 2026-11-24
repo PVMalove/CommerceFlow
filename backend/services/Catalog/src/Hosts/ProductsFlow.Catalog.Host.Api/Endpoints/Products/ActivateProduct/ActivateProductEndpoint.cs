@@ -1,0 +1,35 @@
+using Microsoft.AspNetCore.Mvc;
+using ProductsFlow.Catalog.Api.Http;
+using ProductsFlow.Catalog.Application.Products;
+using ProductsFlow.Catalog.Application.Products.Commands;
+using ProductsFlow.Kernel.Platform.Cqrs;
+using ProductsFlow.Kernel.Platform.Http;
+
+namespace ProductsFlow.Catalog.Api.Endpoints.Products.ActivateProduct;
+
+/// <summary>
+/// Активация товара (<c>PATCH /api/v1/products/{productId}/activate</c>).
+/// </summary>
+internal sealed class ActivateProductEndpoint : IEndpoint
+{
+    public void MapEndpoint(IEndpointRouteBuilder app)
+    {
+        app.MapPatch("/api/v1/products/{productId}/activate", static async (
+                [AsParameters] ActivateProductRequest request,
+                [FromServices] ICommandHandler<ActivateProductCommand, ProductView> handler,
+                [FromServices] CatalogHttpResults results,
+                CancellationToken cancellationToken) =>
+            {
+                var result = await handler.Handle(request.ToCommand(), cancellationToken);
+                return result.MatchOk(results);
+            })
+            .RequireAuthorization()
+            .WithName("ActivateProduct")
+            .WithSummary("Активирует товар для публикации на витрине")
+            .WithTags(EndpointTags.Products)
+            .Produces<ApiResponse<ProductView>>(StatusCodes.Status200OK)
+            .Produces<ErrorResponse>(StatusCodes.Status401Unauthorized)
+            .Produces<ErrorResponse>(StatusCodes.Status403Forbidden)
+            .Produces<ErrorResponse>(StatusCodes.Status404NotFound);
+    }
+}

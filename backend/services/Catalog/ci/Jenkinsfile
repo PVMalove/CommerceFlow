@@ -1,0 +1,198 @@
+// Declarative Pipeline Jenkins CI для микросервиса Catalog (.NET 10, 5 Docker targets, Helm + ArgoCD GitOps).
+// Ожидаемые credentials в Jenkins:
+//   - `productsflow-registry-creds` (Username with password): доступ в container registry (GHCR / Harbor / DockerHub)
+//   - `productsflow-gitops-creds`   (Username with password / token): запись тега образа в values-<env>.yaml для ArgoCD
+
+pipeline {
+    agent any
+
+    options {
+        timestamps()
+        ansiColor('xterm')
+        disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '20', artifactNumToKeepStr: '10'))
+        timeout(time: 25, unit: 'MINUTES')
+    }
+
+    parameters {
+        string(
+            name: 'IMAGE_TAG',
+            defaultValue: '',
+            description: 'Тег Docker-образов (если пусто — будет использован sha-<short_commit>)'
+        )
+        booleanParam(
+            name: 'PUSH_IMAGES',
+            defaultValue: false,
+            description: 'Публиковать собранные образы в container registry'
+        )
+        choice(
+            name: 'GITOPS_ENV',
+            choices: ['none', 'dev', 'prod'],
+            description: 'Обновить global.imageTag в helm/catalog/values-<env>.yaml для ArgoCD'
+        )
+    }
+
+    environment {
+        DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+        DOTNET_NOLOGO               = '1'
+        DOCKER_BUILDKIT             = '1'
+        BACKEND_DIR                 = 'backend'
+        SERVICE_DIR                 = 'backend/services/Catalog'
+        HELM_CHART_DIR              = 'backend/services/Catalog/helm/catalog'
+        REGISTRY                    = 'ghcr.io/pvmalove/productsflow'
+        REGISTRY_HOST               = 'ghcr.io'
+    }
+
+    stages {
+        stage('Prepare Version') {
+            steps {
+                script {
+                    def shortSha = sh(script: 'git rev-parse --short=7 HEAD', returnStdout: true).trim()
+                    env.RESOLVED_IMAGE_TAG = params.IMAGE_TAG?.trim() ? params.IMAGE_TAG.trim() : "sha-${shortSha}"
+                    currentBuild.displayName = "#${env.BUILD_NUMBER} (${env.RESOLVED_IMAGE_TAG})"
+                    echo "Target image tag: ${env.RESOLVED_IMAGE_TAG}"
+                }
+            }
+        }
+
+        stage('Restore & Build (.NET 10)') {
+            steps {
+                dir("${env.BACKEND_DIR}") {
+                    sh 'dotnet --version'
+                    sh 'dotnet restore ProductsFlow.sln'
+                    sh 'dotnet build ProductsFlow.sln -c Release --no-restore -p:GenerateDocumentationFile=true -warnaserror'
+                }
+            }
+        }
+
+        stage('Unit Tests') {
+            steps {
+                dir("${env.BACKEND_DIR}") {
+                    sh '''
+                        dotnet test ProductsFlow.sln -c Release --no-build \
+                            --results-directory TestResults \
+                            --logger "trx;LogFileName=test-results.trx"
+                    '''
+                }
+            }
+            post {
+                always {
+                    archiveArtifacts artifacts: 'backend/TestResults/**/*.trx', allowEmptyArchive: true
+                }
+            }
+        }
+
+        stage('Helm Lint & Template Check') {
+            steps {
+                sh '''
+                    if command -v helm >/dev/null 2>&1; then
+                        helm lint "${HELM_CHART_DIR}" -f "${HELM_CHART_DIR}/values.yaml" -f "${HELM_CHART_DIR}/values-dev.yaml"
+                        helm lint "${HELM_CHART_DIR}" -f "${HELM_CHART_DIR}/values.yaml" -f "${HELM_CHART_DIR}/values-prod.yaml"
+                        helm template catalog "${HELM_CHART_DIR}" -f "${HELM_CHART_DIR}/values.yaml" -f "${HELM_CHART_DIR}/values-dev.yaml" > /dev/null
+                    else
+                        echo "helm CLI not installed on Jenkins agent — skipping helm lint"
+                    fi
+                '''
+            }
+        }
+
+        stage('Build Docker Images (6 targets)') {
+            parallel {
+                stage('api') {
+                    steps {
+                        sh 'docker build -f "${SERVICE_DIR}/Dockerfile" --target api -t "${REGISTRY}/catalog-api:${RESOLVED_IMAGE_TAG}" "${BACKEND_DIR}"'
+                    }
+                }
+                stage('migrator') {
+                    steps {
+                        sh 'docker build -f "${SERVICE_DIR}/Dockerfile" --target migrator -t "${REGISTRY}/catalog-migrator:${RESOLVED_IMAGE_TAG}" "${BACKEND_DIR}"'
+                    }
+                }
+                stage('owner-worker') {
+                    steps {
+                        sh 'docker build -f "${SERVICE_DIR}/Dockerfile" --target owner-worker -t "${REGISTRY}/catalog-owner-worker:${RESOLVED_IMAGE_TAG}" "${BACKEND_DIR}"'
+                    }
+                }
+                stage('outbox-worker') {
+                    steps {
+                        sh 'docker build -f "${SERVICE_DIR}/Dockerfile" --target outbox-worker -t "${REGISTRY}/catalog-outbox-worker:${RESOLVED_IMAGE_TAG}" "${BACKEND_DIR}"'
+                    }
+                }
+                stage('search-worker') {
+                    steps {
+                        sh 'docker build -f "${SERVICE_DIR}/Dockerfile" --target search-worker -t "${REGISTRY}/catalog-search-worker:${RESOLVED_IMAGE_TAG}" "${BACKEND_DIR}"'
+                    }
+                }
+                stage('readmodel-worker') {
+                    steps {
+                        sh 'docker build -f "${SERVICE_DIR}/Dockerfile" --target readmodel-worker -t "${REGISTRY}/catalog-readmodel-worker:${RESOLVED_IMAGE_TAG}" "${BACKEND_DIR}"'
+                    }
+                }
+            }
+        }
+
+        stage('Push Images to Registry') {
+            when {
+                anyOf {
+                    branch 'main'
+                    expression { return params.PUSH_IMAGES }
+                }
+            }
+            steps {
+                withCredentials([usernamePassword(
+                    credentialsId: 'productsflow-registry-creds',
+                    usernameVariable: 'REG_USER',
+                    passwordVariable: 'REG_PASS'
+                )]) {
+                    sh '''
+                        echo "$REG_PASS" | docker login "$REGISTRY_HOST" -u "$REG_USER" --password-stdin
+                        for svc in catalog-api catalog-migrator catalog-owner-worker catalog-outbox-worker catalog-search-worker catalog-readmodel-worker; do
+                            docker push "${REGISTRY}/${svc}:${RESOLVED_IMAGE_TAG}"
+                        done
+                    '''
+                }
+            }
+        }
+
+        stage('Update Helm Values (ArgoCD GitOps)') {
+            when {
+                allOf {
+                    expression { return params.GITOPS_ENV != 'none' }
+                    anyOf {
+                        branch 'main'
+                        expression { return params.PUSH_IMAGES }
+                    }
+                }
+            }
+            steps {
+                withCredentials([usernamePassword(
+                    credentialsId: 'productsflow-gitops-creds',
+                    usernameVariable: 'GIT_USER',
+                    passwordVariable: 'GIT_TOKEN'
+                )]) {
+                    sh '''
+                        VALUES_FILE="${HELM_CHART_DIR}/values-${GITOPS_ENV}.yaml"
+                        sed -i -E "s|^([[:space:]]*imageTag:[[:space:]]*).*|\\1\"${RESOLVED_IMAGE_TAG}\"|" "$VALUES_FILE"
+                        git diff -- "$VALUES_FILE"
+                        if ! git diff --quiet -- "$VALUES_FILE"; then
+                            git config user.name "jenkins-ci"
+                            git config user.email "jenkins-ci@productsflow.local"
+                            git add "$VALUES_FILE"
+                            git commit -m "chore(catalog): bump ${GITOPS_ENV} imageTag to ${RESOLVED_IMAGE_TAG}"
+                            echo "Готово к push в GitOps-ветку (ArgoCD подхватит новый тег автоматически для dev или по Sync для prod)."
+                            # Включите после настройки удалённого репозитория и защищённых веток:
+                            # git push "https://${GIT_USER}:${GIT_TOKEN}@github.com/PVMalove/ProductsFlow.git" HEAD:main
+                        fi
+                    '''
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            sh 'docker logout "$REGISTRY_HOST" || true'
+            cleanWs(deleteDirs: true, notFailBuild: true)
+        }
+    }
+}
