@@ -1,3 +1,4 @@
+using ProductsFlow.Kernel.Domain.Abstractions;
 using CSharpFunctionalExtensions;
 using EFCore.PostgresExtensions.Extensions;
 using Microsoft.EntityFrameworkCore;
@@ -229,6 +230,7 @@ public sealed class PostgresProductRepository(
                 row = new ProductImageRow
                 {
                     ProductId = productId,
+                    TenantId = context.RequestTenantId,
                     CreatedAt = now
                 };
                 context.Images.Add(row);
@@ -380,14 +382,14 @@ public sealed class PostgresProductRepository(
     {
         await context.SaveChangesAsync(cancellationToken);
 
-        List<ProductDomainEvent>? outboxEvents = null;
+        List<IDomainEvent>? outboxEvents = null;
         for (var index = 0; index < product.Changes.Count; index++)
         {
             var change = product.Changes[index];
             if (change.EventTypeInfo.PublishesToOutbox)
             {
-                outboxEvents ??= new List<ProductDomainEvent>(product.Changes.Count);
-                outboxEvents.Add(change);
+                outboxEvents ??= new List<IDomainEvent>(product.Changes.Count);
+                outboxEvents.Add(context.RequestTenantId is { } tenantId ? new CatalogTenantEvent(change, tenantId) : change);
             }
         }
 
@@ -417,6 +419,7 @@ public sealed class PostgresProductRepository(
         context.Audit.Add(new ProductAuditRow
         {
             ProductId = productId,
+            TenantId = context.RequestTenantId,
             ActorUserId = (actor ?? operation.ActorUserId)?.ToString(),
             Action = action.ToActionName(),
             Description = description,
@@ -424,11 +427,12 @@ public sealed class PostgresProductRepository(
         });
     }
 
-    private static ProductRow ToRow(Product product)
+    private ProductRow ToRow(Product product)
     {
         return new ProductRow
         {
             Id = product.Id.Value,
+            TenantId = context.RequestTenantId,
             UserId = product.OwnerId.Value,
             Name = product.Name.Value,
             Description = product.Description,
@@ -445,6 +449,12 @@ public sealed class PostgresProductRepository(
         bool forUpdate,
         CancellationToken cancellationToken)
     {
+        if (context.RequestTenantId.HasValue && !forUpdate
+            && !await context.Products.AsNoTracking().AnyAsync(row => row.Id == productId.Value, cancellationToken))
+        {
+            return null;
+        }
+
         var stream = await eventStore.ReadAsync(
             new EventStreamId(Product.AggregateTypeName, productId.Value),
             forUpdate,

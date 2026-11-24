@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore.Storage;
 using ProductsFlow.Catalog.Domain.Repositories;
 using ProductsFlow.Catalog.Domain.UnitOfWork;
+using ProductsFlow.Kernel.Domain.Abstractions;
+using ProductsFlow.Kernel.Platform.Outbox;
 
 namespace ProductsFlow.Catalog.Infrastructure.Transactions;
 
@@ -12,6 +14,8 @@ public sealed class PostgresCatalogUnitOfWork : ICatalogUnitOfWork
 {
     private readonly IAsyncDisposable owner;
     private readonly IDbContextTransaction transaction;
+    private readonly ITransactionalEventOutbox outbox;
+    private readonly string? traceContext;
     private bool completed;
 
     /// <summary>
@@ -23,13 +27,17 @@ public sealed class PostgresCatalogUnitOfWork : ICatalogUnitOfWork
     /// <param name="owners">Проекция владельцев в этой транзакции.</param>
     /// <param name="audit">Чтение истории изменений в этой транзакции.</param>
     /// <param name="identityEvents">Inbox пользовательских событий в этой транзакции.</param>
+    /// <param name="outbox">Outbox этой же транзакции.</param>
+    /// <param name="traceContext">Доверенный контекст трассировки.</param>
     public PostgresCatalogUnitOfWork(
         IAsyncDisposable owner,
         IDbContextTransaction transaction,
         IProductRepository products,
         IOwnerReadModel owners,
         IProductAuditReader audit,
-        IProcessedIdentityEventRepository identityEvents)
+        IProcessedIdentityEventRepository identityEvents,
+        ITransactionalEventOutbox outbox,
+        string? traceContext)
     {
         this.owner = owner;
         this.transaction = transaction;
@@ -37,6 +45,8 @@ public sealed class PostgresCatalogUnitOfWork : ICatalogUnitOfWork
         Owners = owners;
         Audit = audit;
         IdentityEvents = identityEvents;
+        this.outbox = outbox;
+        this.traceContext = traceContext;
     }
 
     /// <summary>
@@ -58,6 +68,10 @@ public sealed class PostgresCatalogUnitOfWork : ICatalogUnitOfWork
     /// Inbox пользовательских событий в текущей транзакции.
     /// </summary>
     public IProcessedIdentityEventRepository IdentityEvents { get; }
+
+    /// <inheritdoc />
+    public Task AppendOutboxAsync(IDomainEvent message, CancellationToken cancellationToken = default) =>
+        this.outbox.AppendAsync([message], this.traceContext, cancellationToken);
 
     /// <summary>
     /// Фиксирует изменения текущей транзакции.

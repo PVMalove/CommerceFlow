@@ -23,8 +23,9 @@ backend/
 │   ├── ProductsFlow.Persistence.SqlServer/  # EF Core / Outbox / Inbox / EventStore для MS SQL Server (Catalog)
 │   ├── ProductsFlow.Messaging.RabbitMq/     # Топология, publisher confirms, retry-лестница, DLQ
 │   ├── ProductsFlow.Security.Identity/      # Верификация JWT по JWKS (RS256)
-│   ├── ProductsFlow.Observability/          # OpenTelemetry (логи, трейсы, метрики), trace context
-│   └── ProductsFlow.TestSupport/            # Testcontainers и общие тестовые фикстуры
+│   ├── ProductsFlow.Observability.Core/     # OpenTelemetry 1.21 (Traces/Metrics/Logs OTLP gRPC) + ShutdownTimeout для чистых worker/job-хостов (dotnet/runtime:10.0)
+│   ├── ProductsFlow.Observability/          # Веб-наблюдаемость (ASP.NET Core, фильтр /health/* и /metrics, Prometheus scrape, zero-alloc RequestContextMiddleware)
+│   └── ProductsFlow.TestSupport/            # Testcontainers фабрики (MS SQL Server, PostgreSQL, RabbitMQ, Redis) для интеграционных тестов
 ├── services/                        # Независимые микросервисы (НЕ ссылаются на проекты друг друга!)
 │   ├── Catalog/                     # Эталонный сервис: MS SQL Server + Event Sourcing + gRPC + OpenSearch + Redis + MinIO
 │   ├── Identity/                    # PostgreSQL

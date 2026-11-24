@@ -1,3 +1,4 @@
+using ProductsFlow.Catalog.Domain.Specifications;
 using CSharpFunctionalExtensions;
 using Microsoft.Extensions.Options;
 using ProductsFlow.Catalog.Application.Abstractions;
@@ -42,6 +43,7 @@ public sealed class DeleteProductImageCommandHandler(
         }
 
         OwnerId ownerId;
+        OwnerSnapshot? writer;
         await using (var readUnit = await transactions.BeginAsync(cancellationToken: cancellationToken))
         {
             var product = await readUnit.Products.GetSnapshotAsync(productId.Value, cancellationToken);
@@ -51,12 +53,13 @@ public sealed class DeleteProductImageCommandHandler(
             }
 
             ownerId = product.OwnerId;
+            writer = await readUnit.Owners.GetAsync(command.Actor.Id, cancellationToken);
         }
 
-        var access = await authorizer.RequireOwnerOrAdminAsync(command.Actor, ownerId, cancellationToken);
-        if (access.IsFailure)
+        var hydrated = await authorizer.HydrateWriterAsync(command.Actor, ownerId.Value, writer, cancellationToken);
+        if (hydrated.IsFailure)
         {
-            return UnitResult.Failure(access.Error);
+            return UnitResult.Failure(hydrated.Error);
         }
 
         string s3Key;
@@ -64,6 +67,13 @@ public sealed class DeleteProductImageCommandHandler(
             actorUserId: command.Actor.Id,
             cancellationToken: cancellationToken))
         {
+            var access = await authorizer.RequireActiveWriterAsync(
+                writeUnit.Owners, command.Actor, ownerId.Value, hydrated.Value, cancellationToken);
+            if (access.IsFailure)
+            {
+                return UnitResult.Failure(access.Error);
+            }
+
             var product = await writeUnit.Products.GetByIdAsync(productId.Value, forUpdate: true, cancellationToken);
             if (product is null)
             {

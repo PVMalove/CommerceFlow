@@ -15,14 +15,21 @@ public sealed class RabbitMqOutboxTransportFactory(IServiceProvider services)
     /// <param name="connection">Подключение, принадлежащее вызывающей стороне.</param>
     /// <param name="cancellationToken">Токен отмены открытия канала.</param>
     /// <returns>Задача <see cref="Task{TResult}"/>, результат которой содержит транспорт, требующий освобождения после использования.</returns>
-    public async Task<RabbitMqOutboxTransport> CreateAsync(IConnection connection,
-        CancellationToken cancellationToken = default)
+    public Task<RabbitMqOutboxTransport> CreateAsync(IConnection connection,
+        CancellationToken cancellationToken = default) =>
+        CreateWithRoutingAsync(connection, null, cancellationToken);
+
+    /// <summary>Открывает транспорт с явной адресацией выбранных сообщений.</summary>
+    public async Task<RabbitMqOutboxTransport> CreateWithRoutingAsync(IConnection connection,
+        Func<string, (string Exchange, string RoutingKey)>? routing, CancellationToken cancellationToken = default)
     {
         var channel = await connection.CreateChannelAsync(new CreateChannelOptions(
             publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true), cancellationToken);
         try
         {
-            return ActivatorUtilities.CreateInstance<RabbitMqOutboxTransport>(services, channel);
+            return routing is null
+                ? ActivatorUtilities.CreateInstance<RabbitMqOutboxTransport>(services, channel)
+                : new RabbitMqOutboxTransport(channel, routing);
         }
         catch
         {

@@ -9,4 +9,8 @@ namespace ProductsFlow.Catalog.Application.Search;
 public sealed record ProductSearchTombstone(
     Guid ProductId,
     Guid UserId,
-    int SearchRevision);
+    int SearchRevision)
+{
+    /// <summary>Tenant ресурса или запроса. Null используется для доверенных legacy-операций.</summary>
+    public Guid? TenantId { get; init; }
+}

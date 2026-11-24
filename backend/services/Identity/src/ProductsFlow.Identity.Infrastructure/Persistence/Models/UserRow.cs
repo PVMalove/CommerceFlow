@@ -59,6 +59,10 @@ internal sealed class UserRow
         set;
     }
 
+    public Guid? PendingDeactivationId { get; set; }
+
+    public long Version { get; set; }
+
     /// <summary>
     /// Время последнего изменения UTC.
     /// </summary>

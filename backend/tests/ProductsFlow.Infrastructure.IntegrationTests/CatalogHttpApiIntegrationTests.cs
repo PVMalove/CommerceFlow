@@ -30,8 +30,11 @@ public class CatalogHttpApiIntegrationTests
         var stranger = Guid.NewGuid();
         var admin = Guid.NewGuid();
         host.Users[owner] = ("user", true);
+        await host.GrantAsync(owner);
         host.Users[stranger] = ("user", true);
+        await host.GrantAsync(stranger);
         host.Users[admin] = ("admin", true);
+        await host.GrantAsync(admin);
         var token = host.Token(owner);
         using var created = await SendAsync(client, HttpMethod.Post, "/api/v1/products", token,
             new { name = "Product", description = "Details", category = "Category", price = 1.005, user_id = stranger });
@@ -70,10 +73,12 @@ public class CatalogHttpApiIntegrationTests
         using var identityFailure = await SendAsync(client, HttpMethod.Get, $"/api/v1/products/{id}", host.Token(admin));
         Assert.Equal(HttpStatusCode.ServiceUnavailable, identityFailure.StatusCode);
         Assert.Equal("IDENTITY_UNAVAILABLE", (await BodyAsync(identityFailure)).GetProperty("error").GetProperty("code").GetString());
-        using var deleted = await SendAsync(client, HttpMethod.Delete, $"/api/v1/products/{id}", token);
+        using var blocked = await SendAsync(client, HttpMethod.Delete, $"/api/v1/products/{id}", token);
+        Assert.Equal(HttpStatusCode.Forbidden, blocked.StatusCode);
+        host.IdentityUnavailable = false;
+        using var deleted = await SendAsync(client, HttpMethod.Delete, $"/api/v1/products/{id}", host.Token(admin));
         Assert.Equal(HttpStatusCode.OK, deleted.StatusCode);
         Assert.Equal(JsonValueKind.Null, (await BodyAsync(deleted)).GetProperty("data").ValueKind);
-        host.IdentityUnavailable = false;
         using var ownerAudit = await SendAsync(client, HttpMethod.Get, $"/api/v1/products/{id}/audit", token);
         Assert.Equal(HttpStatusCode.Forbidden, ownerAudit.StatusCode);
         using var adminAudit = await SendAsync(client, HttpMethod.Get, $"/api/v1/products/{id}/audit", host.Token(admin));
@@ -103,6 +108,7 @@ public class CatalogHttpApiIntegrationTests
         using var client = host.Client();
         var owner = Guid.NewGuid();
         host.Users[owner] = ("user", true);
+        await host.GrantAsync(owner);
         var token = host.Token(owner);
         var path = $"/api/v1/products/{Guid.NewGuid()}";
         using var anonymous = await client.GetAsync(path);
@@ -155,6 +161,7 @@ public class CatalogHttpApiIntegrationTests
         using var client = host.Client();
         var owner = Guid.NewGuid();
         host.Users[owner] = ("user", true);
+        await host.GrantAsync(owner);
         var token = host.Token(owner);
         for (var index = 0; index < 7; index++)
         {

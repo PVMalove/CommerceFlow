@@ -32,6 +32,9 @@ public interface ICatalogUnitOfWork : IUnitOfWork
         get;
     }
 
+    /// <summary>Добавляет событие в outbox текущей транзакции.</summary>
+    Task AppendOutboxAsync(IDomainEvent message, CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Inbox пользовательских событий Identity в текущей транзакции.
     /// </summary>

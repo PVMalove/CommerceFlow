@@ -49,6 +49,15 @@ public sealed class PostgresUserRepository(
     }
 
     /// <inheritdoc />
+    public async Task<User?> GetForUpdateAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        await using var context = await IdentityDbContext.AttachAsync(connection, transaction, cancellationToken);
+        var row = await context.Users.Where(row => row.Id == id).ForUpdate().AsNoTracking()
+            .SingleOrDefaultAsync(cancellationToken);
+        return row is null ? null : Restore(row);
+    }
+
+    /// <inheritdoc />
     public async Task AddAsync(User user, CancellationToken ct = default)
     {
         await using var context = await IdentityDbContext.AttachAsync(connection, transaction, ct);
@@ -68,12 +77,12 @@ public sealed class PostgresUserRepository(
     public async Task SaveAsync(User user, CancellationToken ct = default)
     {
         await using var context = await IdentityDbContext.AttachAsync(connection, transaction, ct);
-        await PostgresAtomic.ExecuteAsync(context, async () =>
+        var version = await PostgresAtomic.ExecuteAsync(context, async () =>
         {
             var row = await context.Users.Where(row => row.Id == user.Id).ForUpdate().SingleOrDefaultAsync(ct);
-            if (row is null)
+            if (row is null || row.Version != user.Version)
             {
-                return false;
+                throw new DbUpdateConcurrencyException("The Identity account changed after it was read.");
             }
 
             var previous = Restore(row);
@@ -82,6 +91,8 @@ public sealed class PostgresUserRepository(
             row.Role = user.Role.ToString().ToLowerInvariant();
             row.IsActive = user.IsActive;
             row.IsDeleted = user.IsDeleted;
+            row.PendingDeactivationId = user.PendingDeactivationId;
+            row.Version = checked(row.Version + 1);
             row.UpdatedAt = DateTimeOffset.UtcNow;
             if (!previous.IsDeleted && user.IsDeleted)
             {
@@ -94,7 +105,17 @@ public sealed class PostgresUserRepository(
                     Audit(context, user.Id, "password_changed", "Изменён пароль пользователя");
                 }
 
-                if (previous.IsActive != user.IsActive)
+                if (previous.PendingDeactivationId != user.PendingDeactivationId)
+                {
+                    await PersistDeactivationOperationAsync(user.Id, row.UpdatedAt,
+                        previous.PendingDeactivationId, user.PendingDeactivationId, ct);
+                    Audit(context, user.Id,
+                        user.PendingDeactivationId.HasValue ? "deactivation_requested" : "deactivated",
+                        user.PendingDeactivationId.HasValue
+                            ? "Запрошен барьер записи в Catalog"
+                            : "Подтверждён барьер записи в Catalog");
+                }
+                else if (previous.IsActive != user.IsActive)
                 {
                     Audit(context, user.Id, user.IsActive ? "activated" : "deactivated",
                         user.IsActive ? "Пользователь активирован" : "Пользователь деактивирован");
@@ -109,9 +130,32 @@ public sealed class PostgresUserRepository(
 
             await context.SaveChangesAsync(ct);
             await PostgresEventOutbox.AppendAsync(connection, transaction, user.Events, traceContext, ct);
-            user.PullEvents();
-            return true;
+            return row.Version;
         }, ct);
+        user.AcceptChanges(version);
+    }
+
+    private async Task PersistDeactivationOperationAsync(Guid userId, DateTimeOffset timestamp,
+        Guid? previous, Guid? pending, CancellationToken cancellationToken)
+    {
+        var sql = pending.HasValue
+            ? """
+              INSERT INTO identity_deactivation_operations (id, user_id, requested_at)
+              VALUES (@operation_id, @user_id, @timestamp)
+              """
+            : """
+              UPDATE identity_deactivation_operations
+              SET completed_at = greatest(requested_at, @timestamp)
+              WHERE id = @operation_id AND user_id = @user_id AND completed_at IS NULL
+              """;
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("operation_id", pending ?? previous!.Value);
+        command.Parameters.AddWithValue("user_id", userId);
+        command.Parameters.AddWithValue("timestamp", timestamp);
+        if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
+        {
+            throw new DbUpdateConcurrencyException("The Identity deactivation operation changed unexpectedly.");
+        }
     }
 
     private void Audit(IdentityDbContext context, Guid userId, string action, string description) => context.Audit.Add(
@@ -126,6 +170,8 @@ public sealed class PostgresUserRepository(
         Role = user.Role.ToString().ToLowerInvariant(),
         IsActive = user.IsActive,
         IsDeleted = user.IsDeleted,
+        PendingDeactivationId = user.PendingDeactivationId,
+        Version = user.Version,
         UpdatedAt = DateTimeOffset.UtcNow
     };
 
@@ -143,6 +189,10 @@ public sealed class PostgresUserRepository(
         }
 
         return User.Reconstitute(
-            new UserState(row.Id, email.Value, row.PasswordHash, role, row.IsActive, row.IsDeleted));
+            new UserState(row.Id, email.Value, row.PasswordHash, role, row.IsActive, row.IsDeleted)
+            {
+                PendingDeactivationId = row.PendingDeactivationId,
+                Version = row.Version
+            });
     }
 }

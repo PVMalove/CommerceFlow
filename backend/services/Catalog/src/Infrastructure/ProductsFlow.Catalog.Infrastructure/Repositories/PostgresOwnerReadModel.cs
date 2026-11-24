@@ -1,3 +1,4 @@
+using EFCore.PostgresExtensions.Extensions;
 using Microsoft.EntityFrameworkCore;
 using ProductsFlow.Catalog.Domain.Repositories;
 using ProductsFlow.Catalog.Domain.Specifications;
@@ -23,6 +24,24 @@ public sealed class PostgresOwnerReadModel(CatalogDbContext context) : IOwnerRea
     public async Task<OwnerSnapshot?> GetAsync(Guid userId, CancellationToken cancellationToken = default)
     {
         var row = await GetByUserIdCompiled(context, userId, cancellationToken);
+        return ToSnapshot(row);
+    }
+
+    /// <inheritdoc />
+    public async Task<OwnerSnapshot?> LockForWriteAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        if (context.Database.CurrentTransaction is null)
+        {
+            throw new InvalidOperationException("The Catalog write barrier requires a transaction.");
+        }
+
+        var row = await context.Owners.Where(item => item.UserId == userId)
+            .ForUpdate().AsNoTracking().SingleOrDefaultAsync(cancellationToken);
+        return ToSnapshot(row);
+    }
+
+    private static OwnerSnapshot? ToSnapshot(OwnerRow? row)
+    {
         if (row is null)
         {
             return null;

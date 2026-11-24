@@ -1,4 +1,7 @@
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using ProductsFlow.Catalog.Application.Authorization;
+using ProductsFlow.Catalog.Domain.UnitOfWork;
 using FluentValidation;
 using Microsoft.AspNetCore.Authentication;
 using ProductsFlow.Catalog.Api.Authentication;
@@ -8,11 +11,13 @@ using ProductsFlow.Catalog.Api.Grpc;
 using ProductsFlow.Catalog.Api.Health;
 using ProductsFlow.Catalog.Api.Http;
 using ProductsFlow.Catalog.Application;
+using ProductsFlow.Catalog.Application.Decorators;
 using ProductsFlow.Catalog.IdentityClient;
 using ProductsFlow.Catalog.Persistence.SqlServer;
 using ProductsFlow.Catalog.ReadModel.Postgres;
 using ProductsFlow.Catalog.Search;
 using ProductsFlow.Catalog.Storage;
+using ProductsFlow.Observability;
 using ProductsFlow.Observability.Middleware;
 using ProductsFlow.Security.Identity;
 using ProductsFlow.Security.Identity.Configuration;
@@ -54,18 +59,40 @@ public static class Inject
 
         services.AddCatalogIdentityClient();
 
-        var identityAddress = configuration["Identity:BaseAddress"];
-        services.AddIdentityTokenVerification(options =>
+        if (configuration.GetValue("CatalogApi:AllowLegacyIdentityTokens", false))
         {
-            if (!string.IsNullOrWhiteSpace(identityAddress))
+            var identityAddress = configuration["Identity:BaseAddress"];
+            services.AddIdentityTokenVerification(options =>
             {
-                options.BaseAddress = new Uri(identityAddress);
-            }
+                if (!string.IsNullOrWhiteSpace(identityAddress))
+                {
+                    options.BaseAddress = new Uri(identityAddress);
+                }
 
-            configuration.GetSection("Identity:Token").Bind(options);
-        });
+                configuration.GetSection("Identity:Token").Bind(options);
+            });
+        }
+        else
+        {
+            services.AddCatalogKeycloak(configuration, allowLoopbackHttp: false);
+        }
 
         services.AddCatalogApiTransport();
+
+        services.AddProductsFlowWebObservability(
+            configuration,
+            serviceName: "catalog-api",
+            meterNames:
+            [
+                CatalogApplicationMetrics.MeterName,
+                CatalogSearchMetrics.MeterName,
+                CatalogIdentityClientMetrics.MeterName
+            ],
+            activitySourceNames:
+            [
+                "ProductsFlow.Messaging.RabbitMq",
+                "ProductsFlow.Messaging.RabbitMq.Events"
+            ]);
 
         services.AddHealthChecks()
             .AddCheck<SqlServerWriteReadinessHealthCheck>("sqlserver-write", tags: [GetReadinessEndpoint.ReadyTag])
@@ -84,6 +111,12 @@ public static class Inject
     public static IServiceCollection AddCatalogApiTransport(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
+
+        if (services.Any(descriptor => descriptor.ServiceType == typeof(ICatalogTenantStore)))
+        {
+            services.AddScoped<CatalogRequestTenant>();
+            services.Replace(ServiceDescriptor.Scoped<ICatalogUnitOfWorkFactory, RequestCatalogUnitOfWorkFactory>());
+        }
 
         services.AddAuthentication("Bearer")
             .AddScheme<AuthenticationSchemeOptions, CatalogBearerHandler>("Bearer", _ =>
@@ -132,8 +165,13 @@ public static class Inject
 
         app.UseMiddleware<RequestContextMiddleware>();
         app.UseMiddleware<CatalogExceptionMiddleware>();
+        app.UseRouting();
         app.UseAuthentication();
         app.UseAuthorization();
+        if (app.Services.GetService<ICatalogTenantStore>() is not null)
+        {
+            app.UseMiddleware<CatalogTenantMiddleware>();
+        }
 
         var endpoints = app.Services.GetServices<IEndpoint>();
         foreach (var endpoint in endpoints)
@@ -142,6 +180,12 @@ public static class Inject
         }
 
         app.MapGrpcService<CatalogQuoteGrpcService>();
+        // Transport-only hosts can have general options without a metrics provider.
+        if (app.Services.GetService<IServiceProviderIsService>()?.IsService(
+                typeof(OpenTelemetry.Metrics.MeterProvider)) == true)
+        {
+            app.MapProductsFlowMetrics();
+        }
         return app;
     }
 }

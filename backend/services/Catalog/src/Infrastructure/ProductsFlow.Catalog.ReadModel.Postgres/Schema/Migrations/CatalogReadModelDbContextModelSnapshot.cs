@@ -171,6 +171,10 @@ namespace ProductsFlow.Catalog.ReadModel.Postgres.Schema.Migrations
                         .HasColumnType("character varying(16)")
                         .HasColumnName("status");
 
+                    b.Property<Guid?>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
                     b.Property<long>("TotalSoldCount")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bigint")
@@ -200,6 +204,15 @@ namespace ProductsFlow.Catalog.ReadModel.Postgres.Schema.Migrations
                     b.HasIndex("Category", "TotalSoldCount", "ProductId")
                         .HasDatabaseName("ix_catalog_cards_public_in_stock")
                         .HasFilter("status = 'active' AND available_stock > 0");
+
+                    b.HasIndex("TenantId", "CreatedAtUtc", "ProductId")
+                        .IsDescending(false, true, true)
+                        .HasDatabaseName("ix_catalog_cards_tenant_newest")
+                        .HasFilter("status = 'active' AND tenant_id IS NOT NULL");
+
+                    b.HasIndex("TenantId", "Price", "ProductId")
+                        .HasDatabaseName("ix_catalog_cards_tenant_price")
+                        .HasFilter("status = 'active' AND tenant_id IS NOT NULL");
 
                     b.ToTable("catalog_product_cards", (string)null);
                 });

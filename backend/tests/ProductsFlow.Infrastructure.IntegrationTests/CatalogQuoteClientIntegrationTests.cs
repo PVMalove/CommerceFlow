@@ -26,7 +26,9 @@ public sealed class CatalogQuoteClientIntegrationTests
         var owner = Guid.NewGuid();
         var buyer = Guid.NewGuid();
         api.Users[owner] = ("user", true);
+        await api.GrantAsync(owner);
         api.Users[buyer] = ("user", true);
+        await api.GrantAsync(buyer);
         using var http = api.Client();
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", api.Token(owner));
         using var created = await http.PostAsJsonAsync("/api/v1/products", new { name = "Checkout item", description = "Authoritative price", price = 12.345, category = "Books" });
@@ -34,7 +36,8 @@ public sealed class CatalogQuoteClientIntegrationTests
         using var body = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
         var product = body.RootElement.GetProperty("data").GetProperty("id").GetGuid();
         var registrations = new ServiceCollection();
-        registrations.AddOrderCatalogClient(http.BaseAddress!);
+        registrations.AddOrderCatalogClient(http.BaseAddress!)
+            .ConfigureHttpClient(client => client.DefaultRequestHeaders.Add("X-Catalog-Tenant", api.TenantId.ToString("D")));
         await using var services = registrations.BuildServiceProvider();
         var catalog = services.GetRequiredService<ICheckoutQuoteProvider>();
         var quote = await catalog.GetUnitPriceKopecksAsync(product, 3, api.Token(buyer));

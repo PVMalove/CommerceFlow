@@ -1,3 +1,4 @@
+using ProductsFlow.Catalog.Domain.Specifications;
 using CSharpFunctionalExtensions;
 using ProductsFlow.Catalog.Application.Authorization;
 using ProductsFlow.Catalog.Domain.Aggregates;
@@ -26,37 +27,25 @@ public sealed class CreateProductCommandHandler(
         CreateProductCommand command,
         CancellationToken cancellationToken)
     {
-        bool needsColdHydration;
+        OwnerSnapshot? writer;
         await using (var readUnit = await transactions.BeginAsync(cancellationToken: cancellationToken))
         {
-            var owner = await readUnit.Owners.GetAsync(command.Actor.Id, cancellationToken);
-            needsColdHydration = owner is null || !owner.IsComplete;
+            writer = await readUnit.Owners.GetAsync(command.Actor.Id, cancellationToken);
         }
 
-        IdentityUser? hydratedOwner = null;
-        if (needsColdHydration)
+        var hydrated = await authorizer.HydrateWriterAsync(command.Actor, command.Actor.Id, writer, cancellationToken);
+        if (hydrated.IsFailure)
         {
-            var identity = await authorizer.FetchCurrentUserAsync(command.Actor, cancellationToken);
-            if (identity.IsFailure)
-            {
-                return Result.Failure<ProductView, DomainError>(identity.Error);
-            }
-
-            hydratedOwner = identity.Value;
+            return Result.Failure<ProductView, DomainError>(hydrated.Error);
         }
 
         await using var unit = await transactions.BeginAsync(
-            actorUserId: command.Actor.Id,
-            cancellationToken: cancellationToken);
-
-        if (hydratedOwner is not null)
+            actorUserId: command.Actor.Id, cancellationToken: cancellationToken);
+        var access = await authorizer.RequireActiveWriterAsync(
+            unit.Owners, command.Actor, command.Actor.Id, hydrated.Value, cancellationToken);
+        if (access.IsFailure)
         {
-            await unit.Owners.ApplyAsync(
-                hydratedOwner.Id,
-                hydratedOwner.Role,
-                hydratedOwner.IsActive,
-                0,
-                cancellationToken);
+            return Result.Failure<ProductView, DomainError>(access.Error);
         }
 
         var created = Product.Create(

@@ -5,8 +5,20 @@ global:
 config:
   environment: Development
 
+observability:
+  otlpEndpoint: http://otel-collector.observability:4317
+  prometheusEnabled: true
+
+pdb:
+  enabled: false
+
+networkPolicy:
+  enabled: false
+
 api:
   replicaCount: 1
+  autoscaling:
+    enabled: false
   resources:
     requests:
       cpu: 50m
@@ -22,6 +34,8 @@ ingress:
       paths:
         - path: /api/v1/products
           pathType: Prefix
+        - path: /api/v1/catalog
+          pathType: Prefix
 
 ownerWorker:
   replicaCount: 1
@@ -31,3 +45,8 @@ outboxWorker:
 
 searchWorker:
   replicaCount: 1
+
+readModelWorker:
+  replicaCount: 1
+  autoscaling:
+    enabled: false

@@ -1,3 +1,4 @@
+using ProductsFlow.Kernel.Domain.Abstractions;
 using CSharpFunctionalExtensions;
 using Microsoft.EntityFrameworkCore;
 using ProductsFlow.Catalog.Application.Abstractions;
@@ -215,6 +216,7 @@ public sealed class SqlServerProductRepository(
                 row = new SqlServerProductImageRow
                 {
                     ProductId = productId,
+                    TenantId = context.RequestTenantId,
                     CreatedAt = now
                 };
                 context.Images.Add(row);
@@ -278,7 +280,7 @@ public sealed class SqlServerProductRepository(
         return context.Products
             .FromSqlInterpolated(
                 $"""
-                 SELECT id, name, description, price, category, user_id, is_active, search_revision, created_at
+                 SELECT id, name, description, price, category, user_id, is_active, search_revision, created_at, tenant_id
                  FROM dbo.products WITH (UPDLOCK, ROWLOCK)
                  WHERE id = {id}
                  """)
@@ -373,7 +375,11 @@ public sealed class SqlServerProductRepository(
     {
         await context.SaveChangesAsync(cancellationToken);
 
-        var outboxEvents = product.Changes.Where(change => change.EventTypeInfo.PublishesToOutbox).ToArray();
+        var outboxEvents = product.Changes.Where(change => change.EventTypeInfo.PublishesToOutbox)
+            .Select(change => context.RequestTenantId is { } tenantId
+                ? (IDomainEvent)new CatalogTenantEvent(change, tenantId)
+                : change)
+            .ToArray();
         if (outboxEvents.Length > 0)
         {
             await outbox.AppendAsync(outboxEvents, operation.TraceContext, cancellationToken);
@@ -400,6 +406,7 @@ public sealed class SqlServerProductRepository(
         context.Audit.Add(new SqlServerProductAuditRow
         {
             ProductId = productId,
+            TenantId = context.RequestTenantId,
             ActorUserId = (actor ?? operation.ActorUserId)?.ToString(),
             Action = action.ToActionName(),
             Description = description,
@@ -407,11 +414,12 @@ public sealed class SqlServerProductRepository(
         });
     }
 
-    private static SqlServerProductRow ToRow(Product product)
+    private SqlServerProductRow ToRow(Product product)
     {
         return new SqlServerProductRow
         {
             Id = product.Id.Value,
+            TenantId = context.RequestTenantId,
             UserId = product.OwnerId.Value,
             Name = product.Name.Value,
             Description = product.Description,
@@ -428,6 +436,12 @@ public sealed class SqlServerProductRepository(
         bool forUpdate,
         CancellationToken cancellationToken)
     {
+        if (context.RequestTenantId.HasValue && !forUpdate
+            && !await context.Products.AsNoTracking().AnyAsync(row => row.Id == productId.Value, cancellationToken))
+        {
+            return null;
+        }
+
         var stream = await eventStore.ReadAsync(
             new EventStreamId(Product.AggregateTypeName, productId.Value),
             forUpdate,

@@ -4,6 +4,7 @@ using ProductsFlow.Catalog.Application;
 using ProductsFlow.Catalog.Infrastructure;
 using ProductsFlow.Catalog.Persistence.SqlServer;
 using ProductsFlow.Messaging.RabbitMq;
+using ProductsFlow.Kernel.Platform.Messaging;
 using RabbitMQ.Client;
 
 namespace ProductsFlow.Catalog.Worker;
@@ -100,6 +101,12 @@ public static class Inject
                 RequestedConnectionTimeout = TimeSpan.FromSeconds(10),
                 ContinuationTimeout = TimeSpan.FromSeconds(10)
             };
+        });
+
+        services.AddSingleton(provider =>
+        {
+            var key = provider.GetRequiredService<IOptions<CatalogWorkerOptions>>().Value.DeactivationProofKey;
+            return string.IsNullOrEmpty(key) ? null! : new OwnerBarrierProof(key);
         });
 
         services.AddSingleton<CatalogOwnerProjectionWorker>();

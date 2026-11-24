@@ -1,5 +1,7 @@
 using CSharpFunctionalExtensions;
 using ProductsFlow.Catalog.Application.Abstractions;
+using ProductsFlow.Catalog.Application.Authorization;
+using ProductsFlow.Catalog.Domain.UnitOfWork;
 using ProductsFlow.Catalog.Application.Images;
 using ProductsFlow.Catalog.Application.Pagination;
 using ProductsFlow.Catalog.Application.Products;
@@ -19,11 +21,15 @@ namespace ProductsFlow.Catalog.Application.Search.Queries;
 /// <param name="cursorCodec">Кодек курсоров <c>search_after</c>.</param>
 /// <param name="imageReader">Узкий интерфейс пакетного чтения метаданных изображений (ISP).</param>
 /// <param name="imageUrlAttacher">Батчевый обогатитель подписанных URL через <see cref="ValueTask{TResult}"/>.</param>
+/// <param name="tenant">Tenant запроса.</param>
+/// <param name="transactions">Фабрика tenant-транзакций для чтения изображений.</param>
 public sealed class SearchProductsQueryHandler(
     IProductSearchReader searchReader,
     ISearchCursorCodec cursorCodec,
     IProductImageReader imageReader,
-    ProductImageUrlAttacher imageUrlAttacher) : IQueryHandler<SearchProductsQuery, Page<ProductView>>
+    ProductImageUrlAttacher imageUrlAttacher,
+    CatalogRequestTenant? tenant = null,
+    ICatalogUnitOfWorkFactory? transactions = null) : IQueryHandler<SearchProductsQuery, Page<ProductView>>
 {
     /// <inheritdoc />
     public async Task<Result<Page<ProductView>, DomainError>> Handle(
@@ -51,9 +57,22 @@ public sealed class SearchProductsQueryHandler(
             query.MaxPrice,
             sort,
             query.Limit,
-            decodedCursor);
+            decodedCursor) { TenantId = tenant?.Id };
 
         var page = await searchReader.SearchAsync(criteria, cancellationToken);
+        if (page.Items.Count == 0)
+        {
+            return Result.Success<Page<ProductView>, DomainError>(page);
+        }
+
+        if (tenant is not null)
+        {
+            await using var unit = await (transactions ?? throw new InvalidOperationException("Tenant image reader missing."))
+                .BeginAsync(cancellationToken: cancellationToken);
+            var scopedItems = await imageUrlAttacher.AttachAsync(page.Items, unit.Products, cancellationToken);
+            return Result.Success<Page<ProductView>, DomainError>(new Page<ProductView>(scopedItems, page.PageInfo));
+        }
+
         var items = await imageUrlAttacher.AttachAsync(page.Items, imageReader, cancellationToken);
 
         return Result.Success<Page<ProductView>, DomainError>(new Page<ProductView>(items, page.PageInfo));

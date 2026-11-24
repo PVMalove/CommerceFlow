@@ -12,6 +12,9 @@ namespace ProductsFlow.Identity.Domain.DomainEvents;
 /// <param name="Role">Роль участника, определяющая доступные операции; <c>null</c> означает отсутствие значения.</param>
 public sealed record UserEvent(string EventType, Guid UserId, string? Email = null, Role? Role = null) : IDomainEvent
 {
+    /// <summary>Корреляция запроса и завершения деактивации.</summary>
+    public Guid? OperationId { get; init; }
+
     /// <summary>
     /// Идентификатор доменного события.
     /// </summary>
@@ -48,6 +51,11 @@ public sealed record UserEvent(string EventType, Guid UserId, string? Email = nu
         {
             ["user_id"] = UserId.ToString()
         };
+        if (OperationId is { } operationId)
+        {
+            payload["operation_id"] = operationId;
+        }
+
         if (EventType == "user.registered.v1")
         {
             payload["email"] = Email;

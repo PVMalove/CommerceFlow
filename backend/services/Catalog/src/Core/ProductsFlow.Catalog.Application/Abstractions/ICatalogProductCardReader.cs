@@ -22,6 +22,10 @@ public interface ICatalogProductCardReader
         ProductId productId,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Читает карточку только в указанном tenant.</summary>
+    Task<CatalogProductCardRecord?> GetByIdInTenantAsync(Guid tenantId, ProductId productId,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+
     /// <summary>
     /// Возвращает страницу сборных карточек витрины с фильтрацией по наличию на складе (<c>Inventory</c>)
     /// и сортировкой, включая популярность по продажам (<c>Order</c>).

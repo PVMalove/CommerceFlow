@@ -33,18 +33,20 @@ public static class CatalogReadModelSql
             order_projection_version AS OrderProjectionVersion
         """;
 
-    /// <summary>
-    /// Чтение одной сборной карточки товара по <c>product_id</c> (исключая черновики <c>pending</c>)
-    /// с явными алиасами колонок под Dapper-маппинг без глобальной мутации <c>DefaultTypeMap</c>.
-    /// </summary>
-    public const string GetByIdSql = $"""
+    private const string SelectByIdSql = $"""
         SELECT
         {SelectColumns}
         FROM catalog_product_cards
         LEFT JOIN catalog_card_owners ON identity_id = owner_id
         WHERE product_id = @product_id
-          AND status <> 'pending';
+          AND status <> 'pending'
         """;
+
+    /// <summary>Чтение сборной карточки по идентификатору для доверенных служебных операций.</summary>
+    public const string GetByIdSql = SelectByIdSql + ";";
+
+    /// <summary>Чтение карточки по tenant и идентификатору.</summary>
+    public const string GetByTenantAndIdSql = SelectByIdSql + " AND tenant_id = @tenant_id;";
 
     /// <summary>
     /// Атомарный UPSERT снимка из <c>Catalog</c> с проверкой watermark <c>catalog_search_revision</c>.
@@ -53,14 +55,27 @@ public static class CatalogReadModelSql
     /// </summary>
     public const string UpsertCatalogSnapshotSql = """
         INSERT INTO catalog_product_cards (
-            product_id, name, description, price, category, status, created_at_utc,
+            product_id, tenant_id, name, description, price, category, status, created_at_utc,
             owner_id, owner_role, owner_is_active, catalog_search_revision
         )
         VALUES (
-            @product_id, @name, @description, @price, @category, @status, @created_at_utc,
+            @product_id, @tenant_id, @name, @description, @price, @category, @status, @created_at_utc,
             @owner_id, 'user', false, @search_revision
         )
         ON CONFLICT (product_id) DO UPDATE SET
+            tenant_id = EXCLUDED.tenant_id,
+            available_stock = CASE WHEN catalog_product_cards.tenant_id IS DISTINCT FROM EXCLUDED.tenant_id
+                                   THEN 0 ELSE catalog_product_cards.available_stock END,
+            reserved_stock = CASE WHEN catalog_product_cards.tenant_id IS DISTINCT FROM EXCLUDED.tenant_id
+                                  THEN 0 ELSE catalog_product_cards.reserved_stock END,
+            inventory_projection_version = CASE WHEN catalog_product_cards.tenant_id IS DISTINCT FROM EXCLUDED.tenant_id
+                                                THEN 0 ELSE catalog_product_cards.inventory_projection_version END,
+            total_sold_count = CASE WHEN catalog_product_cards.tenant_id IS DISTINCT FROM EXCLUDED.tenant_id
+                                    THEN 0 ELSE catalog_product_cards.total_sold_count END,
+            last_sold_at_utc = CASE WHEN catalog_product_cards.tenant_id IS DISTINCT FROM EXCLUDED.tenant_id
+                                    THEN NULL ELSE catalog_product_cards.last_sold_at_utc END,
+            order_projection_version = CASE WHEN catalog_product_cards.tenant_id IS DISTINCT FROM EXCLUDED.tenant_id
+                                            THEN 0 ELSE catalog_product_cards.order_projection_version END,
             name = EXCLUDED.name,
             description = EXCLUDED.description,
             price = EXCLUDED.price,
@@ -69,7 +84,9 @@ public static class CatalogReadModelSql
             created_at_utc = EXCLUDED.created_at_utc,
             owner_id = EXCLUDED.owner_id,
             catalog_search_revision = EXCLUDED.catalog_search_revision
-        WHERE catalog_product_cards.catalog_search_revision < EXCLUDED.catalog_search_revision;
+        WHERE (catalog_product_cards.tenant_id IS NOT DISTINCT FROM EXCLUDED.tenant_id
+                 OR (catalog_product_cards.tenant_id IS NULL AND catalog_product_cards.status = 'pending'))
+          AND catalog_product_cards.catalog_search_revision < EXCLUDED.catalog_search_revision;
         """;
 
     /// <summary>
@@ -77,17 +94,20 @@ public static class CatalogReadModelSql
     /// </summary>
     public const string MarkDeletedSql = """
         INSERT INTO catalog_product_cards (
-            product_id, name, description, price, category, status, created_at_utc,
+            product_id, tenant_id, name, description, price, category, status, created_at_utc,
             owner_id, owner_role, owner_is_active, catalog_search_revision
         )
         VALUES (
-            @product_id, '', '', 0, '', 'deleted', NOW(),
+            @product_id, @tenant_id, '', '', 0, '', 'deleted', NOW(),
             '00000000-0000-0000-0000-000000000000', 'user', false, @search_revision
         )
         ON CONFLICT (product_id) DO UPDATE SET
+            tenant_id = EXCLUDED.tenant_id,
             status = 'deleted',
             catalog_search_revision = EXCLUDED.catalog_search_revision
-        WHERE catalog_product_cards.catalog_search_revision < EXCLUDED.catalog_search_revision;
+        WHERE (catalog_product_cards.tenant_id IS NOT DISTINCT FROM EXCLUDED.tenant_id
+                 OR (catalog_product_cards.tenant_id IS NULL AND catalog_product_cards.status = 'pending'))
+          AND catalog_product_cards.catalog_search_revision < EXCLUDED.catalog_search_revision;
         """;
 
     /// <summary>
@@ -97,7 +117,7 @@ public static class CatalogReadModelSql
         UPDATE catalog_product_cards
         SET image_s3_key = @image_s3_key,
             image_updated_at_utc = @image_updated_at_utc
-        WHERE product_id = @product_id;
+        WHERE product_id = @product_id AND tenant_id IS NOT DISTINCT FROM @tenant_id;
         """;
 
     /// <summary>Сохраняет роль и активность независимо от наличия карточек и порядка доставки.</summary>
@@ -137,7 +157,8 @@ public static class CatalogReadModelSql
             available_stock = EXCLUDED.available_stock,
             reserved_stock = EXCLUDED.reserved_stock,
             inventory_projection_version = EXCLUDED.inventory_projection_version
-        WHERE catalog_product_cards.inventory_projection_version < EXCLUDED.inventory_projection_version;
+        WHERE catalog_product_cards.tenant_id IS NULL
+          AND catalog_product_cards.inventory_projection_version < EXCLUDED.inventory_projection_version;
         """;
 
     /// <summary>
@@ -148,6 +169,8 @@ public static class CatalogReadModelSql
             INSERT INTO catalog_card_sales_events (product_id, order_event_id)
             SELECT @product_id, @order_version
             WHERE NOT EXISTS (
+                SELECT 1 FROM catalog_product_cards WHERE product_id = @product_id AND tenant_id IS NOT NULL
+            ) AND NOT EXISTS (
                 SELECT 1 FROM catalog_product_cards
                 WHERE product_id = @product_id AND legacy_order_cutoff >= @order_version
             )
@@ -169,7 +192,8 @@ public static class CatalogReadModelSql
                 COALESCE(catalog_product_cards.last_sold_at_utc, EXCLUDED.last_sold_at_utc),
                 EXCLUDED.last_sold_at_utc),
             order_projection_version = GREATEST(
-                catalog_product_cards.order_projection_version, EXCLUDED.order_projection_version);
+                catalog_product_cards.order_projection_version, EXCLUDED.order_projection_version)
+        WHERE catalog_product_cards.tenant_id IS NULL;
         """;
 
     /// <summary>
@@ -193,6 +217,11 @@ public static class CatalogReadModelSql
             WHERE status = 'active'
               AND COALESCE(identity_is_active, owner_is_active) = true
             """);
+
+        if (criteria.TenantId.HasValue)
+        {
+            sql.Append("\n  AND tenant_id = @tenant_id");
+        }
 
         if (criteria.Category is not null)
         {

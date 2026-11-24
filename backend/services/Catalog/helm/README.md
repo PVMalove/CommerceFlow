@@ -1,6 +1,6 @@
 # Helm и ArgoCD для Catalog — Памятка и подсказки
 
-Здесь лежит Helm-чарт микросервиса `Catalog` (`helm/catalog/`) и декларативные манифесты **ArgoCD `Application`** (`helm/argocd/`) для GitOps-развёртывания в окружения `dev` и `prod`.
+Здесь расположен Helm-чарт микросервиса `Catalog` (`helm/catalog/`) для всех **6 хостов** и декларативные манифесты **ArgoCD `Application`** (`helm/argocd/`) для GitOps-развёртывания в `dev` и `prod`.
 
 ---
 
@@ -8,67 +8,76 @@
 
 ```text
 helm/
-├── README.md                        # Ты здесь
+├── README.md                              # Вы здесь
 ├── argocd/
-│   ├── application-dev.yaml         # ArgoCD Application для dev (auto-sync: prune + selfHeal)
-│   └── application-prod.yaml        # ArgoCD Application для prod (контролируемый ручной Sync)
+│   ├── application-dev.yaml               # ArgoCD Application для dev (auto-sync: prune + selfHeal)
+│   └── application-prod.yaml              # ArgoCD Application для prod (ручной контролируемый Sync)
 └── catalog/
-    ├── Chart.yaml                   # Паспорт Helm-чарта (apiVersion: v2)
-    ├── values.yaml                  # Общие дефолты для всех 6 хостов
-    ├── values-dev.yaml              # Переопределения dev (1 реплика, dev-домен, тег dev)
-    ├── values-prod.yaml             # Переопределения prod (2–3 реплики, prod-домен, семвер-тег)
+    ├── Chart.yaml                         # Паспорт Helm-чарта (apiVersion: v2)
+    ├── values.yaml                        # Базовые значения для всех 6 хостов, OTel, GC, PDB, HPA, NetworkPolicy
+    ├── values-dev.yaml                    # Переопределения dev (1 реплика, dev-домен, тег dev, OTLP dev)
+    ├── values-prod.yaml                   # Переопределения prod (HPA + PDB + NetworkPolicy, OTLP prod, все 6 хостов)
     └── templates/
-        ├── _helpers.tpl             # Переиспользуемые хелперы имён, меток и образов
-        ├── job-migrator.yaml        # PreSync Hook: миграция БД ДО выкатки API и воркеров
-        ├── deployment-api.yaml      # sync-wave "1": HTTP + gRPC API
-        ├── service-api.yaml         # sync-wave "1": ClusterIP Service (HTTP 8000 + gRPC 50051)
-        ├── ingress.yaml             # sync-wave "2": Ingress (если ingress.enabled = true)
-        ├── deployment-owner-worker.yaml  # sync-wave "2"
-        ├── deployment-outbox-worker.yaml # sync-wave "2"
-        └── deployment-search-worker.yaml # sync-wave "2"
+        ├── _helpers.tpl                   # Хелперы: catalog.fullname, catalog.labels, catalog.image, catalog.gcHeapHardLimitPercentHex
+        ├── job-migrator.yaml              # PreSync Hook: миграция MS SQL + PG Read-Model ДО выкатки API/воркеров
+        ├── deployment-api.yaml            # sync-wave "1": HTTP :8080 + gRPC :8081, /metrics scrape, preStop, RollingUpdate maxUnavailable=0
+        ├── service-api.yaml               # sync-wave "1": ClusterIP Service (HTTP 8000 + gRPC 50051 h2c)
+        ├── ingress.yaml                   # sync-wave "2": /api/v1/products и /api/v1/catalog (без /metrics!)
+        ├── deployment-owner-worker.yaml   # sync-wave "2": RabbitMQ user.*.v1 -> MS SQL owner_read_model
+        ├── deployment-outbox-worker.yaml  # sync-wave "2": MS SQL Outbox (UPDLOCK, READPAST) -> RabbitMQ
+        ├── deployment-search-worker.yaml  # sync-wave "2": RabbitMQ + MS SQL -> OpenSearch
+        ├── deployment-readmodel-worker.yaml # sync-wave "2": 4 сервиса -> PostgreSQL Read-Model БД
+        ├── pdb.yaml                       # sync-wave "2": PodDisruptionBudget (api, outbox-worker, readmodel-worker)
+        ├── hpa.yaml                       # sync-wave "2": HorizontalPodAutoscaler v2 (api, readmodel-worker)
+        └── networkpolicy.yaml             # sync-wave "2": Zero-Trust Ingress/Egress правила (включается флагом networkPolicy.enabled)
 ```
 
 ---
 
-## 2. Как работает Helm (подсказки по файлам чарта)
+## 2. Ключевые настройки `values.yaml` и шаблонов
 
-- **`Chart.yaml`:** метаданные пакета (`name`, `version` чарта, `appVersion` приложения).
-- **Наложение `values`:** Helm читает сначала `values.yaml`, а затем поверх него накладывает `values-dev.yaml` или `values-prod.yaml` (порядок в `valueFiles` важен — последний файл побеждает!).
-- **`_helpers.tpl`:** содержит шаблонные функции (`catalog.fullname`, `catalog.labels`, `catalog.image`), чтобы не дублировать одинаковые блоки и ограничение длины DNS-имён Kubernetes (63 символа).
-- **Общий тег для всех 6 образов:** `global.imageRegistry` и `global.imageTag` управляют тегом сразу всех 6 хостов (`catalog-api`, `catalog-migrator`, `catalog-owner-worker`, `catalog-outbox-worker`, `catalog-search-worker`, `catalog-readmodel-worker`), гарантируя, что схема мигратора и код API/воркеров всегда одной версии.
+- **Единый тег для всех 6 образов:** `global.imageRegistry` и `global.imageTag` синхронно обновляют все 6 хостов (`catalog-api`, `catalog-migrator`, `catalog-owner-worker`, `catalog-outbox-worker`, `catalog-search-worker`, `catalog-readmodel-worker`), исключая рассинхронизацию схемы БД и кода.
+- **Автоматическая hex-конвертация `DOTNET_GCHeapHardLimitPercent`:** в `values.yaml` задаётся понятный десятичный процент `global.gcHeapHardLimitPercent: 75`, а хелпер `catalog.gcHeapHardLimitPercentHex` в `_helpers.tpl` преобразует его в шестнадцатеричную строку `"0x4B"`, которую требует CoreCLR.
+- **Server GC + DATAS vs Workstation GC:**
+  - `deployment-api.yaml` и 4 воркера запускаются с `DOTNET_gcServer="1"` и `DOTNET_GCDynamicAdaptationMode={{ .Values.global.gcDynamicAdaptationMode }}` (`"1"` — DATAS);
+  - `job-migrator.yaml` запускается с `DOTNET_gcServer="0"` (Workstation GC — быстрее старт и меньше RAM для короткого Job).
+- **Zero-502 Graceful Shutdown:** управляется тремя согласованными параметрами в `global`:
+  - `preStopSleepSeconds: 5` + `shutdownTimeoutSeconds: "20"` + `terminationGracePeriodSeconds: 30` (5 с запаса до `SIGKILL`).
+- **Observability (OpenTelemetry + Prometheus):**
+  - `observability.otlpEndpoint`: если не пустой — во все 6 хостов передаются `OTEL_EXPORTER_OTLP_ENDPOINT` и `OTEL_EXPORTER_OTLP_PROTOCOL=grpc`; если пустой — OTLP-экспортёр не подключается;
+  - `observability.prometheusEnabled: true` — включает `GET /metrics` в `Host.Api` и добавляет аннотации `prometheus.io/scrape: "true"`, при этом `/metrics` **никогда не попадает в `ingress.yaml`**.
+- **HPA и `replicas`:** при `api.autoscaling.enabled: true` (или `readModelWorker.autoscaling.enabled: true`) шаблон опускает поле `spec.replicas`, чтобы ArgoCD и HPA не конфликтовали за число подов!
 
-### Внешние зависимости и секреты
+### Внешние зависимости и секреты (по умолчанию)
 
-Чарт предполагает доступные SQL Server, PostgreSQL, RabbitMQ, OpenSearch, Redis, MinIO/S3 и Identity. Для S3 задайте `config.storageEndpoint` внутри кластера и доступный клиентам `config.storagePublicEndpoint`. Bucket должен быть создан заранее. Адреса можно переопределять в values окружения.
-
-| Секрет по умолчанию | Ключи | Кто использует |
+| Секрет (`values.yaml → secrets.*`) | Ключи | Кто использует |
 | --- | --- | --- |
-| `catalog-db-migrator-secret` | `connection-string` | Migrator, SQL Server с правами DDL |
-| `catalog-readmodel-migrator-secret` | `connection-string` | Migrator, PostgreSQL read model с правами DDL |
-| `catalog-db-runtime-secret` | `connection-string` | API, OwnerWorker, OutboxWorker и SearchWorker |
-| `catalog-readmodel-db-secret` | `connection-string` | API и ReadModelWorker |
-| `catalog-rabbitmq-secret` | `username`, `password` | Четыре воркера |
-| `catalog-storage-secret` | `access-key`, `secret-key` | API |
-| `catalog-redis-secret` | `connection-string` | API |
+| `catalog-sqlserver-migrator-secret` | `connection-string` | `Migrator` (MS SQL Server с правами DDL) |
+| `catalog-readmodel-db-migrator-secret` | `connection-string` | `Migrator` (PostgreSQL Read-Model с правами DDL) |
+| `catalog-sqlserver-runtime-secret` | `connection-string` | `API`, `OwnerWorker`, `OutboxWorker`, `SearchWorker` (DML) |
+| `catalog-readmodel-db-secret` | `connection-string` | `API`, `ReadModelWorker` (DML) |
+| `catalog-rabbitmq-secret` | `username`, `password` | Все 4 воркера (`Owner`, `Outbox`, `Search`, `ReadModel`) |
+| `catalog-storage-secret` | `access-key`, `secret-key` | `API`, `Migrator` (`--bootstrap-storage`) |
+| `catalog-redis-secret` *(optional)* | `connection-string` | `API` (кэш 1-й страницы поиска OpenSearch) |
 
-Задавайте `global.gcHeapHardLimitPercent` в десятичных процентах. Helm преобразует его в шестнадцатеричное значение для .NET, поэтому 75% передаётся как `0x4B`. [Настройки GC в .NET](https://learn.microsoft.com/en-us/dotnet/core/runtime-config/garbage-collector#heap-hard-limit-percent)
-
-После установки проверяйте успешное завершение Job миграций, доступность `/health/ready` API и подписку воркеров в логах. Успешный `helm lint` проверяет шаблоны. Готовность приложений и связи с зависимостями проверяются на запущенном релизе. Kubernetes даёт readiness probe три секунды, чтобы приложение успело завершить проверки БД под своим двухсекундным дедлайном.
-
-### Полезные локальные команды Helm
+### Локальные команды Helm
 
 ```bash
-# Проверить синтаксис шаблонов и правила Helm
+# Проверка шаблонов и правил чарта (dev и prod)
 helm lint backend/services/Catalog/helm/catalog \
   -f backend/services/Catalog/helm/catalog/values.yaml \
   -f backend/services/Catalog/helm/catalog/values-dev.yaml
 
-# Отрендерить итоговый YAML локально (без доступа к кластеру) и проверить глазами
+helm lint backend/services/Catalog/helm/catalog \
+  -f backend/services/Catalog/helm/catalog/values.yaml \
+  -f backend/services/Catalog/helm/catalog/values-prod.yaml
+
+# Локальный рендер итогового YAML (проверка 0x4B, preStop, PDB/HPA/NetworkPolicy)
 helm template catalog backend/services/Catalog/helm/catalog \
   -f backend/services/Catalog/helm/catalog/values.yaml \
-  -f backend/services/Catalog/helm/catalog/values-dev.yaml
+  -f backend/services/Catalog/helm/catalog/values-prod.yaml
 
-# Пробная установка / обновление напрямую через Helm (если без ArgoCD)
+# Прямая установка / обновление без ArgoCD
 helm upgrade --install catalog backend/services/Catalog/helm/catalog \
   -n productsflow-dev --create-namespace \
   -f backend/services/Catalog/helm/catalog/values.yaml \
@@ -78,21 +87,9 @@ helm upgrade --install catalog backend/services/Catalog/helm/catalog \
 
 ---
 
-## 3. Как работает ArgoCD (GitOps-подсказки)
+## 3. GitOps-порядок выкатки в ArgoCD (`PreSync` + `sync-wave`)
 
-1. **Git как единственный источник истины:**
-   - Jenkins CI собирает и пушит 6 Docker-образов и обновляет `global.imageTag` в `values-dev.yaml` (или открывает PR на `values-prod.yaml`).
-   - ArgoCD сам отслеживает репозиторий из `spec.source.repoURL` / `path` и приводит состояние кластера к Git.
-2. **Порядок выкатки (`PreSync` + `sync-wave`):**
-   - **Шаг 0 (`argocd.argoproj.io/hook: PreSync`):** запускается `job-migrator.yaml` (`--migrate`). Аннотация `hook-delete-policy: BeforeHookCreation` удаляет старый Job перед новым запуском. Если миграция упала — **ArgoCD останавливает деплой**, старые поды API продолжают работать!
-   - **Волна 1 (`argocd.argoproj.io/sync-wave: "1"`):** выкатываются `deployment-api` и `service-api`.
-   - **Волна 2 (`argocd.argoproj.io/sync-wave: "2"`):** выкатываются `ingress`, `owner-worker`, `outbox-worker`, `search-worker` и `readmodel-worker`.
-3. **Разница `application-dev.yaml` и `application-prod.yaml`:**
-   - В `dev` включён `automated` (`prune: true` удаляет убранные из Git ресурсы, `selfHeal: true` откатывает ручные правки в кластере).
-   - В `prod` блок `automated` отсутствует — после мержа PR с новым тегом деплой подтверждается вручную в UI/CLI ArgoCD.
-4. **`finalizers: resources-finalizer.argocd.argoproj.io`:** при удалении `Application` ArgoCD каскадно удалит все ресурсы релиза в целевом namespace.
-5. **Подключение `Application` в кластере:**
-   ```bash
-   kubectl apply -f backend/services/Catalog/helm/argocd/application-dev.yaml
-   ```
-   *(При переносе в свой репозиторий замени `spec.source.repoURL` и при необходимости `targetRevision`.)*
+1. **Волна 0 (`argocd.argoproj.io/hook: PreSync`):** `job-migrator.yaml` (`--migrate`) применяет миграции MS SQL Server и PostgreSQL Read-Model БД. Аннотация `hook-delete-policy: BeforeHookCreation` очищает предыдущий Job. При ошибке миграции **ArgoCD останавливает деплой**, а старые поды продолжают обслуживать трафик.
+2. **Волна 1 (`sync-wave: "1"`):** `deployment-api` и `service-api` (с `RollingUpdate maxUnavailable: 0` и `/health/ready`).
+3. **Волна 2 (`sync-wave: "2"`):** `ingress`, 4 воркера (`owner`, `outbox`, `search`, `readmodel`), `pdb`, `hpa` и `networkpolicy`.
+4. **Окружения:** `application-dev.yaml` использует `automated` (`prune: true`, `selfHeal: true`); `application-prod.yaml` требует ручного подтверждения Sync после мержа PR с новым `global.imageTag`.

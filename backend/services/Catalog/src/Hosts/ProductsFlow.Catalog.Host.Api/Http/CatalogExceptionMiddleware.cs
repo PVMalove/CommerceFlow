@@ -1,3 +1,5 @@
+using ProductsFlow.Catalog.Domain.UnitOfWork;
+
 namespace ProductsFlow.Catalog.Api.Http;
 
 /// <summary>
@@ -36,6 +38,10 @@ public sealed class CatalogExceptionMiddleware(
                 ? results.InvalidRequest(context, exception)
                 : results.TransportError(exception.StatusCode);
             await response.ExecuteAsync(context);
+        }
+        catch (CatalogTenantAccessDeniedException) when (!context.Response.HasStarted)
+        {
+            await results.TransportError(StatusCodes.Status403Forbidden).ExecuteAsync(context);
         }
         catch (InvalidDataException exception) when (!context.Response.HasStarted)
         {

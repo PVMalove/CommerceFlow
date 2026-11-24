@@ -13,4 +13,8 @@ namespace ProductsFlow.Catalog.Application.ReadModels.Projections;
 public sealed record ProjectProductCatalogSnapshotCommand(
     ProductId ProductId,
     SearchRevision SearchRevision,
-    ProductState? Snapshot) : ICommand;
+    ProductState? Snapshot) : ICommand
+{
+    /// <summary>Tenant ресурса или запроса. Null используется для доверенных legacy-операций.</summary>
+    public Guid? TenantId { get; init; }
+}

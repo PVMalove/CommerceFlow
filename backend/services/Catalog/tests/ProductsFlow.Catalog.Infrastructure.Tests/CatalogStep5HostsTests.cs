@@ -20,6 +20,7 @@ using ProductsFlow.Catalog.Api.Endpoints.Health;
 using ProductsFlow.Catalog.Api.Grpc;
 using ProductsFlow.Catalog.Application;
 using ProductsFlow.Catalog.Application.Abstractions;
+using ProductsFlow.Catalog.Application.Decorators;
 using ProductsFlow.Catalog.Application.Errors;
 using ProductsFlow.Catalog.Application.Images;
 using ProductsFlow.Catalog.Application.Images.Commands;
@@ -46,6 +47,7 @@ using ProductsFlow.Kernel.Domain.Pagination;
 using ProductsFlow.Kernel.Platform.Cqrs;
 using ProductsFlow.Kernel.Platform.Messaging;
 using ProductsFlow.Kernel.Platform.Pagination;
+using ProductsFlow.Observability;
 using ProductsFlow.Security.Identity.Abstractions;
 using ProductsFlow.Security.Identity.Errors;
 
@@ -192,6 +194,10 @@ public sealed class CatalogStep5HostsTests
         builder.WebHost.UseUrls("http://127.0.0.1:0");
 
         builder.Services.AddCatalogApiTransport();
+        builder.Services.AddProductsFlowWebObservability(
+            builder.Configuration,
+            serviceName: "catalog-api-test",
+            meterNames: [CatalogApplicationMetrics.MeterName]);
         builder.Services.AddSingleton<IAccessTokenVerifier>(new StubTokenVerifier(userId));
         builder.Services.AddHealthChecks().AddCheck(
             "stub-ready",
@@ -256,9 +262,15 @@ public sealed class CatalogStep5HostsTests
         {
             using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
 
-            // 1. /health/live и /health/ready (разделение liveness и readiness!)
+            // 1. /health/live, /health/ready и /metrics (Prometheus scrape)
             Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health/live")).StatusCode);
             Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health/ready")).StatusCode);
+            using (var metricsResponse = await client.GetAsync("/metrics"))
+            {
+                Assert.Equal(HttpStatusCode.OK, metricsResponse.StatusCode);
+                var metricsText = await metricsResponse.Content.ReadAsStringAsync();
+                Assert.Contains("# TYPE ", metricsText);
+            }
             isReady = false;
             Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health/live")).StatusCode);
             Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.GetAsync("/health/ready")).StatusCode);

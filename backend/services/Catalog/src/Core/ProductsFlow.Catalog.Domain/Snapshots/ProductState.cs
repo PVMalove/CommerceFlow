@@ -26,6 +26,9 @@ public sealed record ProductState(
     SearchRevision SearchRevision,
     DateTimeOffset CreatedAtUtc)
 {
+    /// <summary>Tenant товара для проецирования.</summary>
+    public Guid? TenantId { get; init; }
+
     /// <summary>
     /// Признак активного состояния товара на витрине.
     /// </summary>

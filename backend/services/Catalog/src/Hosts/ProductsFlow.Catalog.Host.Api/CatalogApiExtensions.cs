@@ -36,6 +36,40 @@ public static class CatalogApiExtensions
         return services.AddCatalogApiTransport();
     }
 
+    /// <summary>Регистрирует Catalog с Keycloak поверх переходной PostgreSQL write-БД.</summary>
+    public static IServiceCollection AddCatalogKeycloakHttpApi(this IServiceCollection services,
+        string connectionString, IConfiguration configuration, bool allowLoopbackHttp = false)
+    {
+        services.AddCatalogApplication().AddCatalogInfrastructure(connectionString);
+        ProductsFlow.Catalog.IdentityClient.Inject.AddCatalogIdentityClient(services);
+        services.AddCatalogKeycloak(configuration, allowLoopbackHttp);
+        return services.AddCatalogApiTransport();
+    }
+
+    internal static void AddCatalogKeycloak(this IServiceCollection services,
+        IConfiguration configuration, bool allowLoopbackHttp)
+    {
+        var authority = configuration["Keycloak:Authority"] ?? "";
+        var audience = configuration["Keycloak:CatalogAudience"] ?? "catalog-api";
+        var identityAudience = configuration["Keycloak:IdentityAudience"] ?? "identity-api";
+        var profileAudience = configuration["Keycloak:ProfileAudience"] ?? "identity-profile";
+        if (string.Equals(audience, identityAudience, StringComparison.Ordinal) ||
+            string.Equals(profileAudience, identityAudience, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("Catalog, Identity API and Identity profile require distinct audiences.");
+        }
+
+        services.AddKeycloakTokenVerification(authority, audience, allowLoopbackHttp);
+        ProductsFlow.Catalog.IdentityClient.Inject.AddCatalogIdentityTokenExchange(services, options =>
+        {
+            options.Authority = Uri.TryCreate(authority, UriKind.Absolute, out var realm) ? realm : null;
+            options.ClientId = audience;
+            options.ClientSecret = configuration["Keycloak:CatalogClientSecret"] ?? "";
+            options.Audience = profileAudience;
+            options.Scope = configuration["Keycloak:ProfileScope"] ?? "identity-profile";
+        }, allowLoopbackHttp);
+    }
+
     /// <summary>
     /// Подключает конвейер ошибок, аутентификацию, модульные маршруты <c>IEndpoint</c> и gRPC-сервис <c>CatalogQuoteGrpcService</c>.
     /// </summary>

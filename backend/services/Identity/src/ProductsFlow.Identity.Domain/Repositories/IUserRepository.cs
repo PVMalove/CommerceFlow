@@ -32,6 +32,9 @@ public interface IUserRepository
     /// <returns>Найденная запись; <c>null</c>, если подходящая запись отсутствует.</returns>
     Task<User?> GetByIdAsync(Guid id, CancellationToken ct = default);
 
+    /// <summary>Получает пользователя и удерживает блокировку строки до завершения транзакции.</summary>
+    Task<User?> GetForUpdateAsync(Guid id, CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Добавляет нового пользователя в текущую транзакцию.
     /// </summary>

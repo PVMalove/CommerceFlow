@@ -22,6 +22,7 @@ spec:
         app.kubernetes.io/name: {{ include "catalog.fullname" . }}-search-worker
         app.kubernetes.io/component: worker
     spec:
+      terminationGracePeriodSeconds: {{ .Values.global.terminationGracePeriodSeconds }}
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -36,13 +37,25 @@ spec:
             - name: metrics
               containerPort: {{ .Values.searchWorker.metricsPort }}
           env:
+            - name: DOTNET_gcServer
+              value: "1"
+            - name: DOTNET_GCDynamicAdaptationMode
+              value: {{ .Values.global.gcDynamicAdaptationMode | quote }}
+            - name: DOTNET_GCHeapHardLimitPercent
+              value: {{ include "catalog.gcHeapHardLimitPercentHex" . | quote }}
+            - name: Observability__ShutdownTimeoutSeconds
+              value: {{ .Values.global.shutdownTimeoutSeconds | quote }}
+            {{- if .Values.observability.otlpEndpoint }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ .Values.observability.otlpEndpoint | quote }}
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: "grpc"
+            {{- end }}
             - name: CatalogSqlServer__ConnectionString
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.secrets.dbRuntimeSecretName }}
+                  name: {{ .Values.secrets.sqlServerRuntimeSecretName }}
                   key: {{ .Values.secrets.dbConnectionStringKey }}
-            - name: DOTNET_GCHeapHardLimitPercent
-              value: {{ printf "0x%X" (int .Values.global.gcHeapHardLimitPercent) | quote }}
             - name: CatalogSearch__OpenSearchAddress
               value: {{ .Values.config.openSearchAddress | quote }}
             - name: CatalogSearch__IndexAlias
@@ -59,6 +72,10 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.secrets.rabbitMqSecretName }}
                   key: {{ .Values.secrets.rabbitMqPasswordKey }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", {{ .Values.global.preStopSleepSeconds | quote }}]
           resources:
             {{- toYaml .Values.searchWorker.resources | nindent 12 }}
           securityContext:

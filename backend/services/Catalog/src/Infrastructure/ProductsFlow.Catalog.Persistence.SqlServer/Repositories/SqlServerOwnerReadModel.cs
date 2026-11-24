@@ -21,6 +21,27 @@ public sealed class SqlServerOwnerReadModel(CatalogSqlServerDbContext context) :
     public async Task<OwnerSnapshot?> GetAsync(Guid userId, CancellationToken cancellationToken = default)
     {
         var row = await GetByIdCompiled(context, userId, cancellationToken);
+        return ToSnapshot(row);
+    }
+
+    /// <inheritdoc />
+    public async Task<OwnerSnapshot?> LockForWriteAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        if (context.Database.CurrentTransaction is null)
+        {
+            throw new InvalidOperationException("The Catalog write barrier requires a transaction.");
+        }
+
+        var row = await context.Owners.FromSqlInterpolated($"""
+                SELECT user_id, role, is_active, last_applied_outbox_id, role_version, activity_version
+                FROM dbo.owner_read_model WITH (UPDLOCK, ROWLOCK)
+                WHERE user_id = {userId}
+                """).AsNoTracking().SingleOrDefaultAsync(cancellationToken);
+        return ToSnapshot(row);
+    }
+
+    private static OwnerSnapshot? ToSnapshot(SqlServerOwnerRow? row)
+    {
         if (row is null)
         {
             return null;

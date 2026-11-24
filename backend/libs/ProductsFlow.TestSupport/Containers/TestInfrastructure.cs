@@ -1,3 +1,4 @@
+using Testcontainers.MsSql;
 using Testcontainers.PostgreSql;
 using Testcontainers.RabbitMq;
 using Testcontainers.Redis;
@@ -5,12 +6,17 @@ using Testcontainers.Redis;
 namespace ProductsFlow.TestSupport.Containers;
 
 /// <summary>
-/// Фабрики изолированных контейнеров для интеграционных проверок.
+/// Фабрики изолированных контейнеров (MS SQL Server, PostgreSQL, RabbitMQ, Redis) для воспроизводимых интеграционных проверок.
 /// </summary>
 public static class TestInfrastructure
 {
     /// <summary>
-    /// Тег образа PostgreSQL для воспроизводимых интеграционных тестов.
+    /// Тег образа MS SQL Server для воспроизводимых интеграционных тестов Write DB Catalog.
+    /// </summary>
+    public const string MsSqlImage = "mcr.microsoft.com/mssql/server:2022-CU16-ubuntu-22.04";
+
+    /// <summary>
+    /// Тег образа PostgreSQL для воспроизводимых интеграционных тестов Read-Model и остальных 5 сервисов.
     /// </summary>
     public const string PostgreSqlImage = "postgres:18.0";
 
@@ -25,6 +31,13 @@ public static class TestInfrastructure
     public const string RedisImage = "redis:8.2-alpine";
 
     // Caller owns the containers, starts them asynchronously and disposes them after the fixture.
+    /// <summary>
+    /// Создаёт изолированный контейнер MS SQL Server; запуск и освобождение выполняет вызывающая сторона (рекомендуется <c>ICollectionFixture</c>).
+    /// </summary>
+    /// <returns>Незапущенный контейнер MS SQL Server.</returns>
+    public static MsSqlContainer MsSql() =>
+        new MsSqlBuilder(MsSqlImage).Build();
+
     /// <summary>
     /// Создаёт изолированный контейнер PostgreSQL; запуск и освобождение выполняет вызывающая сторона.
     /// </summary>

@@ -66,6 +66,20 @@ public sealed class IdentityEventParser
                 return Result.Failure<OwnerProjectionChange, DomainError>(IdentityEventErrors.InvalidEvent());
             }
 
+            if (kind == IdentityEventKind.DeactivationRequested)
+            {
+                if (!root.TryGetProperty("operation_id", out var operation)
+                    || operation.ValueKind != JsonValueKind.String
+                    || !operation.TryGetGuid(out var operationId)
+                    || operationId == Guid.Empty)
+                {
+                    return Result.Failure<OwnerProjectionChange, DomainError>(IdentityEventErrors.InvalidEvent());
+                }
+
+                return Result.Success<OwnerProjectionChange, DomainError>(
+                    new OwnerProjectionChange(userId, null, false) { DeactivationId = operationId });
+            }
+
             if (kind == IdentityEventKind.PasswordChanged)
             {
                 return Result.Success<OwnerProjectionChange, DomainError>(
@@ -140,6 +154,9 @@ public sealed class IdentityEventParser
                 return true;
             case "user.activated.v1":
                 kind = IdentityEventKind.Activated;
+                return true;
+            case "user.deactivation_requested.v1":
+                kind = IdentityEventKind.DeactivationRequested;
                 return true;
             case "user.deactivated.v1":
                 kind = IdentityEventKind.Deactivated;

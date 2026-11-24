@@ -122,6 +122,41 @@ public static class Inject
             .RedactLoggedHeaders(RedactedHeaders);
     }
 
+    /// <summary>Подключает профиль с отдельной аудиторией и конфиденциальным клиентом Catalog.</summary>
+    public static IServiceCollection AddCatalogIdentityTokenExchange(this IServiceCollection services,
+        Action<KeycloakIdentityExchangeOptions> configure, bool allowLoopbackHttp = false)
+    {
+        services.AddOptions<KeycloakIdentityExchangeOptions>().Configure(configure)
+            .Validate(options => options.Authority is { IsAbsoluteUri: true } uri && uri.UserInfo.Length == 0
+                && uri.Query.Length == 0 && uri.Fragment.Length == 0 && !uri.AbsolutePath.EndsWith('/')
+                && (uri.Scheme == "https" || (allowLoopbackHttp && uri.IsLoopback && uri.Scheme == "http"))
+                && !string.IsNullOrWhiteSpace(options.ClientId) && !string.IsNullOrWhiteSpace(options.ClientSecret)
+                && !string.IsNullOrWhiteSpace(options.Audience) && !string.IsNullOrWhiteSpace(options.Scope)
+                && !string.Equals(options.Audience, options.ClientId, StringComparison.Ordinal),
+                "Keycloak token exchange requires the realm, Catalog client credentials and a separate profile audience.")
+            .ValidateOnStart();
+
+        services.AddOptions<CatalogIdentityClientOptions>()
+            .Validate(options => options.BaseAddress is { } uri
+                && (uri.Scheme == "https" || (allowLoopbackHttp && uri.IsLoopback && uri.Scheme == "http")),
+                "The Identity profile endpoint requires HTTPS in Keycloak mode.")
+            .ValidateOnStart();
+
+        services.AddHttpClient<KeycloakIdentityTokenExchange>(client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(3);
+            client.MaxResponseContentBufferSize = 64 * 1024;
+            client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+        }).RedactLoggedHeaders(RedactedHeaders);
+
+        return services;
+    }
+
     private static bool IsValidIdentityAddress(Uri? baseAddress)
     {
         return baseAddress is { IsAbsoluteUri: true }

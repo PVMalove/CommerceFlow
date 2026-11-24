@@ -25,7 +25,14 @@ public sealed class ProjectProductCatalogSnapshotCommandHandler(ICatalogProductC
 
         if (command.Snapshot is null)
         {
-            await projector.MarkDeletedAsync(command.ProductId, command.SearchRevision, cancellationToken);
+            if (command.TenantId is { } tenantId)
+            {
+                await projector.MarkDeletedInTenantAsync(tenantId, command.ProductId, command.SearchRevision, cancellationToken);
+            }
+            else
+            {
+                await projector.MarkDeletedAsync(command.ProductId, command.SearchRevision, cancellationToken);
+            }
         }
         else
         {

@@ -18,10 +18,12 @@ namespace ProductsFlow.Catalog.IdentityClient;
 /// <param name="client">HTTP-клиент Identity, созданный через <see cref="IHttpClientFactory"/>.</param>
 /// <param name="metrics">Опциональные метрики OpenTelemetry/Prometheus для обращений к Identity.</param>
 /// <param name="logger">Опциональный логгер неожиданных транспортных и контрактных отказов.</param>
+/// <param name="tokenExchange">Обмен токена на аудиторию профиля в режиме Keycloak.</param>
 public sealed class HttpIdentityGateway(
     HttpClient client,
     CatalogIdentityClientMetrics? metrics = null,
-    ILogger<HttpIdentityGateway>? logger = null) : IIdentityGateway
+    ILogger<HttpIdentityGateway>? logger = null,
+    KeycloakIdentityTokenExchange? tokenExchange = null) : IIdentityGateway
 {
     private const string UsersMeEndpoint = "/api/v1/users/me";
     private const string CanonicalUserRole = "user";
@@ -52,19 +54,22 @@ public sealed class HttpIdentityGateway(
             return Result.Failure<IdentityUser, DomainError>(CatalogApplicationErrors.ProductAccessDenied());
         }
 
-        using var request = new HttpRequestMessage(HttpMethod.Get, UsersMeEndpoint);
         try
         {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        }
-        catch (FormatException)
-        {
-            RecordMetric("denied", startedAt);
-            return Result.Failure<IdentityUser, DomainError>(CatalogApplicationErrors.ProductAccessDenied());
-        }
+            if (tokenExchange is not null)
+            {
+                var exchanged = await tokenExchange.ExchangeAsync(token, cancellationToken);
+                if (exchanged.IsFailure)
+                {
+                    RecordMetric(exchanged.Error.Code == "IDENTITY_UNAVAILABLE" ? "unavailable" : "denied", startedAt);
+                    return Result.Failure<IdentityUser, DomainError>(exchanged.Error);
+                }
 
-        try
-        {
+                token = exchanged.Value;
+            }
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, UsersMeEndpoint);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             // Буферизация (ResponseContentRead) ограничивает размер тела через HttpClient.MaxResponseContentBufferSize (64 КБ < LOH)
             // и гарантирует действие HttpClient.Timeout до конца чтения тела ответа.
             using var response =
@@ -99,17 +104,22 @@ public sealed class HttpIdentityGateway(
             RecordMetric(parsed.IsSuccess ? "ok" : "unavailable", startedAt);
             return parsed;
         }
+        catch (FormatException)
+        {
+            RecordMetric("denied", startedAt);
+            return Result.Failure<IdentityUser, DomainError>(CatalogApplicationErrors.ProductAccessDenied());
+        }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             RecordMetric("cancelled", startedAt);
             throw;
         }
         catch (Exception exception) when (exception is HttpRequestException or IOException or JsonException
-                                              or OperationCanceledException)
+                                              or OperationCanceledException or InvalidOperationException)
         {
             if (logger is not null)
             {
-                CatalogIdentityClientLog.TransportFailed(logger, exception.GetType().Name, exception);
+                CatalogIdentityClientLog.TransportFailed(logger, exception.GetType().Name, tokenExchange is null ? exception : null);
             }
 
             RecordMetric("unavailable", startedAt);

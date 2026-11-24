@@ -8,6 +8,11 @@ metadata:
     app.kubernetes.io/component: api
 spec:
   replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: catalog-api
@@ -17,7 +22,12 @@ spec:
         app.kubernetes.io/name: catalog-api
         app.kubernetes.io/part-of: productsflow
         app.kubernetes.io/component: api
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
     spec:
+      terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
         seccompProfile:
@@ -32,24 +42,62 @@ spec:
             - name: grpc
               containerPort: 8081
           env:
+            - name: ASPNETCORE_ENVIRONMENT
+              value: Production
+            - name: DOTNET_gcServer
+              value: "1"
+            - name: DOTNET_GCDynamicAdaptationMode
+              value: "1"
+            - name: DOTNET_GCHeapHardLimitPercent
+              value: "0x4B"
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: http://otel-collector:4317
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: grpc
+            - name: Observability__PrometheusEnabled
+              value: "true"
+            - name: Observability__ShutdownTimeoutSeconds
+              value: "20"
+            - name: Identity__BaseAddress
+              value: https://identity-api:8443
+            - name: Keycloak__Authority
+              valueFrom:
+                secretKeyRef:
+                  name: catalog-keycloak
+                  key: authority
+            - name: Keycloak__CatalogClientSecret
+              valueFrom:
+                secretKeyRef:
+                  name: catalog-keycloak
+                  key: client-secret
+            - name: CatalogSqlServer__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: catalog-sqlserver-runtime-secret
+                  key: connection-string
             - name: CatalogReadModelPostgres__ConnectionString
               valueFrom:
                 secretKeyRef:
                   name: catalog-readmodel-db-secret
                   key: connection-string
             - name: CatalogSearch__OpenSearchAddress
-              value: "http://opensearch:9200"
-            - name: CatalogStorage__Endpoint
-              value: "http://minio:9000"
-            - name: CatalogStorage__PublicEndpoint
-              value: "http://minio:9000"
-            - name: CatalogStorage__BucketName
-              value: "product-chunks"
+              value: http://opensearch:9200
+            - name: CatalogSearch__IndexAlias
+              value: catalog-products
+            - name: CatalogSearch__EnableRedisCache
+              value: "true"
             - name: CatalogSearch__RedisConnectionString
               valueFrom:
                 secretKeyRef:
                   name: catalog-redis-secret
                   key: connection-string
+                  optional: true
+            - name: CatalogStorage__Endpoint
+              value: http://minio:9000
+            - name: CatalogStorage__PublicEndpoint
+              value: https://cdn.productsflow.local
+            - name: CatalogStorage__BucketName
+              value: product-chunks
             - name: CatalogStorage__AccessKey
               valueFrom:
                 secretKeyRef:
@@ -60,18 +108,16 @@ spec:
                 secretKeyRef:
                   name: catalog-storage-secret
                   key: secret-key
-            - name: ASPNETCORE_ENVIRONMENT
-              value: Production
-            # Ограничиваем кучу GC 75% от cgroup memory limit, чтобы не ловить OOMKill
-            - name: DOTNET_GCHeapHardLimitPercent
-              value: "0x4B"
-            - name: Identity__BaseAddress
-              value: http://identity-api:8000
-            - name: CatalogSqlServer__ConnectionString
-              valueFrom:
-                secretKeyRef:
-                  name: catalog-db-runtime-secret
-                  key: connection-string
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "5"]
+          startupProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
           livenessProbe:
             httpGet:
               path: /health/live
@@ -84,7 +130,6 @@ spec:
               port: http
             initialDelaySeconds: 5
             periodSeconds: 10
-            timeoutSeconds: 3
           resources:
             requests:
               cpu: 100m

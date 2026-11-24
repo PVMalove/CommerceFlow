@@ -29,6 +29,8 @@ public static class DependencyInjection
                 value => !string.IsNullOrWhiteSpace(value.Issuer) &&
                          (value.Audience is null || !string.IsNullOrWhiteSpace(value.Audience)),
                 "Issuer and configured audience must not be empty.")
+            .Validate(value => !value.UseKeycloak || IsKeycloakConfiguration(value),
+                "Keycloak requires an exact HTTPS realm issuer and an API audience.")
             .Validate(value => value.CacheLifetime > TimeSpan.Zero && value.UnknownKeyRefreshInterval > TimeSpan.Zero
                                                                    && value.FailureBackoff > TimeSpan.Zero &&
                                                                    value.RequestTimeout > TimeSpan.Zero
@@ -37,7 +39,8 @@ public static class DependencyInjection
                 "Identity refresh intervals and timeout must be positive and finite.")
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);
-        services.AddSingleton<IAccessTokenVerifier, JwksAccessTokenVerifier>();
+        services.AddSingleton<JwksAccessTokenVerifier>();
+        services.AddSingleton<IAccessTokenVerifier>(provider => provider.GetRequiredService<JwksAccessTokenVerifier>());
         services.AddHttpClient("IdentityJwks", (provider, client) =>
         {
             var configuration = provider.GetRequiredService<IOptions<IdentityTokenOptions>>().Value;
@@ -49,4 +52,26 @@ public static class DependencyInjection
             { AllowAutoRedirect = false, UseCookies = false });
         return services;
     }
+
+    /// <summary>Подключает общий локальный валидатор JWT к одному доверенному realm Keycloak.</summary>
+    public static IServiceCollection AddKeycloakTokenVerification(this IServiceCollection services,
+        string authority, string audience, bool allowLoopbackHttp = false)
+    {
+        return services.AddIdentityTokenVerification(options =>
+        {
+            options.UseKeycloak = true;
+            options.BaseAddress = Uri.TryCreate(authority, UriKind.Absolute, out var uri) ? uri : null;
+            options.Issuer = authority;
+            options.Audience = audience;
+            options.AllowLoopbackHttp = allowLoopbackHttp;
+        });
+    }
+
+    private static bool IsKeycloakConfiguration(IdentityTokenOptions value) =>
+        value.Audience is { Length: > 0 }
+        && value.BaseAddress is { } uri
+        && uri.AbsolutePath.Contains("/realms/", StringComparison.Ordinal)
+        && !uri.AbsolutePath.EndsWith('/')
+        && (uri.Scheme == Uri.UriSchemeHttps || (value.AllowLoopbackHttp && uri.IsLoopback))
+        && string.Equals(uri.AbsoluteUri, value.Issuer, StringComparison.Ordinal);
 }

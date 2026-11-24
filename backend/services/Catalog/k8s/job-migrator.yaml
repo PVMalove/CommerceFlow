@@ -27,17 +27,47 @@ spec:
           imagePullPolicy: IfNotPresent
           args: ["--migrate"]
           env:
-            - name: CatalogReadModelPostgres__ConnectionString
-              valueFrom:
-                secretKeyRef:
-                  name: catalog-readmodel-migrator-secret
-                  key: connection-string
-            # Отдельный секрет с DDL-правами (CREATE/ALTER TABLE); у API и воркеров только DML!
+            - name: DOTNET_gcServer
+              value: "0"
+            - name: DOTNET_GCHeapHardLimitPercent
+              value: "0x4B"
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: http://otel-collector:4317
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: grpc
+            # Отдельные секреты с DDL-правами (CREATE/ALTER TABLE); у API и воркеров только DML!
             - name: CatalogSqlServer__ConnectionString
               valueFrom:
                 secretKeyRef:
-                  name: catalog-db-migrator-secret
+                  name: catalog-sqlserver-migrator-secret
                   key: connection-string
+            - name: CatalogReadModelPostgres__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: catalog-readmodel-db-migrator-secret
+                  key: connection-string
+            - name: CatalogSearch__OpenSearchAddress
+              value: http://opensearch:9200
+            - name: CatalogSearch__IndexAlias
+              value: catalog-products
+            - name: CatalogStorage__Endpoint
+              value: http://minio:9000
+            - name: CatalogStorage__PublicEndpoint
+              value: https://cdn.productsflow.local
+            - name: CatalogStorage__BucketName
+              value: product-chunks
+            - name: CatalogStorage__AccessKey
+              valueFrom:
+                secretKeyRef:
+                  name: catalog-storage-secret
+                  key: access-key
+                  optional: true
+            - name: CatalogStorage__SecretKey
+              valueFrom:
+                secretKeyRef:
+                  name: catalog-storage-secret
+                  key: secret-key
+                  optional: true
           resources:
             requests:
               cpu: 100m

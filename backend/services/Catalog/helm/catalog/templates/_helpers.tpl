@@ -33,3 +33,10 @@ app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 {{- define "catalog.image" -}}
 {{- printf "%s/%s:%s" .root.Values.global.imageRegistry .repository .root.Values.global.imageTag -}}
 {{- end }}
+
+{{/*
+Конвертация десятичного global.gcHeapHardLimitPercent (например 75) в hex-формат для DOTNET_GCHeapHardLimitPercent (0x4B).
+*/}}
+{{- define "catalog.gcHeapHardLimitPercentHex" -}}
+{{- printf "0x%X" (int .Values.global.gcHeapHardLimitPercent) -}}
+{{- end }}

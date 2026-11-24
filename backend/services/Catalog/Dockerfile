@@ -24,6 +24,7 @@ COPY libs/ProductsFlow.Persistence.Postgres/ProductsFlow.Persistence.Postgres.cs
 COPY libs/ProductsFlow.Persistence.SqlServer/ProductsFlow.Persistence.SqlServer.csproj libs/ProductsFlow.Persistence.SqlServer/
 COPY libs/ProductsFlow.Messaging.RabbitMq/ProductsFlow.Messaging.RabbitMq.csproj libs/ProductsFlow.Messaging.RabbitMq/
 COPY libs/ProductsFlow.Security.Identity/ProductsFlow.Security.Identity.csproj libs/ProductsFlow.Security.Identity/
+COPY libs/ProductsFlow.Observability.Core/ProductsFlow.Observability.Core.csproj libs/ProductsFlow.Observability.Core/
 COPY libs/ProductsFlow.Observability/ProductsFlow.Observability.csproj libs/ProductsFlow.Observability/
 
 COPY services/Catalog/src/Core/ProductsFlow.Catalog.Domain/ProductsFlow.Catalog.Domain.csproj services/Catalog/src/Core/ProductsFlow.Catalog.Domain/
@@ -90,6 +91,8 @@ WORKDIR /app
 COPY --from=publish-api /app/publish .
 ENV ASPNETCORE_HTTP_PORTS=8080
 ENV DOTNET_gcServer=1
+ENV DOTNET_GCDynamicAdaptationMode=1
+ENV DOTNET_GCHeapHardLimitPercent=0x4B
 EXPOSE 8080 8081
 USER $APP_UID
 ENTRYPOINT ["dotnet", "ProductsFlow.Catalog.Host.Api.dll"]
@@ -97,6 +100,8 @@ ENTRYPOINT ["dotnet", "ProductsFlow.Catalog.Host.Api.dll"]
 FROM mcr.microsoft.com/dotnet/runtime:10.0 AS migrator
 WORKDIR /app
 COPY --from=publish-migrator /app/publish .
+ENV DOTNET_gcServer=0
+ENV DOTNET_GCHeapHardLimitPercent=0x4B
 USER $APP_UID
 ENTRYPOINT ["dotnet", "ProductsFlow.Catalog.Host.Migrator.dll"]
 CMD ["--migrate"]
@@ -105,6 +110,8 @@ FROM mcr.microsoft.com/dotnet/runtime:10.0 AS owner-worker
 WORKDIR /app
 COPY --from=publish-owner-worker /app/publish .
 ENV DOTNET_gcServer=1
+ENV DOTNET_GCDynamicAdaptationMode=1
+ENV DOTNET_GCHeapHardLimitPercent=0x4B
 USER $APP_UID
 ENTRYPOINT ["dotnet", "ProductsFlow.Catalog.Host.OwnerWorker.dll"]
 
@@ -112,6 +119,8 @@ FROM mcr.microsoft.com/dotnet/runtime:10.0 AS outbox-worker
 WORKDIR /app
 COPY --from=publish-outbox-worker /app/publish .
 ENV DOTNET_gcServer=1
+ENV DOTNET_GCDynamicAdaptationMode=1
+ENV DOTNET_GCHeapHardLimitPercent=0x4B
 USER $APP_UID
 ENTRYPOINT ["dotnet", "ProductsFlow.Catalog.Host.OutboxWorker.dll"]
 
@@ -119,6 +128,8 @@ FROM mcr.microsoft.com/dotnet/runtime:10.0 AS search-worker
 WORKDIR /app
 COPY --from=publish-search-worker /app/publish .
 ENV DOTNET_gcServer=1
+ENV DOTNET_GCDynamicAdaptationMode=1
+ENV DOTNET_GCHeapHardLimitPercent=0x4B
 EXPOSE 9100
 USER $APP_UID
 ENTRYPOINT ["dotnet", "ProductsFlow.Catalog.Host.SearchWorker.dll"]
@@ -127,6 +138,8 @@ FROM mcr.microsoft.com/dotnet/runtime:10.0 AS readmodel-worker
 WORKDIR /app
 COPY --from=publish-readmodel-worker /app/publish .
 ENV DOTNET_gcServer=1
+ENV DOTNET_GCDynamicAdaptationMode=1
+ENV DOTNET_GCHeapHardLimitPercent=0x4B
 EXPOSE 9101
 USER $APP_UID
 ENTRYPOINT ["dotnet", "ProductsFlow.Catalog.Host.ReadModelWorker.dll"]

@@ -10,7 +10,9 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "2"
 spec:
+  {{- if not .Values.readModelWorker.autoscaling.enabled }}
   replicas: {{ .Values.readModelWorker.replicaCount }}
+  {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/name: {{ include "catalog.fullname" . }}-readmodel-worker
@@ -22,6 +24,7 @@ spec:
         app.kubernetes.io/name: {{ include "catalog.fullname" . }}-readmodel-worker
         app.kubernetes.io/component: worker
     spec:
+      terminationGracePeriodSeconds: {{ .Values.global.terminationGracePeriodSeconds }}
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -36,8 +39,20 @@ spec:
             - name: metrics
               containerPort: {{ .Values.readModelWorker.metricsPort }}
           env:
+            - name: DOTNET_gcServer
+              value: "1"
+            - name: DOTNET_GCDynamicAdaptationMode
+              value: {{ .Values.global.gcDynamicAdaptationMode | quote }}
             - name: DOTNET_GCHeapHardLimitPercent
-              value: {{ printf "0x%X" (int .Values.global.gcHeapHardLimitPercent) | quote }}
+              value: {{ include "catalog.gcHeapHardLimitPercentHex" . | quote }}
+            - name: Observability__ShutdownTimeoutSeconds
+              value: {{ .Values.global.shutdownTimeoutSeconds | quote }}
+            {{- if .Values.observability.otlpEndpoint }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ .Values.observability.otlpEndpoint | quote }}
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: "grpc"
+            {{- end }}
             - name: CatalogReadModelPostgres__ConnectionString
               valueFrom:
                 secretKeyRef:
@@ -55,6 +70,10 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.secrets.rabbitMqSecretName }}
                   key: {{ .Values.secrets.rabbitMqPasswordKey }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", {{ .Values.global.preStopSleepSeconds | quote }}]
           resources:
             {{- toYaml .Values.readModelWorker.resources | nindent 12 }}
           securityContext:

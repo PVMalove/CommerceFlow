@@ -21,4 +21,8 @@ public sealed record ProductSearchSnapshot(
     decimal Price,
     bool IsActive,
     int SearchRevision,
-    DateTimeOffset CreatedAtUtc);
+    DateTimeOffset CreatedAtUtc)
+{
+    /// <summary>Tenant ресурса или запроса. Null используется для доверенных legacy-операций.</summary>
+    public Guid? TenantId { get; init; }
+}

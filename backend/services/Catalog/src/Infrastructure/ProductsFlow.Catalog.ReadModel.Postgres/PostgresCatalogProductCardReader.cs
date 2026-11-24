@@ -21,9 +21,18 @@ public sealed class PostgresCatalogProductCardReader(
     IOptionsMonitor<CatalogReadModelPostgresOptions> optionsMonitor) : ICatalogProductCardReader
 {
     /// <inheritdoc />
-    public async Task<CatalogProductCardRecord?> GetByIdAsync(
+    public Task<CatalogProductCardRecord?> GetByIdAsync(
         ProductId productId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        GetByIdCoreAsync(null, productId, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<CatalogProductCardRecord?> GetByIdInTenantAsync(
+        Guid tenantId, ProductId productId, CancellationToken cancellationToken) =>
+        GetByIdCoreAsync(tenantId, productId, cancellationToken);
+
+    private async Task<CatalogProductCardRecord?> GetByIdCoreAsync(
+        Guid? tenantId, ProductId productId, CancellationToken cancellationToken)
     {
         if (productId.IsEmpty)
         {
@@ -35,8 +44,8 @@ public sealed class PostgresCatalogProductCardReader(
 
         // CommandDefinition обязателен для проброса CancellationToken и CommandTimeout в Dapper.
         var command = new CommandDefinition(
-            CatalogReadModelSql.GetByIdSql,
-            new { product_id = productId.Value },
+            tenantId.HasValue ? CatalogReadModelSql.GetByTenantAndIdSql : CatalogReadModelSql.GetByIdSql,
+            new { product_id = productId.Value, tenant_id = tenantId },
             commandTimeout: timeoutSeconds,
             cancellationToken: cancellationToken);
 
@@ -102,6 +111,11 @@ public sealed class PostgresCatalogProductCardReader(
         CatalogReadModelCursor? decodedCursor)
     {
         var parameters = new DynamicParameters();
+        if (criteria.TenantId.HasValue)
+        {
+            parameters.Add("tenant_id", criteria.TenantId.Value, DbType.Guid);
+        }
+
         if (criteria.Category is not null)
         {
             parameters.Add("category", criteria.Category, DbType.String);

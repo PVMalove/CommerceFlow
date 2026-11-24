@@ -34,4 +34,6 @@ public sealed class SqlServerProductAuditRow
     /// Время записи аудита в UTC.
     /// </summary>
     public DateTimeOffset CreatedAt { get; set; }
+    /// <summary>Tenant ресурса. Пустое значение допускается у архивных записей до backfill.</summary>
+    public Guid? TenantId { get; set; }
 }

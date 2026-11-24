@@ -67,4 +67,6 @@ internal sealed class ProductImageRow
         get;
         set;
     }
+    /// <summary>Tenant ресурса. Пустое значение допускается у архивных записей до backfill.</summary>
+    public Guid? TenantId { get; set; }
 }

@@ -25,14 +25,17 @@ if (useLegacyPostgres)
 {
     var connectionString = builder.Configuration.GetConnectionString("Catalog")
                            ?? throw new InvalidOperationException("ConnectionStrings:Catalog is required.");
-    var identityAddress = new Uri(
-        builder.Configuration["Identity:BaseAddress"]
-        ?? throw new InvalidOperationException("Identity:BaseAddress is required."));
-
-    builder.Services.AddCatalogHttpApi(
-        connectionString,
-        identityAddress,
-        options => builder.Configuration.GetSection("Identity:Token").Bind(options));
+    if (builder.Configuration.GetValue("CatalogApi:AllowLegacyIdentityTokens", false))
+    {
+        var identityAddress = new Uri(builder.Configuration["Identity:BaseAddress"]
+            ?? throw new InvalidOperationException("Identity:BaseAddress is required."));
+        builder.Services.AddCatalogHttpApi(connectionString, identityAddress,
+            options => builder.Configuration.GetSection("Identity:Token").Bind(options));
+    }
+    else
+    {
+        builder.Services.AddCatalogKeycloakHttpApi(connectionString, builder.Configuration);
+    }
 }
 else
 {

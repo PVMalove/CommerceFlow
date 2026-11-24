@@ -1,0 +1,38 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: catalog-api-pdb
+  labels:
+    app.kubernetes.io/name: catalog-api
+    app.kubernetes.io/part-of: productsflow
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: catalog-api
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: catalog-outbox-worker-pdb
+  labels:
+    app.kubernetes.io/name: catalog-outbox-worker
+    app.kubernetes.io/part-of: productsflow
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: catalog-outbox-worker
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: catalog-readmodel-worker-pdb
+  labels:
+    app.kubernetes.io/name: catalog-readmodel-worker
+    app.kubernetes.io/part-of: productsflow
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: catalog-readmodel-worker

@@ -1,4 +1,4 @@
-// Declarative Pipeline Jenkins CI для микросервиса Catalog (.NET 10, 5 Docker targets, Helm + ArgoCD GitOps).
+// Declarative Pipeline Jenkins CI для микросервиса Catalog (.NET 10, 6 Docker targets, Coverage + Testcontainers, Helm + ArgoCD GitOps).
 // Ожидаемые credentials в Jenkins:
 //   - `productsflow-registry-creds` (Username with password): доступ в container registry (GHCR / Harbor / DockerHub)
 //   - `productsflow-gitops-creds`   (Username with password / token): запись тега образа в values-<env>.yaml для ArgoCD
@@ -19,6 +19,11 @@ pipeline {
             name: 'IMAGE_TAG',
             defaultValue: '',
             description: 'Тег Docker-образов (если пусто — будет использован sha-<short_commit>)'
+        )
+        booleanParam(
+            name: 'RUN_INTEGRATION_TESTS',
+            defaultValue: false,
+            description: 'Запустить Polyglot Testcontainers интеграционные тесты (требует Docker на агенте)'
         )
         booleanParam(
             name: 'PUSH_IMAGES',
@@ -65,27 +70,42 @@ pipeline {
             }
         }
 
-        stage('Unit Tests') {
+        stage('Unit & Architecture Tests (Coverage)') {
             steps {
                 dir("${env.BACKEND_DIR}") {
                     sh '''
                         dotnet test ProductsFlow.sln -c Release --no-build \
-                            --results-directory TestResults \
-                            --logger "trx;LogFileName=test-results.trx"
+                            --results-directory TestResults/unit \
+                            --logger "trx;LogFileName=unit-tests.trx" \
+                            --collect:"XPlat Code Coverage"
                     '''
                 }
             }
             post {
                 always {
-                    archiveArtifacts artifacts: 'backend/TestResults/**/*.trx', allowEmptyArchive: true
+                    archiveArtifacts artifacts: 'backend/TestResults/unit/**/*.trx,backend/TestResults/unit/**/coverage.cobertura.xml', allowEmptyArchive: true
                 }
             }
         }
 
-        stage('Catalog Integration Tests') {
+        stage('Integration Tests (Polyglot Testcontainers)') {
+            when {
+                expression { return params.RUN_INTEGRATION_TESTS }
+            }
             steps {
                 dir("${env.BACKEND_DIR}") {
-                    sh "dotnet test tests/ProductsFlow.Infrastructure.IntegrationTests -c Release -warnaserror --filter 'FullyQualifiedName~Catalog|FullyQualifiedName~ProductEventSourcingIntegrationTests'"
+                    sh '''
+                        dotnet test tests/ProductsFlow.Infrastructure.IntegrationTests -c Release \
+                            -p:GenerateDocumentationFile=true -warnaserror \
+                            --filter "FullyQualifiedName~Catalog|FullyQualifiedName~ProductEventSourcingIntegrationTests" \
+                            --results-directory TestResults/integration \
+                            --logger "trx;LogFileName=integration-tests.trx"
+                    '''
+                }
+            }
+            post {
+                always {
+                    archiveArtifacts artifacts: 'backend/TestResults/integration/**/*.trx', allowEmptyArchive: true
                 }
             }
         }

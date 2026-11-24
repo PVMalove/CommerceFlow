@@ -1,3 +1,5 @@
+using System.Net;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using System.Collections.Concurrent;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net.Http.Headers;
@@ -33,7 +35,9 @@ internal sealed class CatalogApiTestHost : IAsyncDisposable
 
     internal ConcurrentDictionary<Guid, (string Role, bool Active)> Users { get; } = new();
     internal bool IdentityUnavailable { get; set; }
+    internal Uri GrpcAddress => new(this.catalog!.Urls.Last());
     internal string ConnectionString => this.postgres.GetConnectionString();
+    internal Guid TenantId { get; } = Guid.NewGuid();
     internal int JwksCalls => Volatile.Read(ref this.jwksCalls);
 
     internal async Task StartAsync()
@@ -69,14 +73,34 @@ internal sealed class CatalogApiTestHost : IAsyncDisposable
             EnvironmentName = "Testing", ApplicationName = typeof(CatalogApiExtensions).Assembly.GetName().Name
         });
         catalogBuilder.Logging.ClearProviders();
-        catalogBuilder.WebHost.UseUrls("http://127.0.0.1:0");
+        catalogBuilder.WebHost.ConfigureKestrel(options =>
+        {
+            options.Listen(IPAddress.Loopback, 0, listener => listener.Protocols = HttpProtocols.Http1);
+            options.Listen(IPAddress.Loopback, 0, listener => listener.Protocols = HttpProtocols.Http2);
+        });
         catalogBuilder.Services.AddCatalogHttpApi(this.postgres.GetConnectionString(), new Uri(this.identity.Urls.Single()));
         this.catalog = catalogBuilder.Build();
         this.catalog.MapCatalogHttpApi();
         await this.catalog.StartAsync();
     }
 
-    internal HttpClient Client() => new() { BaseAddress = new Uri(this.catalog!.Urls.Single()) };
+    internal HttpClient Client(Guid? tenant = null)
+    {
+        var client = new HttpClient { BaseAddress = new Uri(this.catalog!.Urls.First()) };
+        client.DefaultRequestHeaders.Add("X-Catalog-Tenant", (tenant ?? TenantId).ToString("D"));
+        return client;
+    }
+
+    internal async Task GrantAsync(Guid user, Guid? tenant = null)
+    {
+        await using var context = new CatalogDbContext(
+            new DbContextOptionsBuilder<CatalogDbContext>().UseNpgsql(ConnectionString).Options);
+        context.TenantMemberships.Add(new CatalogTenantMembership { TenantId = tenant ?? TenantId, UserId = user });
+        await context.SaveChangesAsync();
+    }
+
+    internal ICatalogTenantStore TenantStore => this.catalog!.Services.GetRequiredService<ICatalogTenantStore>();
+
 
     internal string Token(Guid subject, string issuer = "identity-service", string? audience = null, bool expired = false)
     {
@@ -89,7 +113,7 @@ internal sealed class CatalogApiTestHost : IAsyncDisposable
 
     internal async Task ProjectOwnerAsync(Guid owner, bool active)
     {
-        await using var unit = await this.catalog!.Services.GetRequiredService<ICatalogUnitOfWorkFactory>().BeginAsync();
+        await using var unit = await TenantStore.BeginTenantAsync(TenantId, null, null, CancellationToken.None);
         await unit.Owners.ApplyAsync(owner, null, active, Interlocked.Increment(ref this.ownerVersion));
         await unit.CommitAsync();
     }

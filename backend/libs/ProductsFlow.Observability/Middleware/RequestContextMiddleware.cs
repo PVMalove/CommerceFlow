@@ -7,7 +7,8 @@ namespace ProductsFlow.Observability.Middleware;
 
 // Authentication is performed by the endpoint; the verified subject here is for logs only.
 /// <summary>
-/// Контекст запроса и журналирование длительности; не заменяет авторизацию endpoint.
+/// Контекст корреляции запроса (<c>X-Request-ID</c>, W3C <c>trace_id</c>/<c>span_id</c>) и zero-alloc логирование длительности
+/// через <c>[LoggerMessage]</c>. Не доверяет внешним заголовкам <c>X-User-Id</c>/<c>X-User-Role</c> и не заменяет авторизацию.
 /// </summary>
 /// <param name="next">Следующий обработчик HTTP-конвейера.</param>
 /// <param name="logger">Журнал процесса; секреты и содержимое токенов в него не передаются.</param>
@@ -17,6 +18,8 @@ public sealed class RequestContextMiddleware(
     ILogger<RequestContextMiddleware> logger,
     ITokenVerifier? verifier = null)
 {
+    private const int MaxRequestIdLength = 128;
+
     /// <summary>
     /// Добавляет контекст запроса в журнал и заголовок ответа; проверенный субъект используется только для журналирования.
     /// </summary>
@@ -24,43 +27,52 @@ public sealed class RequestContextMiddleware(
     /// <returns>Задача <see cref="Task"/>, которая завершается после выполнения операции.</returns>
     public async Task InvokeAsync(HttpContext context)
     {
-        var requestId = context.Request.Headers["X-Request-ID"].FirstOrDefault();
-        if (string.IsNullOrEmpty(requestId))
-        {
-            requestId = Guid.NewGuid().ToString();
-        }
+        var requestId = ResolveRequestId(context.Request.Headers["X-Request-ID"].ToString());
+        var activity = Activity.Current;
+        var traceId = activity?.TraceId.ToString();
+        var spanId = activity?.SpanId.ToString();
 
-        var trace = Activity.Current;
-        using var scope = logger.BeginScope(new Dictionary<string, object?>
-        {
-            ["request_id"] = requestId, ["trace_id"] = trace?.TraceId.ToString(), ["span_id"] = trace?.SpanId.ToString()
-        });
+        activity?.SetTag("http.request_id", requestId);
+
         string? actor = null;
-        var auth = context.Request.Headers.Authorization.ToString();
-        if (verifier is not null && auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+        if (verifier is not null && context.Request.Headers.TryGetValue("Authorization", out var authValues))
         {
-            try
+            var auth = authValues.ToString();
+            if (auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
             {
-                actor = await verifier.VerifySubjectAsync(auth[7..], context.RequestAborted);
-            }
-            catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception)
-            {
-                logger.LogWarning("Не удалось верифицировать bearer-токен");
+                try
+                {
+                    actor = await verifier.VerifySubjectAsync(auth[7..], context.RequestAborted);
+                }
+                catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception exception)
+                {
+                    RequestContextLog.TokenVerificationFailed(logger, requestId, exception.GetType().Name);
+                }
             }
         }
 
-        using var actorScope = logger.BeginScope(new Dictionary<string, object?> { ["actor_id"] = actor });
-        var started = Stopwatch.GetTimestamp();
-        var statusCode = 500;
-        context.Response.OnStarting(() =>
+        // Один компактный scope-массив вместо двух Dictionary на каждый запрос.
+        using var scope = logger.BeginScope(new KeyValuePair<string, object?>[]
         {
-            context.Response.Headers["X-Request-ID"] = requestId;
-            return Task.CompletedTask;
+            new("request_id", requestId),
+            new("trace_id", traceId),
+            new("span_id", spanId),
+            new("actor_id", actor)
         });
+
+        var started = Stopwatch.GetTimestamp();
+        var statusCode = StatusCodes.Status500InternalServerError;
+        context.Response.OnStarting(static state =>
+        {
+            var (response, id) = ((HttpResponse, string))state;
+            response.Headers["X-Request-ID"] = id;
+            return Task.CompletedTask;
+        }, (context.Response, requestId));
+
         try
         {
             await next(context);
@@ -68,14 +80,37 @@ public sealed class RequestContextMiddleware(
         }
         finally
         {
-            if (context.Request.Path != "/metrics")
+            if (!Inject.IsInfrastructureNoisePath(context.Request.Path))
             {
-                logger.LogInformation(
-                    "{method} {path} request_id={request_id} x_user_id={x_user_id} x_user_role={x_user_role} status_code={status_code} duration_ms={duration_ms}",
-                    context.Request.Method, context.Request.Path.Value, requestId,
-                    context.Request.Headers["X-User-Id"].ToString(), context.Request.Headers["X-User-Role"].ToString(),
-                    statusCode, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                RequestContextLog.RequestCompleted(
+                    logger,
+                    context.Request.Method,
+                    context.Request.Path.Value ?? string.Empty,
+                    statusCode,
+                    Stopwatch.GetElapsedTime(started).TotalMilliseconds,
+                    requestId,
+                    traceId,
+                    actor);
             }
         }
+    }
+
+    private static string ResolveRequestId(string rawHeader)
+    {
+        if (string.IsNullOrWhiteSpace(rawHeader) || rawHeader.Length > MaxRequestIdLength)
+        {
+            return Guid.NewGuid().ToString("D");
+        }
+
+        // Защита от log injection (CR/LF и управляющие символы).
+        foreach (var ch in rawHeader.AsSpan())
+        {
+            if (char.IsControl(ch))
+            {
+                return Guid.NewGuid().ToString("D");
+            }
+        }
+
+        return rawHeader;
     }
 }

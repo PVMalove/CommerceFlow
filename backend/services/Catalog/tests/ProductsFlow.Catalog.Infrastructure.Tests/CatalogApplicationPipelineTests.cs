@@ -213,12 +213,15 @@ public sealed class CatalogApplicationPipelineTests
         // 3. Получение подписанной ссылки (ValueTask<string>) для владельца.
         var fetched = await getImage.Handle(new GetProductImageQuery(product.Id.Value, actor), CancellationToken.None);
         Assert.True(fetched.IsSuccess);
-        Assert.Contains($"catalog-bucket/products/{product.Id.Value}/image", fetched.Value.ImageUrl);
+        var key = uowFactory.StoredImage?.S3Key;
+        Assert.NotNull(key);
+        Assert.StartsWith($"products/{product.Id.Value}/", key, StringComparison.Ordinal);
+        Assert.Contains($"catalog-bucket/{key}", fetched.Value.ImageUrl);
 
         // 4. Удаление собственного (не seed/) изображения удаляет объект из S3.
         var deleted = await deleteImage.Handle(new DeleteProductImageCommand(product.Id.Value, actor), CancellationToken.None);
         Assert.True(deleted.IsSuccess);
-        Assert.Single(storage.DeletedKeys, $"products/{product.Id.Value}/image");
+        Assert.Equal(key, Assert.Single(storage.DeletedKeys));
     }
 
     /// <summary>
@@ -502,6 +505,7 @@ public sealed class CatalogApplicationPipelineTests
         private readonly StubProductRepository repository = new(product, initialImage);
 
         internal int BeginCalls { get; private set; }
+        internal ProductImage? StoredImage => this.repository.StoredImage;
 
         public Task<ICatalogUnitOfWork> BeginAsync(
             Guid? actorUserId = null,
@@ -509,15 +513,18 @@ public sealed class CatalogApplicationPipelineTests
             CancellationToken cancellationToken = default)
         {
             BeginCalls++;
-            return Task.FromResult<ICatalogUnitOfWork>(new StubCatalogUnitOfWork(this.repository));
+            return Task.FromResult<ICatalogUnitOfWork>(new StubCatalogUnitOfWork(this.repository, new StubOwnerReadModel(product?.OwnerId.Value)));
         }
 
-        private sealed class StubCatalogUnitOfWork(IProductRepository products) : ICatalogUnitOfWork
+        private sealed class StubCatalogUnitOfWork(IProductRepository products, IOwnerReadModel owners) : ICatalogUnitOfWork
         {
             public IProductRepository Products => products;
-            public IOwnerReadModel Owners => throw new NotImplementedException();
+            public IOwnerReadModel Owners => owners;
             public IProductAuditReader Audit => throw new NotImplementedException();
             public IProcessedIdentityEventRepository IdentityEvents => throw new NotImplementedException();
+
+            public Task AppendOutboxAsync(ProductsFlow.Kernel.Domain.Abstractions.IDomainEvent message,
+                CancellationToken cancellationToken = default) => throw new NotSupportedException();
 
             public Task CommitAsync(CancellationToken cancellationToken = default)
             {
@@ -535,9 +542,22 @@ public sealed class CatalogApplicationPipelineTests
             }
         }
 
+        private sealed class StubOwnerReadModel(Guid? ownerId) : IOwnerReadModel
+        {
+            public Task<OwnerSnapshot?> GetAsync(Guid userId, CancellationToken cancellationToken = default) =>
+                Task.FromResult(userId == ownerId ? new OwnerSnapshot(userId, "user", true, 0) : null);
+
+            public Task<OwnerSnapshot?> LockForWriteAsync(Guid userId, CancellationToken cancellationToken = default) =>
+                GetAsync(userId, cancellationToken);
+
+            public Task<bool> ApplyAsync(Guid userId, string? role, bool? isActive, long outboxId,
+                CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        }
+
         private sealed class StubProductRepository(Product? storedProduct, ProductImage? storedImage) : IProductRepository
         {
             private ProductImage? currentImage = storedImage;
+            internal ProductImage? StoredImage => this.currentImage;
 
             public Task<Product?> GetByIdAsync(ProductId productId, bool forUpdate = false, CancellationToken cancellationToken = default)
             {

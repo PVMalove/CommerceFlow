@@ -7,6 +7,9 @@ namespace ProductsFlow.Catalog.Host.ReadModelWorker;
 /// </summary>
 internal sealed class ReadModelProductEventDto
 {
+    [JsonPropertyName("tenant_id")]
+    public Guid? TenantId { get; init; }
+
     [JsonPropertyName("product_id")]
     public Guid? ProductId { get; init; }
 

@@ -21,8 +21,7 @@ public class IdentityPersistenceIntegrationTests
         await using var postgres = TestInfrastructure.PostgreSql();
         await postgres.StartAsync();
         await using var source = NpgsqlDataSource.Create(postgres.GetConnectionString());
-        var migration = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Migrations", "Identity", "001_initial.sql"));
-        await using (var setup = source.CreateCommand(migration)) await setup.ExecuteNonQueryAsync();
+        await IdentitySqlMigrations.ApplyAsync(source);
         var email = Email.Create("person@example.test").Value;
         var abandoned = User.Register(email, "hash-one");
         await using (var unit = await PostgresIdentityUnitOfWork.BeginAsync(source))

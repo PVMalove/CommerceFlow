@@ -33,6 +33,14 @@ public interface ICatalogProductCardProjector
         SearchRevision searchRevision,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Применяет удаление только в выбранном tenant.</summary>
+    Task<bool> MarkDeletedInTenantAsync(Guid tenantId, ProductId productId, SearchRevision searchRevision,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    /// <summary>Применяет метаданные изображения только в выбранном tenant.</summary>
+    Task ApplyImageMetadataInTenantAsync(Guid tenantId, ProductId productId, string? imageS3Key,
+        DateTimeOffset? imageUpdatedAtUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
+
     /// <summary>
     /// Обновляет метаданные изображения (<c>S3Key</c>, <c>UpdatedAtUtc</c>) в карточке товара.
     /// </summary>

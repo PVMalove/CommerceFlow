@@ -264,22 +264,33 @@ public sealed class CatalogStep4InfrastructureTests
         var search = new OpenSearchProductSearch(httpClient, new SearchCursorCodec(), options, metrics, TimeProvider.System);
 
         // 1. Поиск с ru/en полями и генерацией next_cursor.
-        var page = await search.SearchAsync(
-            new ProductSearchCriteria("смартфон", "phones", 100m, 500m, SearchSortOption.Relevance, 1, null));
+        var tenant = Guid.NewGuid();
+        var searchCriteria = new ProductSearchCriteria("смартфон", "phones", 100m, 500m, SearchSortOption.Relevance, 1, null)
+        {
+            TenantId = tenant
+        };
+        var page = await search.SearchAsync(searchCriteria);
         var item = Assert.Single(page.Items);
         Assert.Equal(productId, item.Id);
         Assert.True(page.PageInfo.HasMore);
         Assert.NotNull(page.PageInfo.NextCursor);
         Assert.Contains("name.ru^3", requests[0].Body);
         Assert.Contains("fuzziness", requests[0].Body);
+        Assert.Contains($"\"tenant_id\":\"{tenant:D}\"", requests[0].Body);
+        Assert.NotEqual(SearchCacheKeyBuilder.Build(searchCriteria),
+            SearchCacheKeyBuilder.Build(searchCriteria with { TenantId = Guid.NewGuid() }));
 
         // 2. Ревизия товара хранится в документе, удаление записывает tombstone.
-        var snapshot = new ProductSearchSnapshot(productId, ownerId, "Phone", "Desc", "phones", 100m, true, 5, BaseTime);
+        var snapshot = new ProductSearchSnapshot(productId, ownerId, "Phone", "Desc", "phones", 100m, true, 5, BaseTime)
+        {
+            TenantId = tenant
+        };
         await search.IndexAsync(snapshot, ownerIsActive: true);
         await search.DeleteAsync(new ProductSearchTombstone(productId, ownerId, 4));
         Assert.Contains(requests, req => req.Method == HttpMethod.Post
             && req.PathAndQuery.Contains("/_update/", StringComparison.Ordinal)
-            && req.Body!.Contains("\"revision\":5", StringComparison.Ordinal));
+            && req.Body!.Contains("\"revision\":5", StringComparison.Ordinal)
+            && req.Body!.Contains($"\"tenant_id\":\"{tenant:D}\"", StringComparison.Ordinal));
         Assert.Contains(requests, req => req.Method == HttpMethod.Post
             && req.PathAndQuery.Contains("/_update/", StringComparison.Ordinal)
             && req.Body!.Contains("\"revision\":4", StringComparison.Ordinal)

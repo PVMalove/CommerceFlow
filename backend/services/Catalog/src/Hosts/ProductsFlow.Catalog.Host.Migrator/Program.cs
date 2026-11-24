@@ -11,6 +11,7 @@ using ProductsFlow.Catalog.Infrastructure.Persistence;
 using ProductsFlow.Catalog.Persistence.SqlServer.Persistence;
 using ProductsFlow.Catalog.ReadModel.Postgres.Schema;
 using ProductsFlow.Catalog.Storage;
+using ProductsFlow.Observability.Core;
 
 string[] supportedCommands =
 [
@@ -37,6 +38,9 @@ var hostArgs = args
     .ToArray();
 
 var builder = Host.CreateApplicationBuilder(hostArgs);
+builder.Services.AddProductsFlowObservability(
+    builder.Configuration,
+    serviceName: "catalog-migrator");
 
 if (command == "--bootstrap-storage")
 {
@@ -78,7 +82,7 @@ if (command == "--reindex-search")
                 row.Price,
                 row.IsActive,
                 row.SearchRevision,
-                row.CreatedAt);
+                row.CreatedAt) { TenantId = row.TenantId };
             await reindexer.IndexRebuildAsync(snapshot, activeOwners.Contains(row.UserId));
             indexedCount++;
         }

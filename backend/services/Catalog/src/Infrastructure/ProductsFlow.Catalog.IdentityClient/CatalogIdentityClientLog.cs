@@ -18,7 +18,7 @@ internal static partial class CatalogIdentityClientLog
         EventId = 5002,
         Level = LogLevel.Warning,
         Message = "Identity service request failed with {ExceptionType}. Returning IDENTITY_UNAVAILABLE.")]
-    internal static partial void TransportFailed(ILogger logger, string exceptionType, Exception exception);
+    internal static partial void TransportFailed(ILogger logger, string exceptionType, Exception? exception);
 
     [LoggerMessage(
         EventId = 5003,

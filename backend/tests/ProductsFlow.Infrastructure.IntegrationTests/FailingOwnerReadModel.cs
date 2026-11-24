@@ -18,6 +18,10 @@ internal sealed class FailingOwnerReadModel(PostgresOwnerReadModel actual, Proje
     }
 
     /// <inheritdoc />
+    public Task<OwnerSnapshot?> LockForWriteAsync(Guid userId, CancellationToken cancellationToken = default) =>
+        actual.LockForWriteAsync(userId, cancellationToken);
+
+    /// <inheritdoc />
     public async Task<bool> ApplyAsync(
         Guid userId,
         string? role,

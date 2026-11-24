@@ -17,4 +17,8 @@ public sealed record ProductCardListCriteria(
     decimal? MaxPrice,
     bool OnlyInStock,
     CatalogProductCardSortOption Sort,
-    string? AfterCursor);
+    string? AfterCursor)
+{
+    /// <summary>Tenant ресурса или запроса. Null используется для доверенных legacy-операций.</summary>
+    public Guid? TenantId { get; init; }
+}

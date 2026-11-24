@@ -23,7 +23,11 @@ public sealed class CatalogReadModelEventParser(IdentityEventParser identityPars
     /// <param name="ProductId">Идентификатор товара.</param>
     /// <param name="ImageS3Key">Ключ объекта в S3/MinIO либо <c>null</c> при удалении.</param>
     /// <param name="ImageUpdatedAtUtc">Время обновления метаданных изображения либо <c>null</c>.</param>
-    public sealed record ImageMetadataProjection(ProductId ProductId, string? ImageS3Key, DateTimeOffset? ImageUpdatedAtUtc);
+    public sealed record ImageMetadataProjection(ProductId ProductId, string? ImageS3Key, DateTimeOffset? ImageUpdatedAtUtc)
+    {
+        /// <summary>Tenant изображения.</summary>
+        public Guid? TenantId { get; init; }
+    }
 
     /// <summary>
     /// Типизированное действие обновления роли/активности владельца в карточках Read-Model.
@@ -117,6 +121,11 @@ public sealed class CatalogReadModelEventParser(IdentityEventParser identityPars
     private static ParsedReadModelEvent ParseProductSnapshot(IncomingEvent message)
     {
         var dto = Deserialize(message.Body.Span, CatalogReadModelEventJsonContext.Default.ReadModelProductEventDto);
+        if (dto.TenantId == Guid.Empty)
+        {
+            throw new InvalidDataException("Catalog event carries an empty tenant.");
+        }
+
         var productId = ProductId.Create(dto.ProductId ?? dto.Id ?? Guid.Empty);
         var ownerId = OwnerId.Create(dto.UserId ?? Guid.Empty);
         var name = ProductName.Create(dto.Name ?? string.Empty);
@@ -146,7 +155,7 @@ public sealed class CatalogReadModelEventParser(IdentityEventParser identityPars
             ownerId.Value,
             status,
             revision.Value,
-            createdAt);
+            createdAt) { TenantId = dto.TenantId };
 
         return new ParsedReadModelEvent(
             CatalogSnapshot: new ProjectProductCatalogSnapshotCommand(productId.Value, revision.Value, state));
@@ -155,6 +164,11 @@ public sealed class CatalogReadModelEventParser(IdentityEventParser identityPars
     private static ParsedReadModelEvent ParseProductTombstone(IncomingEvent message)
     {
         var dto = Deserialize(message.Body.Span, CatalogReadModelEventJsonContext.Default.ReadModelProductEventDto);
+        if (dto.TenantId == Guid.Empty)
+        {
+            throw new InvalidDataException("Catalog event carries an empty tenant.");
+        }
+
         var productId = ProductId.Create(dto.ProductId ?? dto.Id ?? Guid.Empty);
         var revision = SearchRevision.Create(dto.SearchRevision ?? 0);
 
@@ -164,12 +178,17 @@ public sealed class CatalogReadModelEventParser(IdentityEventParser identityPars
         }
 
         return new ParsedReadModelEvent(
-            CatalogSnapshot: new ProjectProductCatalogSnapshotCommand(productId.Value, revision.Value, Snapshot: null));
+            CatalogSnapshot: new ProjectProductCatalogSnapshotCommand(productId.Value, revision.Value, Snapshot: null) { TenantId = dto.TenantId });
     }
 
     private static ParsedReadModelEvent ParseProductImage(IncomingEvent message)
     {
         var dto = Deserialize(message.Body.Span, CatalogReadModelEventJsonContext.Default.ReadModelProductEventDto);
+        if (dto.TenantId == Guid.Empty)
+        {
+            throw new InvalidDataException("Catalog event carries an empty tenant.");
+        }
+
         var productId = ProductId.Create(dto.ProductId ?? dto.Id ?? Guid.Empty);
         if (productId.IsFailure)
         {
@@ -179,7 +198,7 @@ public sealed class CatalogReadModelEventParser(IdentityEventParser identityPars
         if (string.Equals(message.EventType, "product.image_deleted.v2", StringComparison.Ordinal))
         {
             return new ParsedReadModelEvent(
-                ImageMetadata: new ImageMetadataProjection(productId.Value, null, null));
+                ImageMetadata: new ImageMetadataProjection(productId.Value, null, null) { TenantId = dto.TenantId });
         }
 
         var key = dto.ImageS3Key ?? dto.S3Key;
@@ -190,7 +209,7 @@ public sealed class CatalogReadModelEventParser(IdentityEventParser identityPars
 
         var updatedAt = (dto.UpdatedAt ?? dto.OccurredAt ?? DateTimeOffset.UtcNow).ToUniversalTime();
         return new ParsedReadModelEvent(
-            ImageMetadata: new ImageMetadataProjection(productId.Value, key, updatedAt));
+            ImageMetadata: new ImageMetadataProjection(productId.Value, key, updatedAt) { TenantId = dto.TenantId });
     }
 
     private static ParsedReadModelEvent ParseInventory(IncomingEvent message)

@@ -19,4 +19,8 @@ public sealed record ProductSearchCriteria(
     decimal? MaxPrice,
     SearchSortOption Sort,
     int Limit,
-    SearchCursor? Cursor);
+    SearchCursor? Cursor)
+{
+    /// <summary>Tenant ресурса или запроса. Null используется для доверенных legacy-операций.</summary>
+    public Guid? TenantId { get; init; }
+}

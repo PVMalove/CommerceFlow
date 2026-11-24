@@ -30,6 +30,14 @@ public static class SearchCacheKeyBuilder
         using (var writer = new Utf8JsonWriter(buffer))
         {
             writer.WriteStartArray();
+            if (criteria.TenantId is { } tenantId)
+            {
+                writer.WriteStringValue(tenantId);
+            }
+            else
+            {
+                writer.WriteNullValue();
+            }
             WriteNormalized(writer, criteria.Query);
             WriteNormalized(writer, criteria.Category);
             WriteNullableDecimal(writer, criteria.MinPrice);

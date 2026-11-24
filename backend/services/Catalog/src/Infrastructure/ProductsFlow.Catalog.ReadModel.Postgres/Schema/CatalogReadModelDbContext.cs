@@ -53,6 +53,14 @@ internal sealed class CatalogProductCardRowConfiguration : IEntityTypeConfigurat
         builder.HasKey(row => row.ProductId).HasName("catalog_product_cards_pkey");
 
         builder.Property(row => row.ProductId).HasColumnName("product_id").ValueGeneratedNever();
+        builder.Property(row => row.TenantId).HasColumnName("tenant_id");
+        builder.HasIndex(row => new { row.TenantId, row.CreatedAtUtc, row.ProductId })
+            .HasDatabaseName("ix_catalog_cards_tenant_newest")
+            .IsDescending(false, true, true)
+            .HasFilter("status = 'active' AND tenant_id IS NOT NULL");
+        builder.HasIndex(row => new { row.TenantId, row.Price, row.ProductId })
+            .HasDatabaseName("ix_catalog_cards_tenant_price")
+            .HasFilter("status = 'active' AND tenant_id IS NOT NULL");
         builder.Property(row => row.Name).HasColumnName("name").HasMaxLength(200).IsRequired();
         builder.Property(row => row.Description).HasColumnName("description").IsRequired();
         builder.Property(row => row.Price).HasColumnName("price").HasColumnType("numeric(18,2)").IsRequired();

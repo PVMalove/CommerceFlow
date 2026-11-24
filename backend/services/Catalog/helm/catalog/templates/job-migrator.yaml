@@ -9,7 +9,7 @@ metadata:
     app.kubernetes.io/component: migrator
   annotations:
     # ArgoCD PreSync + Helm pre-install/pre-upgrade hook:
-    # Сначала выполняется миграция БД, и только при exit 0 выкатываются API и воркеры.
+    # Сначала выполняется миграция БД (MS SQL + PG Read-Model), и только при exit 0 выкатываются API и воркеры.
     argocd.argoproj.io/hook: PreSync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
     helm.sh/hook: pre-install,pre-upgrade
@@ -38,16 +38,48 @@ spec:
           args:
             {{- toYaml .Values.migrator.args | nindent 12 }}
           env:
-            - name: CatalogReadModelPostgres__ConnectionString
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.secrets.readModelMigratorSecretName }}
-                  key: {{ .Values.secrets.dbConnectionStringKey }}
+            - name: DOTNET_gcServer
+              value: "0"
+            - name: DOTNET_GCHeapHardLimitPercent
+              value: {{ include "catalog.gcHeapHardLimitPercentHex" . | quote }}
+            {{- if .Values.observability.otlpEndpoint }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ .Values.observability.otlpEndpoint | quote }}
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: "grpc"
+            {{- end }}
             - name: CatalogSqlServer__ConnectionString
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.secrets.dbMigratorSecretName }}
+                  name: {{ .Values.secrets.sqlServerMigratorSecretName }}
                   key: {{ .Values.secrets.dbConnectionStringKey }}
+            - name: CatalogReadModelPostgres__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.readModelDbMigratorSecretName }}
+                  key: {{ .Values.secrets.dbConnectionStringKey }}
+            - name: CatalogSearch__OpenSearchAddress
+              value: {{ .Values.config.openSearchAddress | quote }}
+            - name: CatalogSearch__IndexAlias
+              value: {{ .Values.config.openSearchIndexAlias | quote }}
+            - name: CatalogStorage__Endpoint
+              value: {{ .Values.config.storageEndpoint | quote }}
+            - name: CatalogStorage__PublicEndpoint
+              value: {{ .Values.config.storagePublicEndpoint | quote }}
+            - name: CatalogStorage__BucketName
+              value: {{ .Values.config.storageBucketName | quote }}
+            - name: CatalogStorage__AccessKey
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.storageSecretName }}
+                  key: {{ .Values.secrets.storageAccessKeyKey }}
+                  optional: true
+            - name: CatalogStorage__SecretKey
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.storageSecretName }}
+                  key: {{ .Values.secrets.storageSecretKeyKey }}
+                  optional: true
           resources:
             {{- toYaml .Values.migrator.resources | nindent 12 }}
           securityContext:

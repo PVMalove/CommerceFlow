@@ -83,7 +83,7 @@ public sealed class OpenSearchProductSearch(
         await EnsureIndexAsync(cancellationToken);
 
         var body = BuildProductUpdate(snapshot, ownerIsActive, ownerVersion,
-            snapshot.ProductId, snapshot.UserId, snapshot.SearchRevision);
+            snapshot.ProductId, snapshot.UserId, snapshot.SearchRevision, snapshot.TenantId);
         await WriteProductAsync(IndexAlias, snapshot.ProductId, body, isAlias: true, ignoreMissing: false, cancellationToken);
         await WriteProductAsync(RebuildAlias, snapshot.ProductId, body, isAlias: true, ignoreMissing: true, cancellationToken);
     }
@@ -99,7 +99,7 @@ public sealed class OpenSearchProductSearch(
             ?? throw new InvalidOperationException("Search reindex has not been started.");
 
         var body = BuildProductUpdate(snapshot, ownerIsActive, 0,
-            snapshot.ProductId, snapshot.UserId, snapshot.SearchRevision);
+            snapshot.ProductId, snapshot.UserId, snapshot.SearchRevision, snapshot.TenantId);
         return WriteProductAsync(target, snapshot.ProductId, body, isAlias: false, ignoreMissing: false, cancellationToken);
     }
 
@@ -177,7 +177,7 @@ public sealed class OpenSearchProductSearch(
         ArgumentNullException.ThrowIfNull(tombstone);
 
         await EnsureIndexAsync(cancellationToken);
-        var body = BuildProductUpdate(null, false, 0, tombstone.ProductId, tombstone.UserId, tombstone.SearchRevision);
+        var body = BuildProductUpdate(null, false, 0, tombstone.ProductId, tombstone.UserId, tombstone.SearchRevision, tombstone.TenantId);
         await WriteProductAsync(IndexAlias, tombstone.ProductId, body, isAlias: true, ignoreMissing: false, cancellationToken);
         await WriteProductAsync(RebuildAlias, tombstone.ProductId, body, isAlias: true, ignoreMissing: true, cancellationToken);
     }
@@ -242,10 +242,15 @@ public sealed class OpenSearchProductSearch(
     }
 
     private const string ApplyProductScript = """
+        if (ctx._source.search_revision != null && ctx._source.tenant_id != params.tenant_id) {
+            ctx.op = 'none';
+            return;
+        }
         boolean changed = false;
         if (ctx._source.search_revision == null || ctx._source.search_revision < params.revision) {
             def ownerActivity = ctx._source.owner_is_active;
             ctx._source.putAll(params.product);
+            if (params.tenant_id != null) { ctx._source.tenant_id = params.tenant_id; }
             if (ownerActivity != null) { ctx._source.owner_is_active = ownerActivity; }
             ctx._source.search_revision = params.revision;
             changed = true;
@@ -259,7 +264,7 @@ public sealed class OpenSearchProductSearch(
         """;
 
     private static byte[] BuildProductUpdate(ProductSearchSnapshot? snapshot, bool ownerIsActive, long ownerVersion,
-        Guid productId, Guid ownerId, int revision)
+        Guid productId, Guid ownerId, int revision, Guid? tenantId)
     {
         var buffer = new ArrayBufferWriter<byte>(512);
         using var writer = new Utf8JsonWriter(buffer);
@@ -272,6 +277,14 @@ public sealed class OpenSearchProductSearch(
         writer.WriteString("source", ApplyProductScript);
         writer.WriteStartObject("params");
         writer.WriteNumber("revision", revision);
+        if (tenantId.HasValue)
+        {
+            writer.WriteString("tenant_id", tenantId.Value);
+        }
+        else
+        {
+            writer.WriteNull("tenant_id");
+        }
         writer.WriteNumber("owner_version", ownerVersion);
         writer.WriteBoolean("owner_active", ownerIsActive);
         writer.WriteBoolean("has_owner", snapshot is not null);
@@ -365,6 +378,11 @@ public sealed class OpenSearchProductSearch(
                 var body = await response.Content.ReadAsStringAsync(cancellationToken);
                 if (body.Contains("resource_already_exists_exception", StringComparison.Ordinal))
                 {
+                    // An index created by an earlier release needs the keyword mapping before its first tenant write.
+                    using var mapping = CreateJsonContent("""{"properties":{"tenant_id":{"type":"keyword"}}}""");
+                    using var mappingResponse = await httpClient.PutAsync(
+                        $"/{Uri.EscapeDataString(IndexAlias)}/_mapping", mapping, cancellationToken);
+                    mappingResponse.EnsureSuccessStatusCode();
                     this.indexReady = true;
                     return;
                 }
@@ -392,6 +410,15 @@ public sealed class OpenSearchProductSearch(
 
         writer.WritePropertyName("filter"u8);
         writer.WriteStartArray();
+
+        if (criteria.TenantId is { } tenantId)
+        {
+            writer.WriteStartObject();
+            writer.WriteStartObject("term"u8);
+            writer.WriteString("tenant_id"u8, tenantId);
+            writer.WriteEndObject();
+            writer.WriteEndObject();
+        }
 
         writer.WriteStartObject();
         writer.WritePropertyName("term"u8);
@@ -582,6 +609,7 @@ public sealed class OpenSearchProductSearch(
               "user_id": { "type": "keyword" },
               "category": { "type": "keyword", "normalizer": "lowercase" },
               "price": { "type": "double" },
+              "tenant_id": { "type": "keyword" },
               "is_active": { "type": "boolean" },
               "owner_is_active": { "type": "boolean" },
               "owner_version": { "type": "long" },

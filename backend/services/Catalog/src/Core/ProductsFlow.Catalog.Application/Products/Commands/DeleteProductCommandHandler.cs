@@ -1,3 +1,4 @@
+using ProductsFlow.Catalog.Domain.Specifications;
 using CSharpFunctionalExtensions;
 using ProductsFlow.Catalog.Application.Authorization;
 using ProductsFlow.Catalog.Application.Errors;
@@ -31,6 +32,7 @@ public sealed class DeleteProductCommandHandler(
         }
 
         OwnerId ownerId;
+        OwnerSnapshot? writer;
         await using (var readUnit = await transactions.BeginAsync(cancellationToken: cancellationToken))
         {
             var existing = await readUnit.Products.GetSnapshotAsync(productId.Value, cancellationToken);
@@ -40,17 +42,25 @@ public sealed class DeleteProductCommandHandler(
             }
 
             ownerId = existing.OwnerId;
+            writer = await readUnit.Owners.GetAsync(command.Actor.Id, cancellationToken);
         }
 
-        var access = await authorizer.RequireOwnerOrAdminAsync(command.Actor, ownerId, cancellationToken);
-        if (access.IsFailure)
+        var hydrated = await authorizer.HydrateWriterAsync(command.Actor, ownerId.Value, writer, cancellationToken);
+        if (hydrated.IsFailure)
         {
-            return UnitResult.Failure(access.Error);
+            return UnitResult.Failure(hydrated.Error);
         }
 
         await using var unit = await transactions.BeginAsync(
             actorUserId: command.Actor.Id,
             cancellationToken: cancellationToken);
+
+        var access = await authorizer.RequireActiveWriterAsync(
+            unit.Owners, command.Actor, ownerId.Value, hydrated.Value, cancellationToken);
+        if (access.IsFailure)
+        {
+            return UnitResult.Failure(access.Error);
+        }
 
         var product = await unit.Products.GetByIdAsync(productId.Value, forUpdate: true, cancellationToken);
         if (product is null)

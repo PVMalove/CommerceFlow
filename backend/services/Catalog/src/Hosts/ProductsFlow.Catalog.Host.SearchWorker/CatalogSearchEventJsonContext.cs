@@ -7,6 +7,9 @@ namespace ProductsFlow.Catalog.Host.SearchWorker;
 /// </summary>
 internal sealed class ProductEventPayloadDto
 {
+    [JsonPropertyName("tenant_id")]
+    public Guid? TenantId { get; init; }
+
     [JsonPropertyName("product_id")]
     public Guid? ProductId { get; init; }
 

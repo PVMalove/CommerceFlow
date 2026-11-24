@@ -1,6 +1,14 @@
+using ProductsFlow.Catalog.Application.Decorators;
 using ProductsFlow.Catalog.Worker;
+using ProductsFlow.Observability.Core;
 
 var builder = Host.CreateApplicationBuilder(args);
+
+builder.Services.AddProductsFlowObservability(
+    builder.Configuration,
+    serviceName: "catalog-owner-worker",
+    meterNames: [CatalogApplicationMetrics.MeterName],
+    activitySourceNames: ["ProductsFlow.Messaging.RabbitMq", "ProductsFlow.Messaging.RabbitMq.Events"]);
 
 var useLegacyPostgres = string.Equals(
     builder.Configuration["CatalogWorker:PersistenceProvider"],

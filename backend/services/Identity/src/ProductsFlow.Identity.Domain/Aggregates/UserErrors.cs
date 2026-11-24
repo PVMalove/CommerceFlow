@@ -21,6 +21,10 @@ public static class UserErrors
     public static DomainError AlreadyDeactivated() =>
         DomainError.Conflict("already_deactivated", "Пользователь уже деактивирован");
 
+    /// <summary>Операция ожидает подтверждения Catalog.</summary>
+    public static DomainError DeactivationPending() =>
+        DomainError.Conflict("deactivation_pending", "Деактивация ожидает подтверждения Catalog");
+
     /// <summary>
     /// Возвращает ошибку: Удалённая учётная запись не может быть активирована.
     /// </summary>

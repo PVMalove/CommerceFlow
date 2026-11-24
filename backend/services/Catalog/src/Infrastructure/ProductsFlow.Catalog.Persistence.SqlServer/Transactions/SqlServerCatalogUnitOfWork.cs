@@ -2,6 +2,8 @@ using Microsoft.EntityFrameworkCore.Storage;
 using ProductsFlow.Catalog.Domain.Repositories;
 using ProductsFlow.Catalog.Domain.UnitOfWork;
 using ProductsFlow.Catalog.Persistence.SqlServer.Persistence;
+using ProductsFlow.Kernel.Domain.Abstractions;
+using ProductsFlow.Kernel.Platform.Outbox;
 
 namespace ProductsFlow.Catalog.Persistence.SqlServer.Transactions;
 
@@ -15,7 +17,9 @@ public sealed class SqlServerCatalogUnitOfWork(
     IProductRepository products,
     IOwnerReadModel owners,
     IProductAuditReader audit,
-    IProcessedIdentityEventRepository identityEvents) : ICatalogUnitOfWork
+    IProcessedIdentityEventRepository identityEvents,
+    ITransactionalEventOutbox outbox,
+    string? traceContext) : ICatalogUnitOfWork
 {
     private bool completed;
 
@@ -30,6 +34,10 @@ public sealed class SqlServerCatalogUnitOfWork(
 
     /// <inheritdoc />
     public IProcessedIdentityEventRepository IdentityEvents => identityEvents;
+
+    /// <inheritdoc />
+    public Task AppendOutboxAsync(IDomainEvent message, CancellationToken cancellationToken = default) =>
+        outbox.AppendAsync([message], traceContext, cancellationToken);
 
     /// <inheritdoc />
     public async Task CommitAsync(CancellationToken cancellationToken = default)

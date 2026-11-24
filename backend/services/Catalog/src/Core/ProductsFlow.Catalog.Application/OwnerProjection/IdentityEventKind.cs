@@ -33,5 +33,8 @@ public enum IdentityEventKind
     /// <summary>
     /// Смена пароля без влияния на роль и активность (<c>user.password_changed.v1</c>).
     /// </summary>
-    PasswordChanged = 6
+    PasswordChanged = 6,
+
+    /// <summary>Запрос на фиксацию барьера записи владельца.</summary>
+    DeactivationRequested = 7
 }

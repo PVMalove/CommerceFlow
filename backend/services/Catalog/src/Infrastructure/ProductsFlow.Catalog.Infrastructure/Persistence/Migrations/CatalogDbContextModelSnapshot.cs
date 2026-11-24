@@ -22,6 +22,21 @@ namespace ProductsFlow.Catalog.Infrastructure.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("ProductsFlow.Catalog.Domain.UnitOfWork.CatalogTenantMembership", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("TenantId", "UserId");
+
+                    b.ToTable("catalog_tenant_memberships", (string)null);
+                });
+
             modelBuilder.Entity("ProductsFlow.Catalog.Infrastructure.Persistence.Models.OwnerRow", b =>
                 {
                     b.Property<Guid>("UserId")
@@ -111,6 +126,10 @@ namespace ProductsFlow.Catalog.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("product_id");
 
+                    b.Property<Guid?>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
                     b.HasKey("Id")
                         .HasName("product_audit_log_pkey");
 
@@ -149,6 +168,10 @@ namespace ProductsFlow.Catalog.Infrastructure.Persistence.Migrations
                     b.Property<int>("SizeBytes")
                         .HasColumnType("integer")
                         .HasColumnName("size_bytes");
+
+                    b.Property<Guid?>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
 
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("timestamp with time zone")
@@ -203,6 +226,10 @@ namespace ProductsFlow.Catalog.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("search_revision");
 
+                    b.Property<Guid?>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid")
                         .HasColumnName("user_id");
@@ -221,6 +248,12 @@ namespace ProductsFlow.Catalog.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("IsActive", "CreatedAt", "Id")
                         .HasDatabaseName("ix_products_is_active_created_at_id");
+
+                    b.HasIndex("TenantId", "IsActive", "CreatedAt", "Id")
+                        .HasDatabaseName("ix_catalog_products_tenant_created");
+
+                    b.HasIndex("TenantId", "IsActive", "Price", "Id")
+                        .HasDatabaseName("ix_catalog_products_tenant_price");
 
                     b.ToTable("products", (string)null);
                 });

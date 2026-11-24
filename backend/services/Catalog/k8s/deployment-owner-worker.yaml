@@ -18,6 +18,7 @@ spec:
         app.kubernetes.io/part-of: productsflow
         app.kubernetes.io/component: worker
     spec:
+      terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
         seccompProfile:
@@ -27,12 +28,22 @@ spec:
           image: productsflow/catalog-owner-worker:latest
           imagePullPolicy: IfNotPresent
           env:
+            - name: DOTNET_gcServer
+              value: "1"
+            - name: DOTNET_GCDynamicAdaptationMode
+              value: "1"
             - name: DOTNET_GCHeapHardLimitPercent
               value: "0x4B"
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: http://otel-collector:4317
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: grpc
+            - name: Observability__ShutdownTimeoutSeconds
+              value: "20"
             - name: CatalogSqlServer__ConnectionString
               valueFrom:
                 secretKeyRef:
-                  name: catalog-db-runtime-secret
+                  name: catalog-sqlserver-runtime-secret
                   key: connection-string
             - name: RabbitMq__Address
               value: amqp://rabbitmq:5672/
@@ -46,6 +57,10 @@ spec:
                 secretKeyRef:
                   name: catalog-rabbitmq-secret
                   key: password
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "5"]
           resources:
             requests:
               cpu: 100m

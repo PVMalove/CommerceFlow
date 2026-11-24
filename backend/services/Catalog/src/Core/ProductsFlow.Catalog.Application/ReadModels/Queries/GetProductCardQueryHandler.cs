@@ -22,12 +22,14 @@ namespace ProductsFlow.Catalog.Application.ReadModels.Queries;
 /// <param name="authorizer">Проверка прав администратора (вызывается только для скрытых карточек при наличии токена).</param>
 /// <param name="urlBuilder">Опциональный генератор подписанных URL (<see cref="ValueTask{TResult}"/>).</param>
 /// <param name="storageOptionsMonitor">Опциональная конфигурация бакета изображений.</param>
+/// <param name="tenant">Tenant запроса.</param>
 public sealed class GetProductCardQueryHandler(
     ICatalogProductCardReader cardReader,
     ProductVisibilityPolicy visibilityPolicy,
     ProductAuthorizer authorizer,
     IProductImageUrlBuilder? urlBuilder = null,
-    IOptionsMonitor<ProductImageStorageOptions>? storageOptionsMonitor = null)
+    IOptionsMonitor<ProductImageStorageOptions>? storageOptionsMonitor = null,
+    CatalogRequestTenant? tenant = null)
     : IQueryHandler<GetProductCardQuery, CatalogProductCardView>
 {
     /// <inheritdoc />
@@ -41,7 +43,9 @@ public sealed class GetProductCardQueryHandler(
             return Result.Failure<CatalogProductCardView, DomainError>(CatalogApplicationErrors.ProductNotFound());
         }
 
-        var record = await cardReader.GetByIdAsync(productId.Value, cancellationToken);
+        var record = tenant is null
+            ? await cardReader.GetByIdAsync(productId.Value, cancellationToken)
+            : await cardReader.GetByIdInTenantAsync(tenant.Id, productId.Value, cancellationToken);
         if (record is null || record.Status == ProductStatus.Deleted)
         {
             return Result.Failure<CatalogProductCardView, DomainError>(CatalogApplicationErrors.ProductNotFound());

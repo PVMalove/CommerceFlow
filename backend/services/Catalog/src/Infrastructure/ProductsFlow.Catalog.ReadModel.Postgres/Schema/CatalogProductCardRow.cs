@@ -7,6 +7,9 @@ namespace ProductsFlow.Catalog.ReadModel.Postgres.Schema;
 /// </summary>
 public sealed class CatalogProductCardRow
 {
+    /// <summary>Tenant карточки. Существующие карточки без сопоставления остаются в карантине.</summary>
+    public Guid? TenantId { get; set; }
+
     /// <summary>
     /// Идентификатор товара (первичный ключ).
     /// </summary>

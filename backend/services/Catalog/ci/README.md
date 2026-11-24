@@ -1,27 +1,41 @@
 # Jenkins CI для Catalog — Памятка по пайплайну и подсказки
 
-Файл [`Jenkinsfile`](Jenkinsfile) реализует **Declarative Pipeline** для сборки, тестирования, упаковки 5 Docker-образов и обновления GitOps-манифестов для ArgoCD.
+Файл [`Jenkinsfile`](Jenkinsfile) реализует **Declarative Pipeline** для сборки, архитектурного и модульного тестирования с отчётом покрытия (`coverlet.collector`), опционального прогона Polyglot Testcontainers, проверки Helm-чарта, параллельной сборки **6 Docker-образов** и обновления GitOps-манифестов для ArgoCD.
 
 ---
 
-## 1. Из каких этапов (Stages) состоит пайплайн
+## 1. Этапы (Stages) пайплайна
 
-1. **`Prepare Version`** — вычисляет неизменяемый тег образа `sha-<7 символов git commit>` (если `IMAGE_TAG` не задан вручную). Использование `latest` в продакшене ломает воспроизводимость и откаты!
-2. **`Restore & Build (.NET 10)`** — `dotnet restore` + строгий `dotnet build -c Release --no-restore -p:GenerateDocumentationFile=true -warnaserror`. Любая отсутствующая XML-документация (`CS1591`) или уязвимость NuGet останавливают сборку до тестов и Docker.
-3. **`Unit Tests`** — `dotnet test --no-build` (не пересобирает повторно), сохраняет `.trx`-отчёт в артефакты сборки через `post { always }`.
-4. **`Helm Lint & Template Check`** — проверяет чарт `helm/catalog` на `values-dev.yaml` и `values-prod.yaml` до публикации образов.
-5. **`Build Docker Images (5 targets)`** — запускает **параллельно** (`parallel { ... }`) сборку всех 5 target'ов из `services/Catalog/Dockerfile` (`api`, `migrator`, `owner-worker`, `outbox-worker`, `search-worker`) с `DOCKER_BUILDKIT=1` (кэш слоёв `restore` используется повторно).
-6. **`Push Images to Registry`** — выполняется только на ветке `main` или при явном флаге `PUSH_IMAGES=true`. Логин делается через `withCredentials` и `--password-stdin` (пароль не попадает в `ps` и логи Jenkins).
-7. **`Update Helm Values (ArgoCD GitOps)`** — обновляет `global.imageTag` в `helm/catalog/values-<env>.yaml` (разделение CI и CD: Jenkins отвечает за сборку/артефакты и обновление Git, а фактический деплой в Kubernetes выполняет **ArgoCD**!).
+| # | Stage | Что делает | Условие запуска |
+| --- | --- | --- | --- |
+| 1 | **`Prepare Version`** | Вычисляет неизменяемый тег `sha-<7 символов git commit>` (если `IMAGE_TAG` не передан вручную). Использование `latest` в продакшене ломает воспроизводимость и откаты. | Всегда |
+| 2 | **`Restore & Build (.NET 10)`** | `dotnet restore ProductsFlow.sln` + строгий `dotnet build -c Release --no-restore -p:GenerateDocumentationFile=true -warnaserror`. Любой пропуск XML-документации (`CS1591`), ошибка контракта или CVE останавливают сборку до тестов и Docker. | Всегда |
+| 3 | **`Unit & Architecture Tests (Coverage)`** | `dotnet test ProductsFlow.sln -c Release --no-build --collect:"XPlat Code Coverage"` — прогоняет все модульные и архитектурные тесты (`CatalogArchitectureTests`) без пересборки и архивирует `.trx` + `coverage.cobertura.xml`. | Всегда |
+| 4 | **`Integration Tests (Polyglot Testcontainers)`** | Запускает реальные контейнерные тесты MS SQL Server + PostgreSQL Read-Model (`ProductsFlow.Infrastructure.IntegrationTests`) со сборкой `-warnaserror` и фильтром `Catalog\|ProductEventSourcingIntegrationTests`, архивирует `.trx`. | `RUN_INTEGRATION_TESTS == true` |
+| 5 | **`Helm Lint & Template Check`** | Выполняет `helm lint` и `helm template` чарта `helm/catalog` на обеих конфигурациях (`values-dev.yaml` и `values-prod.yaml`) до сборки образов. | Всегда (при наличии `helm` на агенте) |
+| 6 | **`Build Docker Images (6 targets)`** | Параллельно (`parallel { ... }`) собирает 6 образов из `services/Catalog/Dockerfile` (`api`, `migrator`, `owner-worker`, `outbox-worker`, `search-worker`, `readmodel-worker`) с `DOCKER_BUILDKIT=1` (общий кэш слоя `dotnet restore`). | Всегда |
+| 7 | **`Push Images to Registry`** | Логинится через `withCredentials` + `--password-stdin` (секрет не попадает в `ps` и логи) и публикует все 6 образов с общим тегом `${RESOLVED_IMAGE_TAG}`. | Ветка `main` или `PUSH_IMAGES == true` |
+| 8 | **`Update Helm Values (ArgoCD GitOps)`** | Обновляет `global.imageTag` в `helm/catalog/values-<env>.yaml` — разделение ответственности CI (Jenkins собирает и фиксирует тег в Git) и CD (ArgoCD выполняет `PreSync` миграцию и rolling update в кластере). | `GITOPS_ENV != 'none'` и (`main` или `PUSH_IMAGES == true`) |
 
 ---
 
-## 2. Подсказки по настройке Jenkins
+## 2. Параметры сборки
 
-- **Требования к Jenkins-агенту:** установленные `.NET 10 SDK` (версия из `backend/global.json`), `docker` с BuildKit, `git` и (желательно) `helm`. В кластере Kubernetes агенты удобно запускать динамически через Kubernetes Plugin с pod-шаблоном (контейнеры `dotnet-sdk` + `kaniko`/`buildkit` + `helm`).
-- **Обязательные Credentials (Manage Jenkins → Credentials):**
+| Параметр | По умолчанию | Назначение |
+| --- | --- | --- |
+| `IMAGE_TAG` | `""` (`sha-<short_commit>`) | Ручное переопределение тега (например, `v1.4.0` для релиза) |
+| `RUN_INTEGRATION_TESTS` | `false` | Включает стадию Polyglot Testcontainers (требует Docker daemon на Jenkins-агенте) |
+| `PUSH_IMAGES` | `false` | Принудительная публикация образов из feature/release веток |
+| `GITOPS_ENV` | `none` (`none` / `dev` / `prod`) | Какой `values-<env>.yaml` обновить для ArgoCD |
+
+---
+
+## 3. Подсказки по настройке Jenkins
+
+- **Требования к Jenkins-агенту:** `.NET 10 SDK` (версия из `backend/global.json`), `docker` с BuildKit, `git` и `helm`. В Kubernetes удобно использовать динамические агенты через Kubernetes Plugin (pod-шаблон с контейнерами `dotnet-sdk` + `buildkit`/`dind` + `helm`).
+- **Обязательные Credentials (`Manage Jenkins → Credentials`):**
   - `productsflow-registry-creds` (`Username with password`) — доступ на push в `REGISTRY` (`ghcr.io` / Harbor / корпоративный registry).
-  - `productsflow-gitops-creds` (`Username with password`) — токен с правом коммита в ветку/репозиторий GitOps.
-- **`disableConcurrentBuilds()` и `timeout(25m)`:** защищают агент от гонок за workspace/кэш и от зависших сборок.
-- **`post { always { docker logout ...; cleanWs() } }`:** гарантирует удаление временных секретов Docker-сессии и очистку диска агента даже при падении пайплайна.
-- **Multibranch Pipeline:** в Jenkins создай *Multibranch Pipeline* и укажи Script Path = `backend/services/Catalog/ci/Jenkinsfile` — тогда на PR будут прогоняться Build + Tests + Helm Lint + локальный Docker Build без push, а на `main` автоматически пойдёт публикация образов.
+  - `productsflow-gitops-creds` (`Username with password`) — токен с правом коммита в GitOps-репозиторий.
+- **Просмотр покрытия кода:** установите в Jenkins плагин **Coverage Plugin** (`recordCoverage(tools: [[parser: 'COBERTURA', pattern: 'backend/TestResults/unit/**/coverage.cobertura.xml']])`) поверх архивируемых Cobertura XML-отчётов.
+- **Гигиена и защита агента:** `disableConcurrentBuilds()` защищает кэш/workspace от гонок, `timeout(25m)` прерывает зависшие сборки, а `post { always { docker logout ...; cleanWs() } }` удаляет сессию registry и временные файлы даже при падении пайплайна.
+- **Multibranch Pipeline:** укажите Script Path = `backend/services/Catalog/ci/Jenkinsfile` — на PR будут выполняться Build + Unit/Architecture Tests + Coverage + Helm Lint + Docker Build без push, а на `main` — публикация 6 образов и обновление GitOps.

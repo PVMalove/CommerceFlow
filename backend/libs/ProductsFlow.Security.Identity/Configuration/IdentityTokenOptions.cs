@@ -14,6 +14,12 @@ public sealed class IdentityTokenOptions
         set;
     }
 
+    /// <summary>Проверять метаданные OIDC и профиль access token Keycloak.</summary>
+    public bool UseKeycloak { get; set; }
+
+    /// <summary>Допускает HTTP только на loopback в тестовых хостах.</summary>
+    public bool AllowLoopbackHttp { get; set; }
+
     /// <summary>
     /// Ожидаемый издатель токена; по умолчанию соответствует Python Identity.
     /// </summary>

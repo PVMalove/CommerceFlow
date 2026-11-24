@@ -119,7 +119,7 @@ public sealed class CatalogSearchEventParser(IdentityEventParser identityParser)
                 dto.Price.Value,
                 isActive,
                 searchRevision,
-                createdAt.ToUniversalTime()));
+                createdAt.ToUniversalTime()) { TenantId = dto.TenantId });
     }
 
     private static ParsedSearchEvent ParseProductTombstone(IncomingEvent message)
@@ -135,7 +135,7 @@ public sealed class CatalogSearchEventParser(IdentityEventParser identityParser)
         }
 
         return new ParsedSearchEvent(
-            Tombstone: new ProductSearchTombstone(productId, userId, searchRevision));
+            Tombstone: new ProductSearchTombstone(productId, userId, searchRevision) { TenantId = dto.TenantId });
     }
 
     private static ProductEventPayloadDto DeserializeProductDto(ReadOnlySpan<byte> utf8Payload)
@@ -143,7 +143,9 @@ public sealed class CatalogSearchEventParser(IdentityEventParser identityParser)
         try
         {
             return JsonSerializer.Deserialize(utf8Payload, CatalogSearchEventJsonContext.Default.ProductEventPayloadDto)
-                   ?? throw new InvalidDataException("Product event JSON deserialized to null.");
+                   is { } dto && dto.TenantId != Guid.Empty
+                ? dto
+                : throw new InvalidDataException("Product event carries invalid tenant data.");
         }
         catch (JsonException exception)
         {

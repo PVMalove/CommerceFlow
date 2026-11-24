@@ -21,6 +21,8 @@ public sealed class User
         Role = state.Role;
         IsActive = state.IsActive;
         IsDeleted = state.IsDeleted;
+        PendingDeactivationId = state.PendingDeactivationId;
+        Version = state.Version;
     }
 
     /// <summary>
@@ -76,6 +78,12 @@ public sealed class User
         private set;
     }
 
+    /// <summary>Операция, ожидающая подтверждения барьера Catalog.</summary>
+    public Guid? PendingDeactivationId { get; private set; }
+
+    /// <summary>Ревизия сохранённого состояния.</summary>
+    public long Version { get; private set; }
+
     /// <summary>
     /// Накопленные доменные события; чтение не очищает буфер.
     /// </summary>
@@ -90,6 +98,13 @@ public sealed class User
         var events = this.events.ToArray();
         this.events.Clear();
         return events;
+    }
+
+    /// <summary>Принимает новую ревизию после записи и очищает записанные события.</summary>
+    public void AcceptChanges(long version)
+    {
+        Version = version;
+        this.events.Clear();
     }
 
     /// <summary>
@@ -116,7 +131,11 @@ public sealed class User
     /// Возвращает снимок состояния, необходимый для восстановления агрегата.
     /// </summary>
     /// <returns>Снимок текущих полей; его создание не очищает события.</returns>
-    public UserState Snapshot() => new(Id, Email, PasswordHash, Role, IsActive, IsDeleted);
+    public UserState Snapshot() => new(Id, Email, PasswordHash, Role, IsActive, IsDeleted)
+    {
+        PendingDeactivationId = PendingDeactivationId,
+        Version = Version
+    };
 
     /// <summary>
     /// Заменяет хеш пароля активного пользователя и создаёт событие изменения.
@@ -136,19 +155,38 @@ public sealed class User
     }
 
     /// <summary>
-    /// Деактивирует пользователя и создаёт событие; повтор возвращает конфликт.
+    /// Закрывает выдачу полномочий и ставит операцию в ожидание барьера записи Catalog.
     /// </summary>
     /// <returns>Успех либо доменная ошибка; при отказе состояние агрегата не изменяется.</returns>
     public UnitResult<DomainError> Deactivate()
     {
+        if (PendingDeactivationId.HasValue)
+        {
+            return UnitResult.Success<DomainError>();
+        }
+
         if (!IsActive)
         {
             return UnitResult.Failure(UserErrors.AlreadyDeactivated());
         }
 
         IsActive = false;
-        this.events.Add(new("user.deactivated.v1", Id));
+        PendingDeactivationId = Guid.NewGuid();
+        this.events.Add(new UserEvent("user.deactivation_requested.v1", Id) { OperationId = PendingDeactivationId });
         return UnitResult.Success<DomainError>();
+    }
+
+    /// <summary>Завершает ожидающую операцию по подтверждённому идентификатору.</summary>
+    public bool ConfirmDeactivation(Guid operationId)
+    {
+        if (PendingDeactivationId != operationId)
+        {
+            return false;
+        }
+
+        PendingDeactivationId = null;
+        this.events.Add(new UserEvent("user.deactivated.v1", Id) { OperationId = operationId });
+        return true;
     }
 
     /// <summary>
@@ -160,6 +198,11 @@ public sealed class User
         if (IsDeleted)
         {
             return UnitResult.Failure(UserErrors.UserDeleted());
+        }
+
+        if (PendingDeactivationId.HasValue)
+        {
+            return UnitResult.Failure(UserErrors.DeactivationPending());
         }
 
         if (IsActive)
@@ -181,6 +224,11 @@ public sealed class User
         if (IsDeleted)
         {
             return UnitResult.Failure(UserErrors.AlreadyDeleted());
+        }
+
+        if (PendingDeactivationId.HasValue)
+        {
+            return UnitResult.Failure(UserErrors.DeactivationPending());
         }
 
         Email = Email.Create($"deleted-{Id:D}@tombstone.invalid").Value;

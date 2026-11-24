@@ -12,12 +12,19 @@ namespace ProductsFlow.Messaging.RabbitMq.Outbox;
 public sealed class RabbitMqOutboxTransport : IOutboxTransport, IAsyncDisposable
 {
     private readonly IChannel channel;
+    private readonly Func<string, (string Exchange, string RoutingKey)>? routing;
 
     /// <summary>
     /// Принимает выделенный канал с включёнными publisher confirms и отслеживанием подтверждений.
     /// </summary>
     /// <param name="channel">Канал, владение которым передаётся транспорту.</param>
-    public RabbitMqOutboxTransport(IChannel channel) => this.channel = channel;
+    /// <param name="routing">Необязательный выбор адресата для событий, требующих конкретную очередь.</param>
+    public RabbitMqOutboxTransport(IChannel channel,
+        Func<string, (string Exchange, string RoutingKey)>? routing = null)
+    {
+        this.channel = channel;
+        this.routing = routing;
+    }
 
     /// <summary>
     /// Показывает, открыт ли канал; закрытый транспорт требуется создать заново.
@@ -45,7 +52,9 @@ public sealed class RabbitMqOutboxTransport : IOutboxTransport, IAsyncDisposable
         };
         try
         {
-            await this.channel.BasicPublishAsync(Kernel.Platform.Outbox.Outbox.EventsExchange, message.EventType,
+            var (exchange, key) = this.routing?.Invoke(message.EventType)
+                ?? (Kernel.Platform.Outbox.Outbox.EventsExchange, message.EventType);
+            await this.channel.BasicPublishAsync(exchange, key,
                 mandatory: true, properties, JsonSerializer.SerializeToUtf8Bytes(message.Payload), cancellationToken);
             return true;
         }

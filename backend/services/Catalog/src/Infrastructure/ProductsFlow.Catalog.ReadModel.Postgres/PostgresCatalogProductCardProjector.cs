@@ -36,6 +36,7 @@ public sealed class PostgresCatalogProductCardProjector(
         await using var command = dataSource.CreateCommand(CatalogReadModelSql.UpsertCatalogSnapshotSql);
         command.CommandTimeout = optionsMonitor.CurrentValue.CommandTimeoutSeconds;
         command.Parameters.Add(new NpgsqlParameter("@product_id", NpgsqlDbType.Uuid) { Value = snapshot.Id.Value });
+        AddTenantParameter(command, snapshot.TenantId);
         command.Parameters.Add(new NpgsqlParameter("@name", NpgsqlDbType.Varchar) { Value = snapshot.Name.Value });
         command.Parameters.Add(new NpgsqlParameter("@description", NpgsqlDbType.Text) { Value = snapshot.Description });
         command.Parameters.Add(new NpgsqlParameter("@price", NpgsqlDbType.Numeric) { Value = snapshot.Price.Value });
@@ -55,12 +56,20 @@ public sealed class PostgresCatalogProductCardProjector(
     }
 
     /// <inheritdoc />
-    public async Task<bool> MarkDeletedAsync(
-        ProductId productId,
-        SearchRevision searchRevision,
-        CancellationToken cancellationToken = default)
+    public Task<bool> MarkDeletedAsync(
+        ProductId productId, SearchRevision searchRevision, CancellationToken cancellationToken = default) =>
+        MarkDeletedCoreAsync(null, productId, searchRevision, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<bool> MarkDeletedInTenantAsync(
+        Guid tenantId, ProductId productId, SearchRevision searchRevision, CancellationToken cancellationToken) =>
+        MarkDeletedCoreAsync(tenantId, productId, searchRevision, cancellationToken);
+
+    private async Task<bool> MarkDeletedCoreAsync(
+        Guid? tenantId, ProductId productId, SearchRevision searchRevision, CancellationToken cancellationToken)
     {
         await using var command = dataSource.CreateCommand(CatalogReadModelSql.MarkDeletedSql);
+        AddTenantParameter(command, tenantId);
         command.CommandTimeout = optionsMonitor.CurrentValue.CommandTimeoutSeconds;
         command.Parameters.Add(new NpgsqlParameter("@product_id", NpgsqlDbType.Uuid) { Value = productId.Value });
         command.Parameters.Add(new NpgsqlParameter("@search_revision", NpgsqlDbType.Integer)
@@ -72,13 +81,26 @@ public sealed class PostgresCatalogProductCardProjector(
     }
 
     /// <inheritdoc />
-    public async Task ApplyImageMetadataAsync(
+    public Task ApplyImageMetadataAsync(
+        ProductId productId, string? imageS3Key, DateTimeOffset? imageUpdatedAtUtc,
+        CancellationToken cancellationToken = default) =>
+        ApplyImageMetadataCoreAsync(null, productId, imageS3Key, imageUpdatedAtUtc, cancellationToken);
+
+    /// <inheritdoc />
+    public Task ApplyImageMetadataInTenantAsync(
+        Guid tenantId, ProductId productId, string? imageS3Key, DateTimeOffset? imageUpdatedAtUtc,
+        CancellationToken cancellationToken) =>
+        ApplyImageMetadataCoreAsync(tenantId, productId, imageS3Key, imageUpdatedAtUtc, cancellationToken);
+
+    private async Task ApplyImageMetadataCoreAsync(
+        Guid? tenantId,
         ProductId productId,
         string? imageS3Key,
         DateTimeOffset? imageUpdatedAtUtc,
         CancellationToken cancellationToken = default)
     {
         await using var command = dataSource.CreateCommand(CatalogReadModelSql.ApplyImageMetadataSql);
+        AddTenantParameter(command, tenantId);
         command.CommandTimeout = optionsMonitor.CurrentValue.CommandTimeoutSeconds;
         command.Parameters.Add(new NpgsqlParameter("@product_id", NpgsqlDbType.Uuid) { Value = productId.Value });
         command.Parameters.Add(new NpgsqlParameter("@image_s3_key", NpgsqlDbType.Varchar)
@@ -92,6 +114,12 @@ public sealed class PostgresCatalogProductCardProjector(
 
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
+
+    private static void AddTenantParameter(NpgsqlCommand command, Guid? tenantId) =>
+        command.Parameters.Add(new NpgsqlParameter("@tenant_id", NpgsqlDbType.Uuid)
+        {
+            Value = (object?)tenantId ?? DBNull.Value
+        });
 
     /// <inheritdoc />
     public async Task<int> ApplyOwnerStateAsync(

@@ -43,11 +43,17 @@ public sealed class CatalogReadModelEventProcessor(
 
         if (parsed.ImageMetadata is { } image)
         {
-            await projector.ApplyImageMetadataAsync(
-                image.ProductId,
-                image.ImageS3Key,
-                image.ImageUpdatedAtUtc,
-                cancellationToken);
+            if (image.TenantId is { } tenantId)
+            {
+                await projector.ApplyImageMetadataInTenantAsync(
+                    tenantId, image.ProductId, image.ImageS3Key, image.ImageUpdatedAtUtc, cancellationToken);
+            }
+            else
+            {
+                await projector.ApplyImageMetadataAsync(
+                    image.ProductId, image.ImageS3Key, image.ImageUpdatedAtUtc, cancellationToken);
+            }
+
             return;
         }
 

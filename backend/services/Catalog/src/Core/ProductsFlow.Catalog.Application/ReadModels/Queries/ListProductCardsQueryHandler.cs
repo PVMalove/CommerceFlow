@@ -1,6 +1,7 @@
 using CSharpFunctionalExtensions;
 using Microsoft.Extensions.Options;
 using ProductsFlow.Catalog.Application.Abstractions;
+using ProductsFlow.Catalog.Application.Authorization;
 using ProductsFlow.Catalog.Application.Images;
 using ProductsFlow.Kernel.Domain.Errors;
 using ProductsFlow.Kernel.Platform.Cqrs;
@@ -15,10 +16,12 @@ namespace ProductsFlow.Catalog.Application.ReadModels.Queries;
 /// <param name="cardReader">Узкий читатель PostgreSQL Read-Model БД.</param>
 /// <param name="urlBuilder">Опциональный генератор подписанных URL изображений.</param>
 /// <param name="storageOptionsMonitor">Опциональная конфигурация бакета изображений.</param>
+/// <param name="tenant">Tenant запроса.</param>
 public sealed class ListProductCardsQueryHandler(
     ICatalogProductCardReader cardReader,
     IProductImageUrlBuilder? urlBuilder = null,
-    IOptionsMonitor<ProductImageStorageOptions>? storageOptionsMonitor = null)
+    IOptionsMonitor<ProductImageStorageOptions>? storageOptionsMonitor = null,
+    CatalogRequestTenant? tenant = null)
     : IQueryHandler<ListProductCardsQuery, Page<CatalogProductCardView>>
 {
     /// <inheritdoc />
@@ -33,7 +36,7 @@ public sealed class ListProductCardsQueryHandler(
             query.MaxPrice,
             query.OnlyInStock,
             query.Sort,
-            query.AfterCursor);
+            query.AfterCursor) { TenantId = tenant?.Id };
 
         var page = await cardReader.ListAsync(criteria, cancellationToken);
         if (page.Items.Count == 0)

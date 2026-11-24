@@ -23,15 +23,30 @@ public sealed class JwksAccessTokenVerifier(
     TimeProvider clock)
     : IAccessTokenVerifier, IDisposable
 {
+    private static readonly JwtSecurityTokenHandler Handler = new()
+        { MapInboundClaims = false, MaximumTokenSizeInBytes = 16 * 1024 };
+
     private readonly SemaphoreSlim refresh = new(1, 1);
     private volatile KeySnapshot? snapshot;
     private long? lastUnknownRefresh;
     private long? lastFailedFetch;
+    private int disposed;
 
     /// <inheritdoc />
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> отменён вызывающей стороной.</exception>
-    public async Task<Result<Guid, DomainError>> VerifyAsync(string token,
-        CancellationToken cancellationToken = default)
+    public Task<Result<Guid, DomainError>> VerifyAsync(string token, CancellationToken cancellationToken = default) =>
+        VerifyAsync(token, options.Value.Audience, null, cancellationToken);
+
+    /// <summary>Проверяет токен с отдельной аудиторией для явно настроенного endpoint.</summary>
+    public Task<Result<Guid, DomainError>> VerifyForAudienceAsync(string token, string audience,
+        string? authorizedParty = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(audience);
+        return VerifyAsync(token, audience, authorizedParty, cancellationToken);
+    }
+
+    private async Task<Result<Guid, DomainError>> VerifyAsync(string token, string? expectedAudience,
+        string? authorizedParty, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(token) || token.Length > 16 * 1024)
@@ -41,13 +56,12 @@ public sealed class JwksAccessTokenVerifier(
 
         try
         {
-            var handler = new JwtSecurityTokenHandler { MapInboundClaims = false, MaximumTokenSizeInBytes = 16 * 1024 };
-            if (!handler.CanReadToken(token))
+            if (!Handler.CanReadToken(token))
             {
                 return Result.Failure<Guid, DomainError>(AuthenticationErrors.InvalidToken());
             }
 
-            var header = handler.ReadJwtToken(token).Header;
+            var header = Handler.ReadJwtToken(token).Header;
             if (header.Alg != SecurityAlgorithms.RsaSha256 || string.IsNullOrEmpty(header.Kid) ||
                 header.Kid.Length > 256)
             {
@@ -70,10 +84,8 @@ public sealed class JwksAccessTokenVerifier(
                 ValidateIssuer = true,
                 ValidIssuer = options.Value.Issuer,
                 ValidateAudience = true,
-                RequireAudience = false,
-                AudienceValidator = (audiences, _, _) => options.Value.Audience is { } expected
-                    ? audiences.Contains(expected, StringComparer.Ordinal)
-                    : !audiences.Any(),
+                RequireAudience = options.Value.UseKeycloak,
+                AudienceValidator = (audiences, _, _) => MatchesAudience(audiences, expectedAudience),
                 ValidateLifetime = true,
                 ClockSkew = TimeSpan.Zero,
                 LifetimeValidator = (notBefore, expires, _, _) => expires.HasValue
@@ -82,11 +94,19 @@ public sealed class JwksAccessTokenVerifier(
                                                                       notBefore.Value <= clock.GetUtcNow().UtcDateTime),
                 LogValidationExceptions = false
             };
-            var principal = handler.ValidateToken(token, parameters, out var validated);
-            var subjects = principal.FindAll(JwtRegisteredClaimNames.Sub).ToArray();
-            if (subjects.Length != 1 || !Guid.TryParse(subjects[0].Value, out var subject) || subject == Guid.Empty)
+            var principal = Handler.ValidateToken(token, parameters, out var validated);
+            if (!TryReadUniqueId(principal, JwtRegisteredClaimNames.Sub, out var subject))
             {
                 return Result.Failure<Guid, DomainError>(AuthenticationErrors.InvalidToken());
+            }
+
+            if (options.Value.UseKeycloak)
+            {
+                if (validated is not JwtSecurityToken access || !IsKeycloakAccessToken(access, authorizedParty)
+                    || !TryReadUniqueId(principal, "pf_user_id", out subject))
+                {
+                    return Result.Failure<Guid, DomainError>(AuthenticationErrors.InvalidToken());
+                }
             }
 
             if (validated is JwtSecurityToken jwt &&
@@ -106,6 +126,39 @@ public sealed class JwksAccessTokenVerifier(
         {
             return Result.Failure<Guid, DomainError>(AuthenticationErrors.InvalidToken());
         }
+    }
+
+    private bool MatchesAudience(IEnumerable<string> audiences, string? expected)
+    {
+        if (expected is null)
+        {
+            return !audiences.Any();
+        }
+
+        if (!options.Value.UseKeycloak)
+        {
+            return audiences.Contains(expected, StringComparer.Ordinal);
+        }
+
+        // Resource tokens are downscoped to one audience. Reject multi-purpose tokens.
+        using var values = audiences.GetEnumerator();
+        return values.MoveNext() && string.Equals(values.Current, expected, StringComparison.Ordinal)
+            && !values.MoveNext();
+    }
+
+    private static bool IsKeycloakAccessToken(JwtSecurityToken jwt, string? authorizedParty) =>
+        jwt.Payload.TryGetValue("typ", out var type) && type is "Bearer"
+        && jwt.Payload.ContainsKey(JwtRegisteredClaimNames.Iat)
+        && jwt.Payload.TryGetValue(JwtRegisteredClaimNames.Jti, out var id) && id is string { Length: > 0 }
+        && jwt.Payload.TryGetValue("azp", out var azp) && azp is string { Length: > 0 } client
+        && (authorizedParty is null || string.Equals(client, authorizedParty, StringComparison.Ordinal));
+
+    private static bool TryReadUniqueId(System.Security.Claims.ClaimsPrincipal principal, string claim, out Guid id)
+    {
+        id = Guid.Empty;
+        using var values = principal.FindAll(claim).GetEnumerator();
+        return values.MoveNext() && Guid.TryParse(values.Current.Value, out id) &&
+            id != Guid.Empty && !values.MoveNext();
     }
 
     private async Task<SecurityKey?> ResolveAsync(string kid, CancellationToken cancellationToken)
@@ -168,7 +221,15 @@ public sealed class JwksAccessTokenVerifier(
         try
         {
             using var client = clients.CreateClient("IdentityJwks");
-            using var response = await client.GetAsync("/.well-known/jwks.json", cancellationToken);
+            var keysAddress = options.Value.UseKeycloak
+                ? await ResolveKeycloakKeysAddressAsync(client, cancellationToken)
+                : "/.well-known/jwks.json";
+            if (keysAddress is null)
+            {
+                return null;
+            }
+
+            using var response = await client.GetAsync(keysAddress, cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
                 return null;
@@ -209,10 +270,36 @@ public sealed class JwksAccessTokenVerifier(
         }
     }
 
+    private async Task<string?> ResolveKeycloakKeysAddressAsync(HttpClient client, CancellationToken cancellationToken)
+    {
+        var issuer = options.Value.Issuer;
+        using var response = await client.GetAsync(issuer + "/.well-known/openid-configuration", cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            return null;
+        }
+
+        using var metadata = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(cancellationToken),
+            new JsonDocumentOptions { MaxDepth = 16 });
+        var root = metadata.RootElement;
+        var expected = issuer + "/protocol/openid-connect/certs";
+        return root.ValueKind == JsonValueKind.Object
+            && root.TryGetProperty("issuer", out var actualIssuer) && actualIssuer.ValueKind == JsonValueKind.String
+            && actualIssuer.GetString() == issuer
+            && root.TryGetProperty("jwks_uri", out var jwks) && jwks.ValueKind == JsonValueKind.String
+            && jwks.GetString() == expected ? expected : null;
+    }
+
     /// <summary>
     /// Освобождает блокировку обновления ключей при завершении DI-контейнера.
     /// </summary>
-    public void Dispose() => this.refresh.Dispose();
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref this.disposed, 1) == 0)
+        {
+            this.refresh.Dispose();
+        }
+    }
 
     private sealed record KeySnapshot(IReadOnlyDictionary<string, SecurityKey> Keys, long LoadedAt);
 }

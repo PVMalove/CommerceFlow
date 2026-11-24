@@ -15,6 +15,12 @@ public interface IOwnerReadModel
     /// <returns>Снимок либо <c>null</c>, если владелец ещё неизвестен.</returns>
     Task<OwnerSnapshot?> GetAsync(Guid userId, CancellationToken cancellationToken = default);
 
+    /// <summary>Читает и блокирует состояние до завершения транзакции записи.</summary>
+    /// <param name="userId">Идентификатор инициатора.</param>
+    /// <param name="cancellationToken">Токен отмены запроса.</param>
+    /// <returns>Последнее состояние либо <c>null</c>, если инициатор неизвестен.</returns>
+    Task<OwnerSnapshot?> LockForWriteAsync(Guid userId, CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Применяет частичное изменение по отдельным версиям роли и активности.
     /// </summary>

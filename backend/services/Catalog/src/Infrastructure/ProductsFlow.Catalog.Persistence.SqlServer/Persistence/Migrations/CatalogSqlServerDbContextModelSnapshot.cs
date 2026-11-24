@@ -22,6 +22,21 @@ namespace ProductsFlow.Catalog.Persistence.SqlServer.Persistence.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("ProductsFlow.Catalog.Domain.UnitOfWork.CatalogTenantMembership", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("TenantId", "UserId");
+
+                    b.ToTable("catalog_tenant_memberships", "dbo");
+                });
+
             modelBuilder.Entity("ProductsFlow.Catalog.Persistence.SqlServer.Persistence.Models.SqlServerOwnerRow", b =>
                 {
                     b.Property<Guid>("UserId")
@@ -139,6 +154,10 @@ namespace ProductsFlow.Catalog.Persistence.SqlServer.Persistence.Migrations
                         .HasColumnType("uniqueidentifier")
                         .HasColumnName("product_id");
 
+                    b.Property<Guid?>("TenantId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("tenant_id");
+
                     b.HasKey("Id")
                         .HasName("PK_product_audit");
 
@@ -173,6 +192,10 @@ namespace ProductsFlow.Catalog.Persistence.SqlServer.Persistence.Migrations
                     b.Property<int>("SizeBytes")
                         .HasColumnType("int")
                         .HasColumnName("size_bytes");
+
+                    b.Property<Guid?>("TenantId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("tenant_id");
 
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset")
@@ -223,6 +246,10 @@ namespace ProductsFlow.Catalog.Persistence.SqlServer.Persistence.Migrations
                         .HasColumnType("int")
                         .HasColumnName("search_revision");
 
+                    b.Property<Guid?>("TenantId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("tenant_id");
+
                     b.Property<Guid>("UserId")
                         .HasColumnType("uniqueidentifier")
                         .HasColumnName("user_id");
@@ -244,6 +271,12 @@ namespace ProductsFlow.Catalog.Persistence.SqlServer.Persistence.Migrations
                     b.HasIndex("IsActive", "Price", "Id")
                         .HasDatabaseName("IX_products_active_price_id")
                         .HasFilter("[is_active] = 1");
+
+                    b.HasIndex("TenantId", "IsActive", "CreatedAt", "Id")
+                        .HasDatabaseName("ix_catalog_products_tenant_created");
+
+                    b.HasIndex("TenantId", "IsActive", "Price", "Id")
+                        .HasDatabaseName("ix_catalog_products_tenant_price");
 
                     b.ToTable("products", "dbo");
                 });

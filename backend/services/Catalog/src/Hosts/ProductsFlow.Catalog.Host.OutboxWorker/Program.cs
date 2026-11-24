@@ -1,6 +1,12 @@
 using ProductsFlow.Catalog.OutboxWorker;
+using ProductsFlow.Observability.Core;
 
 var builder = Host.CreateApplicationBuilder(args);
+
+builder.Services.AddProductsFlowObservability(
+    builder.Configuration,
+    serviceName: "catalog-outbox-worker",
+    activitySourceNames: ["ProductsFlow.Messaging.RabbitMq", "ProductsFlow.Messaging.RabbitMq.Events"]);
 
 var useLegacyPostgres = string.Equals(
     builder.Configuration["CatalogOutbox:PersistenceProvider"],

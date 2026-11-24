@@ -1,0 +1,75 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: catalog-baseline-policy
+  labels:
+    app.kubernetes.io/part-of: productsflow
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/part-of: productsflow
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    # DNS (CoreDNS)
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Явный белый список портов: MS SQL (1433), PG (5432), RabbitMQ (5672), OpenSearch (9200),
+    # Redis (6379), MinIO (9000), Identity (8000), OTel Collector OTLP gRPC (4317), HTTPS (443)
+    - ports:
+        - protocol: TCP
+          port: 1433
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 5672
+        - protocol: TCP
+          port: 9200
+        - protocol: TCP
+          port: 6379
+        - protocol: TCP
+          port: 9000
+        - protocol: TCP
+          port: 8000
+        - protocol: TCP
+          port: 8443
+        - protocol: TCP
+          port: 4317
+        - protocol: TCP
+          port: 443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: catalog-api-ingress
+  labels:
+    app.kubernetes.io/name: catalog-api
+    app.kubernetes.io/part-of: productsflow
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: catalog-api
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - protocol: TCP
+          port: 8080
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: productsflow
+      ports:
+        - protocol: TCP
+          port: 8081

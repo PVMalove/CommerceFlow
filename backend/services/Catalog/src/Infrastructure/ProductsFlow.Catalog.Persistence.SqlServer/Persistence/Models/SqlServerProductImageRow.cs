@@ -34,4 +34,6 @@ public sealed class SqlServerProductImageRow
     /// Время последнего обновления в UTC.
     /// </summary>
     public DateTimeOffset UpdatedAt { get; set; }
+    /// <summary>Tenant ресурса. Пустое значение допускается у архивных записей до backfill.</summary>
+    public Guid? TenantId { get; set; }
 }

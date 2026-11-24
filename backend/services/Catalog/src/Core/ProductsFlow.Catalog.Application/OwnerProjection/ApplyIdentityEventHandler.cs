@@ -1,8 +1,10 @@
 using System.Text.Json;
 using CSharpFunctionalExtensions;
 using ProductsFlow.Catalog.Domain.UnitOfWork;
+using ProductsFlow.Catalog.Domain.DomainEvents;
 using ProductsFlow.Kernel.Domain.Errors;
 using ProductsFlow.Kernel.Platform.Cqrs;
+using ProductsFlow.Kernel.Platform.Messaging;
 
 namespace ProductsFlow.Catalog.Application.OwnerProjection;
 
@@ -11,9 +13,11 @@ namespace ProductsFlow.Catalog.Application.OwnerProjection;
 /// </summary>
 /// <param name="transactions">Фабрика транзакций Catalog.</param>
 /// <param name="parser">Проверка контракта Identity.</param>
+/// <param name="proof">Подпись протокола деактивации.</param>
 public sealed class ApplyIdentityEventHandler(
     ICatalogUnitOfWorkFactory transactions,
-    IdentityEventParser parser) : ICommandHandler<ApplyIdentityEventCommand>
+    IdentityEventParser parser,
+    OwnerBarrierProof? proof = null) : ICommandHandler<ApplyIdentityEventCommand>
 {
     /// <inheritdoc />
     public async Task<UnitResult<DomainError>> Handle(
@@ -47,12 +51,25 @@ public sealed class ApplyIdentityEventHandler(
 
         if (change.Value.Role is not null || change.Value.IsActive.HasValue)
         {
-            await unit.Owners.ApplyAsync(
+            var applied = await unit.Owners.ApplyAsync(
                 change.Value.UserId,
                 change.Value.Role,
                 change.Value.IsActive,
                 header.Value.MessageId,
                 cancellationToken);
+
+            if (change.Value.DeactivationId is { } operationId)
+            {
+                // A newer activation can win an out-of-order delivery. Never attest an active barrier.
+                if (applied || await unit.Owners.LockForWriteAsync(change.Value.UserId, cancellationToken)
+                                  is { IsActive: false })
+                {
+                    var signer = proof ?? throw new InvalidOperationException("Catalog barrier proof key is missing.");
+                    var signature = signer.Sign(change.Value.UserId, operationId, header.Value.MessageId);
+                    await unit.AppendOutboxAsync(new OwnerWriteBarrierCommitted(
+                        change.Value.UserId, operationId, header.Value.MessageId, signature), cancellationToken);
+                }
+            }
         }
 
         await unit.CommitAsync(cancellationToken);

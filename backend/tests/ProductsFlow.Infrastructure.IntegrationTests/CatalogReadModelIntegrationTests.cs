@@ -82,6 +82,26 @@ public sealed class CatalogReadModelIntegrationTests
         Assert.False(await projector.ApplyOrderCompletedAsync(product.Id, 3, now, 12));
         Assert.Equal(5, (await reader.GetByIdAsync(product.Id))!.TotalSoldCount);
 
+        var tenant = Guid.NewGuid();
+        var otherTenant = Guid.NewGuid();
+        var scopedProduct = Product.Create(Guid.NewGuid(), "Tenant product", "", 10m, "Books", ownerId, now).Value;
+        var snapshot = scopedProduct.Snapshot() with { TenantId = tenant };
+        Assert.True(await projector.UpsertCatalogSnapshotAsync(snapshot));
+        Assert.Null(await reader.GetByIdInTenantAsync(otherTenant, scopedProduct.Id, CancellationToken.None));
+        Assert.NotNull(await reader.GetByIdInTenantAsync(tenant, scopedProduct.Id, CancellationToken.None));
+        Assert.Null(await reader.GetByIdInTenantAsync(tenant, legacyProductId, CancellationToken.None));
+        Assert.Single((await reader.ListAsync(criteria with { TenantId = tenant })).Items);
+        Assert.Empty((await reader.ListAsync(criteria with { TenantId = otherTenant })).Items);
+
+        Assert.True(scopedProduct.Update(now.AddSeconds(1), name: "Cross-tenant event").IsSuccess);
+        Assert.False(await projector.UpsertCatalogSnapshotAsync(scopedProduct.Snapshot() with { TenantId = otherTenant }));
+        Assert.False(await projector.MarkDeletedInTenantAsync(
+            otherTenant, scopedProduct.Id, scopedProduct.SearchRevision, CancellationToken.None));
+        Assert.False(await projector.ApplyInventoryStockAsync(scopedProduct.Id, 3, 1, 50));
+        Assert.False(await projector.ApplyOrderCompletedAsync(scopedProduct.Id, 3, now, 50));
+        await projector.ApplyImageMetadataAsync(scopedProduct.Id, "legacy/wrong.png", now);
+        Assert.Null((await reader.GetByIdInTenantAsync(tenant, scopedProduct.Id, CancellationToken.None))!.ImageS3Key);
+
         await projector.ApplyOwnerStateAsync(owner, null, false, 13);
         Assert.DoesNotContain((await reader.ListAsync(criteria)).Items, item => item.ProductId == product.Id.Value);
     }

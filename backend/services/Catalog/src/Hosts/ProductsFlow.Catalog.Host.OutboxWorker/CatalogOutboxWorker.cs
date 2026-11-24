@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Options;
 using ProductsFlow.Kernel.Platform.Messaging;
+using ProductsFlow.Kernel.Platform.Outbox;
 using ProductsFlow.Messaging.RabbitMq.Events;
 using ProductsFlow.Messaging.RabbitMq.Outbox;
 using RabbitMQ.Client;
@@ -78,7 +79,12 @@ public sealed class CatalogOutboxWorker(
                     Topology.DefaultRetryStages,
                     stoppingToken);
 
-                await using var transport = await transports.CreateAsync(connection, stoppingToken);
+                await using var transport = await transports.CreateWithRoutingAsync(
+                    connection,
+                    static eventType => eventType == OwnerBarrierProof.EventType
+                        ? ("", OwnerBarrierProof.ConfirmationQueue)
+                        : (Outbox.EventsExchange, eventType),
+                    stoppingToken);
                 var publisher = publishers.Create(transport);
                 this.started.TrySetResult();
                 CatalogOutboxWorkerLog.Connected(logger);

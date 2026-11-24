@@ -4,33 +4,61 @@ global:
   imageTag: latest
   imagePullPolicy: IfNotPresent
   imagePullSecrets: []
-  gcHeapHardLimitPercent: "75"
+  # Десятичный процент лимита кучи .NET (шаблон преобразует в hex для DOTNET_GCHeapHardLimitPercent: 75 -> 0x4B)
+  gcHeapHardLimitPercent: 75
+  gcDynamicAdaptationMode: "1"
+  terminationGracePeriodSeconds: 30
+  preStopSleepSeconds: 5
+  shutdownTimeoutSeconds: "20"
 
 secrets:
-  # Секрет БД с DML-правами для API и воркеров
-  dbRuntimeSecretName: catalog-db-runtime-secret
+  keycloakClientSecretName: ""
+  # Installed separately and shared only with the Identity confirmation worker.
+  deactivationProofSecretName: ""
+  # Секрет MS SQL Server Write DB с DML-правами для API и воркеров
+  sqlServerRuntimeSecretName: catalog-sqlserver-runtime-secret
+  # Отдельный секрет MS SQL Server с DDL-правами для PreSync Job мигратора
+  sqlServerMigratorSecretName: catalog-sqlserver-migrator-secret
   dbConnectionStringKey: connection-string
-  # Отдельный секрет БД с DDL-правами для PreSync Job мигратора
-  dbMigratorSecretName: catalog-db-migrator-secret
-  # Отдельный секрет для кросс-сервисной PostgreSQL Read-Model БД
+  # Отдельные секреты кросс-сервисной PostgreSQL Read-Model БД (DML vs DDL)
   readModelDbSecretName: catalog-readmodel-db-secret
-  readModelMigratorSecretName: catalog-readmodel-migrator-secret
-  storageSecretName: catalog-storage-secret
-  redisSecretName: catalog-redis-secret
+  readModelDbMigratorSecretName: catalog-readmodel-db-migrator-secret
   # Секрет учётных данных RabbitMQ
   rabbitMqSecretName: catalog-rabbitmq-secret
   rabbitMqUsernameKey: username
   rabbitMqPasswordKey: password
+  # Секрет объектного хранилища S3 / MinIO
+  storageSecretName: catalog-storage-secret
+  storageAccessKeyKey: access-key
+  storageSecretKeyKey: secret-key
+  # Опциональный секрет Redis для кэша 1-й страницы поиска
+  redisSecretName: catalog-redis-secret
 
 config:
   environment: Production
-  identityBaseAddress: http://identity-api:8000
+  identityBaseAddress: https://identity-api:8443
+  keycloakAuthority: ""
+  allowLegacyIdentityTokens: false
   rabbitMqAddress: amqp://rabbitmq:5672/
   openSearchAddress: http://opensearch:9200
   openSearchIndexAlias: catalog-products
+  enableRedisCache: true
   storageEndpoint: http://minio:9000
-  storagePublicEndpoint: http://minio:9000
+  storagePublicEndpoint: https://cdn.productsflow.local
   storageBucketName: product-chunks
+
+observability:
+  # Оставьте пустым для локального/offline запуска без OpenTelemetry Collector
+  otlpEndpoint: ""
+  prometheusEnabled: true
+
+pdb:
+  enabled: true
+  maxUnavailable: 1
+
+networkPolicy:
+  enabled: false
+  egressPorts: [1433, 5432, 5672, 9200, 6379, 9000, 8000, 8443, 4317, 443]
 
 podSecurityContext:
   runAsNonRoot: true
@@ -58,7 +86,11 @@ api:
   probes:
     livenessPath: /health/live
     readinessPath: /health/ready
-    readinessTimeoutSeconds: 3
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
   resources:
     requests:
       cpu: 100m
@@ -75,6 +107,8 @@ ingress:
     - host: api.productsflow.local
       paths:
         - path: /api/v1/products
+          pathType: Prefix
+        - path: /api/v1/catalog
           pathType: Prefix
   tls: []
 
@@ -109,7 +143,6 @@ outboxWorker:
   enabled: true
   replicaCount: 2
   imageRepository: catalog-outbox-worker
-  parallelPublishers: 2
   resources:
     requests:
       cpu: 100m
@@ -136,6 +169,11 @@ readModelWorker:
   replicaCount: 2
   imageRepository: catalog-readmodel-worker
   metricsPort: 9101
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 8
+    targetCPUUtilizationPercentage: 70
   resources:
     requests:
       cpu: 100m

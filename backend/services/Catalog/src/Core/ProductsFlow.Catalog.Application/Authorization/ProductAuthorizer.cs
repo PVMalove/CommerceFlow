@@ -1,3 +1,5 @@
+using ProductsFlow.Catalog.Domain.Repositories;
+using ProductsFlow.Catalog.Domain.Specifications;
 using CSharpFunctionalExtensions;
 using ProductsFlow.Catalog.Application.Abstractions;
 using ProductsFlow.Catalog.Application.Errors;
@@ -92,6 +94,63 @@ public sealed class ProductAuthorizer(IIdentityGateway identity)
         }
 
         return admin.Value
+            ? UnitResult.Success<DomainError>()
+            : UnitResult.Failure(CatalogApplicationErrors.ProductAccessDenied());
+    }
+
+    /// <summary>Добирает состояние неизвестного инициатора и проверяет доступ администратора до write-транзакции.</summary>
+    /// <param name="actor">Инициатор записи.</param>
+    /// <param name="targetOwnerId">Владелец ресурса.</param>
+    /// <param name="current">Текущий локальный снимок.</param>
+    /// <param name="cancellationToken">Токен отмены операции.</param>
+    /// <returns>Снимок для гидратации либо отказ. Известный статус проверяется под блокировкой.</returns>
+    public async Task<Result<IdentityUser?, DomainError>> HydrateWriterAsync(
+        CatalogActor actor, Guid targetOwnerId, OwnerSnapshot? current, CancellationToken cancellationToken = default)
+    {
+        if (current is { IsComplete: true, IsActive: false })
+        {
+            return Result.Failure<IdentityUser?, DomainError>(CatalogApplicationErrors.ProductAccessDenied());
+        }
+
+        if (actor.Id == targetOwnerId && current is { IsComplete: true })
+        {
+            return Result.Success<IdentityUser?, DomainError>(null);
+        }
+
+        var hydrated = await FetchCurrentUserAsync(actor, cancellationToken);
+        if (hydrated.IsFailure)
+        {
+            return Result.Failure<IdentityUser?, DomainError>(hydrated.Error);
+        }
+
+        if (!hydrated.Value.IsActive || (actor.Id != targetOwnerId
+                && !string.Equals(hydrated.Value.Role, AdminRoleWireName, StringComparison.Ordinal)))
+        {
+            return Result.Failure<IdentityUser?, DomainError>(CatalogApplicationErrors.ProductAccessDenied());
+        }
+
+        return Result.Success<IdentityUser?, DomainError>(current is { IsComplete: true } ? null : hydrated.Value);
+    }
+
+    /// <summary>Проверяет инициатора под той же блокировкой, которую использует обновление владельца.</summary>
+    /// <param name="owners">Проекция в текущей write-транзакции.</param>
+    /// <param name="actor">Инициатор записи.</param>
+    /// <param name="targetOwnerId">Владелец ресурса.</param>
+    /// <param name="hydrated">Состояние, полученное до транзакции.</param>
+    /// <param name="cancellationToken">Токен отмены операции.</param>
+    /// <returns>Результат проверки активности и роли.</returns>
+    public async Task<UnitResult<DomainError>> RequireActiveWriterAsync(
+        IOwnerReadModel owners, CatalogActor actor, Guid targetOwnerId, IdentityUser? hydrated,
+        CancellationToken cancellationToken = default)
+    {
+        if (hydrated is not null)
+        {
+            await owners.ApplyAsync(actor.Id, hydrated.Role, hydrated.IsActive, 0, cancellationToken);
+        }
+
+        var current = await owners.LockForWriteAsync(actor.Id, cancellationToken);
+        return current is { IsComplete: true, IsActive: true }
+               && (actor.Id == targetOwnerId || string.Equals(current.Role, AdminRoleWireName, StringComparison.Ordinal))
             ? UnitResult.Success<DomainError>()
             : UnitResult.Failure(CatalogApplicationErrors.ProductAccessDenied());
     }

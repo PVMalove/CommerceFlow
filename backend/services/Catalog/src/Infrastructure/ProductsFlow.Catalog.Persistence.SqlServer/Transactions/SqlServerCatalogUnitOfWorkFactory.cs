@@ -18,17 +18,40 @@ public sealed class SqlServerCatalogUnitOfWorkFactory(
     IDbContextFactory<CatalogSqlServerDbContext> contextFactory,
     ICatalogCursorCodec cursorCodec,
     SqlServerProductEventCodec eventCodec,
-    TimeProvider clock) : ICatalogUnitOfWorkFactory
+    TimeProvider clock) : ICatalogUnitOfWorkFactory, ICatalogTenantStore
 {
     /// <inheritdoc />
-    public async Task<ICatalogUnitOfWork> BeginAsync(
-        Guid? actorUserId = null,
-        string? traceContext = null,
-        CancellationToken cancellationToken = default)
+    public Task<ICatalogUnitOfWork> BeginAsync(
+        Guid? actorUserId = null, string? traceContext = null, CancellationToken cancellationToken = default) =>
+        BeginCoreAsync(null, actorUserId, traceContext, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<ICatalogUnitOfWork> BeginTenantAsync(
+        Guid tenantId, Guid? actorUserId, string? traceContext, CancellationToken cancellationToken)
+    {
+        if (tenantId == Guid.Empty)
+        {
+            throw new CatalogTenantAccessDeniedException();
+        }
+
+        return BeginCoreAsync(tenantId, actorUserId, traceContext, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> IsMemberAsync(Guid tenantId, Guid userId, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await context.TenantMemberships.AnyAsync(
+            row => row.TenantId == tenantId && row.UserId == userId, cancellationToken);
+    }
+
+    private async Task<ICatalogUnitOfWork> BeginCoreAsync(
+        Guid? tenantId, Guid? actorUserId, string? traceContext, CancellationToken cancellationToken)
     {
         var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         try
         {
+            context.RequestTenantId = tenantId;
             var transaction = await context.Database.BeginTransactionAsync(
                 IsolationLevel.ReadCommitted,
                 cancellationToken);
@@ -52,7 +75,17 @@ public sealed class SqlServerCatalogUnitOfWorkFactory(
             var audit = new SqlServerProductAuditReader(context);
             var identityEvents = new SqlServerProcessedIdentityEventRepository(context, clock);
 
-            return new SqlServerCatalogUnitOfWork(context, transaction, products, owners, audit, identityEvents);
+            if (tenantId is { } tenant && actorUserId is { } actor
+                && await context.TenantMemberships.FromSqlInterpolated($"""
+                    SELECT tenant_id, user_id FROM dbo.catalog_tenant_memberships WITH (UPDLOCK, ROWLOCK)
+                    WHERE tenant_id = {tenant} AND user_id = {actor}
+                    """).AsNoTracking().SingleOrDefaultAsync(cancellationToken) is null)
+            {
+                throw new CatalogTenantAccessDeniedException();
+            }
+
+            return new SqlServerCatalogUnitOfWork(context, transaction, products, owners, audit, identityEvents,
+                outbox, traceContext);
         }
         catch
         {

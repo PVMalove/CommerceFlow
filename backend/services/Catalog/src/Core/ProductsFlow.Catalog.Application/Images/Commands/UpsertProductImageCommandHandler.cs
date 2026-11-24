@@ -1,3 +1,4 @@
+using ProductsFlow.Catalog.Domain.Specifications;
 using CSharpFunctionalExtensions;
 using Microsoft.Extensions.Options;
 using ProductsFlow.Catalog.Application.Abstractions;
@@ -64,6 +65,7 @@ public sealed class UpsertProductImageCommandHandler(
         }
 
         OwnerId ownerId;
+        OwnerSnapshot? writer;
         ProductImage? existingImage;
         await using (var readUnit = await transactions.BeginAsync(cancellationToken: cancellationToken))
         {
@@ -74,17 +76,17 @@ public sealed class UpsertProductImageCommandHandler(
             }
 
             ownerId = product.OwnerId;
-            existingImage = await readUnit.Products.GetProductImageAsync(productId.Value, cancellationToken);
+            writer = await readUnit.Owners.GetAsync(command.Actor.Id, cancellationToken);
         }
 
-        var access = await authorizer.RequireOwnerOrAdminAsync(command.Actor, ownerId, cancellationToken);
-        if (access.IsFailure)
+        var hydrated = await authorizer.HydrateWriterAsync(command.Actor, ownerId.Value, writer, cancellationToken);
+        if (hydrated.IsFailure)
         {
-            return Result.Failure<ProductImageMutationView, DomainError>(access.Error);
+            return Result.Failure<ProductImageMutationView, DomainError>(hydrated.Error);
         }
 
         var options = storageOptionsMonitor.CurrentValue;
-        var s3Key = $"products/{productId.Value.Value}/image";
+        var s3Key = $"products/{productId.Value.Value}/{Guid.NewGuid():N}";
 
         await storage.PutObjectAsync(
             options.BucketName,
@@ -94,24 +96,17 @@ public sealed class UpsertProductImageCommandHandler(
             sizeBytes.Value.Value,
             cancellationToken);
 
-        var now = clock.GetUtcNow();
-        var imageEntity = ProductImage.Create(
-            productId.Value,
-            s3Key,
-            contentType.Value,
-            sizeBytes.Value,
-            existingImage?.CreatedAtUtc ?? now,
-            now);
-
-        if (imageEntity.IsFailure)
-        {
-            return Result.Failure<ProductImageMutationView, DomainError>(imageEntity.Error);
-        }
-
         await using (var writeUnit = await transactions.BeginAsync(
             actorUserId: command.Actor.Id,
             cancellationToken: cancellationToken))
         {
+            var access = await authorizer.RequireActiveWriterAsync(
+                writeUnit.Owners, command.Actor, ownerId.Value, hydrated.Value, cancellationToken);
+            if (access.IsFailure)
+            {
+                return Result.Failure<ProductImageMutationView, DomainError>(access.Error);
+            }
+
             var currentProduct = await writeUnit.Products.GetByIdAsync(
                 productId.Value,
                 forUpdate: true,
@@ -119,6 +114,20 @@ public sealed class UpsertProductImageCommandHandler(
             if (currentProduct is null)
             {
                 return Result.Failure<ProductImageMutationView, DomainError>(CatalogApplicationErrors.ProductNotFound());
+            }
+
+            existingImage = await writeUnit.Products.GetProductImageAsync(productId.Value, cancellationToken);
+            var now = clock.GetUtcNow();
+            var imageEntity = ProductImage.Create(
+                productId.Value,
+                s3Key,
+                contentType.Value,
+                sizeBytes.Value,
+                existingImage?.CreatedAtUtc ?? now,
+                now);
+            if (imageEntity.IsFailure)
+            {
+                return Result.Failure<ProductImageMutationView, DomainError>(imageEntity.Error);
             }
 
             await writeUnit.Products.UpsertProductImageAsync(imageEntity.Value, actorOwnerId.Value, cancellationToken);

@@ -59,6 +59,7 @@ public class CatalogProjectionWorkerIntegrationTests
         using var http = api.Client();
         var owner = Guid.NewGuid();
         api.Users[owner] = ("user", true);
+        await api.GrantAsync(owner);
         using var create = new HttpRequestMessage(HttpMethod.Post, "/api/v1/products")
         {
             Content = JsonContent.Create(new { name = "Product", category = "Category", price = 1 })
