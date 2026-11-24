@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ProductsFlow.Order.Domain.Entities;
 using ProductsFlow.Order.Domain;
 using ProductsFlow.Order.Domain.ValueObjects;
@@ -35,7 +36,11 @@ public class OrderTests
         Assert.True(order.ApplyCaptureResult(authorization, Guid.NewGuid()));
         Assert.False(order.ApplyCaptureResult(authorization, Guid.NewGuid()));
         Assert.Equal(OrderStatus.Completed, order.Status);
-        Assert.Single(order.Events);
+        var completed = Assert.Single(order.Events);
+        var payload = JsonSerializer.SerializeToElement(completed.ToPayload());
+        var item = Assert.Single(payload.GetProperty("items").EnumerateArray());
+        Assert.Equal(this.product1, item.GetProperty("product_id").GetGuid());
+        Assert.Equal(2, item.GetProperty("quantity").GetInt32());
     }
 
     /// <summary>

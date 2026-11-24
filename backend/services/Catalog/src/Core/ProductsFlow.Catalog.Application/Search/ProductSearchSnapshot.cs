@@ -10,7 +10,7 @@ namespace ProductsFlow.Catalog.Application.Search;
 /// <param name="Category">Категория товара.</param>
 /// <param name="Price">Точная цена товара в рублях.</param>
 /// <param name="IsActive">Признак активности товара.</param>
-/// <param name="SearchRevision">Поисковая ревизия для external versioning OpenSearch.</param>
+/// <param name="SearchRevision">Независимая ревизия документа товара в OpenSearch.</param>
 /// <param name="CreatedAtUtc">Время создания товара в UTC.</param>
 public sealed record ProductSearchSnapshot(
     Guid ProductId,

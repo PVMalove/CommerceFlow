@@ -146,7 +146,11 @@ public static class CatalogReadModelSql
     public const string ApplyOrderCompletedSql = """
         WITH claimed AS (
             INSERT INTO catalog_card_sales_events (product_id, order_event_id)
-            VALUES (@product_id, @order_version)
+            SELECT @product_id, @order_version
+            WHERE NOT EXISTS (
+                SELECT 1 FROM catalog_product_cards
+                WHERE product_id = @product_id AND legacy_order_cutoff >= @order_version
+            )
             ON CONFLICT DO NOTHING
             RETURNING product_id
         )

@@ -4,15 +4,14 @@
 
 ## Регистрация и транзакции
 
-Зарегистрируйте `services.AddCatalogInfrastructure(connectionString)` в корне приложения. Получайте `ICatalogUnitOfWorkFactory` через DI; `BeginAsync` создаёт отдельную область и транзакцию. Все изменения репозиториев сохраняются внутри неё, а фиксация выполняется только через `CommitAsync`. Освобождение без фиксации отменяет изменения. Методы записи требуют активной транзакции.
+В основном стеке регистрируйте `AddCatalogSqlServerPersistence()`. Для переходного PostgreSQL-адаптера используйте `AddCatalogInfrastructure(connectionString)`. Получайте `ICatalogUnitOfWorkFactory` через DI; `BeginAsync` создаёт отдельную область и транзакцию. Все изменения репозиториев сохраняются внутри неё, а фиксация выполняется только через `CommitAsync`. Освобождение без фиксации отменяет изменения. Методы записи требуют активной транзакции.
 
 Инициатор и trace context передаются явно:
 
 ```csharp
 await using var unit = await factory.BeginAsync(
-    cancellationToken, actorUserId: actor.Id, traceContext: traceContext);
-var result = await unit.Products.CreateAsync(
-    name, description, price, category, actor.Id, cancellationToken);
+    actorUserId: actor.Id, traceContext: traceContext, cancellationToken: cancellationToken);
+var result = await unit.Products.AddAsync(product, cancellationToken);
 if (result.IsSuccess)
 {
     await unit.CommitAsync(cancellationToken);
@@ -39,7 +38,7 @@ if (result.IsSuccess)
 - Карточку скрытого товара видит владелец или активный администратор. История удалённого товара доступна только активному администратору.
 - Checkout quote не использует административный обход и не обращается к Identity: необходимы активный товар и известный активный владелец. Количество проверяется до открытия транзакции. Цена переводится из десятичного строкового представления рублей в целые копейки с округлением половины копейки вверх; непредставимая цена возвращает структурированную ошибку.
 
-HTTP API Catalog запускается отдельным проектом `ProductsFlow.Catalog.Api`. Интеграционные проверки хранения и прикладных сценариев подменяют `IIdentityGateway`, сохраняя настоящие обработчики, DI, EF Core и PostgreSQL. Отдельные проверки HTTP-адаптера используют настоящий локальный Kestrel без подмены транспорта. Изображения в прикладных ответах пока не обогащаются подписанным URL.
+HTTP API Catalog запускается отдельным проектом `ProductsFlow.Catalog.Host.Api`. Интеграционные проверки хранения и прикладных сценариев подменяют `IIdentityGateway`, сохраняя настоящие обработчики, DI, EF Core и PostgreSQL. Отдельные проверки HTTP-адаптера используют настоящий локальный Kestrel без подмены транспорта. В целевом стеке URL изображений подписывается при формировании ответа.
 
 ## HTTP-клиент Identity
 
@@ -57,29 +56,19 @@ Bearer-токен устанавливается в отдельном `HttpRequ
 
 Этот адаптер запрашивает текущее состояние пользователя, но не выполняет локальную проверку подписи JWT по JWKS. Для HTTP API подключена общая библиотека `ProductsFlow.Security.Identity`: она проверяет JWT по JWKS, а этот адаптер получает актуальную роль. HTTP-адаптер Catalog отображает `IDENTITY_UNAVAILABLE` в `503`, как Python.
 
-## Схема
+## Схема и запуск
 
-Для новой отдельной C#-базы применяются EF Core-миграции `InitialCatalog` и `IdentityEventInbox`: общие таблицы inbox/outbox, inbox Identity и отдельные версии полей владельца. Для существующих строк владельцев nullable-версии используют прежний `LastAppliedOutboxId`, сохраняя порядок уже применённых изменений. Она проверена на применение, откат и повторное применение. Репозитории, миграция и новые интеграционные тесты Catalog не используют ручной SQL.
-
-```bash
-PRODUCTSFLOW_CATALOG_CONNECTION='<строка подключения>' dotnet ef database update \
-  --project backend/services/Catalog/src/ProductsFlow.Catalog.Infrastructure
-```
-
-Приложение не применяет миграции автоматически. Перенос существующих данных Python, загрузка файла в S3 и поисковая проекция ещё не реализованы. Сохранение метаданных изображения само по себе не загружает файл в объектное хранилище. Отдельный издатель событий использует общий механизм outbox и периодический опрос БД; PostgreSQL LISTEN/NOTIFY для Catalog не настроен.
-
-## Запуск HTTP API
+Целевой стек использует SQL Server для event store, синхронной проекции и outbox, PostgreSQL для карточек, RabbitMQ для доставки, OpenSearch для текста и MinIO/S3 для изображений. API и четыре воркера запускаются отдельно. При развёртывании через [Helm](helm/README.md) одноразовый Migrator применяет версионированные миграции обеих баз до запуска новой версии.
 
 ```bash
-export ConnectionStrings__Catalog='<строка подключения отдельной базы Catalog>'
-export Identity__BaseAddress='http://identity-api:8000'
-# Одноразовый процесс миграции: применяет EF-миграции и завершается без запуска HTTP.
-dotnet run --project backend/services/Catalog/src/ProductsFlow.Catalog.Api -c Release -- --migrate
-# Обычный старт не применяет миграции.
-dotnet run --project backend/services/Catalog/src/ProductsFlow.Catalog.Api -c Release -- --urls http://localhost:8080
+export CatalogSqlServer__ConnectionString='<строка SQL Server>'
+export CatalogReadModelPostgres__ConnectionString='<строка PostgreSQL read model>'
+dotnet run --project backend/services/Catalog/src/Hosts/ProductsFlow.Catalog.Host.Migrator -c Release -- --migrate
 ```
 
-Режим `--migrate` требует только `ConnectionStrings__Catalog`. Для обычного запуска необходим и `Identity__BaseAddress`. Подключения и токены не записываются в репозиторий. Дополнительные параметры JWT доступны через `Identity__Token__Issuer`, `Identity__Token__Audience`, `Identity__Token__CacheLifetime` и другие свойства `IdentityTokenOptions`.
+Для переходного PostgreSQL-режима Migrator использует `CatalogMigrator__PersistenceProvider=PostgresLegacy` и `ConnectionStrings__Catalog`. API использует `CatalogApi__PersistenceProvider=PostgresLegacy`, ту же строку подключения и `Identity__BaseAddress`. Точные пути проектов, конфигурация хостов и команды обслуживания приведены в [документации хостов](src/Hosts/ProductsFlow.Catalog.Host.Migrator/README.md).
+
+Базы, созданные прежним `EnsureCreated`, не содержат истории миграций. Перед первым обновлением такой базы создайте резервную копию и сравните фактическую схему со скриптом соответствующей начальной миграции (`dotnet ef migrations script 0 <initial-id>`). После подтверждения совпадения зарегистрируйте только эту начальную миграцию в `__EFMigrationsHistory` по сгенерированному скрипту. Дальнейшие миграции выполняет Migrator. Для чистого развёртывания этот шаг не требуется.
 
 | Метод | Путь | Доступ |
 | --- | --- | --- |
@@ -90,7 +79,7 @@ dotnet run --project backend/services/Catalog/src/ProductsFlow.Catalog.Api -c Re
 | PATCH | `/api/v1/products/{id}/activate` | Владелец или активный администратор |
 | PATCH | `/api/v1/products/{id}/deactivate` | Владелец или активный администратор |
 | DELETE | `/api/v1/products/{id}` | Владелец или активный администратор |
-| GET | `/api/v1/products/{id}/audit` | Владелец/администратор; после удаления только администратор |
+| GET | `/api/v1/products/{id}/audit?limit=100&before_id=…` | Владелец/администратор; после удаления только администратор |
 | GET | `/api/v1/products/{id}/quote?quantity=1` | Обязательный JWT; административный обход доступности запрещён |
 | GET | `/health/live` | Живость HTTP-хоста, без проверки внешних зависимостей |
 
@@ -98,7 +87,7 @@ API сохраняет snake_case, `data/meta`, `error`, статус `201` со
 
 Подпись, издатель, срок действия, UUID субъекта, ротация ключей и ограничение обновлений реализованы общей [библиотекой Identity](../../libs/ProductsFlow.Security.Identity/README.md). HTTP-сценарии проверены на настоящих RSA-токенах, локальных Kestrel-хостах Catalog/Identity и отдельной PostgreSQL-базе. CLI миграции также запускается отдельным процессом в тесте.
 
-Поиск и маршруты загрузки изображений ещё требуют переноса. Список возвращает карточки без подписанных URL изображений.
+Аудит возвращает до 100 записей. В `before_id` передаётся ID последней записи предыдущей страницы. Сортировка идёт по времени и ID, поэтому одинаковые значения времени не нарушают навигацию. Записи читаются после проверки полномочий.
 
 ## Проверка
 
@@ -107,55 +96,30 @@ dotnet test backend/ProductsFlow.sln -c Release
 # HTTP-адаптер и локальный Kestrel: Docker не требуется
 dotnet test backend/services/Catalog/tests/ProductsFlow.Catalog.Infrastructure.Tests -c Release
 dotnet test backend/tests/ProductsFlow.Infrastructure.IntegrationTests -c Release \
-  --filter 'FullyQualifiedName~CatalogPersistenceIntegrationTests|FullyQualifiedName~CatalogApplicationIntegrationTests|FullyQualifiedName~CatalogHttpApiIntegrationTests'
+  --filter 'FullyQualifiedName~Catalog|FullyQualifiedName~ProductEventSourcingIntegrationTests'
 ```
 
 Интеграционные проверки поднимают отдельные контейнеры PostgreSQL и применяют настоящие EF-миграции.
 
-## Worker проекции владельцев
+## Согласованность и пропускная способность
 
-`ProductsFlow.Catalog.Worker` использует ту же базу Catalog и отдельный процесс потребления RabbitMQ. Примените миграции перед запуском; обычный старт проверяет отсутствие ожидающих миграций и не меняет схему.
+**CQRS и event sourcing.** При записи товар, его синхронный снимок, аудит и outbox обновляются в одной транзакции. Поэтому `GET product` и checkout quote читают текущий снимок по ключу с предсказуемым числом запросов, независимым от длины истории. Команды восстанавливают агрегат для проверки инвариантов и записи новых событий с ожидаемой версией. История остаётся источником восстановления. Для команд с длинными потоками стоимость replay стоит измерять отдельно.
 
-```bash
-export ConnectionStrings__Catalog='<строка подключения отдельной базы Catalog>'
-# Миграции требуют только подключения к базе; RabbitMQ не запускается.
-dotnet run --project backend/services/Catalog/src/ProductsFlow.Catalog.Worker -c Release -- --migrate
-export RabbitMq__Address='amqp://localhost:5672/'
-export RabbitMq__Username='<пользователь>'
-export RabbitMq__Password='<пароль>'
-dotnet run --project backend/services/Catalog/src/ProductsFlow.Catalog.Worker -c Release
-```
+**Публикация outbox.** В SQL Server один короткий `UPDATE … OUTPUT` выдаёт пакету токен и срок аренды. Соединение возвращается в пул до первого RabbitMQ confirm. Результаты сохраняются одним SQL-оператором, причём токен защищает от запоздалой записи воркера, утратившего аренду. Простой воркер ждёт `PollInterval` после пустого пакета, а при backlog продолжает обработку сразу. В Helm каждый pod по умолчанию запускает два независимых издателя с отдельными каналами. SQL Server должен поддерживать `OPENJSON` на уровне совместимости 130 или выше. Переходный PostgreSQL-издатель сохраняет транзакционную обработку пакета под `FOR UPDATE SKIP LOCKED`.
 
-Адрес задаётся без учётных данных, vhost — путём URI. Очередь по умолчанию `catalog.user-events`, durable quorum; binding `user.*.v1`. `RabbitMq__QueueName` и `RabbitMq__ReconnectDelay` позволяют изменить имя и задержку восстановления соединения. Потребитель создаётся через DI, использует выделенные каналы доставок и подтверждаемой публикации повторов. После разрыва соединения worker заново создаёт подключение, топологию и подписку.
+**Гарантия at-least-once.** Подтверждение RabbitMQ и отметка в БД выполняются в разных системах. Сбой между ними приводит к повторной доставке после окончания аренды. Получатель должен быть идемпотентным. Порядок событий между издателями может меняться. Для оценки пропускной способности измеряйте возраст старейшего неопубликованного события, скорость подтверждений и время освобождения backlog после сбоя.
 
-Поддерживаются `user.registered.v1`, `user.activated.v1`, `user.deactivated.v1`, `user.role_changed.v1`, `user.deleted.v1` и `user.password_changed.v1`. Удаление скрывает товары владельца; смена пароля фиксируется в inbox без изменения проекции. Положительный целочисленный AMQP `MessageId` соответствует Identity outbox ID. Тип берётся из AMQP `Type` или исходного routing key и сохраняется при повторах. Некорректные события проходят ограниченные повторы и попадают в DLQ.
+**Read model.** Роль и активность хранятся независимо от карточек, с отдельными версиями полей. Витрина соединяет карточку с состоянием владельца одним локальным запросом. Для снимков остатков достаточно последней версии. Продажи приходят дельтами, поэтому каждая новая пара «товар и ID события» атомарно регистрируется вместе с начислением. `order.completed.v1` содержит только оплаченные позиции для этого расчёта. У уже накопленных продаж без истории ID миграция сохраняет известную границу дедупликации. Чтобы восстановить возможные исторические пропуски ниже этой границы, нужна пересборка в отдельной витрине из полного архива событий.
 
-Запись `processed_messages` и изменение владельца фиксируются одной транзакцией EF Core. Повторный ID не разбирает тело и не изменяет состояние; ошибка разбора или записи отменяет claim inbox. ACK отправляется после commit. По умолчанию этапы повторов имеют TTL 5 с, 30 с и 2 мин; публикация повтора подтверждается брокером до ACK исходной доставки. Повторная доставка возможна, её побочные эффекты подавляет транзакционный inbox. В inbox сохраняются только `traceparent` и `tracestate`; тела событий и секретные заголовки не журналируются.
+**Поисковая проекция.** Версия товара и версия активности владельца хранятся независимо в документе. Удаление оставляет скрытый tombstone с последней ревизией, чтобы запоздавшая доставка не вернула товар в выдачу. При сбое OpenSearch повторная доставка заново применяет актуальное состояние владельца. Конфликты и ошибки отдельных документов в ответе массового обновления инициируют повтор. При обновлении существующего индекса запустите `--reindex-search`, чтобы заполнить поля ревизий из текущего состояния Catalog. Redis-кэш первой страницы по-прежнему имеет окно устаревания до TTL; оно настраивается отдельно. [OpenSearch Update API](https://docs.opensearch.org/latest/api-reference/document-apis/update-document/), [OpenSearch Update by Query](https://docs.opensearch.org/latest/api-reference/document-apis/update-by-query/)
 
-Интеграционные проверки запускают настоящие PostgreSQL, RabbitMQ и HTTP API: сбой после изменения проекции откатывает inbox и владельца, retry завершает транзакцию, смена активности меняет видимость товара, дубликаты и устаревшие события не отменяют новое состояние, повреждённые события достигают DLQ, остановка и запуск приложения брокера проверяют переподключение. Отдельно проверяются обновление старой схемы владельцев и CLI миграций без настроек RabbitMQ.
+**Транзакции PostgreSQL-адаптера.** Контекст EF Core пулируется. Область DI привязывает все адаптеры операции, включая outbox и проекцию владельца, к одному экземпляру контекста. Это позволяет проверять отказ отдельного адаптера в реальном сценарии и доказывать общий откат транзакции.
 
-## Издатель outbox
+## Хосты Catalog
 
-`ProductsFlow.Catalog.OutboxWorker` запускается отдельным процессом и использует ту же базу Catalog. Настройки подключения RabbitMQ совпадают с worker владельцев; интервалы и размер пакета задаются его собственными параметрами.
-
-```bash
-export ConnectionStrings__Catalog='<строка подключения отдельной базы Catalog>'
-# Одноразовое применение схемы без подключения к RabbitMQ:
-dotnet run --project backend/services/Catalog/src/ProductsFlow.Catalog.OutboxWorker -c Release -- --migrate
-export RabbitMq__Address='amqp://localhost:5672/'
-export RabbitMq__Username='<пользователь>'
-export RabbitMq__Password='<пароль>'
-dotnet run --project backend/services/Catalog/src/ProductsFlow.Catalog.OutboxWorker -c Release
-```
-
-Обычный старт проверяет применение миграций и не меняет схему. `RabbitMq__BatchSize` ограничивает пакет (по умолчанию 50, диапазон 1–1000), `RabbitMq__PublishTimeout` задаёт ожидание подтверждения одной отправки (5 с), `RabbitMq__PollInterval` — интервал опроса (1 с), `RabbitMq__ReconnectDelay` — задержку восстановления (5 с). Строки подключения и пароли передаются окружением или хранилищем секретов.
-
-Перед первой публикацией издатель объявляет durable quorum-очередь `catalog.search-events`, её повторы и DLQ, как исходный Python worker. Подписки: `product.*.v2`, `user.registered.v1`, `user.activated.v1`, `user.deactivated.v1`, `user.deleted.v1`. Поэтому события товаров накапливаются даже до запуска поискового consumer. Сам поисковый индекс этим процессом не обновляется.
-
-Каждый пакет выбирается EF LINQ с `ForUpdate(SkipLocked)` и сохраняется одной транзакцией. Незавершённые бизнес-транзакции не видны издателю; строки других издателей пропускаются. `published_at` заполняется только после publisher confirm и успешной маршрутизации с `mandatory`. Nack, отсутствие маршрута или таймаут увеличивают `attempts` и откладывают отправку экспоненциально от 1 с до 300 с, без окончательного отказа от строки. После разрыва соединения worker создаёт подключение и канал заново. Отмена откатывает незавершённую транзакцию; уже доставленное событие может прийти повторно после сбоя между подтверждением и commit, поэтому получателю нужен inbox.
-
-AMQP-конверт сохраняет числовой outbox ID как `MessageId`, тип события, JSON, persistent delivery, время возникновения и разрешённый trace context. Проверки используют настоящие PostgreSQL и RabbitMQ: публикацию после commit, холодный запуск очереди, восстановление брокера, повтор после появления маршрута и пропуск заблокированной другим издателем строки. Новые worker и тесты не используют ручной SQL.
-
-## Event Sourcing товара
-
-`Product` восстанавливается из потока событий; `products` служит синхронной проекцией витрины. Миграция `ProductEventStore` добавляет общие таблицы истории. Для существующих строк C#-базы после `--migrate` выполните `--import-product-history`; обычный старт API проверяет завершение импорта. Команда `--rebuild-product-projections` восстанавливает витрину без повторной публикации событий. Подробные гарантии, ограничения и порядок обновления приведены в [описании Event Sourcing](../../../docs/refactoring/event-sourcing.md).
+- [API](src/Hosts/ProductsFlow.Catalog.Host.Api/README.md)
+- [Migrator](src/Hosts/ProductsFlow.Catalog.Host.Migrator/README.md)
+- [OwnerWorker](src/Hosts/ProductsFlow.Catalog.Host.OwnerWorker/README.md)
+- [OutboxWorker](src/Hosts/ProductsFlow.Catalog.Host.OutboxWorker/README.md)
+- [SearchWorker](src/Hosts/ProductsFlow.Catalog.Host.SearchWorker/README.md)
+- [ReadModelWorker](src/Hosts/ProductsFlow.Catalog.Host.ReadModelWorker/README.md)

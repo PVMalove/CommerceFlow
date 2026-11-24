@@ -28,6 +28,7 @@ internal sealed class GetProductAuditEndpoint : IEndpoint
             .WithSummary("Возвращает журнал аудита событий товара для администратора")
             .WithTags(EndpointTags.Products)
             .Produces<ApiResponse<IReadOnlyList<ProductAuditEntry>>>(StatusCodes.Status200OK)
+            .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
             .Produces<ErrorResponse>(StatusCodes.Status401Unauthorized)
             .Produces<ErrorResponse>(StatusCodes.Status403Forbidden)
             .Produces<ErrorResponse>(StatusCodes.Status404NotFound);

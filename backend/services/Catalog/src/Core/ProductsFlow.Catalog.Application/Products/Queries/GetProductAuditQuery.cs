@@ -10,4 +10,11 @@ namespace ProductsFlow.Catalog.Application.Products.Queries;
 /// <param name="ProductId">Идентификатор существующего или удалённого товара.</param>
 /// <param name="Actor">Подтверждённый вызывающий.</param>
 public sealed record GetProductAuditQuery(Guid ProductId, CatalogActor Actor)
-    : IQuery<IReadOnlyList<ProductAuditEntry>>;
+    : IQuery<IReadOnlyList<ProductAuditEntry>>
+{
+    /// <summary>Максимальное число записей на странице.</summary>
+    public int Limit { get; init; } = 100;
+
+    /// <summary>Идентификатор последней записи предыдущей страницы.</summary>
+    public long? BeforeId { get; init; }
+}

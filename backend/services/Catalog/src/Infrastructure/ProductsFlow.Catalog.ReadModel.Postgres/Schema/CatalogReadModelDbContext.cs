@@ -73,6 +73,8 @@ internal sealed class CatalogProductCardRowConfiguration : IEntityTypeConfigurat
         builder.Property(row => row.InventoryProjectionVersion).HasColumnName("inventory_projection_version").HasDefaultValue(0L).IsRequired();
         builder.Property(row => row.OrderProjectionVersion).HasColumnName("order_projection_version").HasDefaultValue(0L).IsRequired();
 
+        builder.Property(row => row.LegacyOrderCutoff).HasColumnName("legacy_order_cutoff").HasDefaultValue(0L);
+
         // Частичные индексы PostgreSQL индексируют активные карточки. Видимость владельца проверяется при чтении.
         builder.HasIndex(row => new { row.CreatedAtUtc, row.ProductId })
             .HasDatabaseName("ix_catalog_cards_public_newest")

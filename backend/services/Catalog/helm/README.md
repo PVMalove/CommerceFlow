@@ -14,7 +14,7 @@ helm/
 │   └── application-prod.yaml        # ArgoCD Application для prod (контролируемый ручной Sync)
 └── catalog/
     ├── Chart.yaml                   # Паспорт Helm-чарта (apiVersion: v2)
-    ├── values.yaml                  # Общие дефолты для всех 5 хостов
+    ├── values.yaml                  # Общие дефолты для всех 6 хостов
     ├── values-dev.yaml              # Переопределения dev (1 реплика, dev-домен, тег dev)
     ├── values-prod.yaml             # Переопределения prod (2–3 реплики, prod-домен, семвер-тег)
     └── templates/
@@ -35,7 +35,25 @@ helm/
 - **`Chart.yaml`:** метаданные пакета (`name`, `version` чарта, `appVersion` приложения).
 - **Наложение `values`:** Helm читает сначала `values.yaml`, а затем поверх него накладывает `values-dev.yaml` или `values-prod.yaml` (порядок в `valueFiles` важен — последний файл побеждает!).
 - **`_helpers.tpl`:** содержит шаблонные функции (`catalog.fullname`, `catalog.labels`, `catalog.image`), чтобы не дублировать одинаковые блоки и ограничение длины DNS-имён Kubernetes (63 символа).
-- **Общий тег для всех 5 образов:** `global.imageRegistry` и `global.imageTag` управляют тегом сразу всех 5 хостов (`catalog-api`, `catalog-migrator`, `catalog-owner-worker`, `catalog-outbox-worker`, `catalog-search-worker`), гарантируя, что схема мигратора и код API/воркеров всегда одной версии.
+- **Общий тег для всех 6 образов:** `global.imageRegistry` и `global.imageTag` управляют тегом сразу всех 6 хостов (`catalog-api`, `catalog-migrator`, `catalog-owner-worker`, `catalog-outbox-worker`, `catalog-search-worker`, `catalog-readmodel-worker`), гарантируя, что схема мигратора и код API/воркеров всегда одной версии.
+
+### Внешние зависимости и секреты
+
+Чарт предполагает доступные SQL Server, PostgreSQL, RabbitMQ, OpenSearch, Redis, MinIO/S3 и Identity. Для S3 задайте `config.storageEndpoint` внутри кластера и доступный клиентам `config.storagePublicEndpoint`. Bucket должен быть создан заранее. Адреса можно переопределять в values окружения.
+
+| Секрет по умолчанию | Ключи | Кто использует |
+| --- | --- | --- |
+| `catalog-db-migrator-secret` | `connection-string` | Migrator, SQL Server с правами DDL |
+| `catalog-readmodel-migrator-secret` | `connection-string` | Migrator, PostgreSQL read model с правами DDL |
+| `catalog-db-runtime-secret` | `connection-string` | API, OwnerWorker, OutboxWorker и SearchWorker |
+| `catalog-readmodel-db-secret` | `connection-string` | API и ReadModelWorker |
+| `catalog-rabbitmq-secret` | `username`, `password` | Четыре воркера |
+| `catalog-storage-secret` | `access-key`, `secret-key` | API |
+| `catalog-redis-secret` | `connection-string` | API |
+
+Задавайте `global.gcHeapHardLimitPercent` в десятичных процентах. Helm преобразует его в шестнадцатеричное значение для .NET, поэтому 75% передаётся как `0x4B`. [Настройки GC в .NET](https://learn.microsoft.com/en-us/dotnet/core/runtime-config/garbage-collector#heap-hard-limit-percent)
+
+После установки проверяйте успешное завершение Job миграций, доступность `/health/ready` API и подписку воркеров в логах. Успешный `helm lint` проверяет шаблоны. Готовность приложений и связи с зависимостями проверяются на запущенном релизе. Kubernetes даёт readiness probe три секунды, чтобы приложение успело завершить проверки БД под своим двухсекундным дедлайном.
 
 ### Полезные локальные команды Helm
 
@@ -63,12 +81,12 @@ helm upgrade --install catalog backend/services/Catalog/helm/catalog \
 ## 3. Как работает ArgoCD (GitOps-подсказки)
 
 1. **Git как единственный источник истины:**
-   - Jenkins CI собирает и пушит 5 Docker-образов и обновляет `global.imageTag` в `values-dev.yaml` (или открывает PR на `values-prod.yaml`).
+   - Jenkins CI собирает и пушит 6 Docker-образов и обновляет `global.imageTag` в `values-dev.yaml` (или открывает PR на `values-prod.yaml`).
    - ArgoCD сам отслеживает репозиторий из `spec.source.repoURL` / `path` и приводит состояние кластера к Git.
 2. **Порядок выкатки (`PreSync` + `sync-wave`):**
    - **Шаг 0 (`argocd.argoproj.io/hook: PreSync`):** запускается `job-migrator.yaml` (`--migrate`). Аннотация `hook-delete-policy: BeforeHookCreation` удаляет старый Job перед новым запуском. Если миграция упала — **ArgoCD останавливает деплой**, старые поды API продолжают работать!
    - **Волна 1 (`argocd.argoproj.io/sync-wave: "1"`):** выкатываются `deployment-api` и `service-api`.
-   - **Волна 2 (`argocd.argoproj.io/sync-wave: "2"`):** выкатываются `ingress`, `owner-worker`, `outbox-worker` и `search-worker`.
+   - **Волна 2 (`argocd.argoproj.io/sync-wave: "2"`):** выкатываются `ingress`, `owner-worker`, `outbox-worker`, `search-worker` и `readmodel-worker`.
 3. **Разница `application-dev.yaml` и `application-prod.yaml`:**
    - В `dev` включён `automated` (`prune: true` удаляет убранные из Git ресурсы, `selfHeal: true` откатывает ручные правки в кластере).
    - В `prod` блок `automated` отсутствует — после мержа PR с новым тегом деплой подтверждается вручную в UI/CLI ArgoCD.

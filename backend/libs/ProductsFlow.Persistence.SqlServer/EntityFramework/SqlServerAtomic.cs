@@ -27,7 +27,8 @@ public static class SqlServerAtomic
         var transaction = context.Database.CurrentTransaction
             ?? throw new InvalidOperationException("SqlServerAtomic requires an active database transaction.");
 
-        var savepointName = $"sp_{Guid.NewGuid():N}";
+        // SQL Server допускает до 32 символов в имени savepoint.
+        var savepointName = Guid.NewGuid().ToString("N");
         await transaction.CreateSavepointAsync(savepointName, cancellationToken);
         try
         {

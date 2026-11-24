@@ -13,15 +13,42 @@ namespace ProductsFlow.Catalog.Infrastructure.Repositories;
 public sealed class PostgresProductAuditReader(CatalogDbContext context) : IProductAuditReader
 {
     /// <inheritdoc />
-    public async Task<IReadOnlyList<ProductAuditEntry>> GetByProductAsync(
-        Guid productId,
+    public Task<bool> ExistsAsync(Guid productId, CancellationToken cancellationToken = default) =>
+        context.Audit.AnyAsync(row => row.ProductId == productId, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<ProductAuditEntry>> GetByProductAsync(
+        Guid productId, CancellationToken cancellationToken = default) =>
+        ReadAsync(context.Audit.AsNoTracking().Where(row => row.ProductId == productId), null, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<ProductAuditEntry>> GetPageAsync(Guid productId, int limit, long? beforeId,
         CancellationToken cancellationToken = default)
     {
+        var query = context.Audit.AsNoTracking().Where(row => row.ProductId == productId);
+        if (beforeId is { } id)
+        {
+            query = from row in query
+                    from anchor in context.Audit
+                    where anchor.Id == id && anchor.ProductId == productId
+                        && (row.CreatedAt < anchor.CreatedAt
+                            || (row.CreatedAt == anchor.CreatedAt && row.Id < anchor.Id))
+                    select row;
+        }
+
+        return ReadAsync(query, limit, cancellationToken);
+    }
+
+    private static async Task<IReadOnlyList<ProductAuditEntry>> ReadAsync(
+        IQueryable<ProductAuditRow> query, int? limit, CancellationToken cancellationToken)
+    {
         var entries = new List<ProductAuditEntry>();
-        var rows = context.Audit.AsNoTracking()
-            .Where(row => row.ProductId == productId)
-            .OrderByDescending(row => row.CreatedAt)
-            .ThenByDescending(row => row.Id);
+        IQueryable<ProductAuditRow> rows = query.OrderByDescending(row => row.CreatedAt).ThenByDescending(row => row.Id);
+        if (limit.HasValue)
+        {
+            rows = rows.Take(limit.Value);
+        }
+
         await foreach (var row in rows.AsAsyncEnumerable().WithCancellation(cancellationToken))
         {
             entries.Add(new ProductAuditEntry(

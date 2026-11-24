@@ -9,7 +9,9 @@ namespace ProductsFlow.Catalog.Api.Endpoints.Products.GetProductAudit;
 /// </summary>
 internal readonly record struct GetProductAuditRequest(
     [property: FromRoute(Name = "productId")] Guid ProductId,
-    AuthenticatedActor Actor)
+    AuthenticatedActor Actor,
+    [property: FromQuery(Name = "limit")] int? Limit,
+    [property: FromQuery(Name = "before_id")] long? BeforeId)
 {
-    public GetProductAuditQuery ToQuery() => new(ProductId, Actor);
+    public GetProductAuditQuery ToQuery() => new(ProductId, Actor) { Limit = Limit ?? 100, BeforeId = BeforeId };
 }

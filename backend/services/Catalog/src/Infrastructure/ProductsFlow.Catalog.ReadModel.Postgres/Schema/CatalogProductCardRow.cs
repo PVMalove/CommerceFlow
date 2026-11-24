@@ -108,6 +108,9 @@ public sealed class CatalogProductCardRow
     /// Независимый watermark версии <c>Order</c>.
     /// </summary>
     public long OrderProjectionVersion { get; set; }
+
+    /// <summary>Граница истории продаж без сохранённых идентификаторов при обновлении старой витрины.</summary>
+    public long LegacyOrderCutoff { get; set; }
 }
 
 /// <summary>

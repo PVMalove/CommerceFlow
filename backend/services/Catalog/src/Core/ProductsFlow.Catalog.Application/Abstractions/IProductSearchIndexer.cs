@@ -8,7 +8,7 @@ namespace ProductsFlow.Catalog.Application.Abstractions;
 public interface IProductSearchIndexer
 {
     /// <summary>
-    /// Индексирует или обновляет документ товара с external versioning по <c>SearchRevision</c>.
+    /// Индексирует или обновляет документ товара с проверкой <c>SearchRevision</c>.
     /// </summary>
     /// <param name="snapshot">Снимок товара из события каталога.</param>
     /// <param name="ownerIsActive">Актуальный признак активности владельца в поисковом воркере.</param>
@@ -18,6 +18,15 @@ public interface IProductSearchIndexer
         ProductSearchSnapshot snapshot,
         bool ownerIsActive,
         CancellationToken cancellationToken = default);
+
+    /// <summary>Записывает независимые ревизии товара и состояния владельца.</summary>
+    /// <param name="snapshot">Снимок товара.</param>
+    /// <param name="ownerIsActive">Признак активности владельца.</param>
+    /// <param name="ownerVersion">Версия события Identity.</param>
+    /// <param name="cancellationToken">Токен отмены запроса.</param>
+    /// <returns>Задача обновления индекса.</returns>
+    Task IndexAsync(ProductSearchSnapshot snapshot, bool ownerIsActive, long ownerVersion,
+        CancellationToken cancellationToken = default) => IndexAsync(snapshot, ownerIsActive, cancellationToken);
 
     /// <summary>
     /// Удаляет документ товара по tombstone-событию с проверкой <c>SearchRevision</c>.

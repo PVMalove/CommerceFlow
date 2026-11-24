@@ -37,7 +37,7 @@ spec:
               containerPort: {{ .Values.readModelWorker.metricsPort }}
           env:
             - name: DOTNET_GCHeapHardLimitPercent
-              value: {{ .Values.global.gcHeapHardLimitPercent | quote }}
+              value: {{ printf "0x%X" (int .Values.global.gcHeapHardLimitPercent) | quote }}
             - name: CatalogReadModelPostgres__ConnectionString
               valueFrom:
                 secretKeyRef:

@@ -24,8 +24,13 @@ public sealed class GetProductAuditQueryHandler(
         GetProductAuditQuery query,
         CancellationToken cancellationToken)
     {
+        if (query.Limit is < 1 or > 100 || query.BeforeId is <= 0)
+        {
+            return Result.Failure<IReadOnlyList<ProductAuditEntry>, DomainError>(
+                DomainError.Validation("PRODUCT_AUDIT_INVALID_PAGE", "Некорректные параметры страницы аудита"));
+        }
+
         ProductState? product = null;
-        IReadOnlyList<ProductAuditEntry> entries;
 
         await using (var unit = await transactions.BeginAsync(cancellationToken: cancellationToken))
         {
@@ -35,7 +40,11 @@ public sealed class GetProductAuditQueryHandler(
                 product = await unit.Products.GetSnapshotAsync(productId.Value, cancellationToken);
             }
 
-            entries = await unit.Audit.GetByProductAsync(query.ProductId, cancellationToken);
+            if (product is null && !await unit.Audit.ExistsAsync(query.ProductId, cancellationToken))
+            {
+                return Result.Failure<IReadOnlyList<ProductAuditEntry>, DomainError>(
+                    CatalogApplicationErrors.ProductNotFound());
+            }
         }
 
         if (product is not null)
@@ -48,12 +57,6 @@ public sealed class GetProductAuditQueryHandler(
         }
         else
         {
-            if (entries.Count == 0)
-            {
-                return Result.Failure<IReadOnlyList<ProductAuditEntry>, DomainError>(
-                    CatalogApplicationErrors.ProductNotFound());
-            }
-
             var admin = await authorizer.IsAdminAsync(query.Actor, cancellationToken);
             if (admin.IsFailure)
             {
@@ -67,6 +70,8 @@ public sealed class GetProductAuditQueryHandler(
             }
         }
 
+        await using var auditUnit = await transactions.BeginAsync(cancellationToken: cancellationToken);
+        var entries = await auditUnit.Audit.GetPageAsync(query.ProductId, query.Limit, query.BeforeId, cancellationToken);
         return Result.Success<IReadOnlyList<ProductAuditEntry>, DomainError>(entries);
     }
 }

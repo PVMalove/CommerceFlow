@@ -35,9 +35,9 @@ ProductsFlow.Catalog.Host.OutboxWorker/
 
 ### 2. Как работает гарантированная доставка (Dual Write Prevention)
 1. Команда `Host.Api` в **одной ACID-транзакции SQL Server** сохраняет события в `dbo.event_store_events`, обновляет `dbo.products`, пишет аудит и вставляет строки в `dbo.outbox_messages` (`published_at IS NULL`).
-2. `Host.OutboxWorker` каждую секунду (`PollInterval`) забирает до `BatchSize` (50) строк с фильтрованным индексом `IX_outbox_messages_unpublished` (`WHERE [published_at] IS NULL`) под блокировкой `WITH (UPDLOCK, READPAST, ROWLOCK)`.
+2. `Host.OutboxWorker` захватывает до `BatchSize` (50) готовых строк через `UPDATE … OUTPUT`. Срок и токен аренды сохраняются до отправки. При наличии пакета следующий проход начинается сразу. После пустого результата воркер ждёт `PollInterval` (1 с).
 3. Для каждой строки отправляется сообщение в RabbitMQ с `Persistent = true` и ожидается Publisher Confirm (ограниченный `PublishTimeout = 5s` через связанный `CancellationTokenSource`).
-4. После `CommitAsync()` транзакции Outbox обработанные строки с `published_at IS NOT NULL` мгновенно исчезают из фильтрованного B-Tree индекса.
+4. Результат пакета сохраняется одним SQL-оператором. Условия обновления проверяют токен аренды. После подтверждения строки исключаются из фильтрованного индекса неопубликованных сообщений.
 
 ---
 
@@ -46,7 +46,7 @@ ProductsFlow.Catalog.Host.OutboxWorker/
 | Паттерн | Где реализован в коде | Зачем нужен |
 |---|---|---|
 | **Transactional Outbox Relay (Polling Publisher)** | `CatalogOutboxWorker` + `OutboxPublisher` | Устраняет проблему Dual Write между SQL Server и RabbitMQ. |
-| **Competing Consumers без блокировок** | `SqlServerOutboxTransaction` (`UPDLOCK, READPAST, ROWLOCK`) | Позволяет держать 2+ реплики Outbox-воркера в режиме Active-Active. |
+| **Короткий захват и аренда** | `SqlServerOutboxTransactionFactory` | Позволяет держать 2+ реплики Outbox-воркера в режиме Active-Active. |
 | **Broker Publisher Confirms + Exponential Backoff** | `RabbitMqOutboxTransport` + `OutboxPublisher` | Предотвращает потерю событий при падении ноды RabbitMQ и защищает брокер от шторма ретраев. |
 | **Proactive Durable Topology Declaration** | `CatalogOutboxWorker.ExecuteAsync` | Гарантирует существование очередей `catalog.search-events` и `catalog.read-model-events` до первой публикации. |
 
@@ -55,7 +55,7 @@ ProductsFlow.Catalog.Host.OutboxWorker/
 ## Конструкции C# и внутреннее устройство .NET в этом хосте
 
 1. **Прямое создание `new OutboxPublisher(...)` в `CatalogOutboxPublisherFactory`:** замена `ActivatorUtilities.CreateInstance` на прямое внедрение `IOutboxTransactionFactory` и `TimeProvider` убирает runtime-рефлексию и гарантирует проверку зависимостей на `ValidateOnBuild = true`.
-2. **`IOptionsMonitor<CatalogOutboxOptions>`:** позволяет на лету менять `PollInterval`, `BatchSize` и `PublishTimeout` без перезапуска пода и без захвата устаревшего `IOptions<T>`.
+2. **`IOptionsMonitor<CatalogOutboxOptions>`:** читает `PollInterval` между проходами. `BatchSize` и `PublishTimeout` применяются при создании издателя, а `ParallelPublishers` при старте процесса.
 3. **Прямой `SqlCommand` под капотом `SqlServerOutboxTransactionFactory`:** нулевая аллокация EF Core `DbContext` на 86 400 тиков polling в сутки.
 4. **`[LoggerMessage]` (`CatalogOutboxWorkerLog`):** нулевой боксинг при логировании сбоев переподключения.
 

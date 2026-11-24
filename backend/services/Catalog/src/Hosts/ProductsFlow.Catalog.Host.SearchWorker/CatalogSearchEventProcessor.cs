@@ -30,8 +30,13 @@ public sealed class CatalogSearchEventProcessor(
         {
             // Deny-by-default: пока Identity не подтвердил активность владельца, товар скрыт в поиске.
             var ownerState = await ownerStateStore.GetAsync(snapshot.UserId, cancellationToken);
-            var ownerIsActive = ownerState?.IsActive ?? false;
-            await indexer.IndexAsync(snapshot, ownerIsActive, cancellationToken);
+            await indexer.IndexAsync(snapshot, ownerState?.IsActive ?? false,
+                ownerState?.LastAppliedOutboxId ?? 0, cancellationToken);
+            var current = await ownerStateStore.GetAsync(snapshot.UserId, cancellationToken);
+            if (current is not null && current.LastAppliedOutboxId > (ownerState?.LastAppliedOutboxId ?? 0))
+            {
+                await indexer.IndexAsync(snapshot, current.IsActive, current.LastAppliedOutboxId, cancellationToken);
+            }
             return;
         }
 
@@ -43,8 +48,8 @@ public sealed class CatalogSearchEventProcessor(
 
         if (parsed.OwnerState is { } state)
         {
-            await ownerStateStore.UpsertAsync(state, cancellationToken);
-            var current = await ownerStateStore.GetAsync(state.UserId, cancellationToken);
+            var applied = await ownerStateStore.UpsertAsync(state, cancellationToken);
+            var current = applied ? state : await ownerStateStore.GetAsync(state.UserId, cancellationToken);
             if (current is not null)
             {
                 await indexer.SetOwnerActiveAsync(current.UserId, current.IsActive, current.LastAppliedOutboxId, cancellationToken);

@@ -26,7 +26,7 @@ ProductsFlow.Catalog.Host.SearchWorker/
 2. **Без Redis-кэша в воркере:** в [`Inject.cs`](Inject.cs) вызывается `AddCatalogSearch(enableRedisCache: false)` — индексатор пишет напрямую в OpenSearch и не тратит сокеты на Redis.
 3. **Подтверждение (`BasicAck`) строго ПОСЛЕ ответа OpenSearch:** `autoAck: false` в `RabbitMqEventSubscription` гарантирует доставку at-least-once; при перезапуске OpenSearch сообщение уходит в экспоненциальные Retry-очереди (`5s → 30s → 2m`) и лишь после исчерпания попыток — в `catalog.search-events.dlq`.
 4. **Идемпотентность к out-of-order доставке:**
-   - события товаров защищены в OpenSearch через `version={searchRevision}&version_type=external_gte` (`409 Conflict` / `404` = идемпотентный успех);
+   - события товара и владельца защищены независимыми версиями в документе OpenSearch. Запоздалые ревизии не затирают новые, а повтор после частичного сбоя снова обновляет актуальное состояние владельца;
    - события владельцев защищены монотонным `LastAppliedOutboxId` в `IOwnerSearchStateStore.UpsertAsync`: если событие устарело (`applied == false`), массовый `_update_by_query` в OpenSearch даже не вызывается!
 5. **Изоляция ответственности:** проекция в кросс-сервисную PostgreSQL Read-Model БД вынесена в отдельный 6-й хост [`Host.ReadModelWorker`](../ProductsFlow.Catalog.Host.ReadModelWorker/README.md), чтобы тяжёлые батчи или перезапуск OpenSearch не тормозили обновление витрины PostgreSQL.
 

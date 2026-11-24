@@ -44,7 +44,7 @@ public sealed class DeleteProductImageCommandHandler(
         OwnerId ownerId;
         await using (var readUnit = await transactions.BeginAsync(cancellationToken: cancellationToken))
         {
-            var product = await readUnit.Products.GetByIdAsync(productId.Value, forUpdate: false, cancellationToken);
+            var product = await readUnit.Products.GetSnapshotAsync(productId.Value, cancellationToken);
             if (product is null)
             {
                 return UnitResult.Failure(CatalogApplicationErrors.ProductNotFound());

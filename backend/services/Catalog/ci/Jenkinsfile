@@ -82,6 +82,14 @@ pipeline {
             }
         }
 
+        stage('Catalog Integration Tests') {
+            steps {
+                dir("${env.BACKEND_DIR}") {
+                    sh "dotnet test tests/ProductsFlow.Infrastructure.IntegrationTests -c Release -warnaserror --filter 'FullyQualifiedName~Catalog|FullyQualifiedName~ProductEventSourcingIntegrationTests'"
+                }
+            }
+        }
+
         stage('Helm Lint & Template Check') {
             steps {
                 sh '''
@@ -89,6 +97,7 @@ pipeline {
                         helm lint "${HELM_CHART_DIR}" -f "${HELM_CHART_DIR}/values.yaml" -f "${HELM_CHART_DIR}/values-dev.yaml"
                         helm lint "${HELM_CHART_DIR}" -f "${HELM_CHART_DIR}/values.yaml" -f "${HELM_CHART_DIR}/values-prod.yaml"
                         helm template catalog "${HELM_CHART_DIR}" -f "${HELM_CHART_DIR}/values.yaml" -f "${HELM_CHART_DIR}/values-dev.yaml" > /dev/null
+                        helm template catalog "${HELM_CHART_DIR}" -f "${HELM_CHART_DIR}/values.yaml" -f "${HELM_CHART_DIR}/values-prod.yaml" > /dev/null
                     else
                         echo "helm CLI not installed on Jenkins agent — skipping helm lint"
                     fi

@@ -107,4 +107,47 @@ public class OutboxPublisherTests
         Assert.Equal(confirmed ? 0 : 1, saved.Attempts);
         Assert.Equal(!confirmed, saved.NextAttemptAt.HasValue);
     }
+
+    /// <summary>Арендованный пакет завершается одной записью без открытия долгой транзакции.</summary>
+    [Fact]
+    public async Task CompletesLeasedBatchAfterPublishingAsync()
+    {
+        var leases = new LeasedTransactions();
+        var publisher = new OutboxPublisher(leases, new Transport(true), TimeProvider.System);
+        Assert.Equal(2, await publisher.RunBatchAsync());
+        Assert.Equal(0, await publisher.RunBatchAsync());
+        Assert.Equal(2, Assert.Single(leases.Completed).Count);
+        Assert.All(leases.Completed[0], message => Assert.NotNull(message.PublishedAt));
+    }
+
+    private sealed class LeasedTransactions : IOutboxTransactionFactory, ILeasedOutbox
+    {
+        private Guid lease;
+        public List<IReadOnlyList<OutboxMessage>> Completed { get; } = [];
+
+        public Task<IOutboxTransaction> BeginAsync(CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("A leased outbox must not open a long transaction.");
+
+        public Task<IReadOnlyList<OutboxMessage>> ClaimAsync(int limit, DateTimeOffset now, Guid leaseId,
+            DateTimeOffset leaseUntil, CancellationToken cancellationToken)
+        {
+            Assert.True(leaseUntil > now);
+            if (lease != Guid.Empty)
+            {
+                return Task.FromResult<IReadOnlyList<OutboxMessage>>([]);
+            }
+
+            lease = leaseId;
+            return Task.FromResult<IReadOnlyList<OutboxMessage>>([
+                new(1, "Test", Guid.NewGuid(), "test.v1", new Dictionary<string, object?>(), now),
+                new(2, "Test", Guid.NewGuid(), "test.v1", new Dictionary<string, object?>(), now)]);
+        }
+
+        public Task CompleteAsync(Guid leaseId, IReadOnlyList<OutboxMessage> messages, CancellationToken cancellationToken)
+        {
+            Assert.Equal(lease, leaseId);
+            Completed.Add(messages);
+            return Task.CompletedTask;
+        }
+    }
 }

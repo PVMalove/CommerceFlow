@@ -67,7 +67,7 @@ public sealed class UpsertProductImageCommandHandler(
         ProductImage? existingImage;
         await using (var readUnit = await transactions.BeginAsync(cancellationToken: cancellationToken))
         {
-            var product = await readUnit.Products.GetByIdAsync(productId.Value, forUpdate: false, cancellationToken);
+            var product = await readUnit.Products.GetSnapshotAsync(productId.Value, cancellationToken);
             if (product is null)
             {
                 return Result.Failure<ProductImageMutationView, DomainError>(CatalogApplicationErrors.ProductNotFound());

@@ -33,7 +33,7 @@ public sealed class DeleteProductCommandHandler(
         OwnerId ownerId;
         await using (var readUnit = await transactions.BeginAsync(cancellationToken: cancellationToken))
         {
-            var existing = await readUnit.Products.GetByIdAsync(productId.Value, forUpdate: false, cancellationToken);
+            var existing = await readUnit.Products.GetSnapshotAsync(productId.Value, cancellationToken);
             if (existing is null)
             {
                 return UnitResult.Failure(CatalogApplicationErrors.ProductNotFound());

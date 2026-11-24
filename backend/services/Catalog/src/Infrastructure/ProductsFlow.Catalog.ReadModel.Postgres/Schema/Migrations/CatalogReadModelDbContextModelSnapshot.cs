@@ -117,6 +117,12 @@ namespace ProductsFlow.Catalog.ReadModel.Postgres.Schema.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("last_sold_at_utc");
 
+                    b.Property<long>("LegacyOrderCutoff")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L)
+                        .HasColumnName("legacy_order_cutoff");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)

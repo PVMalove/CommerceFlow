@@ -1,4 +1,5 @@
 using ProductsFlow.Kernel.Domain.Abstractions;
+using ProductsFlow.Order.Domain.Entities;
 
 namespace ProductsFlow.Order.Domain.DomainEvents;
 
@@ -9,6 +10,9 @@ namespace ProductsFlow.Order.Domain.DomainEvents;
 /// <param name="CausationId">Идентификатор сообщения, вызвавшего событие или команду.</param>
 public sealed record OrderCompleted(Guid OrderId, Guid CausationId) : IDomainEvent
 {
+    /// <summary>Оплаченные строки для начисления продаж в витрине Catalog.</summary>
+    public IReadOnlyList<OrderLine> Lines { get; init; } = [];
+
     /// <summary>
     /// Идентификатор доменного события.
     /// </summary>
@@ -48,6 +52,8 @@ public sealed record OrderCompleted(Guid OrderId, Guid CausationId) : IDomainEve
     {
         ["order_id"] = OrderId.ToString(),
         ["correlation_id"] = OrderId.ToString(),
-        ["caausation_id"] = CausationId.ToString()
+        ["caausation_id"] = CausationId.ToString(),
+        ["occurred_at"] = OccurredOnUtc,
+        ["items"] = Lines.Select(line => new { product_id = line.ProductId, quantity = line.Quantity }).ToArray()
     };
 }

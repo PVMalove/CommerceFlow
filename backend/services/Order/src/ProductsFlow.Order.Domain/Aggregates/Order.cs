@@ -262,7 +262,7 @@ public sealed class Order
 
         Status = OrderStatus.Completed;
         Step = SagaStep.Captured;
-        this.events.Add(new OrderCompleted(Id, causationId));
+        this.events.Add(new OrderCompleted(Id, causationId) { Lines = this.lines.ToArray() });
         return true;
     }
 

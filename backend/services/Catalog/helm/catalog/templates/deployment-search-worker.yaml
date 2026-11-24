@@ -42,7 +42,7 @@ spec:
                   name: {{ .Values.secrets.dbRuntimeSecretName }}
                   key: {{ .Values.secrets.dbConnectionStringKey }}
             - name: DOTNET_GCHeapHardLimitPercent
-              value: {{ .Values.global.gcHeapHardLimitPercent | quote }}
+              value: {{ printf "0x%X" (int .Values.global.gcHeapHardLimitPercent) | quote }}
             - name: CatalogSearch__OpenSearchAddress
               value: {{ .Values.config.openSearchAddress | quote }}
             - name: CatalogSearch__IndexAlias

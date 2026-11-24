@@ -6,6 +6,7 @@ using Amazon.S3.Model;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -40,7 +41,7 @@ namespace ProductsFlow.Catalog.Infrastructure.Tests;
 /// Проверяет все инфраструктурные адаптеры Шага 4:
 /// MS SQL Server (<c>CatalogSqlServerDbContext</c>, Source-Gen кодек событий, лексикографический T-SQL keyset),
 /// выделенную PostgreSQL Read-Model БД (модель с частичными индексами, watermark SQL, 4-sort курсор),
-/// OpenSearch (ru/en, <c>external_gte</c>, alias swap, <c>_update_by_query</c>),
+/// OpenSearch (ru/en, scripted upsert, alias swap, <c>_update_by_query</c>),
 /// Redis Scrutor-декоратор (Single-Flight Cache Stampede Guard, fail-open, <c>Meter</c>)
 /// и MinIO S3 (Magic Bytes, <see cref="PrefixedBoundedReadStream"/>, синхронный CPU <see cref="ValueTask{TResult}"/>).
 /// </summary>
@@ -69,6 +70,10 @@ public sealed class CatalogStep4InfrastructureTests
         var outboxIndex = Assert.Single(outboxEntity.GetIndexes());
         Assert.Equal("[published_at] IS NULL", outboxIndex.GetFilter());
         Assert.Contains(outboxEntity.GetCheckConstraints(), check => check.Sql.Contains("ISJSON", StringComparison.Ordinal));
+        Assert.False(context.Database.HasPendingModelChanges());
+        var migrationScript = context.GetService<IMigrator>().GenerateScript(options: MigrationsSqlGenerationOptions.Idempotent);
+        Assert.Contains("CREATE TABLE [dbo].[outbox_messages]", migrationScript);
+        Assert.Contains("ADD [lease_id] uniqueidentifier NULL", migrationScript);
 
         // 2. Проверяем трансляцию keyset-курсора в T-SQL (без Postgres ValueTuple!).
         var listQuery = new SqlServerProductListQuery(context, new CatalogCursorCodec());
@@ -119,7 +124,7 @@ public sealed class CatalogStep4InfrastructureTests
         Assert.Contains("catalog_search_revision < EXCLUDED.catalog_search_revision", CatalogReadModelSql.UpsertCatalogSnapshotSql);
         Assert.Contains("'pending'", CatalogReadModelSql.ApplyInventoryStockSql);
         Assert.Contains("inventory_projection_version < EXCLUDED.inventory_projection_version", CatalogReadModelSql.ApplyInventoryStockSql);
-        Assert.Contains("order_projection_version < EXCLUDED.order_projection_version", CatalogReadModelSql.ApplyOrderCompletedSql);
+        Assert.Contains("INSERT INTO catalog_card_sales_events", CatalogReadModelSql.ApplyOrderCompletedSql);
 
         // Проверяем генерацию SQL для Popular + OnlyInStock + курсор и явные Dapper AS-алиасы.
         Assert.Contains("product_id AS ProductId", CatalogReadModelSql.GetByIdSql);
@@ -268,12 +273,17 @@ public sealed class CatalogStep4InfrastructureTests
         Assert.Contains("name.ru^3", requests[0].Body);
         Assert.Contains("fuzziness", requests[0].Body);
 
-        // 2. Устаревшие Index и Delete (409 Conflict при external_gte) считаются идемпотентным успехом.
+        // 2. Ревизия товара хранится в документе, удаление записывает tombstone.
         var snapshot = new ProductSearchSnapshot(productId, ownerId, "Phone", "Desc", "phones", 100m, true, 5, BaseTime);
         await search.IndexAsync(snapshot, ownerIsActive: true);
         await search.DeleteAsync(new ProductSearchTombstone(productId, ownerId, 4));
-        Assert.Contains(requests, req => req.PathAndQuery.Contains("version=5&version_type=external_gte", StringComparison.Ordinal));
-        Assert.Contains(requests, req => req.Method == HttpMethod.Delete && req.PathAndQuery.Contains("version=4&version_type=external_gte", StringComparison.Ordinal));
+        Assert.Contains(requests, req => req.Method == HttpMethod.Post
+            && req.PathAndQuery.Contains("/_update/", StringComparison.Ordinal)
+            && req.Body!.Contains("\"revision\":5", StringComparison.Ordinal));
+        Assert.Contains(requests, req => req.Method == HttpMethod.Post
+            && req.PathAndQuery.Contains("/_update/", StringComparison.Ordinal)
+            && req.Body!.Contains("\"revision\":4", StringComparison.Ordinal)
+            && req.Body!.Contains("\"is_active\":false", StringComparison.Ordinal));
 
         // 3. Zero-downtime переиндексация (BeginReindex → IndexRebuild → CompleteReindex) и SetOwnerActive.
         await search.BeginReindexAsync();

@@ -17,7 +17,7 @@ namespace ProductsFlow.Catalog.Search;
 /// <summary>
 /// Адаптер полнотекстового поиска и индексации OpenSearch с полным паритетом Python <c>opensearch.py</c>:
 /// мультиязычный анализ (<c>name.ru^3</c>, <c>name.en^3</c>, <c>description.ru</c>, <c>description.en</c>, <c>fuzziness: AUTO</c>),
-/// внешнее версионирование (<c>external_gte</c>), zero-downtime переиндексация через переключение alias и <c>search_after</c>.
+/// независимые версии товара и владельца, zero-downtime переиндексация через переключение alias и <c>search_after</c>.
 /// </summary>
 public sealed class OpenSearchProductSearch(
     HttpClient httpClient,
@@ -71,16 +71,21 @@ public sealed class OpenSearchProductSearch(
     }
 
     /// <inheritdoc />
-    public async Task IndexAsync(
-        ProductSearchSnapshot snapshot,
-        bool ownerIsActive,
-        CancellationToken cancellationToken = default)
+    public Task IndexAsync(ProductSearchSnapshot snapshot, bool ownerIsActive,
+        CancellationToken cancellationToken = default) =>
+        IndexAsync(snapshot, ownerIsActive, 0, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task IndexAsync(ProductSearchSnapshot snapshot, bool ownerIsActive,
+        long ownerVersion, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         await EnsureIndexAsync(cancellationToken);
 
-        await WriteSnapshotAsync(IndexAlias, snapshot, ownerIsActive, ignoreMissing: false, cancellationToken);
-        await WriteSnapshotAsync(RebuildAlias, snapshot, ownerIsActive, ignoreMissing: true, cancellationToken);
+        var body = BuildProductUpdate(snapshot, ownerIsActive, ownerVersion,
+            snapshot.ProductId, snapshot.UserId, snapshot.SearchRevision);
+        await WriteProductAsync(IndexAlias, snapshot.ProductId, body, isAlias: true, ignoreMissing: false, cancellationToken);
+        await WriteProductAsync(RebuildAlias, snapshot.ProductId, body, isAlias: true, ignoreMissing: true, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -93,7 +98,9 @@ public sealed class OpenSearchProductSearch(
         var target = Volatile.Read(ref this.reindexTarget)
             ?? throw new InvalidOperationException("Search reindex has not been started.");
 
-        return WriteSnapshotAsync(target, snapshot, ownerIsActive, ignoreMissing: false, cancellationToken);
+        var body = BuildProductUpdate(snapshot, ownerIsActive, 0,
+            snapshot.ProductId, snapshot.UserId, snapshot.SearchRevision);
+        return WriteProductAsync(target, snapshot.ProductId, body, isAlias: false, ignoreMissing: false, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -169,30 +176,10 @@ public sealed class OpenSearchProductSearch(
     {
         ArgumentNullException.ThrowIfNull(tombstone);
 
-        string[] targets = [IndexAlias, RebuildAlias];
-        for (var index = 0; index < targets.Length; index++)
-        {
-            var startedAt = Stopwatch.GetTimestamp();
-            try
-            {
-                var path =
-                    $"/{Uri.EscapeDataString(targets[index])}/_doc/{tombstone.ProductId:D}?version={tombstone.SearchRevision}&version_type=external_gte";
-                using var response = await httpClient.DeleteAsync(path, cancellationToken);
-
-                // 404 (индекс не видел товар) и 409 (устаревший tombstone) — идемпотентный успех.
-                if (response.StatusCode is not (HttpStatusCode.NotFound or HttpStatusCode.Conflict))
-                {
-                    response.EnsureSuccessStatusCode();
-                }
-
-                metrics.RecordOpenSearch("delete", "ok", Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
-            }
-            catch
-            {
-                metrics.RecordOpenSearch("delete", "error", Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
-                throw;
-            }
-        }
+        await EnsureIndexAsync(cancellationToken);
+        var body = BuildProductUpdate(null, false, 0, tombstone.ProductId, tombstone.UserId, tombstone.SearchRevision);
+        await WriteProductAsync(IndexAlias, tombstone.ProductId, body, isAlias: true, ignoreMissing: false, cancellationToken);
+        await WriteProductAsync(RebuildAlias, tombstone.ProductId, body, isAlias: true, ignoreMissing: true, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -216,9 +203,17 @@ public sealed class OpenSearchProductSearch(
             var startedAt = Stopwatch.GetTimestamp();
             try
             {
+                var target = Uri.EscapeDataString(targets[index]);
+                using var refresh = await httpClient.PostAsync($"/{target}/_refresh", null, cancellationToken);
+                if (refresh.StatusCode == HttpStatusCode.NotFound)
+                {
+                    continue;
+                }
+
+                refresh.EnsureSuccessStatusCode();
                 using var content = CreateJsonContent(payload);
                 using var response = await httpClient.PostAsync(
-                    $"/{Uri.EscapeDataString(targets[index])}/_update_by_query?conflicts=proceed",
+                    $"/{target}/_update_by_query?conflicts=proceed&refresh=true",
                     content,
                     cancellationToken);
 
@@ -246,41 +241,80 @@ public sealed class OpenSearchProductSearch(
         }
     }
 
-    private async Task WriteSnapshotAsync(
-        string indexName,
-        ProductSearchSnapshot snapshot,
-        bool ownerIsActive,
-        bool ignoreMissing,
+    private const string ApplyProductScript = """
+        boolean changed = false;
+        if (ctx._source.search_revision == null || ctx._source.search_revision < params.revision) {
+            def ownerActivity = ctx._source.owner_is_active;
+            ctx._source.putAll(params.product);
+            if (ownerActivity != null) { ctx._source.owner_is_active = ownerActivity; }
+            ctx._source.search_revision = params.revision;
+            changed = true;
+        }
+        if (params.has_owner && (ctx._source.owner_version == null || ctx._source.owner_version < params.owner_version)) {
+            ctx._source.owner_version = params.owner_version;
+            ctx._source.owner_is_active = params.owner_active;
+            changed = true;
+        }
+        if (!changed) { ctx.op = 'none'; }
+        """;
+
+    private static byte[] BuildProductUpdate(ProductSearchSnapshot? snapshot, bool ownerIsActive, long ownerVersion,
+        Guid productId, Guid ownerId, int revision)
+    {
+        var buffer = new ArrayBufferWriter<byte>(512);
+        using var writer = new Utf8JsonWriter(buffer);
+        writer.WriteStartObject();
+        writer.WriteBoolean("scripted_upsert", true);
+        writer.WriteStartObject("upsert");
+        writer.WriteEndObject();
+        writer.WriteStartObject("script");
+        writer.WriteString("lang", "painless");
+        writer.WriteString("source", ApplyProductScript);
+        writer.WriteStartObject("params");
+        writer.WriteNumber("revision", revision);
+        writer.WriteNumber("owner_version", ownerVersion);
+        writer.WriteBoolean("owner_active", ownerIsActive);
+        writer.WriteBoolean("has_owner", snapshot is not null);
+        writer.WritePropertyName("product");
+        if (snapshot is null)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("id", productId);
+            writer.WriteString("user_id", ownerId);
+            writer.WriteBoolean("is_active", false);
+            writer.WriteEndObject();
+        }
+        else
+        {
+            var document = new OpenSearchProductDocument(
+                productId, ownerId, snapshot.Name, snapshot.Description, snapshot.Category,
+                snapshot.Price, snapshot.IsActive, OwnerIsActive: false, snapshot.CreatedAtUtc.ToUniversalTime());
+            JsonSerializer.Serialize(writer, document, CatalogSearchJsonContext.Default.OpenSearchProductDocument);
+        }
+
+        writer.WriteEndObject();
+        writer.WriteEndObject();
+        writer.WriteEndObject();
+        writer.Flush();
+        return buffer.WrittenSpan.ToArray();
+    }
+
+    private async Task WriteProductAsync(string target, Guid productId, byte[] body, bool isAlias, bool ignoreMissing,
         CancellationToken cancellationToken)
     {
         var startedAt = Stopwatch.GetTimestamp();
         try
         {
-            var document = new OpenSearchProductDocument(
-                snapshot.ProductId,
-                snapshot.UserId,
-                snapshot.Name,
-                snapshot.Description,
-                snapshot.Category,
-                snapshot.Price,
-                snapshot.IsActive,
-                ownerIsActive,
-                snapshot.CreatedAtUtc.ToUniversalTime());
-
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(
-                document,
-                CatalogSearchJsonContext.Default.OpenSearchProductDocument);
-            using var content = new ByteArrayContent(bytes);
+            using var content = new ByteArrayContent(body);
             content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+            var path = $"/{Uri.EscapeDataString(target)}/_update/{productId:D}?retry_on_conflict=3";
+            if (isAlias)
+            {
+                path += "&require_alias=true";
+            }
 
-            var path =
-                $"/{Uri.EscapeDataString(indexName)}/_doc/{snapshot.ProductId:D}?version={snapshot.SearchRevision}&version_type=external_gte";
-            using var response = await httpClient.PutAsync(path, content, cancellationToken);
-
-            // 409 Conflict при external_gte означает, что в индексе уже более свежая ревизия — не ретраим бесконечно!
-            var tolerated = response.StatusCode == HttpStatusCode.Conflict
-                || (ignoreMissing && response.StatusCode == HttpStatusCode.NotFound);
-            if (!tolerated)
+            using var response = await httpClient.PostAsync(path, content, cancellationToken);
+            if (!ignoreMissing || response.StatusCode != HttpStatusCode.NotFound)
             {
                 response.EnsureSuccessStatusCode();
             }
@@ -550,6 +584,8 @@ public sealed class OpenSearchProductSearch(
               "price": { "type": "double" },
               "is_active": { "type": "boolean" },
               "owner_is_active": { "type": "boolean" },
+              "owner_version": { "type": "long" },
+              "search_revision": { "type": "integer" },
               "created_at": { "type": "date" }
             }
           }

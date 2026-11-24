@@ -78,6 +78,16 @@ public class CatalogHttpApiIntegrationTests
         Assert.Equal(HttpStatusCode.Forbidden, ownerAudit.StatusCode);
         using var adminAudit = await SendAsync(client, HttpMethod.Get, $"/api/v1/products/{id}/audit", host.Token(admin));
         Assert.Equal(5, (await BodyAsync(adminAudit)).GetProperty("data").GetArrayLength());
+        using var firstAuditPage = await SendAsync(client, HttpMethod.Get,
+            $"/api/v1/products/{id}/audit?limit=2", host.Token(admin));
+        var firstEntries = (await BodyAsync(firstAuditPage)).GetProperty("data");
+        Assert.Equal(2, firstEntries.GetArrayLength());
+        var anchor = firstEntries[1].GetProperty("id").GetInt64();
+        using var secondAuditPage = await SendAsync(client, HttpMethod.Get,
+            $"/api/v1/products/{id}/audit?limit=2&before_id={anchor}", host.Token(admin));
+        var secondEntries = (await BodyAsync(secondAuditPage)).GetProperty("data");
+        Assert.Equal(2, secondEntries.GetArrayLength());
+        Assert.True(secondEntries[0].GetProperty("id").GetInt64() < anchor);
         Assert.Equal(1, host.JwksCalls);
     }
 
@@ -186,6 +196,12 @@ public class CatalogHttpApiIntegrationTests
         await using var postgres = TestInfrastructure.PostgreSql();
         await postgres.StartAsync();
         var start = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        var testAssembly = typeof(CatalogHttpApiIntegrationTests).Assembly.Location;
+        start.ArgumentList.Add("exec");
+        start.ArgumentList.Add("--runtimeconfig");
+        start.ArgumentList.Add(Path.ChangeExtension(testAssembly, ".runtimeconfig.json"));
+        start.ArgumentList.Add("--depsfile");
+        start.ArgumentList.Add(Path.ChangeExtension(testAssembly, ".deps.json"));
         start.ArgumentList.Add(typeof(ProductsFlow.Catalog.Host.Migrator.Inject).Assembly.Location);
         start.ArgumentList.Add("--migrate");
         start.Environment["CatalogMigrator__PersistenceProvider"] = "PostgresLegacy";

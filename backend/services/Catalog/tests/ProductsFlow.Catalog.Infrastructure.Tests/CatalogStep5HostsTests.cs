@@ -457,6 +457,24 @@ public sealed class CatalogStep5HostsTests
         Assert.Equal(3, indexer.Deleted[0].SearchRevision);
     }
 
+    /// <summary>Повтор доставки снова обновляет индекс после частичного отказа проекции владельца.</summary>
+    [Fact]
+    public async Task SearchWorkerRetriesOwnerUpdateAfterIndexFailureAsync()
+    {
+        var indexer = new RecordingSearchIndexer { OwnerUpdateFailure = new HttpRequestException() };
+        var processor = new CatalogSearchEventProcessor(
+            new CatalogSearchEventParser(new IdentityEventParser()), indexer, new InMemoryOwnerSearchStateStore());
+        var ownerId = Guid.NewGuid();
+        var payload = Encoding.UTF8.GetBytes($$"""{"user_id":"{{ownerId:D}}","is_active":false}""");
+        var message = new IncomingEvent(payload, "10", "user.deactivated.v1", "user.deactivated.v1",
+            new Dictionary<string, string>());
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => processor.ProcessAsync(message));
+        await processor.ProcessAsync(message);
+
+        Assert.Equal((ownerId, false), Assert.Single(indexer.OwnerUpdates));
+    }
+
     /// <summary>
     /// Проверяет 6-й хост (<see cref="CatalogReadModelEventProcessor"/>):
     /// Source-Gen разбор и маршрутизацию событий всех 4 микросервисов (<c>Catalog</c>, <c>Identity</c>, <c>Inventory</c>, <c>Order</c>).
@@ -522,11 +540,12 @@ public sealed class CatalogStep5HostsTests
 
         // 4. Order: order.completed.v1 с массивом items[]
         var orderJson = Encoding.UTF8.GetBytes(
-            $$"""{"version":101,"items":[{"product_id":"{{product1:D}}","quantity":2},{"product_id":"{{product2:D}}","quantity":5}]}""");
+            $$"""{"version":1,"items":[{"product_id":"{{product1:D}}","quantity":2},{"product_id":"{{product2:D}}","quantity":5},{"product_id":"{{product1:D}}","quantity":3}]}""");
         await processor.ProcessAsync(new IncomingEvent(orderJson, "101", "order.completed.v1", "order.completed.v1", emptyTrace));
         Assert.Equal(2, orderCommands.Count);
-        Assert.Equal(2, orderCommands[0].SoldDelta);
+        Assert.Equal(5, orderCommands[0].SoldDelta);
         Assert.Equal(5, orderCommands[1].SoldDelta);
+        Assert.All(orderCommands, command => Assert.Equal(101, command.OrderEventVersion));
     }
 
     private static TestServerCallContext CreateGrpcContext(Guid subjectId, CancellationToken cancellationToken = default)
@@ -578,6 +597,7 @@ public sealed class CatalogStep5HostsTests
         internal List<(ProductSearchSnapshot Snapshot, bool OwnerIsActive)> Indexed { get; } = [];
         internal List<ProductSearchTombstone> Deleted { get; } = [];
         internal List<(Guid UserId, bool IsActive)> OwnerUpdates { get; } = [];
+        internal Exception? OwnerUpdateFailure { get; set; }
 
         public Task IndexAsync(ProductSearchSnapshot snapshot, bool ownerIsActive, CancellationToken cancellationToken = default)
         {
@@ -593,6 +613,12 @@ public sealed class CatalogStep5HostsTests
 
         public Task SetOwnerActiveAsync(Guid userId, bool isActive, CancellationToken cancellationToken = default)
         {
+            if (OwnerUpdateFailure is { } failure)
+            {
+                OwnerUpdateFailure = null;
+                return Task.FromException(failure);
+            }
+
             OwnerUpdates.Add((userId, isActive));
             return Task.CompletedTask;
         }

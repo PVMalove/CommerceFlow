@@ -107,6 +107,7 @@ ALTER DATABASE [productsflow_catalog] SET READ_COMMITTED_SNAPSHOT ON;
 Когда `SqlServerInsert.TryAddAsync` пытается идемпотентно вставить строку в `dbo.event_streams` или `dbo.processed_messages`, а параллельная транзакция успела сделать это на миллисекунду раньше, MS SQL Server выбрасывает `SqlException` (`2601` или `2627`).
 - В PostgreSQL любая ошибка внутри транзакции переводит **всю транзакцию** в состояние `aborted` (дальнейшие запросы падают с `25P02`), если перед проблемной операцией не был поставлен `SAVEPOINT`.
 - В MS SQL Server `SAVE TRANSACTION <name>` (через `IDbContextTransaction.CreateSavepointAsync`) решает ту же задачу единообразно и безопасно: при отказе бизнес-операции или конфликте вставки (`2601`/`2627`) откатываются **только изменения внутри этой точки сохранения**, очищается `ChangeTracker`, а внешняя транзакция Unit of Work остаётся полностью живой!
+- Имя точки сохранения ограничено 32 символами. Формат GUID `N` занимает ровно 32 символа и подходит для вложенных операций.
 - Особенность T-SQL: в отличие от PostgreSQL, в MS SQL Server **нет команды `RELEASE SAVEPOINT`** (метод `ReleaseSavepointAsync` в провайдере SQL Server — это безопасный no-op, но мы вызываем его для симметрии с `IDbContextTransaction`).
 
 ### 5. Коды ошибок `SqlException.Number` (`2601`, `2627`, `1205`)
