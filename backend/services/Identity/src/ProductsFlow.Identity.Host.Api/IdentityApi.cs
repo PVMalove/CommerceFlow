@@ -94,7 +94,8 @@ public static class IdentityApi
             {
                 OperationId = operation.Id, operation.UserId,
                 Status = operation.CompletedAt.HasValue ? "completed" : "pending",
-                operation.RequestedAt, operation.CompletedAt
+                operation.RequestedAt, operation.CompletedAt, operation.CatalogCommittedAt,
+                operation.KeycloakRevokedAt, operation.KeycloakFailure
             }));
         }).RequireAuthorization(AdminScheme);
 

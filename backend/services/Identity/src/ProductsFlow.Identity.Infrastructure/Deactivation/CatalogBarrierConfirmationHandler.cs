@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Npgsql;
-using ProductsFlow.Identity.Infrastructure.Transactions;
 using ProductsFlow.Kernel.Platform.Messaging;
 
 namespace ProductsFlow.Identity.Infrastructure.Deactivation;
@@ -8,23 +7,14 @@ namespace ProductsFlow.Identity.Infrastructure.Deactivation;
 /// <summary>Применяет доверенное подтверждение Catalog в административной транзакции Identity.</summary>
 public sealed class CatalogBarrierConfirmationHandler(NpgsqlDataSource dataSource, OwnerBarrierProof proof)
 {
-    /// <summary>Завершает совпадающую операцию после проверки подписанного подтверждения.</summary>
+    /// <summary>Фиксирует подтверждение Catalog и завершает операцию, если Keycloak уже отозвал сессии.</summary>
     /// <returns>True, если состояние изменилось. Повтор и запоздалое подтверждение возвращают false.</returns>
     public async Task<bool> ApplyConfirmationAsync(IncomingEvent message, CancellationToken cancellationToken = default)
     {
         var (userId, operationId) = ParseConfirmation(message);
         var trace = message.TraceContext.Count > 0 ? JsonSerializer.Serialize(message.TraceContext) : null;
-        await using var unit = await PostgresIdentityUnitOfWork.BeginAsync(dataSource, traceContext: trace,
-            cancellationToken: cancellationToken);
-        var user = await unit.Users.GetForUpdateAsync(userId, cancellationToken);
-        if (user is null || !user.ConfirmDeactivation(operationId))
-        {
-            return false;
-        }
-
-        await unit.Users.SaveAsync(user, cancellationToken);
-        await unit.CommitAsync(cancellationToken);
-        return true;
+        return await IdentityDeactivationCompletion.RecordAsync(
+            dataSource, userId, operationId, keycloakLease: null, trace, cancellationToken);
     }
 
     private (Guid UserId, Guid OperationId) ParseConfirmation(IncomingEvent message)

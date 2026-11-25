@@ -58,6 +58,7 @@ public sealed class IdentityOidcIntegrationTests
             await unit.CommitAsync();
         }
 
+        await IdentityKeycloakRevocationFixture.LinkAsync(identityDb, owner.Id);
         await using (var database = new CatalogDbContext(
                          new DbContextOptionsBuilder<CatalogDbContext>().UseNpgsql(catalogDb).Options))
         {
@@ -159,11 +160,19 @@ public sealed class IdentityOidcIntegrationTests
         await using var source = NpgsqlDataSource.Create(catalogDb);
         var confirmation = await ReadEventAsync(source, OwnerBarrierProof.EventType);
         Assert.True(await new CatalogBarrierConfirmationHandler(identityDb, proof).ApplyConfirmationAsync(confirmation));
+        using var waitingForKeycloak = await SendAsync(identityHttp, HttpMethod.Get, location, adminToken);
+        var progress = await DataAsync(waitingForKeycloak);
+        Assert.Equal("pending", progress.GetProperty("status").GetString());
+        Assert.NotEqual(JsonValueKind.Null, progress.GetProperty("catalog_committed_at").ValueKind);
+        Assert.Equal(JsonValueKind.Null, progress.GetProperty("keycloak_revoked_at").ValueKind);
+        Assert.True(await IdentityKeycloakRevocationFixture.AcknowledgeAsync(identityDb));
+
         using var completed = await SendAsync(identityHttp, HttpMethod.Get, location, adminToken);
         var result = await DataAsync(completed);
         Assert.Equal("completed", result.GetProperty("status").GetString());
         Assert.Equal(operationId, result.GetProperty("operation_id").GetGuid());
         Assert.NotEqual(JsonValueKind.Null, result.GetProperty("completed_at").ValueKind);
+        Assert.NotEqual(JsonValueKind.Null, result.GetProperty("keycloak_revoked_at").ValueKind);
         using var completedRequest = await SendAsync(identityHttp, HttpMethod.Patch, requestPath, adminToken);
         Assert.Equal(HttpStatusCode.Conflict, completedRequest.StatusCode);
         await using (var reactivate = await PostgresIdentityUnitOfWork.BeginAsync(identityDb))

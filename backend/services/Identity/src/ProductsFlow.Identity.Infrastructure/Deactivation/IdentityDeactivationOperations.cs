@@ -8,8 +8,13 @@ namespace ProductsFlow.Identity.Infrastructure.Deactivation;
 /// <param name="Id">Идентификатор операции.</param>
 /// <param name="UserId">Идентификатор профиля.</param>
 /// <param name="RequestedAt">Время принятия запроса.</param>
-/// <param name="CompletedAt">Время подтверждения Catalog или null для ожидания.</param>
-public sealed record IdentityDeactivationOperation(Guid Id, Guid UserId, DateTimeOffset RequestedAt, DateTimeOffset? CompletedAt);
+/// <param name="CompletedAt">Время финального коммита.</param>
+/// <param name="CatalogCommittedAt">Время записи подтверждения барьера Catalog в Identity.</param>
+/// <param name="KeycloakRevokedAt">Время записи подтверждения блокировки и отзыва сессий.</param>
+/// <param name="KeycloakFailure">Безопасный код последней ошибки Keycloak.</param>
+public sealed record IdentityDeactivationOperation(Guid Id, Guid UserId, DateTimeOffset RequestedAt,
+    DateTimeOffset? CompletedAt, DateTimeOffset? CatalogCommittedAt, DateTimeOffset? KeycloakRevokedAt,
+    string? KeycloakFailure);
 
 /// <summary>Читает статус деактивации с актуальной проверкой администратора одним запросом.</summary>
 public sealed class IdentityDeactivationOperations(NpgsqlDataSource source)
@@ -19,7 +24,8 @@ public sealed class IdentityDeactivationOperations(NpgsqlDataSource source)
         Guid actorId, Guid userId, Guid operationId, CancellationToken cancellationToken = default)
     {
         await using var command = source.CreateCommand("""
-            SELECT operation.requested_at, operation.completed_at
+            SELECT operation.requested_at, operation.completed_at, operation.catalog_committed_at,
+                   operation.keycloak_revoked_at, operation.keycloak_failure
             FROM users AS actor
             LEFT JOIN identity_deactivation_operations AS operation
                 ON operation.id = @operation_id AND operation.user_id = @user_id
@@ -43,6 +49,10 @@ public sealed class IdentityDeactivationOperations(NpgsqlDataSource source)
 
         return Result.Success<IdentityDeactivationOperation, DomainError>(
             new IdentityDeactivationOperation(operationId, userId, reader.GetFieldValue<DateTimeOffset>(0),
-                reader.IsDBNull(1) ? null : reader.GetFieldValue<DateTimeOffset>(1)));
+                ReadTime(reader, 1), ReadTime(reader, 2), ReadTime(reader, 3),
+                reader.IsDBNull(4) ? null : reader.GetString(4)));
     }
+
+    private static DateTimeOffset? ReadTime(NpgsqlDataReader reader, int index) =>
+        reader.IsDBNull(index) ? null : reader.GetFieldValue<DateTimeOffset>(index);
 }

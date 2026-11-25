@@ -52,6 +52,36 @@ public sealed class PostgresIdentityUnitOfWork : IIdentityUnitOfWork
         }
     }
 
+    // The caller holds the user row lock. null means the phase was already recorded or the lease was lost.
+    internal async Task<bool?> RecordDeactivationPhaseAsync(Guid userId, Guid operationId, Guid? keycloakLease,
+        CancellationToken cancellationToken)
+    {
+        var sql = keycloakLease.HasValue
+            ? """
+              UPDATE identity_deactivation_operations
+              SET keycloak_revoked_at = greatest(requested_at, statement_timestamp()),
+                  keycloak_lease_id = NULL, keycloak_next_attempt_at = NULL, keycloak_failure = NULL
+              WHERE id = @id AND user_id = @user_id AND completed_at IS NULL AND keycloak_revoked_at IS NULL
+                AND keycloak_lease_id = @lease
+              RETURNING catalog_committed_at IS NOT NULL
+              """
+            : """
+              UPDATE identity_deactivation_operations
+              SET catalog_committed_at = greatest(requested_at, statement_timestamp())
+              WHERE id = @id AND user_id = @user_id AND completed_at IS NULL AND catalog_committed_at IS NULL
+              RETURNING keycloak_revoked_at IS NOT NULL
+              """;
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("id", operationId);
+        command.Parameters.AddWithValue("user_id", userId);
+        if (keycloakLease is { } lease)
+        {
+            command.Parameters.AddWithValue("lease", lease);
+        }
+
+        return await command.ExecuteScalarAsync(cancellationToken) is bool ready ? ready : null;
+    }
+
     /// <summary>
     /// Фиксирует изменения текущей транзакции.
     /// </summary>

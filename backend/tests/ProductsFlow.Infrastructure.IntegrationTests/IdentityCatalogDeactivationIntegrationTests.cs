@@ -58,6 +58,7 @@ public sealed class IdentityCatalogDeactivationIntegrationTests
             await unit.CommitAsync(ct);
         }
 
+        await IdentityKeycloakRevocationFixture.LinkAsync(identityDb, owner.Id, ct);
         var proofKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
         var broker = new Uri(rabbit.GetConnectionString());
         var userParts = broker.UserInfo.Split(':', 2);
@@ -96,6 +97,8 @@ public sealed class IdentityCatalogDeactivationIntegrationTests
             SELECT EXISTS (SELECT 1 FROM outbox_messages
               WHERE event_type = 'user.deactivation_requested.v1' AND attempts > 0 AND published_at IS NULL)
             """, ct), ct);
+        Assert.True(await IdentityKeycloakRevocationFixture.AcknowledgeAsync(identityDb, ct));
+        Assert.Equal(operationId, (await ReadUserAsync(identityDb, owner.Id, ct)).PendingDeactivationId);
         Assert.Equal(0L, await CountEventsAsync(identityDb, "user.deactivated.v1", ct));
 
         var projectionBuilder = NewHost();

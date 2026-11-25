@@ -112,8 +112,8 @@ public sealed class PostgresUserRepository(
                     Audit(context, user.Id,
                         user.PendingDeactivationId.HasValue ? "deactivation_requested" : "deactivated",
                         user.PendingDeactivationId.HasValue
-                            ? "Запрошен барьер записи в Catalog"
-                            : "Подтверждён барьер записи в Catalog");
+                            ? "Запрошены барьер Catalog и отзыв сессий Keycloak"
+                            : "Подтверждены барьер Catalog и отзыв сессий Keycloak");
                 }
                 else if (previous.IsActive != user.IsActive)
                 {
@@ -140,13 +140,17 @@ public sealed class PostgresUserRepository(
     {
         var sql = pending.HasValue
             ? """
-              INSERT INTO identity_deactivation_operations (id, user_id, requested_at)
-              VALUES (@operation_id, @user_id, @timestamp)
+              INSERT INTO identity_deactivation_operations
+                  (id, user_id, requested_at, keycloak_issuer, keycloak_subject)
+              SELECT @operation_id, @user_id, @timestamp, link.issuer, link.subject
+              FROM (SELECT @user_id AS id) AS target
+              LEFT JOIN identity_keycloak_links AS link ON link.user_id = target.id
               """
             : """
               UPDATE identity_deactivation_operations
-              SET completed_at = greatest(requested_at, @timestamp)
+              SET completed_at = greatest(requested_at, catalog_committed_at, keycloak_revoked_at, @timestamp)
               WHERE id = @operation_id AND user_id = @user_id AND completed_at IS NULL
+                AND catalog_committed_at IS NOT NULL AND keycloak_revoked_at IS NOT NULL
               """;
         await using var command = new NpgsqlCommand(sql, connection, transaction);
         command.Parameters.AddWithValue("operation_id", pending ?? previous!.Value);
