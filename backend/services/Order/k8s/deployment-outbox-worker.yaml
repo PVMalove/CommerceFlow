@@ -1,0 +1,71 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order-outbox-worker
+  labels:
+    app.kubernetes.io/name: order-outbox-worker
+    app.kubernetes.io/part-of: productsflow
+    app.kubernetes.io/component: worker
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: order-outbox-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: order-outbox-worker
+        app.kubernetes.io/part-of: productsflow
+        app.kubernetes.io/component: worker
+    spec:
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: order-outbox-worker
+          image: productsflow/order-outbox-worker:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: DOTNET_gcServer
+              value: "1"
+            - name: DOTNET_GCDynamicAdaptationMode
+              value: "1"
+            - name: DOTNET_GCHeapHardLimitPercent
+              value: "0x4B"
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: http://otel-collector:4317
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: grpc
+            - name: Observability__ShutdownTimeoutSeconds
+              value: "20"
+            - name: OrderPostgres__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: order-db-runtime-secret
+                  key: connection-string
+            - name: OrderKafka__BootstrapServers
+              value: kafka:9092
+            - name: OrderKafka__ClientId
+              value: order-outbox-worker
+            - name: OrderOutboxWorker__Enabled
+              value: "true"
+            - name: OrderOutboxWorker__BatchSize
+              value: "50"
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "5"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: 400m
+              memory: 384Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

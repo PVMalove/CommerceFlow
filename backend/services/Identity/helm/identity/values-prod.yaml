@@ -1,0 +1,53 @@
+# Переопределения для prod-окружения
+global:
+  imageTag: "1.0.0"
+
+config:
+  environment: Production
+  rabbitMqAddress: amqps://rabbitmq:5671/
+
+observability:
+  otlpEndpoint: http://otel-collector.observability:4317
+  prometheusEnabled: true
+
+pdb:
+  enabled: true
+  maxUnavailable: 1
+
+networkPolicy:
+  enabled: true
+
+api:
+  replicaCount: 3
+  autoscaling:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+  resources:
+    requests:
+      cpu: 150m
+      memory: 256Mi
+    limits:
+      cpu: 800m
+      memory: 512Mi
+
+ingress:
+  enabled: true
+  hosts:
+    - host: api.productsflow.example
+      paths:
+        - path: /api/v1/users
+          pathType: Prefix
+        - path: /api/v1/keycloak
+          pathType: Prefix
+
+worker:
+  replicaCount: 2
+  resources:
+    requests:
+      cpu: 150m
+      memory: 256Mi
+    limits:
+      cpu: 600m
+      memory: 512Mi

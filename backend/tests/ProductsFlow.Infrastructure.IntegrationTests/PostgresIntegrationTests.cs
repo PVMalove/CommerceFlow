@@ -62,7 +62,10 @@ public class PostgresIntegrationTests
         await using (var connection = await source.OpenConnectionAsync())
         await using (var dbTransaction = await connection.BeginTransactionAsync())
         {
-            var domainEvent = new ProductsFlow.Order.Domain.DomainEvents.OrderCompleted(Guid.NewGuid(), Guid.NewGuid());
+            var domainEvent = new ProductsFlow.Order.Domain.DomainEvents.OrderCompleted(
+                ProductsFlow.Order.Domain.ValueObjects.OrderId.NewId(),
+                Guid.NewGuid(),
+                DateTimeOffset.UtcNow);
             await PostgresEventOutbox.AppendAsync(connection, dbTransaction, [domainEvent]);
             await dbTransaction.RollbackAsync();
         }

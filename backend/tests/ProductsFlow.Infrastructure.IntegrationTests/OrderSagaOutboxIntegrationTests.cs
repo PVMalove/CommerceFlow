@@ -31,7 +31,7 @@ public class OrderSagaOutboxIntegrationTests
         var productId = Guid.NewGuid();
         await using (var unit = await PostgresCheckoutUnitOfWork.BeginAsync(source))
         {
-            await unit.SagaCommandOutbox.EnqueueAsync(orderId, [OrderLine.Create(Guid.NewGuid(), productId, 2, 100).Value]);
+            await unit.SagaCommandOutbox.EnqueueAsync(orderId, [OrderLine.CreateFromKopecks(Guid.NewGuid(), productId, 2, 100).Value]);
             await unit.SagaCommandOutbox.EnqueueAuthorizationAsync(orderId, 200, "success");
             await unit.CommitAsync();
         }

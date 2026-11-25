@@ -1,0 +1,57 @@
+{{- if and .Values.api.enabled .Values.api.autoscaling.enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "order.fullname" . }}-api-hpa
+  labels:
+    {{- include "order.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "order.fullname" . }}-api
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "order.fullname" . }}-api
+  minReplicas: {{ .Values.api.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.api.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.api.autoscaling.targetCPUUtilizationPercentage }}
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 180
+{{- end }}
+{{- if and .Values.sagaWorker.enabled .Values.sagaWorker.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "order.fullname" . }}-saga-worker-hpa
+  labels:
+    {{- include "order.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "order.fullname" . }}-saga-worker
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "order.fullname" . }}-saga-worker
+  minReplicas: {{ .Values.sagaWorker.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.sagaWorker.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.sagaWorker.autoscaling.targetCPUUtilizationPercentage }}
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 180
+{{- end }}

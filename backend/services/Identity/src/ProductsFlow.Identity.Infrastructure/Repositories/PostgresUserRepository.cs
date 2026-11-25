@@ -92,6 +92,7 @@ public sealed class PostgresUserRepository(
             row.IsActive = user.IsActive;
             row.IsDeleted = user.IsDeleted;
             row.PendingDeactivationId = user.PendingDeactivationId;
+            row.PendingReactivationId = user.PendingReactivationId;
             row.Version = checked(row.Version + 1);
             row.UpdatedAt = DateTimeOffset.UtcNow;
             if (!previous.IsDeleted && user.IsDeleted)
@@ -114,6 +115,16 @@ public sealed class PostgresUserRepository(
                         user.PendingDeactivationId.HasValue
                             ? "Запрошены барьер Catalog и отзыв сессий Keycloak"
                             : "Подтверждены барьер Catalog и отзыв сессий Keycloak");
+                }
+                else if (previous.PendingReactivationId != user.PendingReactivationId)
+                {
+                    await PersistReactivationOperationAsync(user.Id, row.UpdatedAt,
+                        previous.PendingReactivationId, user.PendingReactivationId, ct);
+                    Audit(context, user.Id,
+                        user.PendingReactivationId.HasValue ? "reactivation_requested" : "activated",
+                        user.PendingReactivationId.HasValue
+                            ? "Запрошена согласованная реактивация в Keycloak и Identity"
+                            : "Подтверждена реактивация в Keycloak и Identity");
                 }
                 else if (previous.IsActive != user.IsActive)
                 {
@@ -162,6 +173,40 @@ public sealed class PostgresUserRepository(
         }
     }
 
+    private async Task PersistReactivationOperationAsync(Guid userId, DateTimeOffset timestamp,
+        Guid? previous, Guid? pending, CancellationToken cancellationToken)
+    {
+        var sql = pending.HasValue
+            ? """
+              INSERT INTO identity_reactivation_operations
+                  (id, user_id, requested_at, keycloak_issuer, keycloak_subject, keycloak_next_attempt_at)
+              SELECT @operation_id, @user_id, @timestamp, link.issuer, link.subject,
+                     (SELECT CASE WHEN d.keycloak_attempts > 1
+                                       AND d.keycloak_revoked_at + interval '30 seconds' > @timestamp
+                                  THEN d.keycloak_revoked_at + interval '30 seconds' END
+                      FROM identity_deactivation_operations AS d
+                      WHERE d.user_id = target.id AND d.keycloak_revoked_at IS NOT NULL
+                      ORDER BY d.keycloak_revoked_at DESC
+                      LIMIT 1)
+              FROM (SELECT @user_id AS id) AS target
+              LEFT JOIN identity_keycloak_links AS link ON link.user_id = target.id
+              """
+            : """
+              UPDATE identity_reactivation_operations
+              SET completed_at = greatest(requested_at, keycloak_enabled_at, @timestamp)
+              WHERE id = @operation_id AND user_id = @user_id AND completed_at IS NULL
+                AND keycloak_enabled_at IS NOT NULL
+              """;
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("operation_id", pending ?? previous!.Value);
+        command.Parameters.AddWithValue("user_id", userId);
+        command.Parameters.AddWithValue("timestamp", timestamp);
+        if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
+        {
+            throw new DbUpdateConcurrencyException("The Identity reactivation operation changed unexpectedly.");
+        }
+    }
+
     private void Audit(IdentityDbContext context, Guid userId, string action, string description) => context.Audit.Add(
         new UserAuditRow
             { UserId = userId, ActorUserId = actorId ?? userId, Action = action, Description = description });
@@ -175,6 +220,7 @@ public sealed class PostgresUserRepository(
         IsActive = user.IsActive,
         IsDeleted = user.IsDeleted,
         PendingDeactivationId = user.PendingDeactivationId,
+        PendingReactivationId = user.PendingReactivationId,
         Version = user.Version,
         UpdatedAt = DateTimeOffset.UtcNow
     };
@@ -196,6 +242,7 @@ public sealed class PostgresUserRepository(
             new UserState(row.Id, email.Value, row.PasswordHash, role, row.IsActive, row.IsDeleted)
             {
                 PendingDeactivationId = row.PendingDeactivationId,
+                PendingReactivationId = row.PendingReactivationId,
                 Version = row.Version
             });
     }

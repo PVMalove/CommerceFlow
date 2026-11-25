@@ -1,4 +1,5 @@
 using Npgsql;
+using ProductsFlow.Identity.Infrastructure.Observability;
 using ProductsFlow.Identity.Infrastructure.Transactions;
 
 namespace ProductsFlow.Identity.Infrastructure.Deactivation;
@@ -16,13 +17,13 @@ internal static class IdentityDeactivationCompletion
             return false;
         }
 
-        var bothRecorded = await unit.RecordDeactivationPhaseAsync(userId, operationId, keycloakLease, cancellationToken);
-        if (!bothRecorded.HasValue)
+        var phase = await unit.RecordDeactivationPhaseAsync(userId, operationId, keycloakLease, cancellationToken);
+        if (!phase.HasValue)
         {
             return false;
         }
 
-        if (bothRecorded.Value)
+        if (phase.Value.BothRecorded)
         {
             if (!user.ConfirmDeactivation(operationId))
             {
@@ -33,6 +34,14 @@ internal static class IdentityDeactivationCompletion
         }
 
         await unit.CommitAsync(cancellationToken);
+        IdentityLifecycleTelemetry.RecordDeactivationPhaseDuration(
+            keycloakLease.HasValue ? "keycloak_revocation" : "catalog_barrier",
+            phase.Value.Elapsed);
+        if (phase.Value.BothRecorded)
+        {
+            IdentityLifecycleTelemetry.RecordDeactivationPhaseDuration("total", phase.Value.Elapsed);
+        }
+
         return true;
     }
 }

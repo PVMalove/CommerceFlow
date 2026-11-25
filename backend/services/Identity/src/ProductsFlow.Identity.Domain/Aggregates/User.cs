@@ -22,6 +22,7 @@ public sealed class User
         IsActive = state.IsActive;
         IsDeleted = state.IsDeleted;
         PendingDeactivationId = state.PendingDeactivationId;
+        PendingReactivationId = state.PendingReactivationId;
         Version = state.Version;
     }
 
@@ -78,8 +79,11 @@ public sealed class User
         private set;
     }
 
-    /// <summary>Операция, ожидающая подтверждения барьера Catalog.</summary>
+    /// <summary>Операция, ожидающая подтверждения барьера Catalog и отзыва Keycloak.</summary>
     public Guid? PendingDeactivationId { get; private set; }
+
+    /// <summary>Операция, ожидающая подтверждения включения профиля в Keycloak.</summary>
+    public Guid? PendingReactivationId { get; private set; }
 
     /// <summary>Ревизия сохранённого состояния.</summary>
     public long Version { get; private set; }
@@ -134,6 +138,7 @@ public sealed class User
     public UserState Snapshot() => new(Id, Email, PasswordHash, Role, IsActive, IsDeleted)
     {
         PendingDeactivationId = PendingDeactivationId,
+        PendingReactivationId = PendingReactivationId,
         Version = Version
     };
 
@@ -165,6 +170,11 @@ public sealed class User
             return UnitResult.Success<DomainError>();
         }
 
+        if (PendingReactivationId.HasValue)
+        {
+            return UnitResult.Failure(UserErrors.ReactivationPending());
+        }
+
         if (!IsActive)
         {
             return UnitResult.Failure(UserErrors.AlreadyDeactivated());
@@ -190,6 +200,50 @@ public sealed class User
     }
 
     /// <summary>
+    /// Запускает согласованную реактивацию; профиль остаётся неактивным до подтверждения включения в Keycloak.
+    /// </summary>
+    /// <returns>Успех либо доменная ошибка; при отказе состояние агрегата не изменяется.</returns>
+    public UnitResult<DomainError> RequestReactivation()
+    {
+        if (IsDeleted)
+        {
+            return UnitResult.Failure(UserErrors.UserDeleted());
+        }
+
+        if (PendingDeactivationId.HasValue)
+        {
+            return UnitResult.Failure(UserErrors.DeactivationPending());
+        }
+
+        if (PendingReactivationId.HasValue)
+        {
+            return UnitResult.Success<DomainError>();
+        }
+
+        if (IsActive)
+        {
+            return UnitResult.Failure(UserErrors.AlreadyActive());
+        }
+
+        PendingReactivationId = Guid.NewGuid();
+        return UnitResult.Success<DomainError>();
+    }
+
+    /// <summary>Завершает ожидающую реактивацию после подтверждения Keycloak и публикует <c>user.activated.v1</c>.</summary>
+    public bool ConfirmReactivation(Guid operationId)
+    {
+        if (PendingReactivationId != operationId || IsDeleted || IsActive)
+        {
+            return false;
+        }
+
+        PendingReactivationId = null;
+        IsActive = true;
+        this.events.Add(new UserEvent("user.activated.v1", Id) { OperationId = operationId });
+        return true;
+    }
+
+    /// <summary>
     /// Активирует пользователя, если учётная запись не удалена и ещё не активна.
     /// </summary>
     /// <returns>Успех либо доменная ошибка; при отказе состояние агрегата не изменяется.</returns>
@@ -203,6 +257,11 @@ public sealed class User
         if (PendingDeactivationId.HasValue)
         {
             return UnitResult.Failure(UserErrors.DeactivationPending());
+        }
+
+        if (PendingReactivationId.HasValue)
+        {
+            return UnitResult.Failure(UserErrors.ReactivationPending());
         }
 
         if (IsActive)
@@ -229,6 +288,11 @@ public sealed class User
         if (PendingDeactivationId.HasValue)
         {
             return UnitResult.Failure(UserErrors.DeactivationPending());
+        }
+
+        if (PendingReactivationId.HasValue)
+        {
+            return UnitResult.Failure(UserErrors.ReactivationPending());
         }
 
         Email = Email.Create($"deleted-{Id:D}@tombstone.invalid").Value;

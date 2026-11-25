@@ -21,9 +21,13 @@ public static class UserErrors
     public static DomainError AlreadyDeactivated() =>
         DomainError.Conflict("already_deactivated", "Пользователь уже деактивирован");
 
-    /// <summary>Операция ожидает подтверждения Catalog.</summary>
+    /// <summary>Операция деактивации ожидает подтверждения Catalog и Keycloak.</summary>
     public static DomainError DeactivationPending() =>
         DomainError.Conflict("deactivation_pending", "Деактивация ожидает подтверждения Catalog");
+
+    /// <summary>Операция реактивации ожидает подтверждения Keycloak.</summary>
+    public static DomainError ReactivationPending() =>
+        DomainError.Conflict("reactivation_pending", "Реактивация ожидает подтверждения Keycloak");
 
     /// <summary>
     /// Возвращает ошибку: Удалённая учётная запись не может быть активирована.

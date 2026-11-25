@@ -1,0 +1,72 @@
+{{- if .Values.outboxWorker.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "order.fullname" . }}-outbox-worker
+  labels:
+    {{- include "order.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "order.fullname" . }}-outbox-worker
+    app.kubernetes.io/component: worker
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  replicas: {{ .Values.outboxWorker.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "order.fullname" . }}-outbox-worker
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        {{- include "order.labels" . | nindent 8 }}
+        app.kubernetes.io/name: {{ include "order.fullname" . }}-outbox-worker
+        app.kubernetes.io/component: worker
+    spec:
+      terminationGracePeriodSeconds: {{ .Values.global.terminationGracePeriodSeconds }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: outbox-worker
+          image: {{ include "order.image" (dict "root" . "repository" .Values.outboxWorker.imageRepository) | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          env:
+            - name: DOTNET_gcServer
+              value: "1"
+            - name: DOTNET_GCDynamicAdaptationMode
+              value: {{ .Values.global.gcDynamicAdaptationMode | quote }}
+            - name: DOTNET_GCHeapHardLimitPercent
+              value: {{ include "order.gcHeapHardLimitPercentHex" . | quote }}
+            - name: Observability__ShutdownTimeoutSeconds
+              value: {{ .Values.global.shutdownTimeoutSeconds | quote }}
+            {{- if .Values.observability.otlpEndpoint }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ .Values.observability.otlpEndpoint | quote }}
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: "grpc"
+            {{- end }}
+            - name: OrderPostgres__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.orderDbRuntimeSecretName }}
+                  key: {{ .Values.secrets.dbConnectionStringKey }}
+            - name: OrderKafka__BootstrapServers
+              value: {{ .Values.config.kafkaBootstrapServers | quote }}
+            - name: OrderKafka__ClientId
+              value: "{{ include "order.fullname" . }}-outbox-worker"
+            - name: OrderOutboxWorker__Enabled
+              value: "true"
+            - name: OrderOutboxWorker__BatchSize
+              value: {{ .Values.outboxWorker.batchSize | quote }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", {{ .Values.global.preStopSleepSeconds | quote }}]
+          resources:
+            {{- toYaml .Values.outboxWorker.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+{{- end }}

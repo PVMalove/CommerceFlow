@@ -1,0 +1,41 @@
+# Переопределения для dev-окружения (минимальный расход ресурсов)
+global:
+  imageTag: dev
+  imagePullPolicy: Always
+
+config:
+  environment: Development
+  allowLoopbackHttp: true
+  keycloakAuthority: http://keycloak:8080/realms/productsflow
+
+observability:
+  otlpEndpoint: http://otel-collector.monitoring:4317
+  prometheusEnabled: true
+
+pdb:
+  enabled: false
+
+networkPolicy:
+  enabled: false
+
+api:
+  replicaCount: 1
+  autoscaling:
+    enabled: false
+
+sagaWorker:
+  replicaCount: 1
+  autoscaling:
+    enabled: false
+
+outboxWorker:
+  replicaCount: 1
+
+ingress:
+  hosts:
+    - host: api.dev.productsflow.local
+      paths:
+        - path: /api/v1/orders
+          pathType: Prefix
+        - path: /api/v1/cart
+          pathType: Prefix

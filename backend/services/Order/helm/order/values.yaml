@@ -1,0 +1,143 @@
+# Базовые значения для всех окружений (переопределяются в values-dev.yaml / values-prod.yaml)
+global:
+  imageRegistry: ghcr.io/pvmalove/productsflow
+  imageTag: latest
+  imagePullPolicy: IfNotPresent
+  imagePullSecrets: []
+  # Десятичный процент лимита кучи .NET (шаблон преобразует в hex для DOTNET_GCHeapHardLimitPercent: 75 -> 0x4B)
+  gcHeapHardLimitPercent: 75
+  gcDynamicAdaptationMode: "1"
+  terminationGracePeriodSeconds: 30
+  preStopSleepSeconds: 5
+  shutdownTimeoutSeconds: "20"
+
+secrets:
+  # Секреты PostgreSQL (разделение прав DML vs DDL для основной БД и схемы order_saga)
+  orderDbRuntimeSecretName: order-db-runtime-secret
+  orderDbMigratorSecretName: order-db-migrator-secret
+  sagaDbRuntimeSecretName: order-saga-db-runtime-secret
+  sagaDbMigratorSecretName: order-saga-db-migrator-secret
+  dbConnectionStringKey: connection-string
+  # Учётные данные RabbitMQ для MassTransit SagaWorker (переходный транспорт до миграции команд саги на Kafka)
+  rabbitMqSecretName: order-rabbitmq-secret
+  rabbitMqUsernameKey: username
+  rabbitMqPasswordKey: password
+
+config:
+  environment: Production
+  allowLegacyIdentityTokens: false
+  allowLoopbackHttp: false
+  keycloakAuthority: https://auth.productsflow.local/realms/productsflow
+  keycloakOrderAudience: order-api
+  identityBaseAddress: http://identity-api:8000
+  catalogBaseAddress: http://catalog-service:8000
+  rabbitMqAddress: amqp://rabbitmq:5672/
+  kafkaBootstrapServers: kafka:9092
+
+observability:
+  # Оставьте пустым для локального/offline запуска без OpenTelemetry Collector
+  otlpEndpoint: ""
+  prometheusEnabled: true
+
+pdb:
+  enabled: true
+  minAvailable: 1
+
+networkPolicy:
+  enabled: false
+  egressPorts: [5432, 9092, 9093, 5672, 8000, 4317, 443]
+
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+api:
+  enabled: true
+  replicaCount: 2
+  imageRepository: order-api
+  ports:
+    http: 8080
+  service:
+    type: ClusterIP
+    httpPort: 8000
+  probes:
+    livenessPath: /health/live
+    readinessPath: /health/ready
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+ingress:
+  enabled: true
+  className: nginx
+  annotations: {}
+  hosts:
+    - host: api.productsflow.local
+      paths:
+        - path: /api/v1/orders
+          pathType: Prefix
+        - path: /api/v1/cart
+          pathType: Prefix
+  tls: []
+
+migrator:
+  enabled: true
+  imageRepository: order-migrator
+  args:
+    - "--migrate"
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 600
+  resources:
+    requests:
+      cpu: 100m
+      memory: 192Mi
+    limits:
+      cpu: 500m
+      memory: 384Mi
+
+sagaWorker:
+  enabled: true
+  replicaCount: 2
+  imageRepository: order-saga-worker
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 8
+    targetCPUUtilizationPercentage: 70
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+outboxWorker:
+  enabled: true
+  replicaCount: 2
+  imageRepository: order-outbox-worker
+  batchSize: 50
+  resources:
+    requests:
+      cpu: 100m
+      memory: 192Mi
+    limits:
+      cpu: 400m
+      memory: 384Mi

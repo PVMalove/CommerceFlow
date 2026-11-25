@@ -1,0 +1,69 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: order-api-ingress-policy
+  labels:
+    app.kubernetes.io/name: order-api
+    app.kubernetes.io/part-of: productsflow
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: order-api
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: productsflow
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: order-egress-policy
+  labels:
+    app.kubernetes.io/part-of: productsflow
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values:
+          - order-api
+          - order-migrator
+          - order-saga-worker
+          - order-outbox-worker
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector: {}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+        # PostgreSQL (5432), Kafka (9092/9093), RabbitMQ (5672), Catalog/Identity HTTP (8000), OTLP gRPC (4317), HTTPS/Keycloak (443)
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 9092
+        - protocol: TCP
+          port: 9093
+        - protocol: TCP
+          port: 5672
+        - protocol: TCP
+          port: 8000
+        - protocol: TCP
+          port: 4317
+        - protocol: TCP
+          port: 443

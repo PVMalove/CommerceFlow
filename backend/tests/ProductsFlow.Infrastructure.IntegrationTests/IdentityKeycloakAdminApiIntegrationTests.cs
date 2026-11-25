@@ -5,15 +5,18 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using DotNet.Testcontainers.Builders;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
+using ProductsFlow.Identity.Infrastructure.Deactivation;
 using ProductsFlow.Identity.Infrastructure.Keycloak;
+using ProductsFlow.Support.Infrastructure.Identity;
 
 namespace ProductsFlow.Infrastructure.IntegrationTests;
 
-/// <summary>Проверяет Admin REST, отзыв сессий и запрет выдачи токенов на реальном Keycloak.</summary>
+/// <summary>Проверяет Admin REST, отзыв сессий, запрет и восстановление выдачи токенов на реальном Keycloak.</summary>
 public sealed class IdentityKeycloakAdminApiIntegrationTests
 {
-    /// <summary>Два запуска отзыва удаляют оба вида сессий и закрывают ранее доступные способы выдачи токена.</summary>
+    /// <summary>Два запуска отзыва закрывают выдачу токенов, а два запуска реактивации идемпотентно возвращают доступ.</summary>
     [Fact]
     public async Task RepeatedRevocationBlocksLoginRefreshAndExchangeAsync()
     {
@@ -23,7 +26,8 @@ public sealed class IdentityKeycloakAdminApiIntegrationTests
         var password = Guid.NewGuid().ToString("N");
         var revocationSecret = Guid.NewGuid().ToString("N");
         var exchangeSecret = Guid.NewGuid().ToString("N");
-        var realm = PrepareRealm(userId, password, revocationSecret, exchangeSecret);
+        var supportSecret = Guid.NewGuid().ToString("N");
+        var realm = PrepareRealm(userId, password, revocationSecret, exchangeSecret, supportSecret);
         await using var keycloak = new ContainerBuilder("quay.io/keycloak/keycloak:26.8.2")
             .WithCommand("start-dev", "--import-realm")
             .WithPortBinding(containerPort, true)
@@ -56,6 +60,27 @@ public sealed class IdentityKeycloakAdminApiIntegrationTests
         };
         await GrantAsync(browser, tokenUrl, exchange);
 
+        // Verify Support and Order realm audiences + Support Standard Token Exchange on real Keycloak 26.8.2.
+        var supportOnline = await GrantAsync(browser, tokenUrl, new(login) { ["client_id"] = "support-web" });
+        var supportJwt = new JsonWebToken(Token(supportOnline));
+        Assert.Equal(["support-api"], supportJwt.Audiences.ToArray());
+        var orderOnline = await GrantAsync(browser, tokenUrl, new(login) { ["client_id"] = "order-web" });
+        var orderJwt = new JsonWebToken(Token(orderOnline));
+        Assert.Equal(["order-api"], orderJwt.Audiences.ToArray());
+
+        using var supportExchangeClient = new HttpClient();
+        var supportExchange = new SupportKeycloakTokenExchange(supportExchangeClient, Options.Create(new SupportKeycloakExchangeOptions
+        {
+            Authority = new Uri(issuer),
+            ClientId = "support-api",
+            ClientSecret = supportSecret
+        }));
+        var exchangedSupportProfile = await supportExchange.ExchangeAsync(Token(supportOnline), default);
+        Assert.NotNull(exchangedSupportProfile);
+        var profileJwt = new JsonWebToken(exchangedSupportProfile!);
+        Assert.Equal(["identity-profile"], profileJwt.Audiences.ToArray());
+        Assert.Equal("support-api", profileJwt.GetClaim("azp").Value);
+
         using var admin = new HttpClient();
         var grant = await GrantAsync(admin, tokenUrl, new()
         {
@@ -76,9 +101,19 @@ public sealed class IdentityKeycloakAdminApiIntegrationTests
         {
             Authority = issuer, RevocationClientId = workerClient, RevocationClientSecret = revocationSecret
         });
+        var (beforeProfile, beforeFailure) = await revoker.InspectAsync(issuer, subject, userId, default);
+        Assert.Null(beforeFailure);
+        Assert.True(beforeProfile!.Enabled);
+        var (mismatchProfile, mismatchFailure) = await revoker.InspectAsync(issuer, subject, Guid.NewGuid(), default);
+        Assert.Null(mismatchProfile);
+        Assert.Equal(KeycloakRevocationFailure.BindingMismatch, mismatchFailure);
+
         Assert.Null(await revoker.RevokeAsync(issuer, subject, userId, default));
         Assert.Null(await revoker.RevokeAsync(issuer, subject, userId, default));
 
+        var (disabledProfile, disabledFailure) = await revoker.InspectAsync(issuer, subject, userId, default);
+        Assert.Null(disabledFailure);
+        Assert.False(disabledProfile!.Enabled);
         Assert.False((await admin.GetFromJsonAsync<JsonElement>(userUrl)).GetProperty("enabled").GetBoolean());
         Assert.Empty((await admin.GetFromJsonAsync<JsonElement>(userUrl + "/sessions")).EnumerateArray());
         Assert.Empty((await admin.GetFromJsonAsync<JsonElement>(offlineUrl)).EnumerateArray());
@@ -86,9 +121,27 @@ public sealed class IdentityKeycloakAdminApiIntegrationTests
         await AssertBlockedAsync(browser, tokenUrl, Refresh(online));
         await AssertBlockedAsync(browser, tokenUrl, Refresh(offline));
         await AssertBlockedAsync(browser, tokenUrl, exchange);
+        Assert.Null(await supportExchange.ExchangeAsync(Token(supportOnline), default));
+
+        // Coordinated reactivation must re-enable the verified account idempotently and restore grants.
+        Assert.Null(await revoker.EnableAsync(issuer, subject, userId, default));
+        Assert.Null(await revoker.EnableAsync(issuer, subject, userId, default));
+
+        var (restoredProfile, restoredFailure) = await revoker.InspectAsync(issuer, subject, userId, default);
+        Assert.Null(restoredFailure);
+        Assert.True(restoredProfile!.Enabled);
+        Assert.True((await admin.GetFromJsonAsync<JsonElement>(userUrl)).GetProperty("enabled").GetBoolean());
+        var restoredOnline = await GrantAsync(browser, tokenUrl, login);
+        var restoredOffline = await GrantAsync(browser, tokenUrl, new(login) { ["scope"] = "openid offline_access" });
+        await GrantAsync(browser, tokenUrl, Refresh(restoredOnline));
+        await GrantAsync(browser, tokenUrl, Refresh(restoredOffline));
+        await GrantAsync(browser, tokenUrl, new(exchange) { ["subject_token"] = Token(restoredOnline) });
+        var restoredSupport = await GrantAsync(browser, tokenUrl, new(login) { ["client_id"] = "support-web" });
+        Assert.NotNull(await supportExchange.ExchangeAsync(Token(restoredSupport), default));
     }
 
-    private static JsonObject PrepareRealm(Guid userId, string password, string revocationSecret, string exchangeSecret)
+    private static JsonObject PrepareRealm(Guid userId, string password, string revocationSecret,
+        string exchangeSecret, string supportSecret)
     {
         var realm = JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
             "Keycloak", "productsflow-realm.json")))!.AsObject();
@@ -97,7 +150,10 @@ public sealed class IdentityKeycloakAdminApiIntegrationTests
         var clients = realm["clients"]!.AsArray().ToDictionary(client => client!["clientId"]!.GetValue<string>(), client => client!);
         clients["catalog-web"]["directAccessGrantsEnabled"] = true;
         clients["catalog-web"]["optionalClientScopes"]!.AsArray().Add("offline_access");
+        clients["support-web"]["directAccessGrantsEnabled"] = true;
+        clients["order-web"]["directAccessGrantsEnabled"] = true;
         clients["catalog-api"]["secret"] = exchangeSecret;
+        clients["support-api"]["secret"] = supportSecret;
         clients["identity-revocation"]["secret"] = revocationSecret;
         realm["clientScopes"]!.AsArray().Add(JsonNode.Parse("""
             {"name":"offline_access","protocol":"openid-connect","attributes":{"include.in.token.scope":"true"}}

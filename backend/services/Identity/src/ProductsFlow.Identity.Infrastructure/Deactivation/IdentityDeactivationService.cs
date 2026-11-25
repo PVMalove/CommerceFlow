@@ -1,5 +1,6 @@
 using CSharpFunctionalExtensions;
 using Npgsql;
+using ProductsFlow.Identity.Infrastructure.Observability;
 using ProductsFlow.Identity.Infrastructure.Transactions;
 using ProductsFlow.Identity.Domain.ValueObjects;
 using ProductsFlow.Kernel.Domain.Errors;
@@ -41,6 +42,7 @@ public sealed class IdentityDeactivationService(NpgsqlDataSource dataSource)
 
         if (user.PendingDeactivationId is { } pending)
         {
+            IdentityLifecycleTelemetry.RecordDeactivationRequest(idempotent: true);
             return Result.Success<Guid, DomainError>(pending);
         }
 
@@ -52,6 +54,7 @@ public sealed class IdentityDeactivationService(NpgsqlDataSource dataSource)
 
         await unit.Users.SaveAsync(user, cancellationToken);
         await unit.CommitAsync(cancellationToken);
+        IdentityLifecycleTelemetry.RecordDeactivationRequest(idempotent: false);
         return Result.Success<Guid, DomainError>(user.PendingDeactivationId!.Value);
     }
 }

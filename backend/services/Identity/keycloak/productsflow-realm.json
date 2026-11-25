@@ -54,6 +54,38 @@
       ]
     },
     {
+      "name": "support-access",
+      "protocol": "openid-connect",
+      "protocolMappers": [
+        {
+          "name": "support-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "support-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "order-access",
+      "protocol": "openid-connect",
+      "protocolMappers": [
+        {
+          "name": "order-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "order-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
       "name": "identity-admin",
       "protocol": "openid-connect",
       "protocolMappers": [
@@ -127,6 +159,44 @@
       }
     },
     {
+      "clientId": "support-api",
+      "protocol": "openid-connect",
+      "enabled": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "defaultClientScopes": [
+        "productsflow-subject"
+      ],
+      "optionalClientScopes": [
+        "identity-profile"
+      ],
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "attributes": {
+        "standard.token.exchange.enabled": "true",
+        "standard.token.exchange.enableRefreshRequestedTokenType": "no"
+      }
+    },
+    {
+      "clientId": "order-api",
+      "protocol": "openid-connect",
+      "enabled": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "defaultClientScopes": [
+        "productsflow-subject"
+      ],
+      "optionalClientScopes": [],
+      "publicClient": false,
+      "bearerOnly": true
+    },
+    {
       "clientId": "identity-api",
       "protocol": "openid-connect",
       "enabled": true,
@@ -175,6 +245,50 @@
       "publicClient": true,
       "redirectUris": [
         "https://app.example.test/catalog/callback"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      }
+    },
+    {
+      "clientId": "support-web",
+      "protocol": "openid-connect",
+      "enabled": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "defaultClientScopes": [
+        "productsflow-subject",
+        "support-access"
+      ],
+      "optionalClientScopes": [],
+      "publicClient": true,
+      "redirectUris": [
+        "https://app.example.test/support/callback"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      }
+    },
+    {
+      "clientId": "order-web",
+      "protocol": "openid-connect",
+      "enabled": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "defaultClientScopes": [
+        "productsflow-subject",
+        "order-access"
+      ],
+      "optionalClientScopes": [],
+      "publicClient": true,
+      "redirectUris": [
+        "https://app.example.test/order/callback"
       ],
       "attributes": {
         "pkce.code.challenge.method": "S256"

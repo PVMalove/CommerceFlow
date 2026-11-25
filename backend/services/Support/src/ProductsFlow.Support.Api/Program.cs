@@ -74,7 +74,10 @@ if (runApi)
             "Support:PublicOrigin must use HTTPS, or HTTP on loopback for development.");
     }
 
-    services.AddSupportIdentity(settings, identityUri);
+    services.AddSupportIdentity(
+        settings,
+        identityUri,
+        allowLoopbackHttp: builder.Environment.IsEnvironment("Testing") || builder.Environment.IsDevelopment());
     services.AddScoped<ReadSupportTickets>();
     services.AddScoped<ChangeSupportTicket>();
     services.AddScoped<SupportRealtime>();

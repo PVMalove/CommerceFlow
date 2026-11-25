@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using ProductsFlow.Identity.Infrastructure.Deactivation;
+using ProductsFlow.Identity.Infrastructure.Observability;
 using ProductsFlow.Kernel.Platform.Messaging;
 using ProductsFlow.Kernel.Platform.Outbox;
 using ProductsFlow.Messaging.RabbitMq;
@@ -56,6 +57,8 @@ public static class IdentityWorkerRegistration
         services.AddRabbitMqEventConsumers().AddRabbitMqOutboxTransport();
         services.AddSingleton<IdentityDeactivationWorker>();
         services.AddHostedService(provider => provider.GetRequiredService<IdentityDeactivationWorker>());
+        services.AddSingleton<IdentitySloMetricsSampler>();
+        services.AddHostedService(provider => provider.GetRequiredService<IdentitySloMetricsSampler>());
         return services;
     }
 }

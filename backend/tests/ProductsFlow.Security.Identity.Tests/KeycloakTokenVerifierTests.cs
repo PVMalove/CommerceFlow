@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using ProductsFlow.Security.Identity.Abstractions;
+using ProductsFlow.Security.Identity.Tokens;
 
 namespace ProductsFlow.Security.Identity.Tests;
 
@@ -41,6 +42,29 @@ public sealed class KeycloakTokenVerifierTests
         Assert.Equal(2, transport.JwksReads);
     }
 
+    /// <summary>Проверяет белый список доверенных клиентов (azp) для токена профиля и закрывается при пустом списке.</summary>
+    [Fact]
+    public async Task EnforcesAuthorizedPartyAllowlistForProfileTokensAsync()
+    {
+        using var key = new IdentitySigningKey();
+        using var transport = new OidcTransport { Jwks = key.Jwks() };
+        await using var services = Services(transport);
+        var verifier = services.GetRequiredService<JwksAccessTokenVerifier>();
+        var clock = services.GetRequiredService<IdentityTestClock>();
+        var userId = Guid.NewGuid();
+        var allowed = new HashSet<string>(StringComparer.Ordinal) { "catalog-api", "support-api" };
+
+        var catalogExchanged = KeycloakToken(key, clock.Now, userId, audience: "identity-profile", azp: "catalog-api");
+        var supportExchanged = KeycloakToken(key, clock.Now, userId, audience: "identity-profile", azp: "support-api");
+        var foreignClient = KeycloakToken(key, clock.Now, userId, audience: "identity-profile", azp: "order-api");
+
+        Assert.Equal(userId, (await verifier.VerifyForAudienceAsync(catalogExchanged, "identity-profile", allowed)).Value);
+        Assert.Equal(userId, (await verifier.VerifyForAudienceAsync(supportExchanged, "identity-profile", allowed)).Value);
+        Assert.True((await verifier.VerifyForAudienceAsync(foreignClient, "identity-profile", allowed)).IsFailure);
+        Assert.True((await verifier.VerifyForAudienceAsync(catalogExchanged, "identity-profile",
+            new HashSet<string>(StringComparer.Ordinal))).IsFailure);
+    }
+
     /// <summary>Отклоняет выход с заданного адреса и ограничивает число повторов discovery после ошибки.</summary>
     [Fact]
     public async Task RejectsUnexpectedDiscoveryIssuerOrJwksDestinationAsync()
@@ -75,13 +99,14 @@ public sealed class KeycloakTokenVerifierTests
     }
 
     private static string KeycloakToken(IdentitySigningKey key, DateTimeOffset now, Guid userId,
-        DateTimeOffset? expires = null, DateTimeOffset? notBefore = null, Guid? extraBinding = null)
+        DateTimeOffset? expires = null, DateTimeOffset? notBefore = null, Guid? extraBinding = null,
+        string audience = "catalog-api", string azp = "catalog-web")
     {
         var claims = new List<Claim>
         {
             new("sub", Guid.NewGuid().ToString("D")),
             new("typ", "Bearer"),
-            new("azp", "catalog-web"),
+            new("azp", azp),
             new("jti", Guid.NewGuid().ToString("D")),
             new("iat", now.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture),
                 ClaimValueTypes.Integer64),
@@ -92,7 +117,7 @@ public sealed class KeycloakTokenVerifierTests
             claims.Add(new Claim("pf_user_id", id.ToString("D")));
         }
 
-        return key.Token(now, issuer: Issuer, audience: "catalog-api", expires: expires, notBefore: notBefore, claims: claims);
+        return key.Token(now, issuer: Issuer, audience: audience, expires: expires, notBefore: notBefore, claims: claims);
     }
 
     private sealed class OidcTransport : HttpMessageHandler

@@ -1,0 +1,42 @@
+# Переопределения для dev-окружения
+global:
+  imageTag: dev
+
+config:
+  environment: Development
+  rabbitMqAddress: amqp://rabbitmq:5672/
+
+observability:
+  otlpEndpoint: http://otel-collector.observability:4317
+  prometheusEnabled: true
+
+pdb:
+  enabled: false
+
+networkPolicy:
+  enabled: false
+
+api:
+  replicaCount: 1
+  autoscaling:
+    enabled: false
+  resources:
+    requests:
+      cpu: 50m
+      memory: 160Mi
+    limits:
+      cpu: 300m
+      memory: 320Mi
+
+ingress:
+  enabled: true
+  hosts:
+    - host: dev.productsflow.local
+      paths:
+        - path: /api/v1/users
+          pathType: Prefix
+        - path: /api/v1/keycloak
+          pathType: Prefix
+
+worker:
+  replicaCount: 1

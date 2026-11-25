@@ -1,0 +1,114 @@
+# Базовые значения для всех окружений (переопределяются в values-dev.yaml / values-prod.yaml)
+global:
+  imageRegistry: ghcr.io/pvmalove/productsflow
+  imageTag: latest
+  imagePullPolicy: IfNotPresent
+  imagePullSecrets: []
+  # Десятичный процент лимита кучи .NET (шаблон преобразует в hex для DOTNET_GCHeapHardLimitPercent: 75 -> 0x4B)
+  gcHeapHardLimitPercent: 75
+  gcDynamicAdaptationMode: "1"
+  terminationGracePeriodSeconds: 30
+  preStopSleepSeconds: 5
+  shutdownTimeoutSeconds: "20"
+
+secrets:
+  # Секрет PostgreSQL Identity (DML-права для API и Worker)
+  identityDbSecretName: identity-db-secret
+  dbConnectionStringKey: connection-string
+  # Секрет учётных данных RabbitMQ (подключается ТОЛЬКО к Worker)
+  rabbitMqSecretName: identity-rabbitmq-secret
+  rabbitMqUsernameKey: username
+  rabbitMqPasswordKey: password
+  # Общий 32-байтный HMAC-ключ подтверждения барьера Catalog (подключается ТОЛЬКО к Worker)
+  deactivationProofSecretName: ""
+  deactivationProofKey: deactivation-proof-key
+  # Секрет конфиденциального клиента Keycloak `identity-revocation` (подключается ТОЛЬКО к Worker)
+  keycloakRevocationSecretName: ""
+  keycloakRevocationClientSecretKey: client-secret
+
+config:
+  environment: Production
+  keycloakAuthority: ""
+  keycloakIdentityAudience: identity-api
+  keycloakProfileAudience: identity-profile
+  keycloakCatalogAudience: catalog-api
+  keycloakSupportAudience: support-api
+  keycloakRevocationClientId: identity-revocation
+  rabbitMqAddress: amqps://rabbitmq:5671/
+  catalogOwnerQueue: catalog.user-events
+
+observability:
+  # Оставьте пустым для локального/offline запуска без OpenTelemetry Collector
+  otlpEndpoint: ""
+  prometheusEnabled: true
+
+pdb:
+  enabled: true
+  maxUnavailable: 1
+
+networkPolicy:
+  enabled: false
+  # 5432 PostgreSQL, 5671/5672 RabbitMQ, 443/8443 Keycloak HTTPS, 4317 OTLP gRPC
+  egressPorts: [5432, 5671, 5672, 443, 8443, 4317]
+
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+api:
+  enabled: true
+  replicaCount: 2
+  imageRepository: identity-api
+  ports:
+    http: 8080
+  service:
+    type: ClusterIP
+    httpPort: 8000
+  probes:
+    livenessPath: /health/live
+    readinessPath: /health/ready
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+  resources:
+    requests:
+      cpu: 100m
+      memory: 192Mi
+    limits:
+      cpu: 500m
+      memory: 384Mi
+
+ingress:
+  enabled: true
+  className: nginx
+  annotations: {}
+  hosts:
+    - host: api.productsflow.local
+      paths:
+        - path: /api/v1/users
+          pathType: Prefix
+        - path: /api/v1/keycloak
+          pathType: Prefix
+  tls: []
+
+worker:
+  enabled: true
+  replicaCount: 2
+  imageRepository: identity-worker
+  resources:
+    requests:
+      cpu: 100m
+      memory: 192Mi
+    limits:
+      cpu: 400m
+      memory: 384Mi

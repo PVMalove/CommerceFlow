@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using Npgsql;
+using ProductsFlow.Identity.Infrastructure.Observability;
 
 namespace ProductsFlow.Identity.Infrastructure.Deactivation;
 
@@ -58,6 +60,8 @@ public sealed class KeycloakRevocationJobs(
             return false;
         }
 
+        using var activity = IdentityLifecycleTelemetry.ActivitySource.StartActivity("identity.keycloak.revocation");
+        var started = Stopwatch.GetTimestamp();
         KeycloakRevocationFailure? failure;
         if (job.Issuer is null || !job.Subject.HasValue)
         {
@@ -77,6 +81,8 @@ public sealed class KeycloakRevocationJobs(
             }
         }
 
+        var outcome = failure is { } reasonTag ? IdentityLifecycleTelemetry.FailureTag(reasonTag) : "succeeded";
+        activity?.SetTag("identity.keycloak.outcome", outcome);
         if (failure is { } reason)
         {
             await RescheduleAsync(job, lease, reason, cancellationToken);
@@ -86,6 +92,7 @@ public sealed class KeycloakRevocationJobs(
             await IdentityDeactivationCompletion.RecordAsync(source, job.UserId, job.Id, lease, null, cancellationToken);
         }
 
+        IdentityLifecycleTelemetry.RecordKeycloakOperation("revocation", outcome, Stopwatch.GetElapsedTime(started));
         return true;
     }
 

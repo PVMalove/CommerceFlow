@@ -1,0 +1,31 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: order-ingress
+  labels:
+    app.kubernetes.io/name: order-api
+    app.kubernetes.io/part-of: productsflow
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "30"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "30"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: api.productsflow.local
+      http:
+        paths:
+          # Публикуем только бизнес-маршруты; /metrics и /health/* доступны строго внутри кластера.
+          - path: /api/v1/orders
+            pathType: Prefix
+            backend:
+              service:
+                name: order-service
+                port:
+                  name: http
+          - path: /api/v1/cart
+            pathType: Prefix
+            backend:
+              service:
+                name: order-service
+                port:
+                  name: http

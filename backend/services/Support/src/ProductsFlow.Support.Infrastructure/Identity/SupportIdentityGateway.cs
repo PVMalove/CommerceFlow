@@ -11,11 +11,16 @@ internal sealed class SupportIdentityGateway : ISupportIdentity
 {
     private readonly HttpClient client;
     private readonly IAccessTokenVerifier verifier;
+    private readonly SupportKeycloakTokenExchange? exchange;
 
-    public SupportIdentityGateway(HttpClient client, IAccessTokenVerifier verifier)
+    public SupportIdentityGateway(
+        HttpClient client,
+        IAccessTokenVerifier verifier,
+        SupportKeycloakTokenExchange? exchange = null)
     {
         this.client = client;
         this.verifier = verifier;
+        this.exchange = exchange;
     }
 
     public async Task<SupportActor?> ResolveAsync(string? token, CancellationToken cancellationToken)
@@ -32,8 +37,18 @@ internal sealed class SupportIdentityGateway : ISupportIdentity
             return null;
         }
 
+        var profileToken = token;
+        if (this.exchange is not null)
+        {
+            profileToken = await this.exchange.ExchangeAsync(token, cancellationToken);
+            if (profileToken is null)
+            {
+                return null;
+            }
+        }
+
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/users/me");
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", profileToken);
         using var response = await this.client.SendAsync(request, cancellationToken);
 
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound)

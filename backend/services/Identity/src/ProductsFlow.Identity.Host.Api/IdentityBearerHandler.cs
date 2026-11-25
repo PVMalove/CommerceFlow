@@ -10,6 +10,7 @@ internal sealed class IdentityBearerOptions : AuthenticationSchemeOptions
 {
     public string Audience { get; set; } = "";
     public string? AuthorizedParty { get; set; }
+    public IReadOnlySet<string>? AuthorizedParties { get; set; }
 }
 
 internal sealed class IdentityBearerHandler(
@@ -32,7 +33,9 @@ internal sealed class IdentityBearerHandler(
             return AuthenticateResult.Fail("Invalid authorization header.");
         }
 
-        var verified = await verifier.VerifyForAudienceAsync(value[7..], Options.Audience, Options.AuthorizedParty, Context.RequestAborted);
+        var verified = Options.AuthorizedParties is not null
+            ? await verifier.VerifyForAudienceAsync(value[7..], Options.Audience, Options.AuthorizedParties, Context.RequestAborted)
+            : await verifier.VerifyForAudienceAsync(value[7..], Options.Audience, Options.AuthorizedParty, Context.RequestAborted);
         if (verified.IsFailure)
         {
             return AuthenticateResult.Fail("Invalid access token.");

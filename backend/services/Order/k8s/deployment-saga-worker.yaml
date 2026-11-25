@@ -1,0 +1,75 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order-saga-worker
+  labels:
+    app.kubernetes.io/name: order-saga-worker
+    app.kubernetes.io/part-of: productsflow
+    app.kubernetes.io/component: worker
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: order-saga-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: order-saga-worker
+        app.kubernetes.io/part-of: productsflow
+        app.kubernetes.io/component: worker
+    spec:
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: order-saga-worker
+          image: productsflow/order-saga-worker:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: DOTNET_gcServer
+              value: "1"
+            - name: DOTNET_GCDynamicAdaptationMode
+              value: "1"
+            - name: DOTNET_GCHeapHardLimitPercent
+              value: "0x4B"
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: http://otel-collector:4317
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: grpc
+            - name: Observability__ShutdownTimeoutSeconds
+              value: "20"
+            - name: OrderSagaWorker__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: order-saga-db-runtime-secret
+                  key: connection-string
+            - name: OrderSagaWorker__RabbitMqAddress
+              value: amqp://rabbitmq:5672/
+            - name: OrderSagaWorker__RabbitMqUsername
+              valueFrom:
+                secretKeyRef:
+                  name: order-rabbitmq-secret
+                  key: username
+            - name: OrderSagaWorker__RabbitMqPassword
+              valueFrom:
+                secretKeyRef:
+                  name: order-rabbitmq-secret
+                  key: password
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "5"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

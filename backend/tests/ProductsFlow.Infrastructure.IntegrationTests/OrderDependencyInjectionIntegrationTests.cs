@@ -4,6 +4,7 @@ using ProductsFlow.Kernel.Platform.Messaging;
 using ProductsFlow.Order.Domain.UnitOfWork;
 using ProductsFlow.Order.Domain.Repositories;
 using ProductsFlow.Order.Domain.Entities;
+using ProductsFlow.Order.Domain.Enums;
 using ProductsFlow.Order.Domain.ValueObjects;
 using ProductsFlow.Order.Infrastructure;
 using ProductsFlow.Order.Infrastructure.Outbox;
@@ -94,17 +95,17 @@ public class OrderDependencyInjectionIntegrationTests
         Assert.Equal(3, resolvedCarts);
 
         var concreteFactory = provider.GetRequiredService<PostgresCheckoutUnitOfWorkFactory>();
-        var productId = Guid.NewGuid();
-        var authorizationId = Guid.NewGuid();
-        var order = global::ProductsFlow.Order.Domain.Aggregates.Order.Create(Guid.NewGuid(), userId,
-            [OrderLine.Create(Guid.NewGuid(), productId, 1, 100).Value], now).Value;
+        var productId = ProductId.Create(Guid.NewGuid()).Value;
+        var authorizationId = PaymentAuthorizationId.Create(Guid.NewGuid()).Value;
+        var order = global::ProductsFlow.Order.Domain.Aggregates.Order.Create(OrderId.NewId(), CustomerId.Create(userId).Value,
+            [OrderLine.CreateFromKopecks(Guid.NewGuid(), productId.Value, 1, 100).Value], now).Value;
         await using (var unit = await concreteFactory.BeginAsync("trace-123"))
         {
             Assert.True(await unit.ProcessedMessages.TryClaimAsync("inventory", 1));
-            Assert.True(order.ApplyReservationResult(new HashSet<Guid> { productId }));
+            Assert.True(order.ApplyReservationResult(new HashSet<ProductId> { productId }));
             Assert.True(order.ApplyAuthorizationResult(AuthorizationOutcome.Authorized, authorizationId));
             Assert.True(order.ApplyAllocationResult());
-            Assert.True(order.ApplyCaptureResult(authorizationId, Guid.NewGuid()));
+            Assert.True(order.ApplyCaptureResult(authorizationId, Guid.NewGuid(), now));
             await unit.Orders.SaveAsync(order);
             await unit.CommitAsync();
         }
@@ -113,7 +114,7 @@ public class OrderDependencyInjectionIntegrationTests
             Assert.False(await unit.ProcessedMessages.TryClaimAsync("inventory", 1));
         }
         await using var traceQuery = source.CreateCommand("SELECT trace_context FROM outbox_messages WHERE aggregate_id = @order");
-        traceQuery.Parameters.AddWithValue("order", order.Id);
+        traceQuery.Parameters.AddWithValue("order", order.Id.Value);
         Assert.Equal("trace-123", await traceQuery.ExecuteScalarAsync());
     }
 

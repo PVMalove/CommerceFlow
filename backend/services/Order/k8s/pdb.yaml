@@ -1,0 +1,38 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: order-api-pdb
+  labels:
+    app.kubernetes.io/name: order-api
+    app.kubernetes.io/part-of: productsflow
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: order-api
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: order-saga-worker-pdb
+  labels:
+    app.kubernetes.io/name: order-saga-worker
+    app.kubernetes.io/part-of: productsflow
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: order-saga-worker
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: order-outbox-worker-pdb
+  labels:
+    app.kubernetes.io/name: order-outbox-worker
+    app.kubernetes.io/part-of: productsflow
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: order-outbox-worker

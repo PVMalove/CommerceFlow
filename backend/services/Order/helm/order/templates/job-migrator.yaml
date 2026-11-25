@@ -1,0 +1,61 @@
+{{- if .Values.migrator.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "order.fullname" . }}-migrator-{{ .Release.Revision }}
+  labels:
+    {{- include "order.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "order.fullname" . }}-migrator
+    app.kubernetes.io/component: migrator
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: {{ .Values.migrator.backoffLimit }}
+  ttlSecondsAfterFinished: {{ .Values.migrator.ttlSecondsAfterFinished }}
+  template:
+    metadata:
+      labels:
+        {{- include "order.labels" . | nindent 8 }}
+        app.kubernetes.io/name: {{ include "order.fullname" . }}-migrator
+        app.kubernetes.io/component: migrator
+    spec:
+      restartPolicy: OnFailure
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: migrator
+          image: {{ include "order.image" (dict "root" . "repository" .Values.migrator.imageRepository) | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          args:
+            {{- toYaml .Values.migrator.args | nindent 12 }}
+          env:
+            - name: DOTNET_gcServer
+              value: "0"
+            - name: DOTNET_GCHeapHardLimitPercent
+              value: {{ include "order.gcHeapHardLimitPercentHex" . | quote }}
+            {{- if .Values.observability.otlpEndpoint }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ .Values.observability.otlpEndpoint | quote }}
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: "grpc"
+            {{- end }}
+            - name: OrderPostgres__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.orderDbMigratorSecretName }}
+                  key: {{ .Values.secrets.dbConnectionStringKey }}
+            - name: OrderMigrator__SagaConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.sagaDbMigratorSecretName }}
+                  key: {{ .Values.secrets.dbConnectionStringKey }}
+          resources:
+            {{- toYaml .Values.migrator.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+{{- end }}

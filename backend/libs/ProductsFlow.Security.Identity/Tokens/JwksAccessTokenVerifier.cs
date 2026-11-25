@@ -35,18 +35,26 @@ public sealed class JwksAccessTokenVerifier(
     /// <inheritdoc />
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> отменён вызывающей стороной.</exception>
     public Task<Result<Guid, DomainError>> VerifyAsync(string token, CancellationToken cancellationToken = default) =>
-        VerifyAsync(token, options.Value.Audience, null, cancellationToken);
+        VerifyAsync(token, options.Value.Audience, null, null, cancellationToken);
 
     /// <summary>Проверяет токен с отдельной аудиторией для явно настроенного endpoint.</summary>
     public Task<Result<Guid, DomainError>> VerifyForAudienceAsync(string token, string audience,
         string? authorizedParty = null, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(audience);
-        return VerifyAsync(token, audience, authorizedParty, cancellationToken);
+        return VerifyAsync(token, audience, authorizedParty, null, cancellationToken);
+    }
+
+    /// <summary>Проверяет токен с отдельной аудиторией и белым списком доверенных клиентов (<c>azp</c>).</summary>
+    public Task<Result<Guid, DomainError>> VerifyForAudienceAsync(string token, string audience,
+        IReadOnlySet<string>? authorizedParties, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(audience);
+        return VerifyAsync(token, audience, null, authorizedParties, cancellationToken);
     }
 
     private async Task<Result<Guid, DomainError>> VerifyAsync(string token, string? expectedAudience,
-        string? authorizedParty, CancellationToken cancellationToken)
+        string? authorizedParty, IReadOnlySet<string>? authorizedParties, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(token) || token.Length > 16 * 1024)
@@ -102,7 +110,8 @@ public sealed class JwksAccessTokenVerifier(
 
             if (options.Value.UseKeycloak)
             {
-                if (validated is not JwtSecurityToken access || !IsKeycloakAccessToken(access, authorizedParty)
+                if (validated is not JwtSecurityToken access
+                    || !IsKeycloakAccessToken(access, authorizedParty, authorizedParties)
                     || !TryReadUniqueId(principal, "pf_user_id", out subject))
                 {
                     return Result.Failure<Guid, DomainError>(AuthenticationErrors.InvalidToken());
@@ -146,12 +155,14 @@ public sealed class JwksAccessTokenVerifier(
             && !values.MoveNext();
     }
 
-    private static bool IsKeycloakAccessToken(JwtSecurityToken jwt, string? authorizedParty) =>
+    private static bool IsKeycloakAccessToken(JwtSecurityToken jwt, string? authorizedParty,
+        IReadOnlySet<string>? authorizedParties) =>
         jwt.Payload.TryGetValue("typ", out var type) && type is "Bearer"
         && jwt.Payload.ContainsKey(JwtRegisteredClaimNames.Iat)
         && jwt.Payload.TryGetValue(JwtRegisteredClaimNames.Jti, out var id) && id is string { Length: > 0 }
         && jwt.Payload.TryGetValue("azp", out var azp) && azp is string { Length: > 0 } client
-        && (authorizedParty is null || string.Equals(client, authorizedParty, StringComparison.Ordinal));
+        && (authorizedParty is null || string.Equals(client, authorizedParty, StringComparison.Ordinal))
+        && (authorizedParties is null || authorizedParties.Contains(client));
 
     private static bool TryReadUniqueId(System.Security.Claims.ClaimsPrincipal principal, string claim, out Guid id)
     {

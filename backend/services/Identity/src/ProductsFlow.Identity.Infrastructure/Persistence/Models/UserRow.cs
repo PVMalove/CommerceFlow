@@ -61,6 +61,8 @@ internal sealed class UserRow
 
     public Guid? PendingDeactivationId { get; set; }
 
+    public Guid? PendingReactivationId { get; set; }
+
     public long Version { get; set; }
 
     /// <summary>

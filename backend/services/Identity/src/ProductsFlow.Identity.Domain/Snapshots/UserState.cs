@@ -13,8 +13,11 @@ namespace ProductsFlow.Identity.Domain.Snapshots;
 /// <param name="IsDeleted">Признак удаления или обезличивания.</param>
 public sealed record UserState(Guid Id, Email Email, string PasswordHash, Role Role, bool IsActive, bool IsDeleted)
 {
-    /// <summary>Операция, ожидающая барьер Catalog.</summary>
+    /// <summary>Операция, ожидающая барьер Catalog и отзыв Keycloak.</summary>
     public Guid? PendingDeactivationId { get; init; }
+
+    /// <summary>Операция, ожидающая подтверждение включения профиля в Keycloak.</summary>
+    public Guid? PendingReactivationId { get; init; }
 
     /// <summary>Ревизия хранилища для обнаружения устаревших мутаций.</summary>
     public long Version { get; init; }

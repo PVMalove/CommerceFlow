@@ -31,7 +31,47 @@ public class DomainTests
         Assert.DoesNotContain("test@example.com", user.Email.Value);
         Assert.Equal("!deleted-account!", user.PasswordHash);
         Assert.Equal("user_deleted", user.Activate().Error.Code);
+        Assert.Equal("user_deleted", user.RequestReactivation().Error.Code);
         Assert.Empty(User.Reconstitute(user.Snapshot()).Events);
+    }
+
+    /// <summary>
+    /// Проверяет согласованную реактивацию пользователя: ожидание Keycloak, взаимное исключение переходов и публикацию события после подтверждения.
+    /// </summary>
+    [Fact]
+    public void CoordinatedReactivationGuardsTransitionsAndEmitsActivatedEventOnConfirmation()
+    {
+        var user = User.Register(Email.Create("reactivate@example.com").Value, "hash");
+        user.PullEvents();
+        Assert.Equal("already_active", user.RequestReactivation().Error.Code);
+
+        Assert.True(user.Deactivate().IsSuccess);
+        var deactivationId = user.PendingDeactivationId!.Value;
+        Assert.Equal("deactivation_pending", user.RequestReactivation().Error.Code);
+        Assert.True(user.ConfirmDeactivation(deactivationId));
+        user.PullEvents();
+
+        Assert.True(user.RequestReactivation().IsSuccess);
+        var reactivationId = user.PendingReactivationId!.Value;
+        Assert.False(user.IsActive);
+        Assert.Empty(user.Events);
+        Assert.True(user.RequestReactivation().IsSuccess);
+        Assert.Equal(reactivationId, user.PendingReactivationId);
+        Assert.Equal(reactivationId, User.Reconstitute(user.Snapshot()).PendingReactivationId);
+
+        Assert.Equal("reactivation_pending", user.Deactivate().Error.Code);
+        Assert.Equal("reactivation_pending", user.Activate().Error.Code);
+        Assert.Equal("reactivation_pending", user.Delete().Error.Code);
+        Assert.Equal("user_deactivated", user.ChangePassword("new-hash").Error.Code);
+        Assert.False(user.ConfirmReactivation(Guid.NewGuid()));
+        Assert.False(user.IsActive);
+
+        Assert.True(user.ConfirmReactivation(reactivationId));
+        Assert.True(user.IsActive);
+        Assert.Null(user.PendingReactivationId);
+        var activated = Assert.Single(user.Events);
+        Assert.Equal("user.activated.v1", activated.EventType);
+        Assert.Equal(reactivationId, activated.OperationId);
     }
 
     /// <summary>

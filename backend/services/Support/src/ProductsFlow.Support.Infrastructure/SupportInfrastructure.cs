@@ -247,24 +247,81 @@ public static class SupportInfrastructure
     }
 
     /// <summary>
-    /// Подключает общий верификатор JWT и HTTP-клиент текущей роли Identity.
+    /// Подключает локальный верификатор JWT Keycloak, Standard Token Exchange и HTTP-клиент профиля Identity
+    /// (либо переходный legacy-режим при <c>Support:AllowLegacyIdentityTokens=true</c>).
     /// </summary>
     /// <param name="services">Регистрации хоста Support.</param>
-    /// <param name="settings">Параметры проверки токена.</param>
+    /// <param name="settings">Параметры проверки токена и клиента Keycloak.</param>
     /// <param name="identityUri">Доверенный адрес Identity.</param>
-    public static void AddSupportIdentity(this IServiceCollection services, IConfiguration settings, Uri identityUri)
+    /// <param name="allowLoopbackHttp">Разрешает HTTP на loopback только для локальных и тестовых запусков.</param>
+    public static void AddSupportIdentity(
+        this IServiceCollection services,
+        IConfiguration settings,
+        Uri identityUri,
+        bool allowLoopbackHttp = false)
     {
-        services.AddIdentityTokenVerification(options =>
+        if (settings.GetValue("Support:AllowLegacyIdentityTokens", false))
         {
-            settings.GetSection("Identity:Token").Bind(options);
-            options.BaseAddress = identityUri;
-        });
+            services.AddIdentityTokenVerification(options =>
+            {
+                settings.GetSection("Identity:Token").Bind(options);
+                options.BaseAddress = identityUri;
+            });
+        }
+        else
+        {
+            if (identityUri.Scheme != Uri.UriSchemeHttps
+                && !(allowLoopbackHttp && identityUri.IsLoopback && identityUri.Scheme == Uri.UriSchemeHttp))
+            {
+                throw new InvalidOperationException("The Identity profile endpoint requires HTTPS in Keycloak mode.");
+            }
+
+            var authority = settings["Keycloak:Authority"] ?? "";
+            var supportAudience = settings["Keycloak:SupportAudience"] ?? "support-api";
+            var identityAudience = settings["Keycloak:IdentityAudience"] ?? "identity-api";
+            var profileAudience = settings["Keycloak:ProfileAudience"] ?? "identity-profile";
+            var profileScope = settings["Keycloak:ProfileScope"] ?? "identity-profile";
+            if (string.IsNullOrWhiteSpace(supportAudience) || string.IsNullOrWhiteSpace(profileAudience)
+                || string.Equals(supportAudience, identityAudience, StringComparison.Ordinal)
+                || string.Equals(profileAudience, identityAudience, StringComparison.Ordinal)
+                || string.Equals(supportAudience, profileAudience, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException("Support, Identity API and Identity profile require distinct OIDC audiences.");
+            }
+
+            services.AddKeycloakTokenVerification(authority, supportAudience, allowLoopbackHttp);
+            services.AddOptions<SupportKeycloakExchangeOptions>()
+                .Configure(options =>
+                {
+                    options.Authority = Uri.TryCreate(authority, UriKind.Absolute, out var realm) ? realm : null;
+                    options.ClientId = supportAudience;
+                    options.ClientSecret = settings["Keycloak:SupportClientSecret"] ?? "";
+                    options.Audience = profileAudience;
+                    options.Scope = profileScope;
+                })
+                .Validate(options => options.Authority is { IsAbsoluteUri: true } uri && uri.UserInfo.Length == 0
+                    && uri.Query.Length == 0 && uri.Fragment.Length == 0 && !uri.AbsolutePath.EndsWith('/')
+                    && (uri.Scheme == Uri.UriSchemeHttps || (allowLoopbackHttp && uri.IsLoopback && uri.Scheme == Uri.UriSchemeHttp))
+                    && !string.IsNullOrWhiteSpace(options.ClientId) && !string.IsNullOrWhiteSpace(options.ClientSecret)
+                    && !string.IsNullOrWhiteSpace(options.Audience) && !string.IsNullOrWhiteSpace(options.Scope)
+                    && !string.Equals(options.Audience, options.ClientId, StringComparison.Ordinal),
+                    "Keycloak token exchange requires the realm, Support client credentials and a separate profile audience.")
+                .ValidateOnStart();
+
+            services.AddHttpClient<SupportKeycloakTokenExchange>(client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(3);
+                client.MaxResponseContentBufferSize = 64 * 1024;
+                client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+            }).ConfigurePrimaryHttpMessageHandler(NoRedirectsSockets).RemoveAllLoggers();
+        }
+
         services.AddHttpClient<ISupportIdentity, SupportIdentityGateway>(client =>
         {
             client.BaseAddress = identityUri;
             client.Timeout = TimeSpan.FromSeconds(5);
             client.MaxResponseContentBufferSize = 64 * 1024;
-        }).ConfigurePrimaryHttpMessageHandler(NoRedirects).RemoveAllLoggers();
+        }).ConfigurePrimaryHttpMessageHandler(NoRedirectsSockets).RemoveAllLoggers();
     }
 
     private static string ReadSetting(IConfiguration settings, string name)
@@ -277,5 +334,15 @@ public static class SupportInfrastructure
     private static HttpClientHandler NoRedirects()
     {
         return new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false };
+    }
+
+    private static SocketsHttpHandler NoRedirectsSockets()
+    {
+        return new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+        };
     }
 }

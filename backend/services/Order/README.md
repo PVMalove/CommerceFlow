@@ -1,65 +1,99 @@
-# Order saga
+# Микросервис Order — Архитектура, Сага и Карта проектов
 
-`ProductsFlow.Order.Sagas` содержит MassTransit state machine оформления заказа, `ProductsFlow.Order.Contracts` — её сообщения, `ProductsFlow.Order.Worker` — запускаемый процесс RabbitMQ/PostgreSQL. Состояние оркестратора хранится отдельно от агрегата Order, в схеме `order_saga`.
+`Order` управляет серверной корзиной, оформлением заказа (`Checkout`) и выступает **оркестратором распределённой саги** (координирует `Catalog`, `Inventory` и `Payment`). Целевая СУБД сервиса — **PostgreSQL** (`ProductsFlow.Persistence.Postgres`), целевой брокер доменных событий и интеграции — **Apache Kafka** (на Шаге 0 заложен структурный каркас `Order.Messaging.Kafka` и `Host.OutboxWorker`, при сохранении текущего MassTransit/RabbitMQ-контура `Order.Sagas`).
 
-Процесс: резервирование → авторизация суммы подтверждённых товаров → выделение товаров → списание. Отказ авторизации, отмена до списания и таймаут раннего этапа запускают освобождение товаров и отмену известной авторизации. Завершение компенсации требует обоих подтверждений. Для неизвестного результата списания отправляется сверка; компенсация допустима только после подтверждённого отсутствия списания у PSP.
+> Общие правила платформы: [`backend/README.md`](../../README.md).
+> Инфраструктурные и CI/CD памятки: [`k8s/README.md`](k8s/README.md), [`helm/README.md`](helm/README.md), [`ci/README.md`](ci/README.md).
 
-Состояние саги, consumer inbox и исходящие сообщения MassTransit сохраняются в одной EF Core транзакции. Репозиторий использует pessimistic locking PostgreSQL. Retry применяется к временным ошибкам БД, конфликтам конкурентного изменения и гонкам создания служебных записей inbox/саги. Неповторяемые ошибки попадают в error queue; сообщение для неизвестного экземпляра саги вызывает fault. Дубликаты отсекаются inbox и проверками текущего этапа. Платёжные команды содержат `OrderSagaCommand.IdempotencyKey`. Складские команды `OrderInventoryCommand` отправляются напрямую в постоянную очередь Inventory и содержат собственный ключ операции. Для позднего нового резерва или выделения увеличивается `CompensationVersion`; участник возвращает её в `OrderInventoryReleased`, чтобы старое подтверждение не завершило новое освобождение.
+---
 
-Дедлайны и версии таймеров сохраняются в PostgreSQL. Фоновый dispatcher использует `FOR UPDATE SKIP LOCKED`, атомарно помещает таймаут в bus outbox и отмечает доставку. После перезапуска просроченные сроки снова обнаруживаются; устаревшая версия таймаута игнорируется. Дедлайны работают по часам UTC сервера приложения; узлы должны иметь синхронизированное время.
+## 1. Трёхзонная структура `backend/services/Order/`
 
-Завершённые саги сохраняются для поздних ответов. Позднее резервирование после отмены вызывает освобождение товаров, поздняя успешная авторизация — отмену авторизации. Токен PSP удаляется из состояния после отправки команды авторизации или завершения процесса; исходящее сообщение с токеном хранится в outbox до доставки. Политика архивирования завершённых саг ещё не реализована.
+```text
+services/Order/
+├── README.md                                          # Вы здесь
+├── Dockerfile                                         # Multi-stage сборка 4 образов хостов (--target)
+├── k8s/                                               # Манифесты Kubernetes (Deployment/Service/Ingress/Job/PDB/HPA/NetworkPolicy)
+├── helm/                                              # Helm-чарт helm/order/ + ArgoCD dev/prod (PreSync миграции)
+├── ci/                                                # Jenkinsfile (4 Docker targets, Cobertura coverage, Helm lint)
+├── src/
+│   ├── Core/
+│   │   ├── ProductsFlow.Order.Domain/                 # Чистый домен (только ProductsFlow.Kernel.Domain)
+│   │   └── ProductsFlow.Order.Application/            # Прикладные сценарии (CheckoutCommandHandler + Inject.cs; 0 ссылок на Infrastructure)
+│   ├── Infrastructure/
+│   │   ├── ProductsFlow.Order.Persistence.Postgres/   # Параметры PostgreSQL, readiness probe, Inject.cs
+│   │   ├── ProductsFlow.Order.CatalogClient/          # Типизированный HTTP-клиент к Catalog (SocketsHttpHandler) + Inject.cs
+│   │   ├── ProductsFlow.Order.Messaging.Kafka/        # Целевой каркас Apache Kafka (OrderKafkaTopics, OrderKafkaEnvelope, IOrderEventProducer)
+│   │   ├── ProductsFlow.Order.Infrastructure/         # EF Core OrderDbContext, репозитории, SQL-миграция 001_initial.sql, MassTransit checkout tx
+│   │   └── ProductsFlow.Order.Sagas/                  # MassTransit OrderSagaStateMachine, схема order_saga, OrderSagaTimeoutWorker
+│   └── Hosts/                                         # 4 изолированных процесса (отдельные ThreadPool, GC и HPA)
+│       ├── ProductsFlow.Order.Host.Api/               # ASP.NET Core HTTP :8080 (IEndpoint + Scrutor + OTel + /metrics + /health/*)
+│       ├── ProductsFlow.Order.Host.Migrator/          # K8s PreSync Job (--migrate: 001_initial.sql + EF Core order_saga, Workstation GC)
+│       ├── ProductsFlow.Order.Host.SagaWorker/        # Выделенный процесс оркестратора саги и диспетчера таймаутов (dotnet/runtime:10.0)
+│       └── ProductsFlow.Order.Host.OutboxWorker/      # Выделенный процесс чтения outbox_messages (FOR UPDATE SKIP LOCKED) → Apache Kafka
+└── tests/
+    ├── ProductsFlow.Order.Domain.Tests/               # Unit-тесты домена Order и Cart
+    ├── ProductsFlow.Order.Application.Tests/          # Unit- и DI-тесты прикладного слоя
+    └── ProductsFlow.Order.Infrastructure.Tests/       # Тесты адаптеров + OrderArchitectureTests (границы сборок, ValidateOnBuild 4 хостов)
+```
 
-## Запуск
+Внешние wire-контракты саги (`StartOrderSaga`, `OrderInventoryCommand`, `OrderSagaCommand`, `OrderSagaFinished` и др.) остаются в общей библиотеке [`backend/libs/ProductsFlow.Order.Contracts/`](../../libs/ProductsFlow.Order.Contracts/).
 
-Конфигурация через environment variables или стандартные провайдеры .NET:
+---
 
-- `ConnectionStrings__OrderSaga`: PostgreSQL для состояния и outbox;
-- `RabbitMq__Address`: адрес RabbitMQ без учётных данных;
-- `RabbitMq__Username`, `RabbitMq__Password`: учётные данные;
-- `OrderSaga__OperationTimeout`: ожидание ответа, по умолчанию `00:05:00`;
-- `OrderSaga__TimeoutPollInterval`: интервал проверки, по умолчанию `00:00:05`;
-- `OrderSaga__TimeoutBatchSize`: размер пакета, по умолчанию `100`.
+## 2. Жёсткие правила зависимостей (проверяются `OrderArchitectureTests`)
 
-Из корня репозитория сначала применяются EF-миграции. Команда требует только строку PostgreSQL и не запускает RabbitMQ:
+1. **`Order.Domain`** ссылается **только** на `ProductsFlow.Kernel.Domain` (0 ссылок на EF Core, Npgsql, MassTransit, RabbitMQ, Kafka, ASP.NET Core, JSON и DI).
+2. **`Order.Application`** ссылается на `Order.Domain`, `Kernel.Platform` и `Order.Contracts` — **никогда** на `Infrastructure.*` или `Hosts/*`.
+3. **Не-веб хосты (`Host.Migrator`, `Host.SagaWorker`, `Host.OutboxWorker`)** используют минимальный `ProductsFlow.Observability.Core` без `Microsoft.AspNetCore.App` и запускаются на образе `mcr.microsoft.com/dotnet/runtime:10.0`.
+4. **`Host.OutboxWorker`** изолирован от `MassTransit` и `RabbitMQ` (Bulkhead Pattern): отвечает только за ретрансляцию PostgreSQL Outbox → Apache Kafka.
+5. **DDL-миграции** полностью вынесены в одноразовый K8s Job `Host.Migrator` (`--migrate`); `Host.Api` и воркеры никогда не запускают миграции на старте.
+
+---
+
+## 3. Оркестрация саги и целевая модель Apache Kafka
+
+### Жизненный цикл саги (`Order.Sagas`)
+Процесс: **резервирование товаров (`Inventory`) → авторизация суммы (`Payment`) → выделение товаров (`Inventory`) → списание (`Payment`)**.
+- Отказ авторизации, отмена до списания или таймаут запускают компенсацию (освобождение резерва + отмена известной авторизации; завершение требует обоих подтверждений).
+- Неизвестный результат списания запускает сверку с PSP; компенсация разрешена только после подтверждённого отсутствия списания.
+- Состояние саги, consumer inbox и bus outbox сохраняются атомарно в PostgreSQL (схема `order_saga`, pessimistic locking); дедлайны обрабатываются через `FOR UPDATE SKIP LOCKED`.
+- Завершённые саги сохраняются для поздних ответов (`CompensationVersion` защищает от старых подтверждений).
+
+### Целевая топология Apache Kafka (`Order.Messaging.Kafka`)
+На Шаге 0 зафиксированы имена топиков и контракты огибающей (`OrderKafkaEnvelope`), а реальный клиент `Confluent.Kafka` подключается на следующих шагах:
+- **`productsflow.order.events.v1`** — доменные события заказов; ключ партиционирования = `OrderId` (строгий порядок событий по одному заказу внутри партиции).
+- **`productsflow.order.saga.commands.v1`** — команды оркестратора участникам саги; ключ партиционирования = `OrderId`.
+- **`productsflow.order.saga.replies.v1`** — ответы участников саги для consumer group `order-saga-orchestrator`.
+- Доставка **at-least-once** через PostgreSQL Transactional Outbox (`FOR UPDATE SKIP LOCKED`) + `enable.idempotence = true` на продюсере + дедупликация по `IdempotencyKey` / `ProcessedMessages` на стороне потребителя.
+
+---
+
+## 4. Локальный запуск хостов
 
 ```bash
-dotnet run --project backend/services/Order/src/ProductsFlow.Order.Worker -- --migrate
+# 1. Применить миграции основной БД (001_initial.sql) и схемы order_saga
+dotnet run --project backend/services/Order/src/Hosts/ProductsFlow.Order.Host.Migrator -- --migrate
+
+# 2. Запустить HTTP API (:8080, /health/live, /health/ready, /metrics)
+dotnet run --project backend/services/Order/src/Hosts/ProductsFlow.Order.Host.Api
+
+# 3. Запустить воркер оркестратора саги (MassTransit + таймеры)
+dotnet run --project backend/services/Order/src/Hosts/ProductsFlow.Order.Host.SagaWorker
+
+# 4. Запустить воркер ретрансляции PostgreSQL Outbox -> Apache Kafka
+dotnet run --project backend/services/Order/src/Hosts/ProductsFlow.Order.Host.OutboxWorker
 ```
 
-Затем запускается worker:
+### Основные переменные окружения
 
-```bash
-dotnet run --project backend/services/Order/src/ProductsFlow.Order.Worker
-```
-
-Worker проверяет наличие неприменённых миграций перед запуском транспорта. Миграции этого контекста управляют только схемой `order_saga`; существующие таблицы `orders`, `reservation_outbox` и SQL-миграции инфраструктурного проекта обслуживаются отдельно.
-
-Для EF CLI используется `OrderSagaDbContextFactory`; строка подключения задаётся переменной `PRODUCTSFLOW_ORDER_SAGA_CONNECTION`. Она требуется для применения миграций через EF CLI; генерация миграций не обращается к базе.
-
-## Границы текущей интеграции
-
-Сага включается явно через `AddOrderSaga`; существующий `AddOrderInfrastructure` её автоматически не запускает. Новые контракты MassTransit пока не подключены к Python/RabbitMQ envelope и существующему `reservation_outbox`.
-
-Добавлен `ProductsFlow.Order.Application`: `CheckoutCommandHandler` получает цены через `ICheckoutQuoteProvider`, проверяет fingerprint и повтор ключа, блокирует серверную корзину и сохраняет заказ. `AddOrderCheckout` подключает к нему общую физическую транзакцию `OrderDbContext` и `OrderSagaDbContext`; запись `StartOrderSaga` попадает в MassTransit bus outbox атомарно с заказом и ключом. Для этого контексты должны использовать одну базу PostgreSQL и одного пользователя. Цены берутся только из адаптера каталога, клиент не передаёт товарные строки или стоимость. Новый поток требует явно переданного токена PSP; поддерживаются положительные цены в копейках в диапазоне integer схемы заказов.
-
-HTTP-адаптер каталога подключается через `AddOrderCatalogClient`. Складские команды обрабатывает [Inventory Worker](../Inventory/README.md). Полный checkout ещё требует API Order, адаптера Payment и обработчика `OrderSagaFinished` для обновления заказа и корзины. Тесты используют PostgreSQL и RabbitMQ, проверяют атомарный запуск саги из checkout и выполнение складских операций через Inventory Worker. Платёжные ответы в тестах имитируются. Проверка отказа outbox выполняется через исключение триггера PostgreSQL и подтверждает откат заказа, ключа и блокировок.
-
-XML-документация новых публичных типов обязательна и проверяется CS1591. Доменные агрегаты сохраняют бизнес-инварианты; транспорт, таймеры и EF Core находятся вне Domain.
-
-## HTTP-клиент Catalog
-
-```csharp
-services.AddOrderInfrastructure(orderConnectionString);
-services.AddOrderSaga(orderConnectionString, rabbitMqAddress, rabbitMqUsername, rabbitMqPassword);
-services.AddOrderCheckout();
-services.AddOrderCatalogClient(new Uri(catalogBaseUrl), TimeSpan.FromSeconds(5));
-```
-
-`AddOrderCatalogClient` регистрирует типизированный `HttpCheckoutQuoteProvider` как `ICheckoutQuoteProvider`; заменять его тестовым адаптером для запуска checkout больше не требуется. Адрес приходит из конфигурации и должен быть абсолютным HTTP(S)-адресом без учётных данных, query и fragment. Клиент запрашивает `/api/v1/products/{product_id}/quote?quantity=...` от корня сервера. Токен покупателя задаётся только для конкретного запроса; токен сервиса и роль из JWT не подставляются.
-
-Принимаются snake_case-поля `product_id`, `quantity`, `unit_price_kopecks` в корневом объекте или конверте `data`. Товар и количество должны совпасть с запросом; цена должна быть целым неотрицательным значением `long`. Положительность цены и диапазон integer схемы Order проверяются обработчиком checkout. Клиент не пересчитывает рубли и не умножает цену единицы на количество.
-
-HTTP-отказы, отсутствие доступного quote, повреждённый или несовпадающий ответ, сетевая ошибка и таймаут возвращают единую именованную ошибку `CATALOG_UNAVAILABLE`, как в Python. Отмена вызывающего распространяется как `OperationCanceledException`. По умолчанию пять секунд и предел 64 КБ охватывают заголовки и всё тело ответа, включая chunked-передачу. Редиректы и общие cookies отключены, повторы запросов не настроены; Authorization/Cookie/Set-Cookie редактируются в журналах.
-
-Тесты транспорта запускают локальный Kestrel без подмены `HttpMessageHandler`; дополнительно клиент проверен на настоящем Catalog API с RSA-токенами и PostgreSQL, включая скрытие товара после деактивации владельца. Для полного сквозного checkout остаются API Order, адаптер Payment и обработчик результата саги.
+| Секция | Ключевые переменные | Где используется |
+| --- | --- | --- |
+| `OrderPostgres` | `ConnectionString`, `CommandTimeoutSeconds` | `Host.Api`, `Host.Migrator`, `Host.OutboxWorker` |
+| `OrderMigrator` | `SagaConnectionString`, `InitialScriptPath` | `Host.Migrator` |
+| `OrderCatalogClient` | `BaseAddress`, `TimeoutSeconds`, `PooledConnectionLifetimeSeconds` | `Host.Api` |
+| `OrderKafka` | `BootstrapServers`, `ClientId`, `ConsumerGroupId`, `EnableIdempotence` | `Host.Api`, `Host.OutboxWorker` |
+| `OrderOutboxWorker` | `Enabled`, `BatchSize`, `PollIntervalMilliseconds` | `Host.OutboxWorker` |
+| `OrderSagaWorker` | `ConnectionString`, `RabbitMqAddress`, `RabbitMqUsername`, `RabbitMqPassword`, `OperationTimeoutSeconds` | `Host.SagaWorker` |
+| `OrderApi` / `Keycloak` | `HttpPort`, `AllowLegacyIdentityTokens`, `Keycloak__Authority`, `Keycloak__OrderAudience` | `Host.Api` |
+| `Observability` / `OTEL_*` | `OTEL_EXPORTER_OTLP_ENDPOINT`, `Observability__ShutdownTimeoutSeconds`, `Observability__PrometheusEnabled` | Все 4 хоста |

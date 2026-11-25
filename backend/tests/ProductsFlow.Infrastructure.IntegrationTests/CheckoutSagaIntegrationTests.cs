@@ -7,9 +7,12 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using ProductsFlow.Kernel.Domain.Errors;
+using ProductsFlow.Kernel.Platform.Cqrs;
 using ProductsFlow.Kernel.Platform.Security;
 using ProductsFlow.Order.Application.Abstractions;
 using ProductsFlow.Order.Application.Checkout;
+using ProductsFlow.Order.Application.Views;
+using ProductsFlow.Order.Domain.ValueObjects;
 using ProductsFlow.Order.Infrastructure;
 using ProductsFlow.Order.Infrastructure.Checkout;
 using ProductsFlow.Order.Infrastructure.Transactions;
@@ -64,17 +67,17 @@ public class CheckoutSagaIntegrationTests
         await using (var seed = await PostgresCheckoutUnitOfWork.BeginAsync(source))
         {
             var cart = await seed.Carts.GetOrCreateForUserAsync(userId);
-            Assert.True(cart.AddLine(Guid.NewGuid(), productId, 2, DateTimeOffset.UtcNow).IsSuccess);
+            Assert.True(cart.AddLine(CartLineId.Create(Guid.NewGuid()).Value, ProductId.Create(productId).Value, LineQuantity.Create(2).Value, DateTimeOffset.UtcNow).IsSuccess);
             await seed.Carts.SaveAsync(cart);
             await seed.CommitAsync();
         }
-        var handler = host.Services.GetRequiredService<CheckoutCommandHandler>();
+        var handler = host.Services.GetRequiredService<ICommandHandler<CheckoutCommand, OrderView>>();
         var command = new CheckoutCommand(new Actor(userId, ActorRole.User), "checkout-key", "test-bearer", "test-psp-token");
-        var empty = await handler.HandleAsync(command with { Actor = new Actor(Guid.NewGuid(), ActorRole.User) });
+        var empty = await handler.Handle(command with { Actor = new Actor(Guid.NewGuid(), ActorRole.User) }, CancellationToken.None);
         Assert.Equal("empty_cart", empty.Error.Code);
         Assert.Equal(0, catalog.Calls);
         catalog.Failure = true;
-        var unavailable = await handler.HandleAsync(command);
+        var unavailable = await handler.Handle(command, CancellationToken.None);
         Assert.Equal("catalog_unavailable", unavailable.Error.Code);
         catalog.Failure = false;
 
@@ -84,7 +87,7 @@ public class CheckoutSagaIntegrationTests
             CREATE TRIGGER reject_checkout_outbox BEFORE INSERT ON order_saga."OutboxMessage"
             FOR EACH STATEMENT EXECUTE FUNCTION order_saga.reject_checkout_outbox();
             """)) await inject.ExecuteNonQueryAsync();
-        await Assert.ThrowsAsync<DbUpdateException>(() => handler.HandleAsync(command));
+        await Assert.ThrowsAsync<DbUpdateException>(() => handler.Handle(command, CancellationToken.None));
         await using (var verify = source.CreateCommand("""
             SELECT (SELECT count(*) FROM orders), (SELECT count(*) FROM idempotency_keys),
                 (SELECT count(*) FROM cart_lines WHERE locked_by_order_id IS NOT NULL),
@@ -100,20 +103,20 @@ public class CheckoutSagaIntegrationTests
             DROP FUNCTION order_saga.reject_checkout_outbox();
             """)) await reset.ExecuteNonQueryAsync();
         var beforeConcurrent = catalog.Calls;
-        var concurrent = await Task.WhenAll(handler.HandleAsync(command), handler.HandleAsync(command));
+        var concurrent = await Task.WhenAll(handler.Handle(command, CancellationToken.None), handler.Handle(command, CancellationToken.None));
         var result = concurrent[0];
         Assert.True(result.IsSuccess);
         Assert.True(concurrent[1].IsSuccess);
         Assert.Equal(result.Value.Id, concurrent[1].Value.Id);
         Assert.Equal(beforeConcurrent + 1, catalog.Calls);
-        Assert.Equal(150, Assert.Single(result.Value.Lines).UnitPriceKopecks);
+        Assert.Equal(150L, Assert.Single(result.Value.Lines).UnitPriceKopecks);
         var calls = catalog.Calls;
         Assert.Equal("test-bearer", catalog.BearerToken);
-        var replay = await handler.HandleAsync(command);
+        var replay = await handler.Handle(command, CancellationToken.None);
         Assert.True(replay.IsSuccess);
         Assert.Equal(result.Value.Id, replay.Value.Id);
         Assert.Equal(calls, catalog.Calls);
-        var competing = await handler.HandleAsync(command with { IdempotencyKey = "another-key" });
+        var competing = await handler.Handle(command with { IdempotencyKey = "another-key" }, CancellationToken.None);
         Assert.Equal("line_locked", competing.Error.Code);
         Assert.Equal(calls, catalog.Calls);
         await using (var scope = host.Services.CreateAsyncScope())

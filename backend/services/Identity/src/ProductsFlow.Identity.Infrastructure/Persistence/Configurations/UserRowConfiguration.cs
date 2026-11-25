@@ -22,6 +22,7 @@ internal sealed class UserRowConfiguration : IEntityTypeConfiguration<UserRow>
         builder.Property(row => row.IsDeleted).HasColumnName("is_deleted");
         builder.Property(row => row.UpdatedAt).HasColumnName("updated_at");
         builder.Property(row => row.PendingDeactivationId).HasColumnName("pending_deactivation_id");
+        builder.Property(row => row.PendingReactivationId).HasColumnName("pending_reactivation_id");
         builder.Property(row => row.Version).HasColumnName("version").IsConcurrencyToken();
         builder.Property(row => row.Email).HasMaxLength(320);
         builder.Property(row => row.PasswordHash).HasMaxLength(255);
