@@ -1,0 +1,776 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Архитектура слоёв данных: Сущности, DTO, Контракты, Вью и Респонсы</title>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --card-bg: #161b22;
+      --card-hover: #1c2128;
+      --border: #30363d;
+      --border-accent: #388bfd;
+      --text-main: #c9d1d9;
+      --text-muted: #8b949e;
+      --text-bright: #f0f6fc;
+      --accent-blue: #58a6ff;
+      --accent-green: #3fb950;
+      --accent-purple: #bc8cff;
+      --accent-orange: #f0883e;
+      --accent-red: #ff7b72;
+      --accent-yellow: #d29922;
+      --font-code: "JetBrains Mono", "Fira Code", Consolas, Menlo, Monaco, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background-color: var(--bg);
+      color: var(--text-main);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      line-height: 1.6;
+      padding: 2rem 1rem 6rem;
+    }
+
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+    }
+
+    header {
+      text-align: center;
+      margin-bottom: 3.5rem;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 2.5rem;
+    }
+
+    .badge-header {
+      display: inline-block;
+      background: rgba(88, 166, 255, 0.15);
+      color: var(--accent-blue);
+      border: 1px solid rgba(88, 166, 255, 0.3);
+      padding: 0.35rem 0.85rem;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-bottom: 1rem;
+    }
+
+    h1 {
+      color: var(--text-bright);
+      font-size: 2.5rem;
+      margin-bottom: 1rem;
+      line-height: 1.25;
+    }
+
+    header p {
+      color: var(--text-muted);
+      font-size: 1.15rem;
+      max-width: 800px;
+      margin: 0 auto;
+    }
+
+    h2 {
+      color: var(--text-bright);
+      font-size: 1.8rem;
+      margin: 2.5rem 0 1.25rem;
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+    }
+
+    h2 .num {
+      background: var(--border);
+      color: var(--accent-blue);
+      width: 36px;
+      height: 36px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 8px;
+      font-size: 1rem;
+    }
+
+    h3 {
+      color: var(--text-bright);
+      font-size: 1.25rem;
+      margin: 1.2rem 0 0.5rem;
+    }
+
+    p, li {
+      color: var(--text-main);
+      font-size: 1rem;
+    }
+
+    ul {
+      margin-left: 1.5rem;
+      margin-bottom: 1rem;
+    }
+
+    li {
+      margin-bottom: 0.35rem;
+    }
+
+    /* Cards & Layout */
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: 1.5rem;
+      margin: 1.5rem 0;
+    }
+
+    .card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.5rem;
+      position: relative;
+      transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .card:hover {
+      border-color: var(--border-accent);
+      transform: translateY(-2px);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    }
+
+    .card-tag {
+      display: inline-block;
+      padding: 0.2rem 0.6rem;
+      border-radius: 6px;
+      font-size: 0.75rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      margin-bottom: 0.8rem;
+    }
+
+    .tag-domain { background: rgba(240, 136, 62, 0.15); color: var(--accent-orange); border: 1px solid rgba(240, 136, 62, 0.3); }
+    .tag-app { background: rgba(88, 166, 255, 0.15); color: var(--accent-blue); border: 1px solid rgba(88, 166, 255, 0.3); }
+    .tag-contracts { background: rgba(188, 140, 255, 0.15); color: var(--accent-purple); border: 1px solid rgba(188, 140, 255, 0.3); }
+    .tag-pres { background: rgba(63, 185, 80, 0.15); color: var(--accent-green); border: 1px solid rgba(63, 185, 80, 0.3); }
+    .tag-infra { background: rgba(210, 153, 34, 0.15); color: var(--accent-yellow); border: 1px solid rgba(210, 153, 34, 0.3); }
+
+    /* Visual Architecture Hierarchy Diagram */
+    .layers-visual {
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+      margin: 2rem 0;
+    }
+
+    .layer-bar {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1.25rem 1.5rem;
+      display: grid;
+      grid-template-columns: 240px 1fr 1fr;
+      align-items: center;
+      gap: 1.5rem;
+      background: var(--card-bg);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .layer-bar::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 5px;
+    }
+
+    .layer-bar.pres::before { background: var(--accent-green); }
+    .layer-bar.app::before { background: var(--accent-blue); }
+    .layer-bar.contracts::before { background: var(--accent-purple); }
+    .layer-bar.domain::before { background: var(--accent-orange); }
+    .layer-bar.infra::before { background: var(--accent-yellow); }
+
+    .layer-title {
+      font-weight: 700;
+      font-size: 1.1rem;
+      color: var(--text-bright);
+    }
+
+    .layer-title small {
+      display: block;
+      font-weight: 400;
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      margin-top: 0.2rem;
+    }
+
+    .layer-objects {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+
+    .pill {
+      background: #21262d;
+      border: 1px solid #30363d;
+      padding: 0.25rem 0.65rem;
+      border-radius: 6px;
+      font-size: 0.85rem;
+      font-family: var(--font-code);
+      color: var(--text-bright);
+    }
+
+    .layer-desc {
+      font-size: 0.9rem;
+      color: var(--text-muted);
+    }
+
+    /* Code blocks */
+    pre {
+      background: #090d13;
+      border: 1px solid #21262d;
+      border-radius: 8px;
+      padding: 1rem;
+      overflow-x: auto;
+      font-family: var(--font-code);
+      font-size: 0.85rem;
+      margin: 0.8rem 0;
+      line-height: 1.45;
+      color: #e6edf3;
+    }
+
+    code {
+      font-family: var(--font-code);
+      background: rgba(110, 118, 129, 0.2);
+      padding: 0.15rem 0.4rem;
+      border-radius: 4px;
+      font-size: 0.9em;
+      color: var(--accent-blue);
+    }
+
+    pre code {
+      background: transparent;
+      padding: 0;
+      color: inherit;
+    }
+
+    .kw { color: #ff7b72; font-weight: bold; }
+    .typ { color: #ffa657; }
+    .str { color: #a5d6ff; }
+    .cmt { color: #8b949e; font-style: italic; }
+    .prop { color: #79c0ff; }
+
+    /* Interactive Pipeline / Flow */
+    .flow-steps {
+      display: flex;
+      flex-direction: column;
+      gap: 1.25rem;
+      margin: 2rem 0;
+      position: relative;
+    }
+
+    .flow-steps::before {
+      content: "";
+      position: absolute;
+      top: 20px;
+      bottom: 20px;
+      left: 24px;
+      width: 2px;
+      background: var(--border);
+      z-index: 0;
+    }
+
+    .step-item {
+      display: flex;
+      gap: 1.25rem;
+      align-items: flex-start;
+      position: relative;
+      z-index: 1;
+    }
+
+    .step-badge {
+      width: 50px;
+      height: 50px;
+      border-radius: 50%;
+      background: #161b22;
+      border: 2px solid var(--border-accent);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 1.1rem;
+      color: var(--accent-blue);
+      flex-shrink: 0;
+      box-shadow: 0 0 10px rgba(0, 0, 0, 0.5);
+    }
+
+    .step-content {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1.25rem 1.5rem;
+      flex-grow: 1;
+    }
+
+    .step-content h4 {
+      color: var(--text-bright);
+      margin-bottom: 0.4rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .step-layer {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      padding: 0.2rem 0.5rem;
+      border-radius: 4px;
+      border: 1px solid currentColor;
+    }
+
+    /* Comparison Table */
+    .table-container {
+      overflow-x: auto;
+      margin: 2rem 0;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--card-bg);
+      text-align: left;
+      font-size: 0.95rem;
+    }
+
+    th, td {
+      padding: 1rem 1.2rem;
+      border-bottom: 1px solid var(--border);
+    }
+
+    th {
+      background: #1f242c;
+      color: var(--text-bright);
+      font-weight: 600;
+      text-transform: uppercase;
+      font-size: 0.75rem;
+      letter-spacing: 0.05em;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    tr:hover td {
+      background: rgba(255, 255, 255, 0.02);
+    }
+
+    .why-box {
+      background: rgba(56, 139, 253, 0.08);
+      border-left: 4px solid var(--accent-blue);
+      padding: 1.25rem;
+      border-radius: 0 8px 8px 0;
+      margin: 1.2rem 0;
+    }
+
+    .why-box strong {
+      color: var(--text-bright);
+    }
+
+    footer {
+      margin-top: 5rem;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 0.9rem;
+      border-top: 1px solid var(--border);
+      padding-top: 2rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="badge-header">Clean Architecture &bull; DDD &bull; CQRS &bull; Microservices</div>
+      <h1>Архитектура слоёв данных и моделей</h1>
+      <p>Где живут Сущности, DTO, Контракты, Респонсы и Вью, за что они отвечают и почему система организована именно так.</p>
+    </header>
+
+    <!-- Visual Architecture Map -->
+    <h2><span class="num">1</span> Карта слоёв: Где что находится</h2>
+    <div class="layers-visual">
+      
+      <div class="layer-bar pres">
+        <div class="layer-title">
+          Presentation / Host.Api
+          <small>Входной контур HTTP/gRPC</small>
+        </div>
+        <div class="layer-objects">
+          <span class="pill">Request DTO</span>
+          <span class="pill">Response Envelope</span>
+          <span class="pill">FluentValidation</span>
+        </div>
+        <div class="layer-desc">
+          Приём внешнего JSON, аутентификация пользователя, валидация формата, упаковка в общий HTTP-конверт.
+        </div>
+      </div>
+
+      <div class="layer-bar contracts">
+        <div class="layer-title">
+          Contracts
+          <small>Публичные межсервисные контракты</small>
+        </div>
+        <div class="layer-objects">
+          <span class="pill">Integration Events</span>
+          <span class="pill">Cross-Service DTO</span>
+          <span class="pill">Saga Commands</span>
+        </div>
+        <div class="layer-desc">
+          Публичный контракт для других микросервисов и очередей (RabbitMQ). Сериализуемые стабильные примитивы, версионирование.
+        </div>
+      </div>
+
+      <div class="layer-bar app">
+        <div class="layer-title">
+          Application
+          <small>Сценарии использования (Use Cases)</small>
+        </div>
+        <div class="layer-objects">
+          <span class="pill">Command DTO</span>
+          <span class="pill">Query DTO</span>
+          <span class="pill">View / Read Model</span>
+        </div>
+        <div class="layer-desc">
+          Координация бизнес-действий. Входные намерения (CQRS) и готовые проекции для отображения (Read Models).
+        </div>
+      </div>
+
+      <div class="layer-bar domain">
+        <div class="layer-title">
+          Domain
+          <small>Ядро бизнес-логики (DDD)</small>
+        </div>
+        <div class="layer-objects">
+          <span class="pill">Aggregate Root</span>
+          <span class="pill">Domain Entity</span>
+          <span class="pill">Value Object</span>
+          <span class="pill">Domain Event</span>
+        </div>
+        <div class="layer-desc">
+          Бизнес-правила и инварианты. <strong>Здесь нет DTO!</strong> Только богатые модели поведения и строгие объекты-значения.
+        </div>
+      </div>
+
+      <div class="layer-bar infra">
+        <div class="layer-title">
+          Infrastructure
+          <small>Персистентность и внешние адаптеры</small>
+        </div>
+        <div class="layer-objects">
+          <span class="pill">DB Row / EF Entity</span>
+          <span class="pill">Outbox Message</span>
+          <span class="pill">Event Store Streams</span>
+        </div>
+        <div class="layer-desc">
+          Отображение на физические таблицы БД (SQL Server / Postgres). Специфичные типы БД, внешние ключи, транзакции.
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Detailed Breakdown -->
+    <h2><span class="num">2</span> Детальный разбор моделей и ответственности</h2>
+    <div class="grid">
+
+      <!-- Domain Card -->
+      <div class="card">
+        <span class="card-tag tag-domain">Domain Layer</span>
+        <h3>Сущности, Агрегаты, Value Objects</h3>
+        <p><strong>За что отвечают:</strong> Обеспечивают целостность бизнес-правил (инвариантов). Никакой невалидный объект не может появиться в памяти.</p>
+        <ul>
+          <li><strong>Aggregate Root (Корень агрегата):</strong> Единая точка входа для изменений (например, <code>Product</code>, <code>Order</code>).</li>
+          <li><strong>Domain Entity (Сущность):</strong> Имеет уникальный идентификатор и жизненный цикл (например, <code>ProductImage</code>, <code>OrderLine</code>).</li>
+          <li><strong>Value Object:</strong> Неизменяемый объект без идентичности, сравнивается по значению (например, <code>ProductPrice</code>, <code>ProductName</code>).</li>
+          <li><strong>Domain Event:</strong> Факт изменения домена (например, <code>ProductCreatedEvent</code>).</li>
+        </ul>
+        <pre><code><span class="cmt">// Богатый корень агрегата (Rich Domain Model)</span>
+<span class="kw">public sealed class</span> <span class="typ">Product</span> : <span class="typ">EventSourcedAggregate</span>&lt;<span class="typ">ProductId</span>, <span class="typ">ProductDomainEvent</span>&gt;
+{
+    <span class="kw">public</span> <span class="typ">ProductName</span> Name =&gt; <span class="kw">this</span>.state.Name;
+    <span class="kw">public</span> <span class="typ">ProductPrice</span> Price =&gt; <span class="kw">this</span>.state.Price;
+    
+    <span class="kw">public static</span> <span class="typ">Result</span>&lt;<span class="typ">Product</span>, <span class="typ">DomainError</span>&gt; <span class="prop">Create</span>(...) { ... }
+}</code></pre>
+      </div>
+
+      <!-- Application Card -->
+      <div class="card">
+        <span class="card-tag tag-app">Application Layer</span>
+        <h3>Команды, Запросы и Вью (Views)</h3>
+        <p><strong>За что отвечают:</strong> Сценарии системы (Use Cases) в рамках архитектуры CQRS (разделение записи и чтения).</p>
+        <ul>
+          <li><strong>Command (Команда):</strong> Входное DTO намерения изменить данные (<code>CreateProductCommand</code>). Содержит актора авторизации и примитивы.</li>
+          <li><strong>Query (Запрос):</strong> Входное DTO намерения получить данные (<code>GetProductQuery</code>).</li>
+          <li><strong>View / Read Model (Вью):</strong> Выходное плоское DTO для чтения (<code>ProductView</code>, <code>CatalogProductCardView</code>). Оптимизировано для UI (включает URL картинок, вычисляемые поля).</li>
+        </ul>
+        <pre><code><span class="cmt">// Прикладная Вью (View / DTO чтения)</span>
+<span class="kw">public sealed record</span> <span class="typ">ProductView</span>(
+    <span class="typ">Guid</span> Id,
+    <span class="typ">string</span> Name,
+    <span class="typ">string</span> Description,
+    <span class="typ">decimal</span> Price,
+    <span class="typ">string</span> Category,
+    <span class="typ">Guid</span> UserId,
+    <span class="typ">bool</span> IsActive,
+    <span class="typ">string?</span> ImageUrl = <span class="kw">null</span>);</code></pre>
+      </div>
+
+      <!-- Contracts Card -->
+      <div class="card">
+        <span class="card-tag tag-contracts">Contracts Layer</span>
+        <h3>Публичные контракты и события</h3>
+        <p><strong>За что отвечают:</strong> Стабильный контракт взаимодействия между автономными микросервисами и подсистемами.</p>
+        <ul>
+          <li><strong>Integration Events:</strong> Сообщения для брокеров (RabbitMQ/Kafka), извещающие о событиях другие сервисы (<code>ProductCreatedV2</code>).</li>
+          <li><strong>Межсервисные RPC DTO:</strong> Модели ответов авторитетных эндпоинтов (<code>CheckoutQuoteResponse</code> для Order -&gt; Catalog).</li>
+          <li><strong>Изоляция:</strong> Выделяются в отдельную сборку/Nuget-пакет. Не содержат доменной логики, чтобы не создавать сильную связность (tight coupling).</li>
+        </ul>
+        <pre><code><span class="cmt">// Интеграционное событие для RabbitMQ</span>
+<span class="kw">public sealed record</span> <span class="typ">ProductCreatedV2</span>(
+    <span class="typ">Guid</span> ProductId,
+    <span class="typ">Guid</span> UserId,
+    <span class="typ">string</span> Name,
+    <span class="typ">decimal</span> Price,
+    <span class="typ">long</span> SearchRevision,
+    <span class="typ">DateTimeOffset</span> OccurredAtUtc);</code></pre>
+      </div>
+
+      <!-- Presentation Card -->
+      <div class="card">
+        <span class="card-tag tag-pres">Presentation Layer</span>
+        <h3>Request & Response DTOs</h3>
+        <p><strong>За что отвечают:</strong> Специфика протокола HTTP (JSON, URL params, Query string, Headers, Status Codes).</p>
+        <ul>
+          <li><strong>Request DTO:</strong> Схема входящего тела (<code>CreateProductRequest</code>). Допускает null-поля до валидации, защищает от Over-Posting.</li>
+          <li><strong>Response DTO / Envelopes:</strong> Стандартизированная обёртка (<code>ApiResponse&lt;T&gt;</code>, <code>ErrorResponse</code>).</li>
+          <li><strong>Трансформация:</strong> Маппит HTTP Request + JWT Actor в прикладную команду <code>request.ToCommand(actor)</code>.</li>
+        </ul>
+        <pre><code><span class="cmt">// HTTP Request DTO</span>
+<span class="kw">internal sealed record</span> <span class="typ">CreateProductRequest</span>(
+    <span class="typ">string?</span> Name = <span class="kw">null</span>,
+    <span class="typ">decimal?</span> Price = <span class="kw">null</span>)
+{
+    <span class="kw">public</span> <span class="typ">CreateProductCommand</span> <span class="prop">ToCommand</span>(<span class="typ">CatalogActor</span> actor) =&gt;
+        <span class="kw">new</span>(actor, Name!, Price!.Value);
+}</code></pre>
+      </div>
+
+      <!-- Infrastructure Card -->
+      <div class="card">
+        <span class="card-tag tag-infra">Infrastructure Layer</span>
+        <h3>Persistence Models (Таблицы БД)</h3>
+        <p><strong>За что отвечают:</strong> Хранение и схема реляционной или документоориентированной БД (EF Core, Dapper).</p>
+        <ul>
+          <li><strong>DB Rows / Tables:</strong> Плоские классы (<code>ProductRow</code>, <code>OrderRow</code>) с открытыми сеттерами (<code>get; set;</code>).</li>
+          <li><strong>Специфика хранения:</strong> Типы, оптимизированные под СУБД (например, <code>double</code> для цен в legacy или специфичные индексы), внешние ключи (FK), Tenant ID.</li>
+          <li><strong>Принцип:</strong> База данных подстраивается под приложение, а не диктует бизнес-логику домена (Persistence Ignorance).</li>
+        </ul>
+        <pre><code><span class="cmt">// Модель строки в таблице БД (EF Core)</span>
+<span class="kw">internal sealed class</span> <span class="typ">ProductRow</span>
+{
+    <span class="kw">public</span> <span class="typ">Guid</span> Id { <span class="kw">get</span>; <span class="kw">set</span>; }
+    <span class="kw">public</span> <span class="typ">string</span> Name { <span class="kw">get</span>; <span class="kw">set</span>; } = <span class="str">""</span>;
+    <span class="kw">public</span> <span class="typ">double</span> Price { <span class="kw">get</span>; <span class="kw">set</span>; }
+    <span class="kw">public</span> <span class="typ">Guid?</span> TenantId { <span class="kw">get</span>; <span class="kw">set</span>; }
+}</code></pre>
+      </div>
+
+    </div>
+
+    <!-- Comparison Table -->
+    <h2><span class="num">3</span> Матрица ответственности (Шпаргалка)</h2>
+    <div class="table-container">
+      <table>
+        <thead>
+          <tr>
+            <th>Категория</th>
+            <th>Слой</th>
+            <th>За что отвечает</th>
+            <th>Мутабельность</th>
+            <th>Внутренние типы</th>
+            <th>Пример в проекте</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Request</strong></td>
+            <td>Presentation</td>
+            <td>Приём и валидация входящего JSON</td>
+            <td>Immutable (record)</td>
+            <td>Примитивы, Nullable</td>
+            <td><code>CreateProductRequest</code></td>
+          </tr>
+          <tr>
+            <td><strong>Response</strong></td>
+            <td>Presentation</td>
+            <td>Единый формат ответа клиенту (Envelope)</td>
+            <td>Immutable (record)</td>
+            <td>Generic <code>T</code>, Metadata</td>
+            <td><code>ApiResponse&lt;T&gt;</code></td>
+          </tr>
+          <tr>
+            <td><strong>Command</strong></td>
+            <td>Application</td>
+            <td>Намерение изменить данные (Use Case)</td>
+            <td>Immutable (record)</td>
+            <td>Actor + Примитивы</td>
+            <td><code>CreateProductCommand</code></td>
+          </tr>
+          <tr>
+            <td><strong>Query</strong></td>
+            <td>Application</td>
+            <td>Намерение прочитать данные</td>
+            <td>Immutable (record)</td>
+            <td>Фильтры, Курсоры</td>
+            <td><code>ListProductsQuery</code></td>
+          </tr>
+          <tr>
+            <td><strong>View</strong></td>
+            <td>Application</td>
+            <td>Плоские данные для UI / экрана</td>
+            <td>Immutable (record)</td>
+            <td>Примитивы, URLs</td>
+            <td><code>ProductView</code></td>
+          </tr>
+          <tr>
+            <td><strong>Contract</strong></td>
+            <td>Contracts</td>
+            <td>Межсервисный контракт (RabbitMQ, RPC)</td>
+            <td>Immutable (record)</td>
+            <td>Версионируемые примитивы</td>
+            <td><code>ProductCreatedV2</code></td>
+          </tr>
+          <tr>
+            <td><strong>Entity / Aggregate</strong></td>
+            <td>Domain</td>
+            <td>Бизнес-правила, инварианты (НЕ DTO!)</td>
+            <td>Инкапсулированное</td>
+            <td>Value Objects, Events</td>
+            <td><code>Product</code></td>
+          </tr>
+          <tr>
+            <td><strong>Domain Event</strong></td>
+            <td>Domain</td>
+            <td>Событие изменения внутри домена</td>
+            <td>Immutable (record)</td>
+            <td>Доменные типы</td>
+            <td><code>ProductCreatedEvent</code></td>
+          </tr>
+          <tr>
+            <td><strong>DB Row</strong></td>
+            <td>Infrastructure</td>
+            <td>Физическое хранение в базе данных</td>
+            <td>Mutable (<code>get; set;</code>)</td>
+            <td>Типы СУБД, FK</td>
+            <td><code>ProductRow</code></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Why Like This Section -->
+    <h2><span class="num">4</span> Почему именно так? Архитектурные причины</h2>
+    
+    <div class="why-box">
+      <strong>1. Принцип инверсии зависимостей (Dependency Inversion / Clean Architecture)</strong><br>
+      Стрелки зависимостей всегда направлены внутрь. Домен не знает о базе данных, HTTP-запросах или формате JSON. Если вы решите перейти с ASP.NET на gRPC или с SQL Server на PostgreSQL — ни одна строчка бизнес-логики в <code>Product</code> не будет затронута.
+    </div>
+
+    <div class="why-box">
+      <strong>2. Защита от Over-Posting / Mass Assignment (Безопасность API)</strong><br>
+      Если использовать модель БД или сущность напрямую в контроллере, злоумышленник может передать в теле запроса <code>{"UserId": "victim-id", "IsActive": true}</code> и подделать владельца товара. Выделенный <code>CreateProductRequest</code> не содержит поля <code>UserId</code>: владелец извлекается исключительно из валидного JWT-токена в слое API.
+    </div>
+
+    <div class="why-box">
+      <strong>3. CQRS: Асимметрия чтения и записи</strong><br>
+      Для изменения товара необходимо поднять агрегат, загрузить историю событий и проверить правила. Для отображения каталога (витрины) на 50 позиций загрузка 50 агрегатов создаст колоссальный оверхед. Слой чтения (Read Model / View) делает один плоский SQL-запрос напрямую во <code>CatalogProductCardView</code> в обход домена.
+    </div>
+
+    <div class="why-box">
+      <strong>4. Независимая эволюция и версионирование сервисов (Loose Coupling)</strong><br>
+      Внутреннее устройство сервиса Catalog может меняться каждые две недели. Но благодаря тому, что микросервис Order общается с ним только через библиотеку <code>ProductsFlow.Catalog.Contracts</code> (контракты <code>ProductCreatedV2</code> и <code>CheckoutQuoteResponse</code>), изменения в домене каталога не ломают смежные сервисы.
+    </div>
+
+    <!-- Step-by-Step Flow -->
+    <h2><span class="num">5</span> Сквозной жизненный цикл: Путь от кнопки до базы и очереди</h2>
+    <p>Что происходит с объектами при выполнении сценария <code>POST /api/v1/products</code>:</p>
+
+    <div class="flow-steps">
+      
+      <div class="step-item">
+        <div class="step-badge">1</div>
+        <div class="step-content">
+          <h4>Входящий JSON <span class="step-layer tag-pres">Presentation</span></h4>
+          <p>Клиент отправляет сырой JSON в HTTP-запросе. ASP.NET десериализует его в <code>CreateProductRequest</code>. FluentValidation проверяет длину строк и формат цен.</p>
+        </div>
+      </div>
+
+      <div class="step-item">
+        <div class="step-badge">2</div>
+        <div class="step-content">
+          <h4>Маппинг в Команду <span class="step-layer tag-pres">Presentation -&gt; Application</span></h4>
+          <p>Эндпоинт извлекает <code>AuthenticatedActor</code> из JWT-токена и вызывает <code>request.ToCommand(actor)</code>, создавая неизменяемый <code>CreateProductCommand</code>.</p>
+        </div>
+      </div>
+
+      <div class="step-item">
+        <div class="step-badge">3</div>
+        <div class="step-content">
+          <h4>Вызов доменной логики <span class="step-layer tag-app">Application -&gt; Domain</span></h4>
+          <p>Обработчик <code>CreateProductCommandHandler</code> валидирует бизнес-правила и вызывает фабричный метод <code>Product.Create(...)</code> с Value Objects (<code>ProductId</code>, <code>ProductName</code>, <code>ProductPrice</code>).</p>
+        </div>
+      </div>
+
+      <div class="step-item">
+        <div class="step-badge">4</div>
+        <div class="step-content">
+          <h4>Фиксация доменного события <span class="step-layer tag-domain">Domain</span></h4>
+          <p>Внутри агрегата <code>Product</code> порождается доменное событие <code>ProductCreatedEvent</code>, фиксирующее факт создания товара в Event Sourcing потоке.</p>
+        </div>
+      </div>
+
+      <div class="step-item">
+        <div class="step-badge">5</div>
+        <div class="step-content">
+          <h4>Сохранение через Unit of Work <span class="step-layer tag-infra">Infrastructure</span></h4>
+          <p><code>ICatalogUnitOfWork</code> в одной транзакции сохраняет событие в Event Store, обновляет проекцию витрины через <code>ProductRow</code> и сохраняет запись в Outbox-таблицу.</p>
+        </div>
+      </div>
+
+      <div class="step-item">
+        <div class="step-badge">6</div>
+        <div class="step-content">
+          <h4>Формирование ответа клиенту <span class="step-layer tag-pres">Application -&gt; Presentation</span></h4>
+          <p>Хэндлер собирает <code>ProductView</code>, а эндпоинт оборачивает его в <code>ApiResponse&lt;ProductView&gt;</code> со статусом <code>201 Created</code> и отдает клиенту.</p>
+        </div>
+      </div>
+
+      <div class="step-item">
+        <div class="step-badge">7</div>
+        <div class="step-content">
+          <h4>Асинхронная публикация в RabbitMQ <span class="step-layer tag-contracts">Outbox -&gt; Contracts</span></h4>
+          <p>Фоновый воркер (<code>OutboxWorker</code>) считывает событие из Outbox, маппит его в публичный интеграционный контракт <code>ProductCreatedV2</code> и публикует в RabbitMQ для внешних сервисов.</p>
+        </div>
+      </div>
+
+    </div>
+
+    <footer>
+      Сгенерировано для проекта ProductsFlow &bull; Clean Architecture Reference Guide
+    </footer>
+  </div>
+</body>
+</html>
