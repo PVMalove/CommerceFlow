@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
 using Microsoft.Extensions.DependencyInjection;
 using ProductsFlow.Kernel.Platform.Cqrs;
@@ -165,7 +166,7 @@ public sealed class SagaCoordinationAndPipelineTests
         var (provider, harness) = BuildSut();
         await using var _ = provider;
 
-        var recorded = new List<(string Handler, string Outcome, string ErrorType)>();
+        var recorded = new ConcurrentBag<(string Handler, string Outcome, string ErrorType)>();
         using var listener = new MeterListener();
         listener.InstrumentPublished = (instrument, meterListener) =>
         {

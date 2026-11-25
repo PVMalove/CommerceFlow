@@ -2,6 +2,15 @@
 
 Сервис разделён на `ProductsFlow.Inventory.Domain`, `ProductsFlow.Inventory.Application` и `ProductsFlow.Inventory.Infrastructure`. Обработчики сгруппированы по сценариям, каждый публичный тип находится в отдельном файле. Новый код использует обычные классы, явные конструкторы, приватные readonly-поля без `_` и методы с блоками операторов.
 
+## Целевая архитектура хранения (CQRS: PostgreSQL + MongoDB)
+
+Для микросервиса `Inventory` зафиксировано полиглотное разделение баз данных по модели **CQRS**:
+
+- **Write DB (основное хранилище данных / Source of Truth) — PostgreSQL:** хранит агрегаты `Inventory` и `Reservation`, `inventory_audit_log`, `outbox_messages`, `inbox_messages`, `processed_messages` и транспортную схему `inventory_inbox`. Все команды записи (`AdjustInventoryStock`, `Reserve`, `Allocate`, `Release`, TTL-очистка) и операции саги выполняются строго в PostgreSQL с ACID-транзакциями, `CHECK`-ограничениями (`reserved <= quantity`) и пессимистическими блокировками (`FOR UPDATE`, `SKIP LOCKED`).
+- **Read DB (база для чтения / Read-Model) — MongoDB (документная NoSQL БД):** выделенное документное хранилище для сценариев чтения (денормализованные проекции остатков, карточек резервов со встроенными позициями `lines` и выборок HTTP API без реляционных `JOIN`). Запись бизнес-команд напрямую в MongoDB запрещена.
+- **Синхронизация и согласованность:** проекции в MongoDB обновляются асинхронно из событий transactional outbox (`inventory.adjusted.v1`, `inventory.reserved.v1`, `inventory.allocated.v1`, `inventory.released.v1`) отдельным фоновым воркером. Применение событий должно быть идемпотентным (устойчивым к `at-least-once` и нарушению порядка); проекции допускают полную пересборку из PostgreSQL. На контуре чтения действует модель *eventual consistency*, тогда как проверки доступности при записи и резервировании всегда выполняются по PostgreSQL.
+- **Целевое разделение модулей:** слой записи PostgreSQL (`ProductsFlow.Inventory.Persistence.Postgres` / текущий `ProductsFlow.Inventory.Infrastructure`), слой чтения MongoDB (`ProductsFlow.Inventory.ReadModel.MongoDb`) и выделенный хост проекций (`ProductsFlow.Inventory.Host.ReadModelWorker`).
+
 ## Регистрация
 
 ```csharp
@@ -62,4 +71,4 @@ dotnet run --project backend/services/Inventory/src/ProductsFlow.Inventory.Worke
 
 Order отправляет складские операции через новый контракт `OrderInventoryCommand`. Обновляйте воркеры согласованно. Складские сообщения старого типа `OrderSagaCommand` в незавершённых сагах или outbox следует обработать в прежнем потоке до переключения.
 
-HTTP API Inventory, фоновое освобождение просроченных резервов и worker публикации доменных событий Inventory остаются отдельными этапами.
+HTTP API Inventory, документная Read DB на MongoDB с воркером проекций, фоновое освобождение просроченных резервов и worker публикации доменных событий Inventory остаются отдельными этапами.

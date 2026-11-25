@@ -31,7 +31,7 @@ public sealed class OrderMigrationRunner(
 
         await using var sagaContext = await sagaContextFactory.CreateDbContextAsync(cancellationToken);
         await sagaContext.Database.MigrateAsync(cancellationToken);
-        logger.LogInformation("EF Core миграции схемы order_saga успешно применены");
+        OrderMigratorLog.SagaMigrationsApplied(logger);
     }
 
     private async Task ApplyInitialOrderSchemaIfMissingAsync(
@@ -51,7 +51,7 @@ public sealed class OrderMigrationRunner(
 
         if (!schemaMissing)
         {
-            logger.LogInformation("Базовая схема PostgreSQL Order (public.carts) уже инициализирована; повторный пропуск");
+            OrderMigratorLog.BaseSchemaAlreadyInitialized(logger);
             return;
         }
 
@@ -75,6 +75,6 @@ public sealed class OrderMigrationRunner(
         await applyCommand.ExecuteNonQueryAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
-        logger.LogInformation("Базовая схема PostgreSQL Order успешно инициализирована из скрипта");
+        OrderMigratorLog.BaseSchemaInitialized(logger, Path.GetFileName(scriptPath));
     }
 }

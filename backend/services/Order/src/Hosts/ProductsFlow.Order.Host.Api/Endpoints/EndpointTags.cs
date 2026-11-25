@@ -5,6 +5,7 @@ namespace ProductsFlow.Order.Host.Api.Endpoints;
 /// </summary>
 internal static class EndpointTags
 {
+    internal const string Cart = "Cart";
     internal const string Orders = "Orders";
     internal const string Health = "Health";
 }

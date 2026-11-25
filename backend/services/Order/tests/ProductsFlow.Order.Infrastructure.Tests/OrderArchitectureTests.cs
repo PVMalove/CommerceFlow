@@ -2,6 +2,13 @@ using System.Reflection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using ProductsFlow.Kernel.Platform.Cqrs;
+using ProductsFlow.Order.Application.Cart.Commands;
+using ProductsFlow.Order.Application.Cart.Queries;
+using ProductsFlow.Order.Application.Checkout;
+using ProductsFlow.Order.Application.Orders.Commands;
+using ProductsFlow.Order.Application.Orders.Queries;
+using ProductsFlow.Order.Application.Views;
 using ProductsFlow.Order.CatalogClient;
 using ProductsFlow.Order.Host.Api;
 using ProductsFlow.Order.Host.Api.Endpoints;
@@ -217,6 +224,14 @@ public sealed class OrderArchitectureTests
         {
             Assert.NotNull(apiProvider.GetRequiredService<IOrderEventProducer>());
             Assert.NotNull(apiProvider.GetRequiredService<IOrderPostgresReadinessProbe>());
+            Assert.Equal(9, apiProvider.GetServices<IEndpoint>().Count());
+            Assert.NotNull(apiProvider.GetRequiredService<ICommandHandler<CheckoutCommand, OrderView>>());
+            Assert.NotNull(apiProvider.GetRequiredService<IQueryHandler<GetCartQuery, CartView>>());
+            Assert.NotNull(apiProvider.GetRequiredService<ICommandHandler<AddCartLineCommand, CartView>>());
+            Assert.NotNull(apiProvider.GetRequiredService<ICommandHandler<UpdateCartLineQuantityCommand, CartView>>());
+            Assert.NotNull(apiProvider.GetRequiredService<ICommandHandler<RemoveCartLineCommand>>());
+            Assert.NotNull(apiProvider.GetRequiredService<IQueryHandler<GetOrderQuery, OrderView>>());
+            Assert.NotNull(apiProvider.GetRequiredService<ICommandHandler<CancelOrderCommand, OrderView>>());
         }
 
         using (var migratorProvider = new ServiceCollection()

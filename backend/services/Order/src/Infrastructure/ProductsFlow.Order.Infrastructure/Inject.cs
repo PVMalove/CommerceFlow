@@ -33,16 +33,31 @@ public static class Inject
         ArgumentNullException.ThrowIfNull(services);
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         services.AddSingleton(_ => NpgsqlDataSource.Create(connectionString));
+        services.AddOrderPostgresRepositories();
+        services.AddTransient<PostgresSagaOutboxPublisher>();
+        return services;
+    }
+
+    /// <summary>
+    /// Регистрирует <see cref="OrderDbContext"/>, scoped-репозитории и <see cref="ICheckoutUnitOfWorkFactory"/>
+    /// поверх уже зарегистрированного <see cref="NpgsqlDataSource"/> без подключения фонового <see cref="PostgresSagaOutboxPublisher"/>.
+    /// </summary>
+    /// <param name="services">Коллекция зависимостей с зарегистрированным <see cref="NpgsqlDataSource"/>.</param>
+    /// <returns>Та же коллекция зависимостей.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="services"/> равен <c>null</c>.</exception>
+    public static IServiceCollection AddOrderPostgresRepositories(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
         services.AddDbContextFactory<OrderDbContext>((provider, options) =>
             options.UseNpgsql(provider.GetRequiredService<NpgsqlDataSource>()));
-        services.AddScoped(_ => new OrderTransactionContext());
-        services.AddScoped<ICartRepository, PostgresCartRepository>();
-        services.AddScoped<IOrderRepository>(provider => new PostgresOrderRepository(
+        services.TryAddScoped(_ => new OrderTransactionContext());
+        services.TryAddScoped<ICartRepository, PostgresCartRepository>();
+        services.TryAddScoped<IOrderRepository>(provider => new PostgresOrderRepository(
             provider.GetRequiredService<OrderDbContext>(),
             provider.GetRequiredService<OrderTransactionContext>().TraceContext));
-        services.AddScoped<IIdempotencyKeyRepository, PostgresIdempotencyKeyRepository>();
-        services.AddScoped<ISagaCommandOutboxRepository, PostgresSagaCommandOutboxRepository>();
-        services.AddScoped(provider =>
+        services.TryAddScoped<IIdempotencyKeyRepository, PostgresIdempotencyKeyRepository>();
+        services.TryAddScoped<ISagaCommandOutboxRepository, PostgresSagaCommandOutboxRepository>();
+        services.TryAddScoped(provider =>
         {
             var context = provider.GetRequiredService<OrderDbContext>();
             var transaction = context.Database.CurrentTransaction ??
@@ -50,11 +65,10 @@ public static class Inject
             return new PostgresProcessedMessageRepository((NpgsqlConnection)context.Database.GetDbConnection(),
                 (NpgsqlTransaction)transaction.GetDbTransaction());
         });
-        services.AddSingleton<PostgresCheckoutUnitOfWorkFactory>();
-        services.AddSingleton<ICheckoutUnitOfWorkFactory>(provider =>
+        services.TryAddSingleton<PostgresCheckoutUnitOfWorkFactory>();
+        services.TryAddSingleton<ICheckoutUnitOfWorkFactory>(provider =>
             provider.GetRequiredService<PostgresCheckoutUnitOfWorkFactory>());
         services.TryAddSingleton(TimeProvider.System);
-        services.AddTransient<PostgresSagaOutboxPublisher>();
         return services;
     }
 

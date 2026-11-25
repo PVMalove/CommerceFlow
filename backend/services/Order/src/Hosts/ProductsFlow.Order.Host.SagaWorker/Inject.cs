@@ -5,6 +5,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Npgsql;
+using ProductsFlow.Order.Application;
+using ProductsFlow.Order.Infrastructure;
+using ProductsFlow.Order.Messaging.Kafka;
+using ProductsFlow.Order.Persistence.Postgres;
 using ProductsFlow.Order.Sagas;
 using ProductsFlow.Order.Sagas.Persistence;
 using ProductsFlow.Order.Sagas.Timeouts;
@@ -13,14 +17,15 @@ namespace ProductsFlow.Order.Host.SagaWorker;
 
 /// <summary>
 /// Регистрирует изолированный хост оркестратора саги <c>ProductsFlow.Order.Host.SagaWorker</c>:
-/// <see cref="OrderSagaDbContext"/>, состояние и outbox MassTransit, транспорт RabbitMQ и фоновый диспетчер таймаутов.
+/// <see cref="OrderSagaDbContext"/>, состояние и outbox MassTransit, транспорт RabbitMQ,
+/// фоновый диспетчер таймаутов и Kafka-консьюмер ответов саги (<see cref="OrderKafkaSagaReplyWorker"/>).
 /// DDL-миграции выполняются исключительно в <c>Host.Migrator</c>.
 /// </summary>
 public static class Inject
 {
     /// <summary>
     /// Подключает параметры <see cref="OrderSagaWorkerOptions"/> через <see cref="IOptionsMonitor{TOptions}"/>,
-    /// машину состояний саги и фоновый обработчик таймаутов.
+    /// машину состояний саги, CQRS-обработчики саги, Kafka-консьюмер ответов и диспетчер таймаутов.
     /// </summary>
     /// <param name="services">Коллекция сервисов DI.</param>
     /// <param name="configuration">Корневая конфигурация хоста.</param>
@@ -105,6 +110,14 @@ public static class Inject
                 bus.ConfigureEndpoints(context);
             });
         });
+
+        services.AddOrderPostgresPersistence(configuration);
+        services.AddOrderPostgresRepositories();
+        services.AddOrderSagaCoordinationUseCases();
+        services.AddOrderKafkaMessaging(configuration);
+        services.TryAddSingleton<OrderSagaKafkaReplyHandler>();
+        services.TryAddSingleton<OrderKafkaSagaReplyWorker>();
+        services.AddHostedService(provider => provider.GetRequiredService<OrderKafkaSagaReplyWorker>());
 
         services.TryAddSingleton<OrderSagaTimeoutWorker>();
         services.AddHostedService(provider => provider.GetRequiredService<OrderSagaTimeoutWorker>());

@@ -1,8 +1,9 @@
-# ProductsFlow.Order.Host.Migrator — K8s PreSync Job миграций PostgreSQL
+# ProductsFlow.Order.Host.Migrator — Хост миграций Order (Pre-Deploy Job)
 
-Отдельный консольный хост (`mcr.microsoft.com/dotnet/runtime:10.0`, Workstation GC `DOTNET_gcServer=0`).
+Изолированный консольный хост миграций (`.NET 10 LTS`, `mcr.microsoft.com/dotnet/runtime:10.0`, 0 зависимостей от ASP.NET Core, Kafka и RabbitMQ).
 
-## Назначение
-- Единственный владелец DDL для микросервиса `Order` (запускается с аргументом `--migrate` в ArgoCD `PreSync` Hook до выкатки API и воркеров).
-- Применяет идемпотентный SQL-скрипт основной схемы `Order` (`Migrations/001_initial.sql`) через `OrderPostgres:ConnectionString` и EF Core миграции схемы саги `order_saga` (`OrderSagaDbContext`) через `OrderMigrator:SagaConnectionString`.
-- Использует чистый `ProductsFlow.Observability.Core` без `Microsoft.AspNetCore.App` и без запуска брокера сообщений.
+## Ответственность
+- Идемпотентно применяет базовую SQL-схему PostgreSQL Order (`001_initial.sql`, проверка `to_regclass('public.carts') IS NULL`) и EF Core миграции схемы саги (`order_saga`, `OrderSagaDbContext.Database.MigrateAsync`).
+- Разбор CLI вынесен в `OrderMigratorCommandLine.Parse(args)` — допускается ровно одна команда `--migrate` с отклонением неизвестных флагов.
+- `HostOptions.ShutdownTimeout = 25s`, логирование через `[LoggerMessage]` (`OrderMigratorLog`) и `ProductsFlow.Observability.Core` без утечки строк подключения.
+- Запускается исключительно как Kubernetes Pre-Deploy Job до раскатки новых подов `Host.Api`, `Host.OutboxWorker` и `Host.SagaWorker`.

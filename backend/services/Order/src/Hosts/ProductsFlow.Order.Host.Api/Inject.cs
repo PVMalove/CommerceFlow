@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using FluentValidation;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -6,12 +7,14 @@ using ProductsFlow.Observability;
 using ProductsFlow.Observability.Middleware;
 using ProductsFlow.Order.Application;
 using ProductsFlow.Order.Application.Abstractions;
+using ProductsFlow.Order.Application.Decorators;
 using ProductsFlow.Order.CatalogClient;
 using ProductsFlow.Order.Host.Api.Authentication;
 using ProductsFlow.Order.Host.Api.Endpoints;
 using ProductsFlow.Order.Host.Api.Endpoints.Health;
 using ProductsFlow.Order.Host.Api.Health;
 using ProductsFlow.Order.Host.Api.Http;
+using ProductsFlow.Order.Infrastructure;
 using ProductsFlow.Order.Infrastructure.Checkout;
 using ProductsFlow.Order.Messaging.Kafka;
 using ProductsFlow.Order.Persistence.Postgres;
@@ -58,7 +61,10 @@ public static class Inject
         }
 
         services.AddOrderApplication();
+        services.AddOrderCartUseCases();
+        services.AddOrderManagementUseCases();
         services.AddOrderPostgresPersistence(configuration);
+        services.AddOrderPostgresRepositories();
         services.AddOrderCatalogClient(configuration);
         services.AddOrderKafkaMessaging(configuration);
         services.TryAddSingleton<ICheckoutTransactionFactory, MassTransitCheckoutTransactionFactory>();
@@ -94,6 +100,11 @@ public static class Inject
             [
                 "ProductsFlow.Order.Sagas",
                 "ProductsFlow.Order.Kafka"
+            ],
+            meterNames:
+            [
+                OrderApplicationMetrics.MeterName,
+                OrderKafkaDiagnostics.SourceName
             ]);
 
         services.AddHealthChecks()
@@ -135,7 +146,10 @@ public static class Inject
 
         services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadRequest = true);
         services.ConfigureHttpJsonOptions(options =>
-            options.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower);
+        {
+            options.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower;
+            options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower));
+        });
 
         return services;
     }

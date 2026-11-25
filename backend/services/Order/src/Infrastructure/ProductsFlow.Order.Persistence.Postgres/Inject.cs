@@ -59,6 +59,21 @@ public static class Inject
                 connectionStringBuilder.CommandTimeout = options.CommandTimeoutSeconds;
             }
 
+            if (!connectionStringBuilder.ShouldSerialize("Maximum Pool Size"))
+            {
+                connectionStringBuilder.MaxPoolSize = options.MaxPoolSize;
+            }
+
+            if (!connectionStringBuilder.ShouldSerialize("Minimum Pool Size"))
+            {
+                connectionStringBuilder.MinPoolSize = Math.Min(options.MinPoolSize, connectionStringBuilder.MaxPoolSize);
+            }
+
+            if (!connectionStringBuilder.ShouldSerialize("Connection Idle Lifetime"))
+            {
+                connectionStringBuilder.ConnectionIdleLifetime = options.ConnectionIdleLifetimeSeconds;
+            }
+
             return new NpgsqlDataSourceBuilder(connectionStringBuilder.ConnectionString).Build();
         });
 

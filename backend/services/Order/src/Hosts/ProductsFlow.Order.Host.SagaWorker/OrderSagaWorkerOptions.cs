@@ -4,7 +4,7 @@ namespace ProductsFlow.Order.Host.SagaWorker;
 
 /// <summary>
 /// Параметры воркера оркестрации саги заказов (<c>Host.SagaWorker</c>):
-/// подключение к базе данных саги, брокеру RabbitMQ и настройки таймаутов.
+/// подключение к базе данных саги, брокеру RabbitMQ, консьюмеру ответов Apache Kafka и настройки таймаутов.
 /// </summary>
 public sealed class OrderSagaWorkerOptions
 {
@@ -54,4 +54,15 @@ public sealed class OrderSagaWorkerOptions
     /// </summary>
     [Range(1, 1000)]
     public int TimeoutBatchSize { get; set; } = 100;
+
+    /// <summary>
+    /// Признак активации фонового консьюмера ответов саги из Apache Kafka (<c>productsflow.order.saga.replies.v1</c>).
+    /// </summary>
+    public bool EnableKafkaReplyConsumer { get; set; }
+
+    /// <summary>
+    /// Таймаут одного цикла <c>Consume</c> консьюмера Kafka в миллисекундах.
+    /// </summary>
+    [Range(50, 10_000)]
+    public int KafkaConsumeTimeoutMilliseconds { get; set; } = 500;
 }

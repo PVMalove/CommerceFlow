@@ -29,7 +29,7 @@ backend/
 ├── services/                        # Независимые микросервисы (НЕ ссылаются на проекты друг друга!)
 │   ├── Catalog/                     # Эталонный сервис: MS SQL Server + Event Sourcing + gRPC + OpenSearch + Redis + MinIO
 │   ├── Identity/                    # PostgreSQL
-│   ├── Inventory/                   # PostgreSQL
+│   ├── Inventory/                   # PostgreSQL (Write DB) + MongoDB NoSQL (Read DB / Read-Model)
 │   ├── Order/                       # PostgreSQL + MassTransit Saga + gRPC/HTTP клиент Catalog
 │   ├── Payment/                     # PostgreSQL
 │   └── Support/                     # PostgreSQL + MinIO + Telegram
@@ -56,7 +56,7 @@ services/<Service>/
 │   │   └── ProductsFlow.<Service>.Application/      # CQRS-сценарии (Handlers), порты (интерфейсы), валидация
 │   ├── Infrastructure/
 │   │   ├── ProductsFlow.<Service>.Persistence.<Db>/ # EF Core DbContext, Configurations, Migrations, Repositories
-│   │   ├── ProductsFlow.<Service>.ReadModel.<Db>/   # (если нужен) Выделенная кросс-сервисная Read-Model БД (PostgreSQL + Dapper)
+│   │   ├── ProductsFlow.<Service>.ReadModel.<Db>/   # (если нужен) Выделенная Read-Model БД (Catalog: PostgreSQL + Dapper; Inventory: MongoDB NoSQL)
 │   │   ├── ProductsFlow.<Service>.Search/           # (если нужен) OpenSearch + Redis Cache Decorator
 │   │   ├── ProductsFlow.<Service>.Storage/          # (если нужен) MinIO / S3 клиент + presigned URLs
 │   │   └── ProductsFlow.<Service>.IdentityClient/   # (если нужен) Typed HttpClient к Identity

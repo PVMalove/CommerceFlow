@@ -92,10 +92,17 @@ public sealed class OrderHttpResults
         {
             field = "order_id";
         }
+        else if (context.Request.RouteValues.TryGetValue("cartLineId", out var rawCartLineId)
+                 && !Guid.TryParse(rawCartLineId?.ToString(), out _))
+        {
+            field = "cart_line_id";
+        }
         else if (exception.InnerException is JsonException json)
         {
             field = json.Path switch
             {
+                "$.product_id" => "product_id",
+                "$.quantity" => "quantity",
                 "$.idempotency_key" => "idempotency_key",
                 "$.payment_method_token" => "payment_method_token",
                 _ => null

@@ -3,22 +3,10 @@ using Microsoft.Extensions.Hosting;
 using ProductsFlow.Observability.Core;
 using ProductsFlow.Order.Host.Migrator;
 
-string[] supportedCommands = ["--migrate"];
-
-var selectedCommands = args
-    .Where(argument => supportedCommands.Contains(argument, StringComparer.Ordinal))
-    .ToArray();
-
-if (selectedCommands.Length != 1)
-{
-    throw new ArgumentException("Specify exactly one maintenance command: --migrate.");
-}
-
-var hostArgs = args
-    .Where(argument => !supportedCommands.Contains(argument, StringComparer.Ordinal))
-    .ToArray();
+var (_, hostArgs) = OrderMigratorCommandLine.Parse(args);
 
 var builder = Host.CreateApplicationBuilder(hostArgs);
+builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(25));
 builder.Services.AddProductsFlowObservability(
     builder.Configuration,
     serviceName: "order-migrator");
