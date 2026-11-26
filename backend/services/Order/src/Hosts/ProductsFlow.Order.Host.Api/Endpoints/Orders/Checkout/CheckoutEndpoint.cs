@@ -4,7 +4,6 @@ using ProductsFlow.Kernel.Platform.Http;
 using ProductsFlow.Order.Application.Checkout;
 using ProductsFlow.Order.Application.Views;
 using ProductsFlow.Order.Host.Api.Authentication;
-using ProductsFlow.Order.Host.Api.Filters;
 using ProductsFlow.Order.Host.Api.Http;
 
 namespace ProductsFlow.Order.Host.Api.Endpoints.Orders.Checkout;
@@ -28,11 +27,11 @@ internal sealed class CheckoutEndpoint : IEndpoint
                 return result.MatchCreated(results);
             })
             .RequireAuthorization()
-            .WithRequestValidation<CheckoutRequest>()
             .WithName("CheckoutOrder")
             .WithSummary("Оформляет серверную корзину покупателя, фиксирует заказ и запускает оркестратор саги")
             .WithTags(EndpointTags.Orders)
             .Produces<ApiResponse<OrderView>>(StatusCodes.Status201Created)
+            .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
             .Produces<ErrorResponse>(StatusCodes.Status401Unauthorized)
             .Produces<ErrorResponse>(StatusCodes.Status409Conflict)
             .Produces<ErrorResponse>(StatusCodes.Status422UnprocessableEntity)

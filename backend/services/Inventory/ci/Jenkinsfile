@@ -1,0 +1,220 @@
+// Declarative Pipeline Jenkins CI для микросервиса Inventory (.NET 10, 5 Docker targets, Coverage + Testcontainers, Helm + ArgoCD GitOps).
+// Ожидаемые credentials в Jenkins:
+//   - `productsflow-registry-creds` (Username with password): доступ в container registry (GHCR / Harbor / DockerHub)
+//   - `productsflow-gitops-creds`   (Username with password / token): запись тега образа в values-<env>.yaml для ArgoCD
+
+pipeline {
+    agent any
+
+    options {
+        timestamps()
+        ansiColor('xterm')
+        disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '20', artifactNumToKeepStr: '10'))
+        timeout(time: 30, unit: 'MINUTES')
+    }
+
+    parameters {
+        string(
+            name: 'IMAGE_TAG',
+            defaultValue: '',
+            description: 'Тег Docker-образов (если пусто, будет использован sha-<short_commit>)'
+        )
+        booleanParam(
+            name: 'RUN_INTEGRATION_TESTS',
+            defaultValue: false,
+            description: 'Запустить интеграционные тесты Inventory (PostgreSQL + RabbitMQ Testcontainers; требует Docker на агенте)'
+        )
+        booleanParam(
+            name: 'PUSH_IMAGES',
+            defaultValue: false,
+            description: 'Публиковать 5 собранных образов в container registry'
+        )
+        choice(
+            name: 'GITOPS_ENV',
+            choices: ['none', 'dev', 'prod'],
+            description: 'Обновить global.imageTag в helm/inventory/values-<env>.yaml для ArgoCD'
+        )
+    }
+
+    environment {
+        DOTNET_CLI_TELEMETRY_OPTOUT              = '1'
+        DOTNET_NOLOGO                            = '1'
+        DOTNET_HOSTBUILDER__RELOADCONFIGONCHANGE = 'false'
+        DOCKER_BUILDKIT                          = '1'
+        BACKEND_DIR                              = 'backend'
+        SERVICE_DIR                              = 'backend/services/Inventory'
+        HELM_CHART_DIR                           = 'backend/services/Inventory/helm/inventory'
+        REGISTRY                                 = 'ghcr.io/pvmalove/productsflow'
+        REGISTRY_HOST                            = 'ghcr.io'
+    }
+
+    stages {
+        stage('Prepare Version') {
+            steps {
+                script {
+                    def shortSha = sh(script: 'git rev-parse --short=7 HEAD', returnStdout: true).trim()
+                    env.RESOLVED_IMAGE_TAG = params.IMAGE_TAG?.trim() ? params.IMAGE_TAG.trim() : "sha-${shortSha}"
+                    currentBuild.displayName = "#${env.BUILD_NUMBER} (${env.RESOLVED_IMAGE_TAG})"
+                    echo "Target image tag: ${env.RESOLVED_IMAGE_TAG}"
+                }
+            }
+        }
+
+        stage('Restore & Build (.NET 10)') {
+            steps {
+                dir("${env.BACKEND_DIR}") {
+                    sh 'dotnet --version'
+                    sh 'dotnet restore ProductsFlow.sln'
+                    sh 'dotnet build ProductsFlow.sln -c Release --no-restore -p:GenerateDocumentationFile=true -warnaserror'
+                }
+            }
+        }
+
+        stage('Unit & Architecture Tests (Coverage)') {
+            steps {
+                dir("${env.BACKEND_DIR}") {
+                    sh '''
+                        dotnet test ProductsFlow.sln -c Release --no-build \
+                            --results-directory TestResults/unit \
+                            --logger "trx;LogFileName=unit-tests.trx" \
+                            --collect:"XPlat Code Coverage"
+                    '''
+                }
+            }
+            post {
+                always {
+                    archiveArtifacts artifacts: 'backend/TestResults/unit/**/*.trx,backend/TestResults/unit/**/coverage.cobertura.xml', allowEmptyArchive: true
+                }
+            }
+        }
+
+        stage('Inventory Integration Tests (Testcontainers)') {
+            when {
+                expression { return params.RUN_INTEGRATION_TESTS }
+            }
+            steps {
+                dir("${env.BACKEND_DIR}") {
+                    sh '''
+                        dotnet test tests/ProductsFlow.Infrastructure.IntegrationTests -c Release \
+                            -p:GenerateDocumentationFile=true -warnaserror \
+                            --filter "FullyQualifiedName~Inventory" \
+                            --results-directory TestResults/integration \
+                            --logger "trx;LogFileName=integration-tests.trx"
+                    '''
+                }
+            }
+            post {
+                always {
+                    archiveArtifacts artifacts: 'backend/TestResults/integration/**/*.trx', allowEmptyArchive: true
+                }
+            }
+        }
+
+        stage('Helm Lint & Template Check') {
+            steps {
+                sh '''
+                    command -v helm >/dev/null 2>&1 || { echo "ERROR: helm CLI is required on Jenkins agent" >&2; exit 1; }
+                    helm lint "${HELM_CHART_DIR}" -f "${HELM_CHART_DIR}/values.yaml" -f "${HELM_CHART_DIR}/values-dev.yaml"
+                    helm lint "${HELM_CHART_DIR}" -f "${HELM_CHART_DIR}/values.yaml" -f "${HELM_CHART_DIR}/values-prod.yaml"
+                    helm template inventory "${HELM_CHART_DIR}" -f "${HELM_CHART_DIR}/values.yaml" -f "${HELM_CHART_DIR}/values-dev.yaml" > /dev/null
+                    helm template inventory "${HELM_CHART_DIR}" -f "${HELM_CHART_DIR}/values.yaml" -f "${HELM_CHART_DIR}/values-prod.yaml" > /dev/null
+                '''
+            }
+        }
+
+        stage('Build Docker Images (5 targets)') {
+            parallel {
+                stage('api') {
+                    steps {
+                        sh 'docker build -f "${SERVICE_DIR}/Dockerfile" --target api -t "${REGISTRY}/inventory-api:${RESOLVED_IMAGE_TAG}" "${BACKEND_DIR}"'
+                    }
+                }
+                stage('migrator') {
+                    steps {
+                        sh 'docker build -f "${SERVICE_DIR}/Dockerfile" --target migrator -t "${REGISTRY}/inventory-migrator:${RESOLVED_IMAGE_TAG}" "${BACKEND_DIR}"'
+                    }
+                }
+                stage('saga-worker') {
+                    steps {
+                        sh 'docker build -f "${SERVICE_DIR}/Dockerfile" --target saga-worker -t "${REGISTRY}/inventory-saga-worker:${RESOLVED_IMAGE_TAG}" "${BACKEND_DIR}"'
+                    }
+                }
+                stage('outbox-worker') {
+                    steps {
+                        sh 'docker build -f "${SERVICE_DIR}/Dockerfile" --target outbox-worker -t "${REGISTRY}/inventory-outbox-worker:${RESOLVED_IMAGE_TAG}" "${BACKEND_DIR}"'
+                    }
+                }
+                stage('readmodel-worker') {
+                    steps {
+                        sh 'docker build -f "${SERVICE_DIR}/Dockerfile" --target readmodel-worker -t "${REGISTRY}/inventory-readmodel-worker:${RESOLVED_IMAGE_TAG}" "${BACKEND_DIR}"'
+                    }
+                }
+            }
+        }
+
+        stage('Push Images to Registry') {
+            when {
+                anyOf {
+                    branch 'main'
+                    expression { return params.PUSH_IMAGES }
+                }
+            }
+            steps {
+                withCredentials([usernamePassword(
+                    credentialsId: 'productsflow-registry-creds',
+                    usernameVariable: 'REG_USER',
+                    passwordVariable: 'REG_PASS'
+                )]) {
+                    sh '''
+                        echo "$REG_PASS" | docker login "$REGISTRY_HOST" -u "$REG_USER" --password-stdin
+                        for svc in inventory-api inventory-migrator inventory-saga-worker inventory-outbox-worker inventory-readmodel-worker; do
+                            docker push "${REGISTRY}/${svc}:${RESOLVED_IMAGE_TAG}"
+                        done
+                    '''
+                }
+            }
+        }
+
+        stage('Update Helm Values (ArgoCD GitOps)') {
+            when {
+                allOf {
+                    expression { return params.GITOPS_ENV != 'none' }
+                    anyOf {
+                        branch 'main'
+                        expression { return params.PUSH_IMAGES }
+                    }
+                }
+            }
+            steps {
+                withCredentials([usernamePassword(
+                    credentialsId: 'productsflow-gitops-creds',
+                    usernameVariable: 'GIT_USER',
+                    passwordVariable: 'GIT_TOKEN'
+                )]) {
+                    sh '''
+                        VALUES_FILE="${HELM_CHART_DIR}/values-${GITOPS_ENV}.yaml"
+                        sed -i -E "s|^([[:space:]]*imageTag:[[:space:]]*).*|\\1\"${RESOLVED_IMAGE_TAG}\"|" "$VALUES_FILE"
+                        git diff -- "$VALUES_FILE"
+                        if ! git diff --quiet -- "$VALUES_FILE"; then
+                            git config user.name "jenkins-ci"
+                            git config user.email "jenkins-ci@productsflow.local"
+                            git add "$VALUES_FILE"
+                            git commit -m "chore(inventory): bump ${GITOPS_ENV} imageTag to ${RESOLVED_IMAGE_TAG}"
+                            echo "Готово к push в GitOps-ветку (ArgoCD подхватит новый тег автоматически для dev или по Sync для prod)."
+                            # Включите после настройки удалённого репозитория и защищённых веток:
+                            # git push "https://${GIT_USER}:${GIT_TOKEN}@github.com/PVMalove/ProductsFlow.git" HEAD:main
+                        fi
+                    '''
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            sh 'docker logout "$REGISTRY_HOST" || true'
+            cleanWs(deleteDirs: true, notFailBuild: true)
+        }
+    }
+}

@@ -2,10 +2,10 @@ using Npgsql;
 using Microsoft.Extensions.DependencyInjection;
 using ProductsFlow.Payment.Domain.UnitOfWork;
 using ProductsFlow.Payment.Domain.Repositories;
-using ProductsFlow.Payment.Infrastructure;
+using Payment.Persistence.Postgres;
 using ProductsFlow.Payment.Domain.Aggregates;
 using ProductsFlow.Payment.Domain.ValueObjects;
-using ProductsFlow.Payment.Infrastructure.Transactions;
+using Payment.Persistence.Postgres.Transactions;
 using ProductsFlow.TestSupport.Containers;
 
 namespace ProductsFlow.Infrastructure.IntegrationTests;
@@ -15,6 +15,8 @@ namespace ProductsFlow.Infrastructure.IntegrationTests;
 /// </summary>
 public class PaymentPersistenceIntegrationTests
 {
+    private static readonly DateTimeOffset OccurredAtUtc = new(2026, 11, 22, 10, 0, 0, TimeSpan.Zero);
+
     /// <summary>
     /// Проверяет изоляцию DI-областей и откат незафиксированных авторизаций.
     /// </summary>
@@ -31,7 +33,7 @@ public class PaymentPersistenceIntegrationTests
         services.AddPaymentInfrastructure(postgres.GetConnectionString());
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
         var factory = provider.GetRequiredService<IPaymentUnitOfWorkFactory>();
-        var payment = PaymentAuthorization.Create("di-key", 100, "success", PspAuthorizeOutcome.Success).Value;
+        var payment = PaymentAuthorization.Create("di-key", 100, "success", PspAuthorizeOutcome.Success, OccurredAtUtc).Value;
         IPaymentAuthorizationRepository abandonedRepository;
         await using (var abandoned = await factory.BeginAsync())
         {
@@ -67,7 +69,7 @@ public class PaymentPersistenceIntegrationTests
         await using var source = NpgsqlDataSource.Create(postgres.GetConnectionString());
         var migration = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Migrations", "Payment", "001_initial.sql"));
         await using (var setup = source.CreateCommand(migration)) await setup.ExecuteNonQueryAsync();
-        var payment = PaymentAuthorization.Create("auth-key", 300, "success", PspAuthorizeOutcome.Success).Value;
+        var payment = PaymentAuthorization.Create("auth-key", 300, "success", PspAuthorizeOutcome.Success, OccurredAtUtc).Value;
         await using (var unit = await PostgresPaymentUnitOfWork.BeginAsync(source))
         {
             Assert.True(await unit.Payments.AddAsync(payment));
@@ -76,7 +78,8 @@ public class PaymentPersistenceIntegrationTests
         {
             Assert.Null(await unit.Payments.GetByIdAsync(payment.Id));
             Assert.True(await unit.Payments.AddAsync(payment));
-            Assert.False(await unit.Payments.AddAsync(PaymentAuthorization.Create("auth-key", 300, "success", PspAuthorizeOutcome.Success).Value));
+            var duplicate = PaymentAuthorization.Create("auth-key", 300, "success", PspAuthorizeOutcome.Success, OccurredAtUtc).Value;
+            Assert.False(await unit.Payments.AddAsync(duplicate));
             await unit.CommitAsync();
         }
         await using (var first = await PostgresPaymentUnitOfWork.BeginAsync(source))

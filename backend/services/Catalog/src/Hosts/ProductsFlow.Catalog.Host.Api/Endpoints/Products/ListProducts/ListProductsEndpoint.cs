@@ -1,5 +1,4 @@
 using Microsoft.AspNetCore.Mvc;
-using ProductsFlow.Catalog.Api.Filters;
 using ProductsFlow.Catalog.Api.Http;
 using ProductsFlow.Catalog.Application.Products;
 using ProductsFlow.Catalog.Application.Products.Queries;
@@ -25,7 +24,6 @@ internal sealed class ListProductsEndpoint : IEndpoint
                 var result = await handler.Handle(request.ToQuery(), cancellationToken);
                 return result.MatchBidirectionalPage(results);
             })
-            .WithRequestValidation<ListProductsRequest>()
             .WithName("ListProducts")
             .WithSummary("Возвращает страницу активных товаров с двунаправленными keyset-курсорами")
             .WithTags(EndpointTags.Products)

@@ -1,5 +1,4 @@
 using Microsoft.AspNetCore.Mvc;
-using ProductsFlow.Catalog.Api.Filters;
 using ProductsFlow.Catalog.Api.Http;
 using ProductsFlow.Catalog.Application.Products;
 using ProductsFlow.Catalog.Application.Search.Queries;
@@ -25,7 +24,6 @@ internal sealed class SearchProductsEndpoint : IEndpoint
                 var result = await handler.Handle(request.ToQuery(), cancellationToken);
                 return result.MatchSearchPage(results);
             })
-            .WithRequestValidation<SearchProductsRequest>()
             .WithName("SearchProducts")
             .WithSummary("Полнотекстовый поиск активных товаров через OpenSearch и Redis")
             .WithTags(EndpointTags.ProductSearch)

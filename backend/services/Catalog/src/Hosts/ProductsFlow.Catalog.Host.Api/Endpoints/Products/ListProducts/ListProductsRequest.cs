@@ -21,12 +21,24 @@ internal readonly record struct ListProductsRequest(
     [property: FromQuery(Name = "sort")] string? Sort)
 {
     public ListProductsQuery ToQuery() => new(
-        Limit: Limit is null ? 20 : int.Parse(Limit, NumberStyles.Integer, CultureInfo.InvariantCulture),
+        Limit: Limit is null
+            ? 20
+            : int.TryParse(Limit, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedLimit)
+                ? parsedLimit
+                : -1,
         After: After,
         Before: Before,
         Category: Category,
-        MinPrice: MinPrice is null ? null : decimal.Parse(MinPrice, NumberStyles.Number, CultureInfo.InvariantCulture),
-        MaxPrice: MaxPrice is null ? null : decimal.Parse(MaxPrice, NumberStyles.Number, CultureInfo.InvariantCulture),
+        MinPrice: MinPrice is null
+            ? null
+            : decimal.TryParse(MinPrice, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedMinPrice)
+                ? parsedMinPrice
+                : -1m,
+        MaxPrice: MaxPrice is null
+            ? null
+            : decimal.TryParse(MaxPrice, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedMaxPrice)
+                ? parsedMaxPrice
+                : -1m,
         Sort: Sort switch
         {
             null or "newest" => ProductListSortOption.Newest,

@@ -169,6 +169,17 @@ public sealed class OrderArchitectureTests
             .ToArray();
         Assert.Empty(nonSealedEndpoints);
 
+        AssertNoForbiddenReferences("ProductsFlow.Order.Host.Api", GetReferencedAssemblyNames(ApiAssembly),
+            ["FluentValidation"]);
+
+        var endpointsWithHandle = ApiAssembly.GetTypes()
+            .Where(type => type is { IsClass: true, IsAbstract: false } && typeof(IEndpoint).IsAssignableFrom(type))
+            .Where(type => type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly)
+                .Any(method => string.Equals(method.Name, "Handle", StringComparison.Ordinal)))
+            .Select(type => type.FullName)
+            .ToArray();
+        Assert.Empty(endpointsWithHandle);
+
         var optionAssemblies = new[]
         {
             PostgresAssembly,

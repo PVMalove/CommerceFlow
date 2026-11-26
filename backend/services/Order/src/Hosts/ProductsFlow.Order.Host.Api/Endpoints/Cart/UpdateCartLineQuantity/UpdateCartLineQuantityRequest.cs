@@ -10,5 +10,5 @@ namespace ProductsFlow.Order.Host.Api.Endpoints.Cart.UpdateCartLineQuantity;
 internal sealed record UpdateCartLineQuantityRequest(int? Quantity = null)
 {
     public UpdateCartLineQuantityCommand ToCommand(Actor actor, Guid cartLineId) =>
-        new(actor, cartLineId, Quantity!.Value);
+        new(actor, cartLineId, Quantity ?? 0);
 }

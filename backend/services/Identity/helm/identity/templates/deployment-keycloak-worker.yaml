@@ -1,0 +1,82 @@
+{{- if .Values.keycloakWorker.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "identity.fullname" . }}-keycloak-worker
+  labels:
+    {{- include "identity.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "identity.fullname" . }}-keycloak-worker
+    app.kubernetes.io/component: keycloak-worker
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  replicas: {{ .Values.keycloakWorker.replicaCount }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "identity.fullname" . }}-keycloak-worker
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        {{- include "identity.labels" . | nindent 8 }}
+        app.kubernetes.io/name: {{ include "identity.fullname" . }}-keycloak-worker
+        app.kubernetes.io/component: keycloak-worker
+    spec:
+      terminationGracePeriodSeconds: {{ .Values.global.terminationGracePeriodSeconds }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: keycloak-worker
+          image: {{ include "identity.image" (dict "root" . "repository" .Values.keycloakWorker.imageRepository) | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          env:
+            - name: DOTNET_ENVIRONMENT
+              value: {{ .Values.config.environment | quote }}
+            - name: DOTNET_gcServer
+              value: "1"
+            - name: DOTNET_GCDynamicAdaptationMode
+              value: {{ .Values.global.gcDynamicAdaptationMode | quote }}
+            - name: DOTNET_GCHeapHardLimitPercent
+              value: {{ include "identity.gcHeapHardLimitPercentHex" . | quote }}
+            - name: Observability__ShutdownTimeoutSeconds
+              value: {{ .Values.global.shutdownTimeoutSeconds | quote }}
+            {{- if .Values.observability.otlpEndpoint }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ .Values.observability.otlpEndpoint | quote }}
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: "grpc"
+            {{- end }}
+            - name: ConnectionStrings__Identity
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.identityDbSecretName }}
+                  key: {{ .Values.secrets.dbConnectionStringKey }}
+            - name: Keycloak__Authority
+              value: {{ .Values.config.keycloakAuthority | quote }}
+            - name: Keycloak__RevocationClientId
+              value: {{ .Values.config.keycloakRevocationClientId | quote }}
+            {{- with .Values.secrets.keycloakRevocationSecretName }}
+            - name: Keycloak__RevocationClientSecret
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . | quote }}
+                  key: {{ $.Values.secrets.keycloakRevocationClientSecretKey | quote }}
+            {{- end }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", {{ .Values.global.preStopSleepSeconds | quote }}]
+          resources:
+            {{- toYaml .Values.keycloakWorker.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+{{- end }}

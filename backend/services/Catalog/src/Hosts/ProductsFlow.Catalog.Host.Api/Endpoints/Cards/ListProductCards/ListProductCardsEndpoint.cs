@@ -1,5 +1,4 @@
 using Microsoft.AspNetCore.Mvc;
-using ProductsFlow.Catalog.Api.Filters;
 using ProductsFlow.Catalog.Api.Http;
 using ProductsFlow.Catalog.Application.ReadModels;
 using ProductsFlow.Catalog.Application.ReadModels.Queries;
@@ -25,7 +24,6 @@ internal sealed class ListProductCardsEndpoint : IEndpoint
                 var result = await handler.Handle(request.ToQuery(), cancellationToken);
                 return result.MatchCardsPage(results);
             })
-            .WithRequestValidation<ListProductCardsRequest>()
             .WithName("ListProductCards")
             .WithSummary("Курсорный список кросс-сервисных карточек товаров из PostgreSQL Read-Model БД")
             .WithTags(EndpointTags.CatalogCards)

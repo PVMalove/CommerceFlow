@@ -1,0 +1,44 @@
+{{- if .Values.migrator.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "inventory.fullname" . }}-migrator-{{ .Release.Revision }}
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrator
+          image: "{{ .Values.global.imageRegistry }}/{{ .Values.migrator.imageRepository }}:{{ .Values.global.imageTag }}"
+          args:
+            {{- toYaml .Values.migrator.args | nindent 12 }}
+          env:
+            - name: DOTNET_gcServer
+              value: "0"
+            - name: DOTNET_GCHeapHardLimitPercent
+              value: {{ include "inventory.gcHeapHardLimitPercentHex" . | quote }}
+            - name: InventoryPostgres__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.dbMigratorSecretName }}
+                  key: connection-string
+            - name: InventoryMongo__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.mongoMigratorSecretName }}
+                  key: connection-string
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+{{- end }}

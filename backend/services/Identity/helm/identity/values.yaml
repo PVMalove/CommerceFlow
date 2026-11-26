@@ -12,17 +12,19 @@ global:
   shutdownTimeoutSeconds: "20"
 
 secrets:
-  # Секрет PostgreSQL Identity (DML-права для API и Worker)
+  # Секрет PostgreSQL Identity (DML-права для API, OutboxWorker и KeycloakWorker)
   identityDbSecretName: identity-db-secret
+  # Секрет PostgreSQL с DDL-правами (подключается ТОЛЬКО к PreSync Job Migrator)
+  identityDbMigratorSecretName: identity-db-migrator-secret
   dbConnectionStringKey: connection-string
-  # Секрет учётных данных RabbitMQ (подключается ТОЛЬКО к Worker)
+  # Секрет учётных данных RabbitMQ (подключается ТОЛЬКО к OutboxWorker)
   rabbitMqSecretName: identity-rabbitmq-secret
   rabbitMqUsernameKey: username
   rabbitMqPasswordKey: password
-  # Общий 32-байтный HMAC-ключ подтверждения барьера Catalog (подключается ТОЛЬКО к Worker)
+  # Общий 32-байтный HMAC-ключ подтверждения барьера Catalog (подключается ТОЛЬКО к OutboxWorker)
   deactivationProofSecretName: ""
   deactivationProofKey: deactivation-proof-key
-  # Секрет конфиденциального клиента Keycloak `identity-revocation` (подключается ТОЛЬКО к Worker)
+  # Секрет конфиденциального клиента Keycloak `identity-revocation` (подключается ТОЛЬКО к KeycloakWorker)
   keycloakRevocationSecretName: ""
   keycloakRevocationClientSecretKey: client-secret
 
@@ -63,6 +65,18 @@ containerSecurityContext:
     drop:
       - ALL
 
+migrator:
+  enabled: true
+  imageRepository: identity-migrator
+  args: ["--migrate"]
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 400m
+      memory: 256Mi
+
 api:
   enabled: true
   replicaCount: 2
@@ -101,10 +115,22 @@ ingress:
           pathType: Prefix
   tls: []
 
-worker:
+outboxWorker:
   enabled: true
   replicaCount: 2
-  imageRepository: identity-worker
+  imageRepository: identity-outbox-worker
+  resources:
+    requests:
+      cpu: 100m
+      memory: 192Mi
+    limits:
+      cpu: 400m
+      memory: 384Mi
+
+keycloakWorker:
+  enabled: true
+  replicaCount: 2
+  imageRepository: identity-keycloak-worker
   resources:
     requests:
       cpu: 100m

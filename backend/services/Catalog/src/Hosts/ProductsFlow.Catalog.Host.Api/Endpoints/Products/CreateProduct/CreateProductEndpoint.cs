@@ -1,6 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
 using ProductsFlow.Catalog.Api.Authentication;
-using ProductsFlow.Catalog.Api.Filters;
 using ProductsFlow.Catalog.Api.Http;
 using ProductsFlow.Catalog.Application.Products;
 using ProductsFlow.Catalog.Application.Products.Commands;
@@ -27,7 +26,6 @@ internal sealed class CreateProductEndpoint : IEndpoint
                 return result.MatchCreated(results);
             })
             .RequireAuthorization()
-            .WithRequestValidation<CreateProductRequest>()
             .WithName("CreateProduct")
             .WithSummary("Создаёт новый товар в каталоге от имени аутентифицированного пользователя")
             .WithTags(EndpointTags.Products)

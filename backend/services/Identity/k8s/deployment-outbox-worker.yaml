@@ -1,0 +1,90 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: identity-outbox-worker
+  labels:
+    app.kubernetes.io/part-of: productsflow
+    app.kubernetes.io/name: identity-outbox-worker
+    app.kubernetes.io/component: outbox-worker
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: identity-outbox-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: productsflow
+        app.kubernetes.io/name: identity-outbox-worker
+        app.kubernetes.io/component: outbox-worker
+    spec:
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: outbox-worker
+          image: ghcr.io/pvmalove/productsflow/identity-outbox-worker:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: DOTNET_ENVIRONMENT
+              value: Production
+            - name: DOTNET_gcServer
+              value: "1"
+            - name: DOTNET_GCDynamicAdaptationMode
+              value: "1"
+            - name: DOTNET_GCHeapHardLimitPercent
+              value: "0x4B"
+            - name: Observability__ShutdownTimeoutSeconds
+              value: "20"
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: http://otel-collector.observability:4317
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: grpc
+            - name: ConnectionStrings__Identity
+              valueFrom:
+                secretKeyRef:
+                  name: identity-db-secret
+                  key: connection-string
+            - name: RabbitMq__Address
+              value: amqps://rabbitmq:5671/
+            - name: RabbitMq__CatalogOwnerQueue
+              value: catalog.user-events
+            - name: RabbitMq__Username
+              valueFrom:
+                secretKeyRef:
+                  name: identity-rabbitmq-secret
+                  key: username
+            - name: RabbitMq__Password
+              valueFrom:
+                secretKeyRef:
+                  name: identity-rabbitmq-secret
+                  key: password
+            - name: RabbitMq__DeactivationProofKey
+              valueFrom:
+                secretKeyRef:
+                  name: identity-deactivation-proof
+                  key: deactivation-proof-key
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "5"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: 400m
+              memory: 384Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL

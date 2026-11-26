@@ -2,7 +2,6 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using ProductsFlow.Catalog.Application.Authorization;
 using ProductsFlow.Catalog.Domain.UnitOfWork;
-using FluentValidation;
 using Microsoft.AspNetCore.Authentication;
 using ProductsFlow.Catalog.Api.Authentication;
 using ProductsFlow.Catalog.Api.Endpoints;
@@ -26,7 +25,7 @@ namespace ProductsFlow.Catalog.Api;
 
 /// <summary>
 /// Модульная регистрация целевого Polyglot API-хоста Catalog:
-/// Minimal API (REPR: 1 эндпоинт = 1 файл <see cref="IEndpoint"/> + Scrutor + FluentValidation Endpoint Filter),
+/// Minimal API (REPR: 1 эндпоинт = 1 файл <see cref="IEndpoint"/> + Scrutor, валидация в <c>Catalog.Application</c>),
 /// gRPC (<see cref="CatalogQuoteGrpcService"/>), MS SQL Server Write DB, PostgreSQL Read-Model (Dapper),
 /// OpenSearch + Redis, MinIO S3, IdentityClient и Health Checks.
 /// </summary>
@@ -104,8 +103,8 @@ public static class Inject
 
     /// <summary>
     /// Регистрирует общий транспортный слой API: аутентификацию Bearer JWT, gRPC с интерцептором,
-    /// JSON-настройки snake_case, обработчики ошибок, <see cref="ImageUploadReader"/>,
-    /// авто-сканирование <c>FluentValidation</c> валидаторов (<c>Singleton</c>) и всех <see cref="IEndpoint"/> через <c>Scrutor</c>.
+    /// JSON-настройки snake_case, обработчики ошибок, <see cref="ImageUploadReader"/>
+    /// и авто-сканирование всех <see cref="IEndpoint"/> через <c>Scrutor</c>.
     /// </summary>
     /// <param name="services">Контейнер зависимостей приложения.</param>
     /// <returns>Та же коллекция сервисов.</returns>
@@ -136,13 +135,9 @@ public static class Inject
         services.AddSingleton<ImageUploadReader>();
         services.AddHealthChecks();
 
-        // Автоматическая регистрация HTTP-валидаторов FluentValidation (Singleton: Expression Trees компилируются 1 раз при старте)
-        // и всех REPR-эндпоинтов IEndpoint через Scrutor.
+        // Автоматическая регистрация всех тонких REPR-эндпоинтов IEndpoint через Scrutor.
         services.Scan(scan => scan
             .FromAssemblies(typeof(IEndpoint).Assembly)
-            .AddClasses(classes => classes.AssignableTo(typeof(IValidator<>)), publicOnly: false)
-            .AsImplementedInterfaces()
-            .WithSingletonLifetime()
             .AddClasses(classes => classes.AssignableTo<IEndpoint>(), publicOnly: false)
             .As<IEndpoint>()
             .WithSingletonLifetime());

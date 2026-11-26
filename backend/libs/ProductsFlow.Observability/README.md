@@ -1,6 +1,6 @@
 # ProductsFlow.Observability — Веб-наблюдаемость для ASP.NET Core хостов
 
-Надстройка над [`ProductsFlow.Observability.Core`](../ProductsFlow.Observability.Core/README.md) для веб-хостов ASP.NET Core (`mcr.microsoft.com/dotnet/aspnet:10.0`), включая `Catalog.Host.Api` и API-хосты остальных 5 микросервисов.
+Надстройка над [`ProductsFlow.Observability.Core`](../ProductsFlow.Observability.Core/README.md) для веб-хостов ASP.NET Core (`mcr.microsoft.com/dotnet/aspnet:10.0`): `Catalog.Host.Api`, `Order.Host.Api`, `Inventory.Host.Api`, `Identity.Host.Api` (и последующих API-хостов).
 
 ---
 
@@ -64,4 +64,4 @@ app.MapProductsFlowMetrics(); // GET /metrics (только внутри кла�
 ## 3. Проверка в тестах
 
 - `ProductsFlow.Domains.Tests` (`ObservabilityTests`) проверяет генерацию/валидацию `X-Request-ID`, верификацию субъекта через `ITokenVerifier` и защиту от сбоя верификатора.
-- `ProductsFlow.Catalog.Infrastructure.Tests` (`CatalogStep5HostsTests`) поднимает живой Kestrel с `AddProductsFlowWebObservability` + `MapProductsFlowMetrics` и проверяет, что `GET /metrics` отдаёт `200 OK` с валидной Prometheus-экспозицией (`# TYPE ...`).
+- HTTP-тесты локального Kestrel (`CatalogStep5HostsTests`, `OrderHostApiHttpTests`, `InventoryHostApiHttpTests`, `IdentityHostApiHttpTests`) проверяют, что `GET /metrics` отдаёт `200 OK` с валидной Prometheus-экспозицией (`# TYPE ...`) и метриками CQRS-пайплайна.

@@ -4,7 +4,6 @@ using ProductsFlow.Kernel.Platform.Http;
 using ProductsFlow.Order.Application.Cart.Commands;
 using ProductsFlow.Order.Application.Views;
 using ProductsFlow.Order.Host.Api.Authentication;
-using ProductsFlow.Order.Host.Api.Filters;
 using ProductsFlow.Order.Host.Api.Http;
 
 namespace ProductsFlow.Order.Host.Api.Endpoints.Cart.UpdateCartLineQuantity;
@@ -28,11 +27,11 @@ internal sealed class UpdateCartLineQuantityEndpoint : IEndpoint
                 return result.MatchOk(results);
             })
             .RequireAuthorization()
-            .WithRequestValidation<UpdateCartLineQuantityRequest>()
             .WithName("UpdateCartLineQuantity")
             .WithSummary("Обновляет количество единиц в свободной строке серверной корзины")
             .WithTags(EndpointTags.Cart)
             .Produces<ApiResponse<CartView>>(StatusCodes.Status200OK)
+            .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
             .Produces<ErrorResponse>(StatusCodes.Status401Unauthorized)
             .Produces<ErrorResponse>(StatusCodes.Status404NotFound)
             .Produces<ErrorResponse>(StatusCodes.Status409Conflict)

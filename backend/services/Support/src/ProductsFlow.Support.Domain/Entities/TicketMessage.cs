@@ -95,9 +95,6 @@ public sealed class TicketMessage
             : Result.Success<string, DomainError>(trimmed);
     }
 
-    private DomainError? MutabilityError() =>
-        IsSystem ? SupportErrors.Immutable() : IsDeleted ? SupportErrors.AlreadyDeleted() : null;
-
     internal UnitResult<DomainError> Edit(string body)
     {
         if (MutabilityError() is { } error)
@@ -126,4 +123,7 @@ public sealed class TicketMessage
         IsDeleted = true;
         return UnitResult.Success<DomainError>();
     }
+
+    private DomainError? MutabilityError() =>
+        IsSystem ? SupportErrors.Immutable() : IsDeleted ? SupportErrors.AlreadyDeleted() : null;
 }

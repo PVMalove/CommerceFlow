@@ -1,6 +1,22 @@
-# Проверка токенов Identity
+# ProductsFlow.Security.Identity — Верификация JWT (Keycloak OIDC и Identity JWKS)
 
-Общая библиотека не зависит от сервисов или ASP.NET Core. `IAccessTokenVerifier` создаётся через DI и возвращает `Result<Guid, DomainError>`. Ошибки проверки не содержат JWT, закрытых ключей и текста криптографического исключения. Закрытый ключ Identity не требуется.
+Общая библиотека безопасности платформы ProductsFlow: не зависит от конкретных сервисов или ASP.NET Core. `IAccessTokenVerifier` регистрируется через DI (`DependencyInjection.cs`) и возвращает `Result<Guid, DomainError>` (или `VerifyDetailedAsync` с `AccessTokenVerification` для проверки `aud`/`azp`). Ошибки проверки никогда не содержат JWT, закрытых ключей и текста криптографических исключений.
+
+## Режимы подключения
+
+### 1. Keycloak OIDC (целевой режим в `Catalog`, `Order`, `Inventory`, `Identity`)
+
+```csharp
+services.AddKeycloakTokenVerification(
+    authority: "https://sso.example.test/realms/productsflow",
+    audience: "identity-api",
+    allowLoopbackHttp: false);
+```
+
+- Загружает метаданные discovery (`/.well-known/openid-configuration`) и `jwks_uri` строго с доверенного HTTPS-адреса realm (`AllowLoopbackHttp = true` допускается только для loopback-тестов).
+- Проверяет подпись RS256 (RSA >= 2048 бит), `iss`, `aud` (с поддержкой разных аудиторий, например `identity-api` и `identity-profile` + белый список `azp` в `Identity.Host.Api`), `typ = Bearer`, обязательные `exp`/`iat`/`jti`/`sub` и сопоставленный `pf_user_id`.
+
+### 2. Legacy Identity JWKS (переходный режим)
 
 ```csharp
 services.AddIdentityTokenVerification(options =>
@@ -10,17 +26,17 @@ services.AddIdentityTokenVerification(options =>
 });
 ```
 
-Проверяются подпись RS256 ключом RSA не менее 2048 бит, издатель, обязательный `exp`, необязательные `nbf` и `iat` и единственный непустой UUID в `sub`. Полномочия из дополнительных claims не возвращаются вызывающему. Криптографическая проверка выполняется Microsoft IdentityModel через [TokenValidationParameters](https://learn.microsoft.com/en-us/dotnet/api/microsoft.identitymodel.tokens.tokenvalidationparameters).
+- Загружает ключи только с `/.well-known/jwks.json` заданного сервера; URL из заголовка JWT (`jku`, `x5u`) игнорируются.
+- По умолчанию (`Audience = null`) допускаются только токены без `aud`, как в исходной Python Identity.
 
-Python Identity не выпускает `aud`: по умолчанию допускаются только токены без этого claim. Если задан `Audience`, ожидается именно эта аудитория. Допуск по времени равен нулю, как в исходной реализации; для срока действия используются UTC-часы, для интервалов кэша — монотонные отметки `TimeProvider`.
+## Безопасность, кэширование и ограничения
 
-Ключи загружаются только с `/.well-known/jwks.json` заданного сервера. URL из JWT (`jku`, `x5u` и подобные поля) не используются. HTTP-редиректы и cookies отключены, таймаут по умолчанию пять секунд, размер JWKS ограничен 256 КБ. В кэше остаются только публичные параметры RSA.
+- Криптографическая проверка выполняется Microsoft IdentityModel через [`TokenValidationParameters`](https://learn.microsoft.com/en-us/dotnet/api/microsoft.identitymodel.tokens.tokenvalidationparameters) с нулевым допуском времени (`ClockSkew = Zero`).
+- HTTP-редиректы и cookies отключены, таймаут по умолчанию 5 секунд, размер ответа ограничен 256 КБ. В кэше хранятся только публичные параметры RSA.
+- Кэш ключей живёт 10 минут (`CacheLifetime`); неизвестный `kid` допускает внеочередное обновление не чаще 1 раза в минуту (`UnknownKeyRefreshInterval`); после сбоя загрузки действует пауза 5 секунд (`FailureBackoff`). Истёкший кэш при недоступном сервере не используется (fail-closed).
+- Локальная проверка подписи не выполняет онлайн-проверку активности пользователя: прикладные правила роли и активности остаются ответственностью сервиса (например, `ProductAuthorizer` в `Catalog` или проверка в PostgreSQL в `Identity`).
 
-Кэш живёт десять минут. Неизвестный `kid` допускает внеочередное обновление не чаще раза в минуту; после сбоя загрузки действует пауза пять секунд. Параллельные обновления объединены блокировкой. Истёкший кэш при недоступном Identity не используется. Отмена вызывающего распространяется как `OperationCanceledException`.
-
-Локальная проверка подписи не выполняет онлайн-проверку активности пользователя: прикладные правила роли и активности остаются ответственностью сервиса. Catalog, например, запрашивает актуальное состояние Identity для решения об административном доступе.
-
-Проверки подписи, аудитории, ротации, кэша и повреждённых JWKS не требуют Docker:
+## Проверка
 
 ```bash
 dotnet test backend/tests/ProductsFlow.Security.Identity.Tests -c Release

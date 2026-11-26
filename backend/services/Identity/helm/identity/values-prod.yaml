@@ -42,7 +42,17 @@ ingress:
         - path: /api/v1/keycloak
           pathType: Prefix
 
-worker:
+outboxWorker:
+  replicaCount: 2
+  resources:
+    requests:
+      cpu: 150m
+      memory: 256Mi
+    limits:
+      cpu: 600m
+      memory: 512Mi
+
+keycloakWorker:
   replicaCount: 2
   resources:
     requests:

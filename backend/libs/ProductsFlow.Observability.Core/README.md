@@ -1,6 +1,6 @@
 # ProductsFlow.Observability.Core — OpenTelemetry & Graceful Shutdown для Worker/Job-хостов
 
-Чистая платформенная библиотека наблюдаемости (`Microsoft.NET.Sdk`, **без зависимости от `Microsoft.AspNetCore.App`**) для всех фоновых воркеров и K8s Job-хостов платформы ProductsFlow (`Host.OwnerWorker`, `Host.OutboxWorker`, `Host.SearchWorker`, `Host.ReadModelWorker`, `Host.Migrator` и аналогичных воркеров остальных 5 сервисов).
+Чистая платформенная библиотека наблюдаемости (`Microsoft.NET.Sdk`, **без зависимости от `Microsoft.AspNetCore.App`**) для всех фоновых воркеров и K8s Job-хостов платформы ProductsFlow (`Catalog`, `Order`, `Inventory`, `Identity`; перенос `Payment` и `Support` на паузе).
 
 > Для веб-хостов ASP.NET Core (`dotnet/aspnet:10.0`) используйте надстройку [`ProductsFlow.Observability`](../ProductsFlow.Observability/README.md), которая дополняет эту библиотеку ASP.NET Core инструментацией, фильтром `/health/*` и `/metrics`, Prometheus scrape и zero-alloc `RequestContextMiddleware`.
 
@@ -10,10 +10,10 @@
 
 | Образ контейнера | Хосты | Фреймворк | Библиотека |
 | --- | --- | --- | --- |
-| `mcr.microsoft.com/dotnet/runtime:10.0` | `OwnerWorker`, `OutboxWorker`, `SearchWorker`, `ReadModelWorker`, `Migrator` | Только .NET Runtime (без ASP.NET Core) | **`ProductsFlow.Observability.Core`** |
-| `mcr.microsoft.com/dotnet/aspnet:10.0` | `Host.Api` | .NET Runtime + `Microsoft.AspNetCore.App` | **`ProductsFlow.Observability`** |
+| `mcr.microsoft.com/dotnet/runtime:10.0` | `Migrator`, `OutboxWorker`, `OwnerWorker`, `SearchWorker`, `ReadModelWorker`, `SagaWorker`, `KeycloakWorker` | Только .NET Runtime (без ASP.NET Core) | **`ProductsFlow.Observability.Core`** |
+| `mcr.microsoft.com/dotnet/aspnet:10.0` | `Host.Api` (`Catalog`, `Order`, `Inventory`, `Identity`) | .NET Runtime + `Microsoft.AspNetCore.App` | **`ProductsFlow.Observability`** |
 
-Если бы чистый воркер ссылался на `ProductsFlow.Observability` (в котором есть `<FrameworkReference Include="Microsoft.AspNetCore.App" />`), его контейнер на образе `dotnet/runtime:10.0` упал бы при старте с ошибкой отсутствия shared framework `Microsoft.AspNetCore.App`. Разделение удерживает образы воркеров минимальными и защищено автоматическим архитектурным тестом `CatalogArchitectureTests.NonWebHostsUseObservabilityCoreWithoutAspNetCoreFrameworkDependency`.
+Если бы чистый воркер ссылался на `ProductsFlow.Observability` (в котором есть `<FrameworkReference Include="Microsoft.AspNetCore.App" />`), его контейнер на образе `dotnet/runtime:10.0` упал бы при старте с ошибкой отсутствия shared framework `Microsoft.AspNetCore.App`. Разделение удерживает образы воркеров минимальными и защищено автоматическими архитектурными тестами во всех 4 перенесённых сервисах (`CatalogArchitectureTests`, `OrderArchitectureTests`, `InventoryArchitectureTests`, `IdentityArchitectureTests`).
 
 ---
 

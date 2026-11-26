@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.AspNetCore.Mvc;
 using ProductsFlow.Catalog.Api.Authentication;
 using ProductsFlow.Catalog.Application.Products.Queries;
@@ -12,9 +11,9 @@ internal readonly record struct GetProductQuoteRequest(
     [property: FromRoute(Name = "productId")]
     Guid ProductId,
     [property: FromQuery(Name = "quantity")]
-    string? Quantity,
+    int Quantity,
     AuthenticatedActor Actor)
 {
     public GetCheckoutQuoteQuery ToQuery() =>
-        new(ProductId, int.Parse(Quantity!, NumberStyles.Integer, CultureInfo.InvariantCulture), Actor);
+        new(ProductId, Quantity, Actor);
 }

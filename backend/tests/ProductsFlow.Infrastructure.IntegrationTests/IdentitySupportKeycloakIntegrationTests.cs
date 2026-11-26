@@ -12,7 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Tokens;
 using Npgsql;
-using ProductsFlow.Identity.Api;
+using ProductsFlow.Identity.Host.Api;
 using ProductsFlow.Identity.Domain.Aggregates;
 using ProductsFlow.Identity.Domain.ValueObjects;
 using ProductsFlow.Identity.Infrastructure.Transactions;

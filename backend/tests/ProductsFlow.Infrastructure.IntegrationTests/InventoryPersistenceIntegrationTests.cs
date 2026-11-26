@@ -108,7 +108,7 @@ public class InventoryPersistenceIntegrationTests
         {
             var claimed = Assert.Single(await first.Reservations.ClaimExpiredAsync(now, 10));
             Assert.Empty(await second.Reservations.ClaimExpiredAsync(now, 10));
-            Assert.True(claimed.Release(ReservationReleaseReason.Expired).IsSuccess);
+            Assert.True(claimed.Release(ReservationReleaseReason.Expired, now).IsSuccess);
             await first.Reservations.SaveAsync(claimed);
             // No commit: both state and outgoing event must roll back.
         }
@@ -118,7 +118,7 @@ public class InventoryPersistenceIntegrationTests
             Assert.NotNull(restored);
             Assert.Equal(ReservationStatus.Active, restored.Status);
             Assert.Single(restored.Lines);
-            Assert.True(restored.Allocate().IsSuccess);
+            Assert.True(restored.Allocate(now.AddMinutes(-10)).IsSuccess);
             await verify.Reservations.SaveAsync(restored);
             await verify.CommitAsync();
         }

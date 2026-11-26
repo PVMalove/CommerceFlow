@@ -1,4 +1,5 @@
 using Npgsql;
+using ProductsFlow.Identity.Application.Abstractions;
 using ProductsFlow.Identity.Infrastructure.Deactivation;
 
 namespace ProductsFlow.Infrastructure.IntegrationTests;

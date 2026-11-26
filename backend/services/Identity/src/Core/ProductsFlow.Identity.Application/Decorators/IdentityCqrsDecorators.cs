@@ -1,0 +1,221 @@
+using System.Diagnostics;
+using CSharpFunctionalExtensions;
+using FluentValidation;
+using FluentValidation.Results;
+using Microsoft.Extensions.Logging;
+using ProductsFlow.Kernel.Domain.Errors;
+using ProductsFlow.Kernel.Platform.Cqrs;
+using ProductsFlow.Kernel.Platform.Validation;
+
+namespace ProductsFlow.Identity.Application.Decorators;
+
+internal sealed class ValidationCommandHandlerDecorator<TCommand, TResponse>(
+    ICommandHandler<TCommand, TResponse> inner,
+    IEnumerable<IValidator<TCommand>> validators)
+    : ICommandHandler<TCommand, TResponse>
+    where TCommand : ICommand<TResponse>
+{
+    private readonly IValidator<TCommand>[] validatorArray = validators as IValidator<TCommand>[] ?? validators.ToArray();
+
+    public Task<Result<TResponse, DomainError>> Handle(TCommand command, CancellationToken cancellationToken)
+    {
+        if (IdentityValidationHelper.TryValidate(command, this.validatorArray, out var error))
+        {
+            return Task.FromResult(Result.Failure<TResponse, DomainError>(error!));
+        }
+
+        return inner.Handle(command, cancellationToken);
+    }
+}
+
+internal sealed class ValidationQueryHandlerDecorator<TQuery, TResponse>(
+    IQueryHandler<TQuery, TResponse> inner,
+    IEnumerable<IValidator<TQuery>> validators)
+    : IQueryHandler<TQuery, TResponse>
+    where TQuery : IQuery<TResponse>
+{
+    private readonly IValidator<TQuery>[] validatorArray = validators as IValidator<TQuery>[] ?? validators.ToArray();
+
+    public Task<Result<TResponse, DomainError>> Handle(TQuery query, CancellationToken cancellationToken)
+    {
+        if (IdentityValidationHelper.TryValidate(query, this.validatorArray, out var error))
+        {
+            return Task.FromResult(Result.Failure<TResponse, DomainError>(error!));
+        }
+
+        return inner.Handle(query, cancellationToken);
+    }
+}
+
+internal sealed class MetricsCommandHandlerDecorator<TCommand, TResponse>(
+    ICommandHandler<TCommand, TResponse> inner,
+    IdentityApplicationMetrics metrics)
+    : ICommandHandler<TCommand, TResponse>
+    where TCommand : ICommand<TResponse>
+{
+    private static readonly string HandlerName = typeof(TCommand).Name;
+
+    public async Task<Result<TResponse, DomainError>> Handle(TCommand command, CancellationToken cancellationToken)
+    {
+        var start = Stopwatch.GetTimestamp();
+        try
+        {
+            var result = await inner.Handle(command, cancellationToken);
+            var elapsedMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            metrics.Record(HandlerName, "command", result.IsSuccess ? "success" : "failure",
+                result.IsSuccess ? "none" : result.Error.Type.ToString(), elapsedMs);
+            return result;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            metrics.Record(HandlerName, "command", "cancelled", "cancelled", Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            throw;
+        }
+        catch (Exception)
+        {
+            metrics.Record(HandlerName, "command", "exception", "exception", Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            throw;
+        }
+    }
+}
+
+internal sealed class MetricsQueryHandlerDecorator<TQuery, TResponse>(
+    IQueryHandler<TQuery, TResponse> inner,
+    IdentityApplicationMetrics metrics)
+    : IQueryHandler<TQuery, TResponse>
+    where TQuery : IQuery<TResponse>
+{
+    private static readonly string HandlerName = typeof(TQuery).Name;
+
+    public async Task<Result<TResponse, DomainError>> Handle(TQuery query, CancellationToken cancellationToken)
+    {
+        var start = Stopwatch.GetTimestamp();
+        try
+        {
+            var result = await inner.Handle(query, cancellationToken);
+            var elapsedMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            metrics.Record(HandlerName, "query", result.IsSuccess ? "success" : "failure",
+                result.IsSuccess ? "none" : result.Error.Type.ToString(), elapsedMs);
+            return result;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            metrics.Record(HandlerName, "query", "cancelled", "cancelled", Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            throw;
+        }
+        catch (Exception)
+        {
+            metrics.Record(HandlerName, "query", "exception", "exception", Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            throw;
+        }
+    }
+}
+
+internal sealed class LoggingCommandHandlerDecorator<TCommand, TResponse>(
+    ICommandHandler<TCommand, TResponse> inner,
+    ILogger<LoggingCommandHandlerDecorator<TCommand, TResponse>> logger)
+    : ICommandHandler<TCommand, TResponse>
+    where TCommand : ICommand<TResponse>
+{
+    private static readonly string HandlerName = typeof(TCommand).Name;
+
+    public async Task<Result<TResponse, DomainError>> Handle(TCommand command, CancellationToken cancellationToken)
+    {
+        var start = Stopwatch.GetTimestamp();
+        try
+        {
+            var result = await inner.Handle(command, cancellationToken);
+            var elapsedMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            if (result.IsSuccess)
+            {
+                IdentityApplicationLog.Succeeded(logger, "command", HandlerName, elapsedMs);
+            }
+            else
+            {
+                IdentityApplicationLog.Failed(logger, "command", HandlerName, result.Error.Type.ToString(), result.Error.Code, elapsedMs);
+            }
+
+            return result;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            IdentityApplicationLog.Cancelled(logger, "command", HandlerName, Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            throw;
+        }
+        catch (Exception exception)
+        {
+            IdentityApplicationLog.UnhandledException(logger, exception, "command", HandlerName, Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            throw;
+        }
+    }
+}
+
+internal sealed class LoggingQueryHandlerDecorator<TQuery, TResponse>(
+    IQueryHandler<TQuery, TResponse> inner,
+    ILogger<LoggingQueryHandlerDecorator<TQuery, TResponse>> logger)
+    : IQueryHandler<TQuery, TResponse>
+    where TQuery : IQuery<TResponse>
+{
+    private static readonly string HandlerName = typeof(TQuery).Name;
+
+    public async Task<Result<TResponse, DomainError>> Handle(TQuery query, CancellationToken cancellationToken)
+    {
+        var start = Stopwatch.GetTimestamp();
+        try
+        {
+            var result = await inner.Handle(query, cancellationToken);
+            var elapsedMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            if (result.IsSuccess)
+            {
+                IdentityApplicationLog.Succeeded(logger, "query", HandlerName, elapsedMs);
+            }
+            else
+            {
+                IdentityApplicationLog.Failed(logger, "query", HandlerName, result.Error.Type.ToString(), result.Error.Code, elapsedMs);
+            }
+
+            return result;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            IdentityApplicationLog.Cancelled(logger, "query", HandlerName, Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            throw;
+        }
+        catch (Exception exception)
+        {
+            IdentityApplicationLog.UnhandledException(logger, exception, "query", HandlerName, Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            throw;
+        }
+    }
+}
+
+internal static class IdentityValidationHelper
+{
+    internal static bool TryValidate<TRequest>(TRequest request, IValidator<TRequest>[] validators, out DomainError? error)
+    {
+        error = null;
+        if (validators.Length == 0)
+        {
+            return false;
+        }
+
+        List<ValidationFailure>? failures = null;
+        for (var i = 0; i < validators.Length; i++)
+        {
+            var result = validators[i].Validate(request);
+            if (!result.IsValid)
+            {
+                failures ??= [];
+                failures.AddRange(result.Errors);
+            }
+        }
+
+        if (failures is null || failures.Count == 0)
+        {
+            return false;
+        }
+
+        error = FluentValidationResultMapper.ToDomainError(failures);
+        return true;
+    }
+}

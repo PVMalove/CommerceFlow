@@ -183,8 +183,25 @@ public sealed class CatalogArchitectureTests
             .ToArray();
         Assert.Empty(nonSealedEndpoints);
 
-        var nonSealedValidators = new[] { ApplicationAssembly, ApiAssembly }
-            .SelectMany(assembly => assembly.GetTypes())
+        AssertNoForbiddenReferences("ProductsFlow.Catalog.Host.Api", GetReferencedAssemblyNames(ApiAssembly),
+            ["FluentValidation"]);
+
+        var endpointsWithHandle = ApiAssembly.GetTypes()
+            .Where(type => type is { IsClass: true, IsAbstract: false } && typeof(IEndpoint).IsAssignableFrom(type))
+            .Where(type => type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly)
+                .Any(method => string.Equals(method.Name, "Handle", StringComparison.Ordinal)))
+            .Select(type => type.FullName)
+            .ToArray();
+        Assert.Empty(endpointsWithHandle);
+
+        var apiValidators = ApiAssembly.GetTypes()
+            .Where(type => type is { IsClass: true, IsAbstract: false } &&
+                           ImplementsGenericInterface(type, typeof(IValidator<>)))
+            .Select(type => type.FullName)
+            .ToArray();
+        Assert.Empty(apiValidators);
+
+        var nonSealedValidators = ApplicationAssembly.GetTypes()
             .Where(type =>
                 type is { IsClass: true, IsAbstract: false } &&
                 ImplementsGenericInterface(type, typeof(IValidator<>)) && !type.IsSealed)

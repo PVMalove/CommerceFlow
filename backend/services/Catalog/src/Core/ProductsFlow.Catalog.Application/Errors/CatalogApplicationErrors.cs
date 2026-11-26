@@ -144,6 +144,18 @@ public static class CatalogApplicationErrors
     }
 
     /// <summary>
+    /// Возвращает отказ при недопустимом режиме сортировки списка или поиска.
+    /// </summary>
+    /// <returns>Ошибка валидации с кодом <c>PRODUCT_LIST_INVALID_SORT</c>.</returns>
+    public static DomainError InvalidSort()
+    {
+        return DomainError.Validation(
+            "PRODUCT_LIST_INVALID_SORT",
+            "Недопустимый режим сортировки",
+            "sort");
+    }
+
+    /// <summary>
     /// Возвращает отказ при размере страницы вне допустимого диапазона от 1 до 100.
     /// </summary>
     /// <returns>Ошибка валидации с кодом <c>PRODUCT_LIST_INVALID_LIMIT</c>.</returns>

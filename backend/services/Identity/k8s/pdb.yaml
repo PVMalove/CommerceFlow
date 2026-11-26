@@ -14,12 +14,25 @@ spec:
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
-  name: identity-worker-pdb
+  name: identity-outbox-worker-pdb
   labels:
     app.kubernetes.io/part-of: productsflow
-    app.kubernetes.io/component: worker
+    app.kubernetes.io/component: outbox-worker
 spec:
   maxUnavailable: 1
   selector:
     matchLabels:
-      app.kubernetes.io/name: identity-worker
+      app.kubernetes.io/name: identity-outbox-worker
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: identity-keycloak-worker-pdb
+  labels:
+    app.kubernetes.io/part-of: productsflow
+    app.kubernetes.io/component: keycloak-worker
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: identity-keycloak-worker

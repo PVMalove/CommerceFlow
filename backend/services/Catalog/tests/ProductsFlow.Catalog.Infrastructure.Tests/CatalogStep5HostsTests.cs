@@ -211,29 +211,33 @@ public sealed class CatalogStep5HostsTests
         Guid? cardViewerId = null;
         Guid? uploadActorId = null;
 
-        // Заглушки CQRS-хэндлеров для модульной проверки транспортного слоя без внешних контейнеров.
+        // Заглушки CQRS-хэндлеров, обёрнутые реальным ValidationQueryHandlerDecorator из Catalog.Application.
         builder.Services.AddTransient<IQueryHandler<SearchProductsQuery, Page<ProductView>>>(_ =>
-            new DelegateQueryHandler<SearchProductsQuery, Page<ProductView>>((query, _) =>
-            {
-                Interlocked.Increment(ref searchCalls);
-                var item = new ProductView(productId, "Телефон", "Описание", 499.90m, "phones", userId, true,
-                    "https://cdn/img.jpg");
-                return Task.FromResult(Result.Success<Page<ProductView>, DomainError>(
-                    new Page<ProductView>([item], new PageInfo("cursor-2", null, true, false))));
-            }));
+            new ValidationQueryHandlerDecorator<SearchProductsQuery, Page<ProductView>>(
+                new DelegateQueryHandler<SearchProductsQuery, Page<ProductView>>((query, _) =>
+                {
+                    Interlocked.Increment(ref searchCalls);
+                    var item = new ProductView(productId, "Телефон", "Описание", 499.90m, "phones", userId, true,
+                        "https://cdn/img.jpg");
+                    return Task.FromResult(Result.Success<Page<ProductView>, DomainError>(
+                        new Page<ProductView>([item], new PageInfo("cursor-2", null, true, false))));
+                }),
+                [new SearchProductsQueryValidator()]));
 
         builder.Services.AddTransient<IQueryHandler<ListProductCardsQuery, Page<CatalogProductCardView>>>(_ =>
-            new DelegateQueryHandler<ListProductCardsQuery, Page<CatalogProductCardView>>((query, _) =>
-            {
-                Interlocked.Increment(ref cardsCalls);
-                Assert.True(query.OnlyInStock);
-                Assert.Equal(CatalogProductCardSortOption.Popular, query.Sort);
-                var card = new CatalogProductCardView(
-                    productId, "Телефон", "Описание", 499.90m, "phones", userId, "user",
-                    true, 12, true, 99, true, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "https://cdn/img.jpg");
-                return Task.FromResult(Result.Success<Page<CatalogProductCardView>, DomainError>(
-                    new Page<CatalogProductCardView>([card], new PageInfo("cards-2", null, true, false))));
-            }));
+            new ValidationQueryHandlerDecorator<ListProductCardsQuery, Page<CatalogProductCardView>>(
+                new DelegateQueryHandler<ListProductCardsQuery, Page<CatalogProductCardView>>((query, _) =>
+                {
+                    Interlocked.Increment(ref cardsCalls);
+                    Assert.True(query.OnlyInStock);
+                    Assert.Equal(CatalogProductCardSortOption.Popular, query.Sort);
+                    var card = new CatalogProductCardView(
+                        productId, "Телефон", "Описание", 499.90m, "phones", userId, "user",
+                        true, 12, true, 99, true, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "https://cdn/img.jpg");
+                    return Task.FromResult(Result.Success<Page<CatalogProductCardView>, DomainError>(
+                        new Page<CatalogProductCardView>([card], new PageInfo("cards-2", null, true, false))));
+                }),
+                [new ListProductCardsQueryValidator()]));
 
         builder.Services.AddTransient<IQueryHandler<GetProductCardQuery, CatalogProductCardView>>(_ =>
             new DelegateQueryHandler<GetProductCardQuery, CatalogProductCardView>((query, _) =>
@@ -280,11 +284,11 @@ public sealed class CatalogStep5HostsTests
             Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health/live")).StatusCode);
             Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.GetAsync("/health/ready")).StatusCode);
 
-            // 2. Поиск OpenSearch (/api/v1/products/search) + FluentValidation Endpoint Filter (422 до вызова хэндлера!)
+            // 2. Поиск OpenSearch (/api/v1/products/search) + ValidationQueryHandlerDecorator в Application (400 до вызова хэндлера!)
             using var invalidSearch = await client.GetAsync("/api/v1/products/search?limit=0&sort=bogus&min_price=NaN");
-            Assert.Equal(HttpStatusCode.UnprocessableEntity, invalidSearch.StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, invalidSearch.StatusCode);
             using var invalidSearchDoc = JsonDocument.Parse(await invalidSearch.Content.ReadAsStringAsync());
-            Assert.Equal("VALIDATION_ERROR",
+            Assert.Equal("general_multiple_validation_errors",
                 invalidSearchDoc.RootElement.GetProperty("error").GetProperty("code").GetString());
             Assert.Equal(3, invalidSearchDoc.RootElement.GetProperty("error").GetProperty("details").GetArrayLength());
             Assert.Equal(0, searchCalls);
@@ -297,9 +301,13 @@ public sealed class CatalogStep5HostsTests
             Assert.Equal(productId, searchDoc.RootElement.GetProperty("data")[0].GetProperty("id").GetGuid());
             Assert.Equal(1, searchCalls);
 
-            // 3. Кросс-сервисная Read-Model витрина (/api/v1/catalog/cards и /{id}) + FluentValidation Endpoint Filter
-            using var invalidCards = await client.GetAsync("/api/v1/catalog/cards?only_in_stock=maybe&sort=invalid");
-            Assert.Equal(HttpStatusCode.UnprocessableEntity, invalidCards.StatusCode);
+            // 3. Кросс-сервисная Read-Model витрина (/api/v1/catalog/cards и /{id}): привязка bool? (422) и Application-валидация (400)
+            using var malformedBoolCards = await client.GetAsync("/api/v1/catalog/cards?only_in_stock=maybe&sort=invalid");
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, malformedBoolCards.StatusCode);
+            Assert.Equal(0, cardsCalls);
+
+            using var invalidCards = await client.GetAsync("/api/v1/catalog/cards?limit=0&sort=invalid");
+            Assert.Equal(HttpStatusCode.BadRequest, invalidCards.StatusCode);
             Assert.Equal(0, cardsCalls);
 
             using var cardsResponse =

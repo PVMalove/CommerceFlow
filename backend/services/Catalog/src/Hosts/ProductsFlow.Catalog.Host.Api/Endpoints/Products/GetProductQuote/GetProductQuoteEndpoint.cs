@@ -1,5 +1,4 @@
 using Microsoft.AspNetCore.Mvc;
-using ProductsFlow.Catalog.Api.Filters;
 using ProductsFlow.Catalog.Api.Http;
 using ProductsFlow.Catalog.Application.Products;
 using ProductsFlow.Catalog.Application.Products.Queries;
@@ -25,7 +24,6 @@ internal sealed class GetProductQuoteEndpoint : IEndpoint
                 return result.MatchOk(results);
             })
             .RequireAuthorization()
-            .WithRequestValidation<GetProductQuoteRequest>()
             .WithName("GetProductQuote")
             .WithSummary("Рассчитывает котировку товара в копейках для оформления заказа")
             .WithTags(EndpointTags.Products)

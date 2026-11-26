@@ -17,22 +17,24 @@ backend/
 ├── Directory.Build.props            # Единые свойства сборки: net10.0, Nullable, ImplicitUsings, CS1591
 ├── Directory.Packages.props         # Central Package Management (CPM + Transitive Pinning против CVE)
 ├── libs/                            # Платформенные библиотеки (НЕ зависят от конкретных сервисов!)
-│   ├── ProductsFlow.Kernel.Domain/          # DomainError, IDomainEvent, IUnitOfWork, базовые примитивы DDD
-│   ├── ProductsFlow.Kernel.Platform/        # BFF-конверты, Cursor, Outbox/Inbox, EventSourcing контракты
-│   ├── ProductsFlow.Persistence.Postgres/   # EF Core / Outbox / Inbox / EventStore для PostgreSQL (5 сервисов)
-│   ├── ProductsFlow.Persistence.SqlServer/  # EF Core / Outbox / Inbox / EventStore для MS SQL Server (Catalog)
-│   ├── ProductsFlow.Messaging.RabbitMq/     # Топология, publisher confirms, retry-лестница, DLQ
-│   ├── ProductsFlow.Security.Identity/      # Верификация JWT по JWKS (RS256)
+│   ├── ProductsFlow.Kernel.Domain/          # DomainError, IDomainEvent, EventSourcedAggregate, Enumeration (Smart Enum)
+│   ├── ProductsFlow.Kernel.Platform/        # CQRS-контракты, мост FluentValidation (Application), BFF-конверты, Cursor, Outbox/Inbox, EventSourcing, Actor
+│   ├── ProductsFlow.Order.Contracts/        # Внешние wire-контракты распределённой саги Order <-> Inventory <-> Payment
+│   ├── ProductsFlow.Persistence.Postgres/   # EF Core / Outbox (SKIP LOCKED) / Inbox / EventStore / SAVEPOINT для PostgreSQL
+│   ├── ProductsFlow.Persistence.SqlServer/  # EF Core / Outbox (UPDLOCK, READPAST) / Inbox / EventStore для MS SQL Server (Catalog)
+│   ├── ProductsFlow.Messaging.Kafka/        # Идемпотентный продюсер, DLQ, заголовки и OTel-спаны для Apache Kafka (Order, Inventory)
+│   ├── ProductsFlow.Messaging.RabbitMq/     # Топология, publisher confirms, retry-лестница, DLQ (Catalog, Identity)
+│   ├── ProductsFlow.Security.Identity/      # Верификация JWT по OIDC/JWKS (Keycloak + legacy Identity)
 │   ├── ProductsFlow.Observability.Core/     # OpenTelemetry 1.21 (Traces/Metrics/Logs OTLP gRPC) + ShutdownTimeout для чистых worker/job-хостов (dotnet/runtime:10.0)
 │   ├── ProductsFlow.Observability/          # Веб-наблюдаемость (ASP.NET Core, фильтр /health/* и /metrics, Prometheus scrape, zero-alloc RequestContextMiddleware)
 │   └── ProductsFlow.TestSupport/            # Testcontainers фабрики (MS SQL Server, PostgreSQL, RabbitMQ, Redis) для интеграционных тестов
-├── services/                        # Независимые микросервисы (НЕ ссылаются на проекты друг друга!)
-│   ├── Catalog/                     # Эталонный сервис: MS SQL Server + Event Sourcing + gRPC + OpenSearch + Redis + MinIO
-│   ├── Identity/                    # PostgreSQL
-│   ├── Inventory/                   # PostgreSQL (Write DB) + MongoDB NoSQL (Read DB / Read-Model)
-│   ├── Order/                       # PostgreSQL + MassTransit Saga + gRPC/HTTP клиент Catalog
-│   ├── Payment/                     # PostgreSQL
-│   └── Support/                     # PostgreSQL + MinIO + Telegram
+├── services/                        # Независимые микросервисы (НЕ ссылаются на проекты друг друга! 4 из 6 перенесены, 2 на паузе)
+│   ├── Catalog/                     # [Перенесён — эталон] 6 хостов: MS SQL Server (ES) + PostgreSQL Read-Model + OpenSearch + Redis + MinIO + RabbitMQ
+│   ├── Order/                       # [Перенесён] 4 хоста: PostgreSQL + MassTransit Saga + Apache Kafka + CatalogClient
+│   ├── Inventory/                   # [Перенесён] 5 хостов: PostgreSQL (Write DB) + MongoDB (Read-Model) + Apache Kafka + MassTransit Saga
+│   ├── Identity/                    # [Перенесён] 4 хоста: PostgreSQL + Keycloak Admin + RabbitMQ Catalog barrier
+│   ├── Payment/                     # [На паузе] Ожидает переноса на 3-зонную архитектуру (PostgreSQL + PSP)
+│   └── Support/                     # [На паузе] Ожидает переноса на 3-зонную архитектуру (PostgreSQL + MinIO + Telegram)
 └── tests/                           # Межсервисные и общие инфраструктурные тесты
 ```
 
@@ -161,6 +163,11 @@ services.AddOptions<CatalogSearchOptions>()
     .ValidateDataAnnotations()
     .ValidateOnStart();
 ```
+
+### 4.4. Тонкие REPR-эндпоинты и валидация в CQRS-пайплайне `Application`
+- **Вся валидация команд и запросов живёт строго в `Core/<Service>.Application`:** `Singleton`-валидаторы `FluentValidation` (`MustBeValueObject` / `WithDomainError` из `ProductsFlow.Kernel.Platform`) автоматически исполняются в `Validation*HandlerDecorator` внутри 3-слойного конвейера `Scrutor` (`Logging → Metrics → Validation → Handler`) — единая точка проверки для HTTP, gRPC, воркеров и тестов.
+- **Тонкие `Host.Api` эндпоинты:** каждый `IEndpoint` — `sealed`-класс с единственным методом `MapEndpoint` и inline `static async` лямбдой (без методов `Handle`, без `IHttpContextAccessor`, без `FluentValidation` и `*RequestValidator` в `Host.Api`). Эндпоинт только маппит HTTP-вход в `Command`/`Query`, вызывает `handler.Handle(...)` и переводит `Result` в HTTP-конверт (`400` для `ErrorType.Validation`, `422` для транспортных ошибок привязки JSON/GUID).
+- Соблюдение этих правил автоматически контролируется архитектурными тестами (`CatalogArchitectureTests`, `OrderArchitectureTests`, `InventoryArchitectureTests`, `IdentityArchitectureTests`).
 
 ---
 

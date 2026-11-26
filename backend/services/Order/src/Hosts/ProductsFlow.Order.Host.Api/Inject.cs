@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using FluentValidation;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using ProductsFlow.Observability;
@@ -24,7 +23,7 @@ namespace ProductsFlow.Order.Host.Api;
 
 /// <summary>
 /// Модульная регистрация HTTP-хоста <c>ProductsFlow.Order.Host.Api</c>:
-/// Minimal API (REPR <see cref="IEndpoint"/> + <c>Scrutor</c> + <c>FluentValidation</c>),
+/// Minimal API (REPR <see cref="IEndpoint"/> + <c>Scrutor</c>, валидация в <c>Order.Application</c>),
 /// PostgreSQL write/outbox адаптер, типизированный клиент Catalog, каркас Kafka, проверка JWT и Health Probes.
 /// </summary>
 public static class Inject
@@ -115,7 +114,7 @@ public static class Inject
 
     /// <summary>
     /// Регистрирует транспортный слой Order API: аутентификацию Bearer JWT, JSON <c>snake_case</c>,
-    /// обработчики ошибок и авто-сканирование валидаторов <c>FluentValidation</c> и модульных <see cref="IEndpoint"/> через <c>Scrutor</c>.
+    /// обработчики ошибок и авто-сканирование модульных <see cref="IEndpoint"/> через <c>Scrutor</c>.
     /// </summary>
     /// <param name="services">Контейнер зависимостей приложения.</param>
     /// <returns>Та же коллекция сервисов.</returns>
@@ -137,9 +136,6 @@ public static class Inject
 
         services.Scan(scan => scan
             .FromAssemblies(typeof(IEndpoint).Assembly)
-            .AddClasses(classes => classes.AssignableTo(typeof(IValidator<>)), publicOnly: false)
-            .AsImplementedInterfaces()
-            .WithSingletonLifetime()
             .AddClasses(classes => classes.AssignableTo<IEndpoint>(), publicOnly: false)
             .As<IEndpoint>()
             .WithSingletonLifetime());

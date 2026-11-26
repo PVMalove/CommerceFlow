@@ -1,0 +1,58 @@
+{{- if .Values.migrator.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "identity.fullname" . }}-migrator-{{ .Release.Revision }}
+  labels:
+    {{- include "identity.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "identity.fullname" . }}-migrator
+    app.kubernetes.io/component: migrator
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        {{- include "identity.labels" . | nindent 8 }}
+        app.kubernetes.io/name: {{ include "identity.fullname" . }}-migrator
+        app.kubernetes.io/component: migrator
+    spec:
+      restartPolicy: OnFailure
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: migrator
+          image: {{ include "identity.image" (dict "root" . "repository" .Values.migrator.imageRepository) | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          args:
+            {{- toYaml .Values.migrator.args | nindent 12 }}
+          env:
+            - name: DOTNET_ENVIRONMENT
+              value: {{ .Values.config.environment | quote }}
+            - name: DOTNET_gcServer
+              value: "0"
+            - name: DOTNET_GCHeapHardLimitPercent
+              value: {{ include "identity.gcHeapHardLimitPercentHex" . | quote }}
+            {{- if .Values.observability.otlpEndpoint }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ .Values.observability.otlpEndpoint | quote }}
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: "grpc"
+            {{- end }}
+            - name: ConnectionStrings__Identity
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.identityDbMigratorSecretName }}
+                  key: {{ .Values.secrets.dbConnectionStringKey }}
+          resources:
+            {{- toYaml .Values.migrator.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+{{- end }}

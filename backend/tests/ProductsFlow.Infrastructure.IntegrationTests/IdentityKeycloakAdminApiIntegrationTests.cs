@@ -7,8 +7,9 @@ using System.Text.Json.Nodes;
 using DotNet.Testcontainers.Builders;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
+using ProductsFlow.Identity.Application.Abstractions;
 using ProductsFlow.Identity.Infrastructure.Deactivation;
-using ProductsFlow.Identity.Infrastructure.Keycloak;
+using ProductsFlow.Identity.Keycloak;
 using ProductsFlow.Support.Infrastructure.Identity;
 
 namespace ProductsFlow.Infrastructure.IntegrationTests;

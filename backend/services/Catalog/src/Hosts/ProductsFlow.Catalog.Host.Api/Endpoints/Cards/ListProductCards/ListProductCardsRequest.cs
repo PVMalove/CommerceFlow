@@ -17,16 +17,28 @@ internal readonly record struct ListProductCardsRequest(
     [property: FromQuery(Name = "max_price")]
     string? MaxPrice,
     [property: FromQuery(Name = "only_in_stock")]
-    string? OnlyInStock,
+    bool? OnlyInStock,
     [property: FromQuery(Name = "sort")] string? Sort,
     [property: FromQuery(Name = "after")] string? After)
 {
     public ListProductCardsQuery ToQuery() => new(
-        Limit: Limit is null ? 20 : int.Parse(Limit, NumberStyles.Integer, CultureInfo.InvariantCulture),
+        Limit: Limit is null
+            ? 20
+            : int.TryParse(Limit, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedLimit)
+                ? parsedLimit
+                : -1,
         Category: Category,
-        MinPrice: MinPrice is null ? null : decimal.Parse(MinPrice, NumberStyles.Number, CultureInfo.InvariantCulture),
-        MaxPrice: MaxPrice is null ? null : decimal.Parse(MaxPrice, NumberStyles.Number, CultureInfo.InvariantCulture),
-        OnlyInStock: OnlyInStock is not null && bool.Parse(OnlyInStock),
+        MinPrice: MinPrice is null
+            ? null
+            : decimal.TryParse(MinPrice, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedMinPrice)
+                ? parsedMinPrice
+                : -1m,
+        MaxPrice: MaxPrice is null
+            ? null
+            : decimal.TryParse(MaxPrice, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedMaxPrice)
+                ? parsedMaxPrice
+                : -1m,
+        OnlyInStock: OnlyInStock ?? false,
         Sort: Sort switch
         {
             null or "newest" => CatalogProductCardSortOption.Newest,

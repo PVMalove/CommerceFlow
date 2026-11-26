@@ -10,7 +10,7 @@ using ProductsFlow.Catalog.OutboxWorker;
 using ProductsFlow.Catalog.Worker;
 using ProductsFlow.Identity.Domain.Aggregates;
 using ProductsFlow.Identity.Domain.ValueObjects;
-using ProductsFlow.Identity.Host.Worker;
+using ProductsFlow.Identity.Host.OutboxWorker;
 using ProductsFlow.Identity.Infrastructure.Deactivation;
 using ProductsFlow.Identity.Infrastructure.Outbox;
 using ProductsFlow.Identity.Infrastructure.Transactions;
@@ -67,7 +67,7 @@ public sealed class IdentityCatalogDeactivationIntegrationTests
         var brokerPassword = Uri.UnescapeDataString(userParts[1]);
 
         var identityBuilder = NewHost();
-        identityBuilder.Services.AddIdentityWorker(postgres.GetConnectionString(), options =>
+        identityBuilder.Services.AddIdentityOutboxWorker(postgres.GetConnectionString(), options =>
         {
             options.Address = address;
             options.Username = brokerUser;

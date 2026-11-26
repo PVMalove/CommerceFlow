@@ -12,7 +12,7 @@ services.AddRabbitMqOutboxTransport();
 
 `PublishAsync` отправляет persistent JSON в `productsflow.events`, routing key равен типу события. `MessageId` сохраняет числовой ID outbox, `Type` — имя события, `Timestamp` — время возникновения. Передаются только разрешённые поля trace context. Публикация использует `mandatory`: отсутствие маршрута, отрицательное подтверждение или ошибка AMQP возвращают `false`. Отмена и таймаут управляются вызывающим издателем. `IsOpen` помогает обнаружить необходимость создания нового транспорта; закрытый канал не восстанавливается самим адаптером.
 
-Транспорт не обновляет БД. `OutboxPublisher` сохраняет результаты в отдельной транзакции через `IOutboxTransactionFactory`; получателю необходима идемпотентность на случай повторной доставки после подтверждения брокера и до commit БД. Полный пример host — [Catalog.OutboxWorker](../../services/Catalog/src/ProductsFlow.Catalog.OutboxWorker/DependencyInjection.cs).
+Транспорт не обновляет БД. `OutboxPublisher` сохраняет результаты в отдельной транзакции через `IOutboxTransactionFactory`; получателю необходима идемпотентность на случай повторной доставки после подтверждения брокера и до commit БД. Примеры хостов — [`Catalog.Host.OutboxWorker`](../../services/Catalog/src/Hosts/ProductsFlow.Catalog.Host.OutboxWorker/Inject.cs) и [`Identity.Host.OutboxWorker`](../../services/Identity/src/Hosts/ProductsFlow.Identity.Host.OutboxWorker/Inject.cs).
 
 ## Потребление событий
 

@@ -11,5 +11,5 @@ namespace ProductsFlow.Order.Host.Api.Endpoints.Cart.AddCartLine;
 internal sealed record AddCartLineRequest(Guid? ProductId = null, int? Quantity = null)
 {
     public AddCartLineCommand ToCommand(Actor actor) =>
-        new(actor, ProductId!.Value, Quantity!.Value);
+        new(actor, ProductId ?? Guid.Empty, Quantity ?? 0);
 }

@@ -63,7 +63,7 @@ services/Order/
 4. **REPR Minimal API (`Order.Host.Api`):**
    - 9 модульных `IEndpoint` (`Cart`, `Checkout`, `Orders`, `/health/live`, `/health/ready`) + `/metrics` (условно, когда зарегистрирован `MeterProvider`; не проксируется через `Ingress`).
    - Zero-alloc `AuthenticatedOrderActor` через `BindAsync` и `HttpContext.Features` (0 `IHttpContextAccessor`).
-   - `WithRequestValidation<TRequest>()` через `AddEndpointFilterFactory` (индекс аргумента и `Singleton IValidator<TRequest>` кешируются 1 раз при старте — O(1) на запрос).
+   - Тонкие эндпоинты без `FluentValidation` в `Host.Api` — вся валидация выполняется в `Validation*HandlerDecorator` в `Order.Application`.
    - Единая JSON-сериализация `snake_case` + `JsonStringEnumConverter(SnakeCaseLower)`.
 
 ---

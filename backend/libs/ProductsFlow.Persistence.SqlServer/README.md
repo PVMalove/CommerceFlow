@@ -1,6 +1,6 @@
 # ProductsFlow.Persistence.SqlServer — Памятка библиотечного слоя
 
-Общая платформенная инфраструктурная библиотека доступа к **MS SQL Server** для микросервисов `ProductsFlow` (в текущей топологии используется write-стороной микросервиса `Catalog`, тогда как остальные 5 микросервисов и выделенная кросс-сервисная Read-Model БД работают на PostgreSQL).
+Общая платформенная инфраструктурная библиотека доступа к **MS SQL Server** для микросервисов `ProductsFlow` (в текущей топологии используется write-стороной микросервиса `Catalog`, тогда как выделенная Read-Model БД `Catalog` и write-БД `Order`/`Inventory`/`Identity` работают на PostgreSQL, а Read-Model `Inventory` — на MongoDB).
 
 Реализует доменно-независимые инфраструктурные механизмы: **Event Store** (`IEventStore`), **Transactional Outbox** (`ITransactionalEventOutbox` и `IOutboxTransactionFactory`), **Transactional Inbox** (`SqlServerCommandInboxRow`), **Savepoints** (`SAVE TRANSACTION`) и классификацию ошибок T-SQL (`SqlServerErrorHelper`).
 

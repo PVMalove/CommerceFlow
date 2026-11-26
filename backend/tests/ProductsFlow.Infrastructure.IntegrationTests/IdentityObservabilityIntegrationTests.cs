@@ -8,10 +8,10 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
-using ProductsFlow.Identity.Api;
+using ProductsFlow.Identity.Host.Api;
 using ProductsFlow.Identity.Domain.Aggregates;
 using ProductsFlow.Identity.Domain.ValueObjects;
-using ProductsFlow.Identity.Host.Worker;
+using ProductsFlow.Identity.Host.OutboxWorker;
 using ProductsFlow.Identity.Infrastructure.Deactivation;
 using ProductsFlow.Identity.Infrastructure.Observability;
 using ProductsFlow.Identity.Infrastructure.Reactivation;
@@ -29,7 +29,7 @@ public sealed class IdentityObservabilityIntegrationTests
     [Fact]
     public void IdentityWorkerAssemblyHasNoAspNetCoreDependency()
     {
-        var references = typeof(IdentityWorkerRegistration).Assembly.GetReferencedAssemblies();
+        var references = typeof(ProductsFlow.Identity.Host.OutboxWorker.Inject).Assembly.GetReferencedAssemblies();
         Assert.DoesNotContain(references, assembly =>
             assembly.Name is not null && assembly.Name.StartsWith("Microsoft.AspNetCore", StringComparison.OrdinalIgnoreCase));
     }

@@ -1,0 +1,47 @@
+global:
+  imageRegistry: ghcr.io/pvmalove/productsflow
+  imageTag: latest
+  imagePullPolicy: IfNotPresent
+  gcHeapHardLimitPercent: 75
+  gcDynamicAdaptationMode: "1"
+  terminationGracePeriodSeconds: 30
+  preStopSleepSeconds: 5
+  shutdownTimeoutSeconds: "20"
+
+secrets:
+  dbRuntimeSecretName: inventory-db-runtime-secret
+  dbMigratorSecretName: inventory-db-migrator-secret
+  mongoRuntimeSecretName: inventory-mongo-runtime-secret
+  mongoMigratorSecretName: inventory-mongo-migrator-secret
+  rabbitMqSecretName: inventory-rabbitmq-secret
+
+config:
+  environment: Production
+  kafkaBootstrapServers: kafka:9092
+  rabbitMqAddress: amqp://rabbitmq:5672/
+  mongoDatabaseName: productsflow_inventory_read
+
+api:
+  enabled: true
+  replicaCount: 2
+  imageRepository: inventory-api
+
+migrator:
+  enabled: true
+  imageRepository: inventory-migrator
+  args: ["--migrate", "--bootstrap-readmodel"]
+
+sagaWorker:
+  enabled: true
+  replicaCount: 2
+  imageRepository: inventory-saga-worker
+
+outboxWorker:
+  enabled: true
+  replicaCount: 2
+  imageRepository: inventory-outbox-worker
+
+readModelWorker:
+  enabled: true
+  replicaCount: 2
+  imageRepository: inventory-readmodel-worker

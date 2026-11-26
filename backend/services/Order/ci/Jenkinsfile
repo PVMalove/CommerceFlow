@@ -38,14 +38,15 @@ pipeline {
     }
 
     environment {
-        DOTNET_CLI_TELEMETRY_OPTOUT = '1'
-        DOTNET_NOLOGO               = '1'
-        DOCKER_BUILDKIT             = '1'
-        BACKEND_DIR                 = 'backend'
-        SERVICE_DIR                 = 'backend/services/Order'
-        HELM_CHART_DIR              = 'backend/services/Order/helm/order'
-        REGISTRY                    = 'ghcr.io/pvmalove/productsflow'
-        REGISTRY_HOST               = 'ghcr.io'
+        DOTNET_CLI_TELEMETRY_OPTOUT              = '1'
+        DOTNET_NOLOGO                            = '1'
+        DOTNET_HOSTBUILDER__RELOADCONFIGONCHANGE = 'false'
+        DOCKER_BUILDKIT                          = '1'
+        BACKEND_DIR                              = 'backend'
+        SERVICE_DIR                              = 'backend/services/Order'
+        HELM_CHART_DIR                           = 'backend/services/Order/helm/order'
+        REGISTRY                                 = 'ghcr.io/pvmalove/productsflow'
+        REGISTRY_HOST                            = 'ghcr.io'
     }
 
     stages {
@@ -113,14 +114,11 @@ pipeline {
         stage('Helm Lint & Template Check') {
             steps {
                 sh '''
-                    if command -v helm >/dev/null 2>&1; then
-                        helm lint "${HELM_CHART_DIR}" -f "${HELM_CHART_DIR}/values.yaml" -f "${HELM_CHART_DIR}/values-dev.yaml"
-                        helm lint "${HELM_CHART_DIR}" -f "${HELM_CHART_DIR}/values.yaml" -f "${HELM_CHART_DIR}/values-prod.yaml"
-                        helm template order "${HELM_CHART_DIR}" -f "${HELM_CHART_DIR}/values.yaml" -f "${HELM_CHART_DIR}/values-dev.yaml" > /dev/null
-                        helm template order "${HELM_CHART_DIR}" -f "${HELM_CHART_DIR}/values.yaml" -f "${HELM_CHART_DIR}/values-prod.yaml" > /dev/null
-                    else
-                        echo "helm CLI not installed on Jenkins agent — skipping helm lint"
-                    fi
+                    command -v helm >/dev/null 2>&1 || { echo "ERROR: helm CLI is required on Jenkins agent" >&2; exit 1; }
+                    helm lint "${HELM_CHART_DIR}" -f "${HELM_CHART_DIR}/values.yaml" -f "${HELM_CHART_DIR}/values-dev.yaml"
+                    helm lint "${HELM_CHART_DIR}" -f "${HELM_CHART_DIR}/values.yaml" -f "${HELM_CHART_DIR}/values-prod.yaml"
+                    helm template order "${HELM_CHART_DIR}" -f "${HELM_CHART_DIR}/values.yaml" -f "${HELM_CHART_DIR}/values-dev.yaml" > /dev/null
+                    helm template order "${HELM_CHART_DIR}" -f "${HELM_CHART_DIR}/values.yaml" -f "${HELM_CHART_DIR}/values-prod.yaml" > /dev/null
                 '''
             }
         }

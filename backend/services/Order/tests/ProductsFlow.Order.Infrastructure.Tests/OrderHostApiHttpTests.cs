@@ -31,8 +31,8 @@ namespace ProductsFlow.Order.Infrastructure.Tests;
 /// <summary>
 /// Сквозные HTTP-тесты Minimal API хоста <c>ProductsFlow.Order.Host.Api</c> на локальном loopback-порту (без Docker):
 /// проверяют REPR-эндпоинты <c>Cart</c>, <c>Checkout</c>, <c>Orders</c>, зонды <c>/health/live</c> и <c>/health/ready</c>,
-/// Bearer-аутентификацию, <c>WithRequestValidation</c> (<c>422</c>), <c>OrderExceptionMiddleware</c> (<c>422</c>/<c>500</c>)
-/// и JSON <c>snake_case</c> сериализацию.
+/// Bearer-аутентификацию, валидацию команд в CQRS-пайплайне <c>Order.Application</c> (<c>400</c>),
+/// <c>OrderExceptionMiddleware</c> (<c>422</c>/<c>500</c>) и JSON <c>snake_case</c> сериализацию.
 /// </summary>
 public sealed class OrderHostApiHttpTests
 {
@@ -83,7 +83,8 @@ public sealed class OrderHostApiHttpTests
 
     /// <summary>
     /// Проверяет полный HTTP-цикл корзины, checkout (с <c>Idempotency-Key</c>), чтения и отмены заказа,
-    /// а также <c>422</c> от <c>WithRequestValidation</c>, <c>422</c> на битый GUID, <c>403</c> для чужого пользователя и <c>409</c> после Pivot.
+    /// а также <c>400</c> от <c>ValidationCommandHandlerDecorator</c> в Application, <c>422</c> на битый GUID,
+    /// <c>403</c> для чужого пользователя и <c>409</c> после Pivot.
     /// </summary>
     /// <returns>Задача сквозного HTTP-сценария Order API.</returns>
     [Fact]
@@ -99,12 +100,12 @@ public sealed class OrderHostApiHttpTests
         using var client = host.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "buyer-token");
 
-        // 1. Валидация HTTP-контракта (отсутствует product_id) -> 422 VALIDATION_ERROR до входа в Application.
+        // 1. Валидация команды в Application (отсутствует product_id) -> 400 invalid_product_id из ValidationCommandHandlerDecorator.
         using (var missingField = await client.PostAsync("/api/v1/cart/lines", JsonContent(new { quantity = 2 })))
         {
-            Assert.Equal(HttpStatusCode.UnprocessableEntity, missingField.StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, missingField.StatusCode);
             using var doc = JsonDocument.Parse(await missingField.Content.ReadAsStringAsync());
-            Assert.Equal("VALIDATION_ERROR", doc.RootElement.GetProperty("error").GetProperty("code").GetString());
+            Assert.Equal("invalid_product_id", doc.RootElement.GetProperty("error").GetProperty("code").GetString());
         }
 
         // 2. Добавление, чтение, обновление и битый GUID маршрута корзины.
@@ -139,10 +140,10 @@ public sealed class OrderHostApiHttpTests
                 doc.RootElement.GetProperty("data").GetProperty("lines")[0].GetProperty("quantity").GetInt32());
         }
 
-        // 3. Checkout: missing payment_method_token -> 422, valid with Idempotency-Key header -> 201 Created.
+        // 3. Checkout: missing payment_method_token/idempotency_key -> 400 из Application-пайплайна, valid -> 201 Created.
         using (var missingPsp = await client.PostAsync("/api/v1/orders/checkout", JsonContent(new { })))
         {
-            Assert.Equal(HttpStatusCode.UnprocessableEntity, missingPsp.StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, missingPsp.StatusCode);
         }
 
         Guid orderId;

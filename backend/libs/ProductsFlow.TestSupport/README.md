@@ -61,8 +61,8 @@ public sealed class CatalogPolyglotFixture : IAsyncLifetime
 
 | Уровень | Где живёт | Docker | Назначение |
 | --- | --- | --- | --- |
-| **Unit & In-Memory Host Tests** | `services/<S>/tests/*.Tests`, `tests/ProductsFlow.Domains.Tests` | Не нужен | Доменные инварианты, CQRS + `FluentValidation`, Kestrel Minimal API + gRPC, `ValidateOnBuild = true` всех хостов |
-| **Architecture Tests** | `CatalogArchitectureTests.cs` | Не нужен | Жёсткие границы сборок Clean Architecture, `sealed`, запрет `IHttpContextAccessor` и `Microsoft.AspNetCore` в чистых воркерах |
+| **Unit & In-Memory Host Tests** | `services/<S>/tests/*.Tests`, `tests/ProductsFlow.Domains.Tests` | Не нужен | Доменные инварианты, CQRS + `FluentValidation` в `Application`, тонкие Kestrel Minimal API + gRPC, `ValidateOnBuild = true` всех хостов |
+| **Architecture Tests** | `{Catalog,Order,Inventory,Identity}ArchitectureTests.cs` | Не нужен | Жёсткие границы сборок Clean Architecture, `sealed`, запрет `FluentValidation` и `Handle` в `Host.Api`, запрет `IHttpContextAccessor` и `Microsoft.AspNetCore` в чистых воркерах |
 | **Polyglot Integration Tests** | `tests/ProductsFlow.Infrastructure.IntegrationTests` | Нужен | Реальные SQL-диалекты MS SQL Server (`UPDLOCK, READPAST`, коды `2601/2627`) и PostgreSQL (`ON CONFLICT`, Dapper `timestamptz → DateTimeOffset`), RabbitMQ, Redis |
 
 ---

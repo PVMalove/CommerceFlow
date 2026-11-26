@@ -35,12 +35,9 @@ public readonly record struct ProductPrice : IComparable<ProductPrice>
     /// <returns>Валидный <see cref="ProductPrice"/> либо ошибка <c>invalid_price</c>.</returns>
     public static Result<ProductPrice, DomainError> Create(decimal value)
     {
-        if (value < 0m)
-        {
-            return Result.Failure<ProductPrice, DomainError>(ProductErrors.InvalidPrice());
-        }
-
-        return Result.Success<ProductPrice, DomainError>(new ProductPrice(value));
+        return value < 0m
+            ? Result.Failure<ProductPrice, DomainError>(ProductErrors.InvalidPrice())
+            : Result.Success<ProductPrice, DomainError>(new ProductPrice(value));
     }
 
     /// <summary>
@@ -70,7 +67,7 @@ public readonly record struct ProductPrice : IComparable<ProductPrice>
     }
 
     /// <summary>
-    /// Переводит цену в целые копейки по правилу <c>ROUND_HALF_UP</c> (<see cref="MidpointRounding.AwayFromZero"/>).
+    /// Переводит цену в целые копейки по правилу <c> ROUND_HALF_UP </c> (<see cref="MidpointRounding.AwayFromZero"/>).
     /// </summary>
     /// <returns>Цена в целых копейках либо ошибка <c>invalid_price</c> при переполнении <see cref="long"/>.</returns>
     public Result<long, DomainError> ToKopecks()

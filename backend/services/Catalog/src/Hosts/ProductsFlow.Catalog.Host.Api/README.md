@@ -11,17 +11,14 @@ ProductsFlow.Catalog.Host.Api/
 ├── Program.cs                                             # Точка входа: Kestrel Dual-Port (:8080 HTTP/1.1 + :8081 HTTP/2 h2c), без --migrate!
 ├── Inject.cs                                              # AddCatalogApi (Polyglot Stack + gRPC + Health Checks + Scrutor IEndpoint) + MapCatalogApi
 ├── CatalogApiExtensions.cs                                # Совместимый фасад AddCatalogHttpApi для переходных Postgres-тестов
-├── Endpoints/                                             # Vertical Slice REPR: 1 сценарий = своя папка (*Endpoint + *Request [ToCommand/ToQuery] + *RequestValidator)
+├── Endpoints/                                             # Vertical Slice REPR: 1 сценарий = своя папка (*Endpoint + *Request [ToCommand/ToQuery])
 │   ├── IEndpoint.cs                                       # Контракт вертикального среза (авто-сканирование Scrutor при старте)
 │   ├── EndpointTags.cs                                    # Централизованные OpenAPI-теги маршрутов (Products, ProductImages, ProductSearch, CatalogCards, Health)
 │   ├── Products/                                          # ListProducts/, GetProduct/, CreateProduct/, UpdateProduct/, ActivateProduct/, DeactivateProduct/, DeleteProduct/, GetProductAudit/, GetProductQuote/
 │   ├── Images/                                            # GetProductImage/, UpsertProductImage/, DeleteProductImage/
-│   ├── Search/SearchProducts/                             # SearchProductsEndpoint + SearchProductsRequest (ToQuery) + SearchProductsRequestValidator
-│   ├── Cards/                                             # ListProductCards/ (Endpoint+Request+Validator), GetProductCard/ (Endpoint+Request)
+│   ├── Search/SearchProducts/                             # SearchProductsEndpoint + SearchProductsRequest (ToQuery)
+│   ├── Cards/                                             # ListProductCards/ (Endpoint+Request), GetProductCard/ (Endpoint+Request)
 │   └── Health/                                            # GetLivenessEndpoint (/health/live), GetReadinessEndpoint (/health/ready)
-├── Filters/
-│   ├── ValidationEndpointFilterExtensions.cs              # WithRequestValidation<TRequest>(): EndpointFilterFactory (O(1) индекс на старте + Singleton FluentValidation)
-│   └── HttpQueryValidationRules.cs                        # Переиспользуемые FluentValidation-правила синтаксиса HTTP query-параметров
 ├── Grpc/
 │   ├── CatalogQuoteGrpcService.cs                         # [Authorize] gRPC GetCheckoutQuote → GetCheckoutQuoteQueryHandler + маппинг StatusCode
 │   └── CatalogGrpcExceptionInterceptor.cs                 # Глобальный gRPC-интерцептор: Cancelled, RpcException, экранирование Internal
@@ -94,7 +91,7 @@ private sealed class <>c__DisplayClass0_0
 Последствия в продакшене:
 1. **Скрытая Captive Dependency / утечка памяти:** если кто-то инжектирует сервис в конструктор `IEndpoint` (или получит `IServiceProvider` в `MapEndpoint`) и использует его внутри не-`static` лямбды, этот сервис будет захвачен в `<>c__DisplayClass` и **проживёт до остановки процесса** (Gen 2), даже если планировался как `Scoped` или одноразовый startup-объект.
 2. **Лишняя косвенность вызова в `RequestDelegateFactory`:** делегат становится **экземплярным** (`delegate.Target != null`), поэтому скомпилированный ASP.NET Core `RequestDelegate` на каждом HTTP-запросе загружает скрытый аргумент `target` (`ldarg.0` / `Expression.Constant(target)`) перед вызовом метода.
-3. **Аллокации в горячих циклах (LINQ / `HealthChecks` / фильтры):** в коллбэках, вызываемых на каждом запросе (например, `static registration => registration.Tags.Contains(ReadyTag)` в `GetReadinessEndpoint` или `static raw => ...` в FluentValidation), случайный захват переменной превращается в аллокацию `new <>c__DisplayClass` + `new Func<...>` **на каждый HTTP-запрос**!
+3. **Аллокации в горячих циклах (LINQ / `HealthChecks` / фильтры):** в коллбэках, вызываемых на каждом запросе (например, `static registration => registration.Tags.Contains(ReadyTag)` в `GetReadinessEndpoint`), случайный захват переменной превращается в аллокацию `new <>c__DisplayClass` + `new Func<...>` **на каждый HTTP-запрос**!
 
 #### Что гарантирует `static`
 ```csharp
@@ -112,9 +109,9 @@ app.MapGet("/api/v1/products/search", static async (
 1. **Ошибка компиляции `CS8820` при любой попытке захвата:** сослаться на `this`, поле класса или локальную переменную из `MapEndpoint` физически невозможно — код просто не соберётся.
 2. **Чистый `static`-метод без `Target`:** Roslyn компилирует лямбду в обычный `static`-метод (на кэшированном синглтоне `<>c.<>9` или напрямую как `static`), `Target` не удерживает экземпляр `IEndpoint` и никакие внешние ссылки.
 3. **Принудительная явность DI:** все зависимости эндпоинта обязаны приходить через параметры (`[FromServices]`) на каждый запрос — невозможно случайно сломать lifetime `Scoped` / `Transient` сервисов.
-4. **Статически кэшируемые делегаты в фильтрах и предикатах:** выражения вида `static raw => ...` в `HttpQueryValidationRules` и `static registration => ...` в `GetReadinessEndpoint` гарантированно создают ровно **1 делегат на всё время жизни процесса** (0 аллокаций в Gen 0 на горячем пути).
+4. **Статически кэшируемые делегаты в фильтрах и предикатах:** выражения вида `static registration => ...` в `GetReadinessEndpoint` гарантированно создают ровно **1 делегат на всё время жизни процесса** (0 аллокаций в Gen 0 на горячем пути).
 
-> **Важно:** обращаться из `static`-лямбды к `const` и `static readonly` полям (например, `ReadyTag`, `EndpointTags.Products`) **разрешено** — они не захватываются в замыкание. Единственное место, где `static` намеренно не ставится — замыкания фабрик, которые **осознанно** захватывают предвычисленное startup-состояние один раз при старте (например, `parameterIndex`, `validator` и `results` внутри `AddEndpointFilterFactory` в [`ValidationEndpointFilterExtensions.cs`](Filters/ValidationEndpointFilterExtensions.cs) — там захват происходит ровно 1 раз при старте приложения, чтобы на каждом запросе делать `O(1)` доступ без DI-поиска).
+> **Важно:** обращаться из `static`-лямбды к `const` и `static readonly` полям (например, `ReadyTag`, `EndpointTags.Products`) **разрешено** — они не захватываются в замыкание. Валидация входных команд и запросов вынесена из `Host.Api` в CQRS-пайплайн `Catalog.Application` (`Validation*HandlerDecorator` + `Singleton IValidator<T>`), что защищено архитектурным тестом `CatalogArchitectureTests`.
 
 ### 3. Kestrel Dual-Port: почему HTTP/1.1 и gRPC HTTP/2 без TLS нельзя совмещать на одном порту
 Внутри Kubernetes TLS обычно терминируется на Ingress Controller или Service Mesh (Istio/Linkerd), а межсервисный трафик `Order → Catalog` идёт по HTTP/2 cleartext (**h2c**).
@@ -152,8 +149,8 @@ app.MapGet("/api/v1/products/search", static async (
 
 | Паттерн | Где реализован в коде | Зачем нужен |
 |---|---|---|
-| **Vertical Slice REPR (`1 сценарий = своя папка` + Scrutor)** | `Endpoints/<Feature>/<Action>/*Endpoint.cs` + `*Request.cs` + `*RequestValidator.cs` | Endpoint, Request (`ToCommand`/`ToQuery`) и FluentValidation-валидатор живут рядом; сам маршрут занимает 2–5 строк без бизнес-логики. |
-| **Zero-Alloc FluentValidation Filter (`EndpointFilterFactory`)** | `Filters/ValidationEndpointFilterExtensions.cs`, `*RequestValidator.cs` | Вычисляет индекс параметра и `Singleton IValidator<T>` один раз при старте; O(1) проверка HTTP-контракта (422) до входа в эндпоинт. |
+| **Vertical Slice REPR (`1 сценарий = своя папка` + Scrutor)** | `Endpoints/<Feature>/<Action>/*Endpoint.cs` + `*Request.cs` | Тонкий Endpoint и Request (`ToCommand`/`ToQuery`) живут рядом; сам маршрут занимает 2–5 строк без бизнес-логики и без валидаторов в API. |
+| **Pipeline Validation (`Catalog.Application`)** | `Validation*HandlerDecorator` + `Singleton IValidator<T>` в `Catalog.Application` | Вся валидация команд и запросов выполняется внутри CQRS-пайплайна `Application` до БД/поиска; `Host.Api` не зависит от `FluentValidation`. |
 | **Stack-Bound `[AsParameters]` (`readonly record struct`)** | `*Request.cs` в каждом Vertical Slice | Привязывает route/query-параметры без аллокаций DTO в куче и преобразует их в команды/запросы через `ToQuery()` / `ToCommand()`. |
 | **Zero-Alloc Auth Binding (`HttpContext.Features` + `BindAsync`)** | `ICatalogActorFeature`, `AuthenticatedActor`, `OptionalActor`, `CatalogBearerHandler` | Кладёт `CatalogActor` в `HttpContext.Features` один раз при проверке JWT; встраивается прямо в `[AsParameters]` без `HttpContext`, `CatalogActorAccessor` и `AsyncLocal`. |
 | **Functional Result Matching** | `Http/CatalogResultExtensions.cs` | Лаконичные `MatchOk`, `MatchCreated`, `MatchUnit`, `Match*Page`, `MatchImageMutation` без `if (result.IsFailure)` в каждом маршруте. |

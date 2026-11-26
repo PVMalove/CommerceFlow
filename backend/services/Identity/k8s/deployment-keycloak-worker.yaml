@@ -1,0 +1,83 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: identity-keycloak-worker
+  labels:
+    app.kubernetes.io/part-of: productsflow
+    app.kubernetes.io/name: identity-keycloak-worker
+    app.kubernetes.io/component: keycloak-worker
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: identity-keycloak-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: productsflow
+        app.kubernetes.io/name: identity-keycloak-worker
+        app.kubernetes.io/component: keycloak-worker
+    spec:
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: keycloak-worker
+          image: ghcr.io/pvmalove/productsflow/identity-keycloak-worker:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: DOTNET_ENVIRONMENT
+              value: Production
+            - name: DOTNET_gcServer
+              value: "1"
+            - name: DOTNET_GCDynamicAdaptationMode
+              value: "1"
+            - name: DOTNET_GCHeapHardLimitPercent
+              value: "0x4B"
+            - name: Observability__ShutdownTimeoutSeconds
+              value: "20"
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: http://otel-collector.observability:4317
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: grpc
+            - name: ConnectionStrings__Identity
+              valueFrom:
+                secretKeyRef:
+                  name: identity-db-secret
+                  key: connection-string
+            - name: Keycloak__Authority
+              valueFrom:
+                secretKeyRef:
+                  name: identity-keycloak
+                  key: authority
+            - name: Keycloak__RevocationClientId
+              value: identity-revocation
+            - name: Keycloak__RevocationClientSecret
+              valueFrom:
+                secretKeyRef:
+                  name: identity-keycloak-revocation
+                  key: client-secret
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "5"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: 400m
+              memory: 384Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL

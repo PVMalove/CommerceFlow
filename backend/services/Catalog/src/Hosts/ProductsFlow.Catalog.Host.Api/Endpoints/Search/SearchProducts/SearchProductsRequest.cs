@@ -23,8 +23,16 @@ internal readonly record struct SearchProductsRequest(
     public SearchProductsQuery ToQuery() => new(
         Query: Query,
         Category: Category,
-        MinPrice: MinPrice is null ? null : decimal.Parse(MinPrice, NumberStyles.Number, CultureInfo.InvariantCulture),
-        MaxPrice: MaxPrice is null ? null : decimal.Parse(MaxPrice, NumberStyles.Number, CultureInfo.InvariantCulture),
+        MinPrice: MinPrice is null
+            ? null
+            : decimal.TryParse(MinPrice, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedMinPrice)
+                ? parsedMinPrice
+                : -1m,
+        MaxPrice: MaxPrice is null
+            ? null
+            : decimal.TryParse(MaxPrice, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedMaxPrice)
+                ? parsedMaxPrice
+                : -1m,
         Sort: Sort switch
         {
             null or "" => null,
@@ -34,6 +42,10 @@ internal readonly record struct SearchProductsRequest(
             "price_desc" => SearchSortOption.PriceDesc,
             _ => (SearchSortOption)(-1)
         },
-        Limit: Limit is null ? 20 : int.Parse(Limit, NumberStyles.Integer, CultureInfo.InvariantCulture),
+        Limit: Limit is null
+            ? 20
+            : int.TryParse(Limit, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedLimit)
+                ? parsedLimit
+                : -1,
         Cursor: Cursor);
 }

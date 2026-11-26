@@ -13,5 +13,5 @@ internal sealed record CreateProductRequest(
     string? Description = "")
 {
     public CreateProductCommand ToCommand(CatalogActor actor) =>
-        new(actor, Name!, Description!, Price!.Value, Category!);
+        new(actor, Name ?? string.Empty, Description!, Price ?? -1m, Category ?? string.Empty);
 }

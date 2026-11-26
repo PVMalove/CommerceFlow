@@ -138,7 +138,7 @@ public class DomainTests
     [Fact]
     public void PaymentUnknownCaptureMustBeReconciledBeforeNewCapture()
     {
-        var payment = PaymentAuthorization.Create("auth", 100, "test", PspAuthorizeOutcome.Success).Value;
+        var payment = PaymentAuthorization.Create("auth", 100, "test", PspAuthorizeOutcome.Success, BaseTime).Value;
         payment.Capture("capture1", PspCaptureOutcome.Unknown);
         Assert.Equal("capture_pending_reconciliation",
             payment.Capture("capture2", PspCaptureOutcome.Captured).Error.Code);

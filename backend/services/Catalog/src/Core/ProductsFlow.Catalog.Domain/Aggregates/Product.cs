@@ -24,10 +24,6 @@ public sealed class Product : EventSourcedAggregate<ProductId, ProductDomainEven
 
     private ProductStateData state;
 
-    private Product(ProductId id) : base(id)
-    {
-    }
-
     /// <summary>
     /// Проверенное название товара.
     /// </summary>
@@ -77,82 +73,6 @@ public sealed class Product : EventSourcedAggregate<ProductId, ProductDomainEven
     /// Явно зафиксированное время создания товара в UTC.
     /// </summary>
     public DateTimeOffset CreatedAtUtc => this.state.CreatedAtUtc;
-
-    /// <summary>
-    /// Создаёт новый активный товар из проверенных объектов-значений и фиксирует событие создания.
-    /// </summary>
-    /// <param name="id">Непустой идентификатор товара.</param>
-    /// <param name="name">Проверенное название товара.</param>
-    /// <param name="description">Описание товара (не может быть <c>null</c>).</param>
-    /// <param name="price">Проверенная цена товара.</param>
-    /// <param name="category">Проверенная категория товара.</param>
-    /// <param name="ownerId">Непустой идентификатор владельца.</param>
-    /// <param name="occurredAtUtc">Явное время создания в UTC (источник — <see cref="TimeProvider"/> в Application).</param>
-    /// <returns>Созданный агрегат <see cref="Product"/> либо доменная ошибка.</returns>
-    public static Result<Product, DomainError> Create(
-        ProductId id,
-        ProductName name,
-        string description,
-        ProductPrice price,
-        ProductCategory category,
-        OwnerId ownerId,
-        DateTimeOffset occurredAtUtc)
-    {
-        if (id.IsEmpty || ownerId.IsEmpty || description is null)
-        {
-            return Result.Failure<Product, DomainError>(ProductErrors.InvalidProduct());
-        }
-
-        if (occurredAtUtc == default)
-        {
-            return Result.Failure<Product, DomainError>(ProductErrors.InvalidTimestamp());
-        }
-
-        List<DomainError>? errors = null;
-        if (name.Value is null || name.Value.Length is < ProductName.MinLength or > ProductName.MaxLength)
-        {
-            (errors ??= new List<DomainError>(3)).Add(ProductErrors.InvalidName());
-        }
-
-        if (category.Value is null ||
-            category.Value.Length is < ProductCategory.MinLength or > ProductCategory.MaxLength)
-        {
-            (errors ??= new List<DomainError>(3)).Add(ProductErrors.InvalidCategory());
-        }
-
-        if (price.Value < 0m)
-        {
-            (errors ??= new List<DomainError>(3)).Add(ProductErrors.InvalidPrice());
-        }
-
-        if (errors is not null)
-        {
-            return Result.Failure<Product, DomainError>(DomainErrorList.Of(errors));
-        }
-
-        var initialSnapshot = new ProductState(
-            id,
-            name,
-            description,
-            price,
-            category,
-            ownerId,
-            ProductStatus.Active,
-            SearchRevision.Initial,
-            occurredAtUtc);
-
-        var product = new Product(id);
-        var createdEvent = new ProductCreatedEvent(
-            Guid.NewGuid(),
-            id,
-            ownerId,
-            SearchRevision.Initial,
-            initialSnapshot,
-            occurredAtUtc);
-
-        product.Raise(createdEvent, createdEvent.EventTypeInfo.PublishesToOutbox);
-        return Result.Success<Product, DomainError>(product);
-    }
 
     /// <summary>
     /// Создаёт новый активный товар из примитивных входных данных, агрегируя все ошибки валидации за один проход (0 аллокаций на успешном пути).
@@ -212,7 +132,7 @@ public sealed class Product : EventSourcedAggregate<ProductId, ProductDomainEven
             return Result.Failure<Product, DomainError>(DomainErrorList.Of(errors));
         }
 
-        return Create(
+        var product = Create(
             productId,
             nameResult.Value,
             description,
@@ -220,6 +140,7 @@ public sealed class Product : EventSourcedAggregate<ProductId, ProductDomainEven
             categoryResult.Value,
             owner,
             occurredAtUtc);
+        return Result.Success<Product, DomainError>(product);
     }
 
     /// <summary>
@@ -278,14 +199,10 @@ public sealed class Product : EventSourcedAggregate<ProductId, ProductDomainEven
         decimal? price = null,
         string? category = null)
     {
-        if (occurredAtUtc == default)
+        var validation = ValidateModification(occurredAtUtc);
+        if (validation.IsFailure)
         {
-            return UnitResult.Failure(ProductErrors.InvalidTimestamp());
-        }
-
-        if (IsDeleted)
-        {
-            return UnitResult.Failure(ProductErrors.Deleted());
+            return validation;
         }
 
         List<DomainError>? errors = null;
@@ -346,83 +263,13 @@ public sealed class Product : EventSourcedAggregate<ProductId, ProductDomainEven
     }
 
     /// <summary>
-    /// Обновляет переданные атрибуты карточки товара из уже проверенных объектов-значений.
-    /// </summary>
-    /// <param name="occurredAtUtc">Явное время обновления в UTC.</param>
-    /// <param name="name">Новое название либо <c>null</c>.</param>
-    /// <param name="description">Новое описание либо <c>null</c>.</param>
-    /// <param name="price">Новая цена либо <c>null</c>.</param>
-    /// <param name="category">Новая категория либо <c>null</c>.</param>
-    /// <returns>Успех либо доменная ошибка.</returns>
-    public UnitResult<DomainError> Update(
-        DateTimeOffset occurredAtUtc,
-        ProductName? name,
-        string? description,
-        ProductPrice? price,
-        ProductCategory? category)
-    {
-        if (occurredAtUtc == default)
-        {
-            return UnitResult.Failure(ProductErrors.InvalidTimestamp());
-        }
-
-        if (IsDeleted)
-        {
-            return UnitResult.Failure(ProductErrors.Deleted());
-        }
-
-        return ApplyUpdate(
-            occurredAtUtc,
-            name ?? this.state.Name,
-            description ?? this.state.Description,
-            price ?? this.state.Price,
-            category ?? this.state.Category);
-    }
-
-    /// <summary>
     /// Активирует неактивный товар, увеличивает поисковую ревизию и фиксирует событие активации.
     /// </summary>
     /// <param name="occurredAtUtc">Явное время активации в UTC.</param>
     /// <returns>Успех либо доменная ошибка; при отказе состояние агрегата остаётся неизменным.</returns>
     public UnitResult<DomainError> Activate(DateTimeOffset occurredAtUtc)
     {
-        if (occurredAtUtc == default)
-        {
-            return UnitResult.Failure(ProductErrors.InvalidTimestamp());
-        }
-
-        if (IsDeleted)
-        {
-            return UnitResult.Failure(ProductErrors.Deleted());
-        }
-
-        if (IsActive)
-        {
-            return UnitResult.Failure(ProductErrors.AlreadyActive());
-        }
-
-        var nextRevision = this.state.SearchRevision.Next();
-        if (nextRevision.IsFailure)
-        {
-            return UnitResult.Failure(nextRevision.Error);
-        }
-
-        var nextSnapshot = (this.state with
-        {
-            Status = ProductStatus.Active,
-            SearchRevision = nextRevision.Value
-        }).ToSnapshot();
-
-        var activatedEvent = new ProductActivatedEvent(
-            Guid.NewGuid(),
-            Id,
-            OwnerId,
-            nextRevision.Value,
-            nextSnapshot,
-            occurredAtUtc);
-
-        Raise(activatedEvent, activatedEvent.EventTypeInfo.PublishesToOutbox);
-        return UnitResult.Success<DomainError>();
+        return ChangeActivation(occurredAtUtc, activate: true);
     }
 
     /// <summary>
@@ -432,43 +279,7 @@ public sealed class Product : EventSourcedAggregate<ProductId, ProductDomainEven
     /// <returns>Успех либо доменная ошибка; при отказе состояние агрегата остаётся неизменным.</returns>
     public UnitResult<DomainError> Deactivate(DateTimeOffset occurredAtUtc)
     {
-        if (occurredAtUtc == default)
-        {
-            return UnitResult.Failure(ProductErrors.InvalidTimestamp());
-        }
-
-        if (IsDeleted)
-        {
-            return UnitResult.Failure(ProductErrors.Deleted());
-        }
-
-        if (!IsActive)
-        {
-            return UnitResult.Failure(ProductErrors.AlreadyDeactivated());
-        }
-
-        var nextRevision = this.state.SearchRevision.Next();
-        if (nextRevision.IsFailure)
-        {
-            return UnitResult.Failure(nextRevision.Error);
-        }
-
-        var nextSnapshot = (this.state with
-        {
-            Status = ProductStatus.Inactive,
-            SearchRevision = nextRevision.Value
-        }).ToSnapshot();
-
-        var deactivatedEvent = new ProductDeactivatedEvent(
-            Guid.NewGuid(),
-            Id,
-            OwnerId,
-            nextRevision.Value,
-            nextSnapshot,
-            occurredAtUtc);
-
-        Raise(deactivatedEvent, deactivatedEvent.EventTypeInfo.PublishesToOutbox);
-        return UnitResult.Success<DomainError>();
+        return ChangeActivation(occurredAtUtc, activate: false);
     }
 
     /// <summary>
@@ -510,6 +321,103 @@ public sealed class Product : EventSourcedAggregate<ProductId, ProductDomainEven
     protected override void Apply(ProductDomainEvent domainEvent)
     {
         this.state = ProductStateEvolver.Default.Evolve(in this.state, domainEvent, Version);
+    }
+
+    private Product(ProductId id) : base(id)
+    {
+    }
+
+    /// <summary>
+    /// Создаёт новый активный товар из проверенных объектов-значений и фиксирует событие создания.
+    /// </summary>
+    /// <param name="id">Непустой идентификатор товара.</param>
+    /// <param name="name">Проверенное название товара.</param>
+    /// <param name="description">Описание товара (не может быть <c>null</c>).</param>
+    /// <param name="price">Проверенная цена товара.</param>
+    /// <param name="category">Проверенная категория товара.</param>
+    /// <param name="ownerId">Непустой идентификатор владельца.</param>
+    /// <param name="occurredAtUtc">Явное время создания в UTC (источник — <see cref="TimeProvider"/> в Application).</param>
+    /// <returns>Созданный агрегат <see cref="Product"/>.</returns>
+    private static Product Create(
+        ProductId id,
+        ProductName name,
+        string description,
+        ProductPrice price,
+        ProductCategory category,
+        OwnerId ownerId,
+        DateTimeOffset occurredAtUtc)
+    {
+        var initialSnapshot = new ProductState(
+            id,
+            name,
+            description,
+            price,
+            category,
+            ownerId,
+            ProductStatus.Active,
+            SearchRevision.Initial,
+            occurredAtUtc);
+
+        var product = new Product(id);
+        var createdEvent = new ProductCreatedEvent(
+            Guid.NewGuid(),
+            id,
+            ownerId,
+            SearchRevision.Initial,
+            initialSnapshot,
+            occurredAtUtc);
+
+        product.Raise(createdEvent, createdEvent.EventTypeInfo.PublishesToOutbox);
+        return product;
+    }
+
+    private UnitResult<DomainError> ValidateModification(DateTimeOffset occurredAtUtc)
+    {
+        if (occurredAtUtc == default)
+        {
+            return UnitResult.Failure(ProductErrors.InvalidTimestamp());
+        }
+
+        if (IsDeleted)
+        {
+            return UnitResult.Failure(ProductErrors.Deleted());
+        }
+
+        return UnitResult.Success<DomainError>();
+    }
+
+    private UnitResult<DomainError> ChangeActivation(DateTimeOffset occurredAtUtc, bool activate)
+    {
+        var validation = ValidateModification(occurredAtUtc);
+        if (validation.IsFailure)
+        {
+            return validation;
+        }
+
+        if (IsActive == activate)
+        {
+            return UnitResult.Failure(activate ? ProductErrors.AlreadyActive() : ProductErrors.AlreadyDeactivated());
+        }
+
+        var nextRevision = this.state.SearchRevision.Next();
+        if (nextRevision.IsFailure)
+        {
+            return UnitResult.Failure(nextRevision.Error);
+        }
+
+        var nextSnapshot = (this.state with
+        {
+            Status = activate ? ProductStatus.Active : ProductStatus.Inactive,
+            SearchRevision = nextRevision.Value
+        }).ToSnapshot();
+
+        var eventId = Guid.NewGuid();
+        ProductDomainEvent domainEvent = activate
+            ? new ProductActivatedEvent(eventId, Id, OwnerId, nextRevision.Value, nextSnapshot, occurredAtUtc)
+            : new ProductDeactivatedEvent(eventId, Id, OwnerId, nextRevision.Value, nextSnapshot, occurredAtUtc);
+
+        Raise(domainEvent, domainEvent.EventTypeInfo.PublishesToOutbox);
+        return UnitResult.Success<DomainError>();
     }
 
     private UnitResult<DomainError> ApplyUpdate(

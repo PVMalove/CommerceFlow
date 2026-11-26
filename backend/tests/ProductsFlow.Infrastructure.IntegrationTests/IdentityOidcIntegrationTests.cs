@@ -20,7 +20,7 @@ using ProductsFlow.Catalog.Application.OwnerProjection;
 using ProductsFlow.Catalog.Domain.UnitOfWork;
 using ProductsFlow.Catalog.Infrastructure;
 using ProductsFlow.Catalog.Infrastructure.Persistence;
-using ProductsFlow.Identity.Api;
+using ProductsFlow.Identity.Host.Api;
 using ProductsFlow.Identity.Domain.Aggregates;
 using ProductsFlow.Identity.Domain.ValueObjects;
 using ProductsFlow.Identity.Infrastructure.Deactivation;

@@ -122,8 +122,8 @@ public class CatalogHttpApiIntegrationTests
         using var missingAuth = await SendAsync(client, HttpMethod.Post, "/api/v1/products", null, new { name = "Product", category = "Category", price = 1 });
         Assert.Equal(HttpStatusCode.Unauthorized, missingAuth.StatusCode);
         using var invalidShape = await SendAsync(client, HttpMethod.Post, "/api/v1/products", token, new { category = "Category" });
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, invalidShape.StatusCode);
-        Assert.Equal("VALIDATION_ERROR", (await BodyAsync(invalidShape)).GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(HttpStatusCode.BadRequest, invalidShape.StatusCode);
+        Assert.Equal("general_multiple_validation_errors", (await BodyAsync(invalidShape)).GetProperty("error").GetProperty("code").GetString());
         using var malformedRequest = new HttpRequestMessage(HttpMethod.Post, "/api/v1/products") { Content = new StringContent("{", Encoding.UTF8, "application/json") };
         malformedRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         using var malformed = await client.SendAsync(malformedRequest);
@@ -134,7 +134,7 @@ public class CatalogHttpApiIntegrationTests
         foreach (var query in new[] { "limit=0", "sort=bogus", "min_price=NaN" })
         {
             using var invalidList = await client.GetAsync("/api/v1/products?" + query);
-            Assert.Equal(HttpStatusCode.UnprocessableEntity, invalidList.StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, invalidList.StatusCode);
         }
         using var conflict = await client.GetAsync("/api/v1/products?after=x&before=y");
         Assert.Equal(HttpStatusCode.BadRequest, conflict.StatusCode);

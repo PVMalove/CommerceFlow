@@ -20,7 +20,7 @@ public sealed class ListProductCardsQueryValidator : AbstractValidator<ListProdu
 
         RuleFor(query => query.Sort)
             .IsInEnum()
-            .WithDomainError(CatalogApplicationErrors.InvalidListCursor());
+            .WithDomainError(CatalogApplicationErrors.InvalidSort());
 
         RuleFor(query => query)
             .Must(query => (!query.MinPrice.HasValue || query.MinPrice.Value >= 0m)

@@ -1,0 +1,63 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inventory-readmodel-worker
+  labels:
+    app.kubernetes.io/name: inventory-readmodel-worker
+    app.kubernetes.io/part-of: productsflow
+    app.kubernetes.io/component: worker
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: inventory-readmodel-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: inventory-readmodel-worker
+        app.kubernetes.io/part-of: productsflow
+        app.kubernetes.io/component: worker
+    spec:
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: inventory-readmodel-worker
+          image: productsflow/inventory-readmodel-worker:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: DOTNET_gcServer
+              value: "1"
+            - name: DOTNET_GCDynamicAdaptationMode
+              value: "1"
+            - name: DOTNET_GCHeapHardLimitPercent
+              value: "0x4B"
+            - name: Observability__ShutdownTimeoutSeconds
+              value: "20"
+            - name: InventoryMongo__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: inventory-mongo-runtime-secret
+                  key: connection-string
+            - name: InventoryKafka__BootstrapServers
+              value: kafka:9092
+            - name: InventoryKafka__ClientId
+              value: inventory-readmodel-worker
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "5"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: 400m
+              memory: 384Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

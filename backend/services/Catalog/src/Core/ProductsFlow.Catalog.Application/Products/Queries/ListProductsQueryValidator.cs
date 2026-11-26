@@ -22,6 +22,10 @@ public sealed class ListProductsQueryValidator : AbstractValidator<ListProductsQ
             .InclusiveBetween(1, 100)
             .WithDomainError(CatalogApplicationErrors.InvalidLimit());
 
+        RuleFor(query => query.Sort)
+            .IsInEnum()
+            .WithDomainError(CatalogApplicationErrors.InvalidSort());
+
         RuleFor(query => query)
             .Must(query => (!query.MinPrice.HasValue || query.MinPrice.Value >= 0m)
                            && (!query.MaxPrice.HasValue || query.MaxPrice.Value >= 0m)

@@ -213,14 +213,6 @@ public sealed class Ticket
         return UnitResult.Success<DomainError>();
     }
 
-    private void SetStatus(TicketStatus status, string actor)
-    {
-        var previous = Status;
-        Status = status;
-        this.events.Add(new("ticket.status_changed.v1", Id, ActorCategory: actor, PreviousStatus: previous,
-            Status: status));
-    }
-
     /// <summary>
     /// Убирает ссылки на удалённого пользователя и закрывает его незакрытое обращение с системным сообщением.
     /// </summary>
@@ -312,5 +304,13 @@ public sealed class Ticket
 
         this.events.Add(new("ticket.message_deleted.v1", Id, message.Id, ActorCategory: actorCategory));
         return Result.Success<TicketMessage, DomainError>(message);
+    }
+
+    private void SetStatus(TicketStatus status, string actor)
+    {
+        var previous = Status;
+        Status = status;
+        this.events.Add(new("ticket.status_changed.v1", Id, ActorCategory: actor, PreviousStatus: previous,
+            Status: status));
     }
 }

@@ -20,7 +20,7 @@ public sealed class SearchProductsQueryValidator : AbstractValidator<SearchProdu
 
         RuleFor(query => query.Sort)
             .Must(sort => !sort.HasValue || Enum.IsDefined(sort.Value))
-            .WithDomainError(CatalogApplicationErrors.InvalidSearchCursor());
+            .WithDomainError(CatalogApplicationErrors.InvalidSort());
 
         RuleFor(query => query)
             .Must(query => (!query.MinPrice.HasValue || query.MinPrice.Value >= 0m)

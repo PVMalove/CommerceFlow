@@ -4,7 +4,6 @@ using ProductsFlow.Kernel.Platform.Http;
 using ProductsFlow.Order.Application.Cart.Commands;
 using ProductsFlow.Order.Application.Views;
 using ProductsFlow.Order.Host.Api.Authentication;
-using ProductsFlow.Order.Host.Api.Filters;
 using ProductsFlow.Order.Host.Api.Http;
 
 namespace ProductsFlow.Order.Host.Api.Endpoints.Cart.AddCartLine;
@@ -27,11 +26,11 @@ internal sealed class AddCartLineEndpoint : IEndpoint
                 return result.MatchOk(results);
             })
             .RequireAuthorization()
-            .WithRequestValidation<AddCartLineRequest>()
             .WithName("AddCartLine")
             .WithSummary("Добавляет товар в корзину покупателя или увеличивает количество свободной строки")
             .WithTags(EndpointTags.Cart)
             .Produces<ApiResponse<CartView>>(StatusCodes.Status200OK)
+            .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
             .Produces<ErrorResponse>(StatusCodes.Status401Unauthorized)
             .Produces<ErrorResponse>(StatusCodes.Status409Conflict)
             .Produces<ErrorResponse>(StatusCodes.Status422UnprocessableEntity);
