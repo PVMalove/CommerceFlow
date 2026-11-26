@@ -96,7 +96,8 @@ public static class Inject
 
         services.AddHealthChecks()
             .AddCheck<SqlServerWriteReadinessHealthCheck>("sqlserver-write", tags: [GetReadinessEndpoint.ReadyTag])
-            .AddCheck<PostgresReadModelReadinessHealthCheck>("postgres-readmodel", tags: [GetReadinessEndpoint.ReadyTag]);
+            .AddCheck<PostgresReadModelReadinessHealthCheck>("postgres-readmodel",
+                tags: [GetReadinessEndpoint.ReadyTag]);
 
         return services;
     }
@@ -186,6 +187,7 @@ public static class Inject
         {
             app.MapProductsFlowMetrics();
         }
+
         return app;
     }
 }

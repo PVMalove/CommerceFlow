@@ -16,5 +16,9 @@ public sealed record ProjectProductCatalogSnapshotCommand(
     ProductState? Snapshot) : ICommand
 {
     /// <summary>Tenant ресурса или запроса. Null используется для доверенных legacy-операций.</summary>
-    public Guid? TenantId { get; init; }
+    public Guid? TenantId
+    {
+        get;
+        init;
+    }
 }

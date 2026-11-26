@@ -17,7 +17,8 @@ public sealed class OrderEventType : Enumeration
     /// <summary>
     /// Событие успешного завершения заказа после подтверждения списания средств.
     /// </summary>
-    public static readonly OrderEventType Completed = new(1, "order.completed.v1", DefaultOrderEventsTopic, schemaVersion: 1);
+    public static readonly OrderEventType Completed = new(1, "order.completed.v1", DefaultOrderEventsTopic,
+        schemaVersion: 1);
 
     private OrderEventType(int id, string name, string defaultTopic, int schemaVersion)
         : base(id, name)
@@ -29,12 +30,18 @@ public sealed class OrderEventType : Enumeration
     /// <summary>
     /// Целевой топик Apache Kafka по умолчанию для публикации события из Transactional Outbox.
     /// </summary>
-    public string DefaultTopic { get; }
+    public string DefaultTopic
+    {
+        get;
+    }
 
     /// <summary>
     /// Номер версии схемы полезной нагрузки события.
     /// </summary>
-    public int SchemaVersion { get; }
+    public int SchemaVersion
+    {
+        get;
+    }
 
     /// <summary>
     /// Возвращает все зарегистрированные типы доменных событий заказа.

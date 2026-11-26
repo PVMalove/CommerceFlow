@@ -58,25 +58,40 @@ public abstract record OrderDomainEvent : IDomainEvent
     }
 
     /// <inheritdoc/>
-    public Guid EventId { get; }
+    public Guid EventId
+    {
+        get;
+    }
 
     /// <summary>
     /// Строго типизированный идентификатор заказа, породившего событие.
     /// </summary>
-    public OrderId OrderId { get; }
+    public OrderId OrderId
+    {
+        get;
+    }
 
     /// <summary>
     /// Идентификатор команды или сообщения, вызвавшего доменное событие.
     /// </summary>
-    public Guid CausationId { get; }
+    public Guid CausationId
+    {
+        get;
+    }
 
     /// <inheritdoc/>
-    public DateTimeOffset OccurredOnUtc { get; }
+    public DateTimeOffset OccurredOnUtc
+    {
+        get;
+    }
 
     /// <summary>
     /// Типизированный вид события заказа с целевым топиком и версией схемы.
     /// </summary>
-    public OrderEventType Kind { get; }
+    public OrderEventType Kind
+    {
+        get;
+    }
 
     /// <inheritdoc/>
     public string EventType => Kind.Name;

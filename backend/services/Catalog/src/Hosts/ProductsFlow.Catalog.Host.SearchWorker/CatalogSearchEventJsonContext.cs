@@ -8,43 +8,95 @@ namespace ProductsFlow.Catalog.Host.SearchWorker;
 internal sealed class ProductEventPayloadDto
 {
     [JsonPropertyName("tenant_id")]
-    public Guid? TenantId { get; init; }
+    public Guid? TenantId
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("product_id")]
-    public Guid? ProductId { get; init; }
+    public Guid? ProductId
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("id")]
-    public Guid? Id { get; init; }
+    public Guid? Id
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("user_id")]
-    public Guid? UserId { get; init; }
+    public Guid? UserId
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("name")]
-    public string? Name { get; init; }
+    public string? Name
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("description")]
-    public string? Description { get; init; }
+    public string? Description
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("category")]
-    public string? Category { get; init; }
+    public string? Category
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("price")]
-    public decimal? Price { get; init; }
+    public decimal? Price
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("is_active")]
-    public bool? IsActive { get; init; }
+    public bool? IsActive
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("search_revision")]
-    public int? SearchRevision { get; init; }
+    public int? SearchRevision
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("created_at")]
-    public DateTimeOffset? CreatedAt { get; init; }
+    public DateTimeOffset? CreatedAt
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("created_at_utc")]
-    public DateTimeOffset? CreatedAtUtc { get; init; }
+    public DateTimeOffset? CreatedAtUtc
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("occurred_at")]
-    public DateTimeOffset? OccurredAt { get; init; }
+    public DateTimeOffset? OccurredAt
+    {
+        get;
+        init;
+    }
 }
 
 /// <summary>

@@ -13,8 +13,16 @@ public sealed record GetProductAuditQuery(Guid ProductId, CatalogActor Actor)
     : IQuery<IReadOnlyList<ProductAuditEntry>>
 {
     /// <summary>Максимальное число записей на странице.</summary>
-    public int Limit { get; init; } = 100;
+    public int Limit
+    {
+        get;
+        init;
+    } = 100;
 
     /// <summary>Идентификатор последней записи предыдущей страницы.</summary>
-    public long? BeforeId { get; init; }
+    public long? BeforeId
+    {
+        get;
+        init;
+    }
 }

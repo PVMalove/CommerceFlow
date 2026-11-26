@@ -18,7 +18,10 @@ public readonly record struct LineQuantity : IComparable<LineQuantity>
     /// <summary>
     /// Количество единиц товара (строго больше нуля для валидного экземпляра).
     /// </summary>
-    public int Value { get; }
+    public int Value
+    {
+        get;
+    }
 
     /// <summary>
     /// Признак неинициализированного либо неположительного значения (<c>default(LineQuantity)</c>).

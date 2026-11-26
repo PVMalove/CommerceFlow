@@ -43,7 +43,8 @@ public sealed class ApplyAllocationResultCommandHandler(
         {
             if (order.PaymentAuthorizationId is { } authorizationId)
             {
-                await unit.SagaCommandOutbox.EnqueueCaptureAsync(order.Id.Value, authorizationId.Value, cancellationToken);
+                await unit.SagaCommandOutbox.EnqueueCaptureAsync(order.Id.Value, authorizationId.Value,
+                    cancellationToken);
             }
 
             await unit.Orders.SaveAsync(order, cancellationToken);

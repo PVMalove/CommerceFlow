@@ -166,8 +166,8 @@ public sealed class SqlServerEventStore<TContext>(TContext context) : IEventStor
                 cancellationToken);
         }
         catch (DbUpdateException exception) when (SqlServerErrorHelper.IsUniqueViolation(
-            exception,
-            "UX_event_store_events_event_id"))
+                                                      exception,
+                                                      "UX_event_store_events_event_id"))
         {
             return Result.Failure<long, DomainError>(EventStoreErrors.EventAlreadyRecorded());
         }
@@ -205,7 +205,8 @@ public sealed class SqlServerEventStore<TContext>(TContext context) : IEventStor
     {
         if (batch.Length == 0)
         {
-            throw new ArgumentException("A nonempty ordered batch of uniquely identified events is required.", nameof(batch));
+            throw new ArgumentException("A nonempty ordered batch of uniquely identified events is required.",
+                nameof(batch));
         }
 
         var seenEventIds = new HashSet<Guid>(batch.Length);
@@ -218,7 +219,8 @@ public sealed class SqlServerEventStore<TContext>(TContext context) : IEventStor
                 || value.EventType.Length > 200
                 || !seenEventIds.Add(value.EventId))
             {
-                throw new ArgumentException("A nonempty ordered batch of uniquely identified events is required.", nameof(batch));
+                throw new ArgumentException("A nonempty ordered batch of uniquely identified events is required.",
+                    nameof(batch));
             }
 
             try

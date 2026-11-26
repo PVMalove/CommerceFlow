@@ -1,4 +1,4 @@
-namespace ProductsFlow.Support.Api.Messaging;
+namespace ProductsFlow.Support.Infrastructure.Wire;
 
 /// <summary>
 /// Запрашивает создание обращения по сохранённому результату обработки входящего сообщения.

@@ -4,8 +4,16 @@ namespace ProductsFlow.Catalog.Domain.UnitOfWork;
 public sealed class CatalogTenantMembership
 {
     /// <summary>Идентификатор tenant.</summary>
-    public Guid TenantId { get; init; }
+    public Guid TenantId
+    {
+        get;
+        init;
+    }
 
     /// <summary>Доменный идентификатор пользователя.</summary>
-    public Guid UserId { get; init; }
+    public Guid UserId
+    {
+        get;
+        init;
+    }
 }

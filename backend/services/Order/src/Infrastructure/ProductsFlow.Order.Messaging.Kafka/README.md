@@ -1,6 +1,6 @@
 # ProductsFlow.Order.Messaging.Kafka — Адаптер Apache Kafka (`Confluent.Kafka`)
 
-Продакшен-адаптер Apache Kafka для микросервиса `Order` (`.NET 10 LTS`, `Confluent.Kafka 2.16.0`). Изолирован в отдельной инфраструктурной сборке: `Order.Domain` и `Order.Application` не имеют ссылок на `Confluent.Kafka` (закреплено в `OrderArchitectureTests`).
+Продакшен-адаптер Apache Kafka для микросервиса `Order` (`.NET 10 LTS`, `Confluent.Kafka 2.16.0`), построенный поверх общей платформенной библиотеки [`ProductsFlow.Messaging.Kafka`](../../../../../libs/ProductsFlow.Messaging.Kafka/README.md). Изолирован в отдельной инфраструктурной сборке: `Order.Domain` и `Order.Application` не имеют ссылок на `Confluent.Kafka` и `ProductsFlow.Messaging.Kafka` (закреплено в `OrderArchitectureTests`).
 
 ## Структура слоя
 

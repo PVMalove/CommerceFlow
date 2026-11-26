@@ -37,6 +37,7 @@ public sealed class CatalogSearchEventProcessor(
             {
                 await indexer.IndexAsync(snapshot, current.IsActive, current.LastAppliedOutboxId, cancellationToken);
             }
+
             return;
         }
 
@@ -52,7 +53,8 @@ public sealed class CatalogSearchEventProcessor(
             var current = applied ? state : await ownerStateStore.GetAsync(state.UserId, cancellationToken);
             if (current is not null)
             {
-                await indexer.SetOwnerActiveAsync(current.UserId, current.IsActive, current.LastAppliedOutboxId, cancellationToken);
+                await indexer.SetOwnerActiveAsync(current.UserId, current.IsActive, current.LastAppliedOutboxId,
+                    cancellationToken);
             }
         }
     }

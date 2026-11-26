@@ -63,7 +63,11 @@ public sealed class CatalogSqlServerDbContext(DbContextOptions<CatalogSqlServerD
     /// <summary>Реестр разрешённых членств Catalog.</summary>
     public DbSet<CatalogTenantMembership> TenantMemberships => Set<CatalogTenantMembership>();
 
-    internal Guid? RequestTenantId { get; set; }
+    internal Guid? RequestTenantId
+    {
+        get;
+        set;
+    }
 
     /// <inheritdoc />
     public override void Dispose()

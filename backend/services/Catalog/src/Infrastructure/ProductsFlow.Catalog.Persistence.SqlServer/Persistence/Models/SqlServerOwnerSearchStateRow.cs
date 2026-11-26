@@ -8,15 +8,27 @@ public sealed class SqlServerOwnerSearchStateRow
     /// <summary>
     /// Идентификатор владельца.
     /// </summary>
-    public Guid UserId { get; set; }
+    public Guid UserId
+    {
+        get;
+        set;
+    }
 
     /// <summary>
     /// Последний известный статус активности владельца.
     /// </summary>
-    public bool IsActive { get; set; }
+    public bool IsActive
+    {
+        get;
+        set;
+    }
 
     /// <summary>
     /// Монотонный номер outbox события Identity.
     /// </summary>
-    public long LastAppliedOutboxId { get; set; }
+    public long LastAppliedOutboxId
+    {
+        get;
+        set;
+    }
 }

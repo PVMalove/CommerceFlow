@@ -69,16 +69,19 @@ public sealed class CatalogStep4InfrastructureTests
         var outboxEntity = designModel.FindEntityType(typeof(SqlServerEventOutboxRow))!;
         var outboxIndex = Assert.Single(outboxEntity.GetIndexes());
         Assert.Equal("[published_at] IS NULL", outboxIndex.GetFilter());
-        Assert.Contains(outboxEntity.GetCheckConstraints(), check => check.Sql.Contains("ISJSON", StringComparison.Ordinal));
+        Assert.Contains(outboxEntity.GetCheckConstraints(),
+            check => check.Sql.Contains("ISJSON", StringComparison.Ordinal));
         Assert.False(context.Database.HasPendingModelChanges());
-        var migrationScript = context.GetService<IMigrator>().GenerateScript(options: MigrationsSqlGenerationOptions.Idempotent);
+        var migrationScript = context.GetService<IMigrator>()
+            .GenerateScript(options: MigrationsSqlGenerationOptions.Idempotent);
         Assert.Contains("CREATE TABLE [dbo].[outbox_messages]", migrationScript);
         Assert.Contains("ADD [lease_id] uniqueidentifier NULL", migrationScript);
 
         // 2. Проверяем трансляцию keyset-курсора в T-SQL (без Postgres ValueTuple!).
         var listQuery = new SqlServerProductListQuery(context, new CatalogCursorCodec());
         var cursor = new CatalogListCursor(ProductListSortOption.PriceAsc, null, 199.50m, Guid.NewGuid());
-        var sql = listQuery.BuildQuery(20, after: cursor, before: null, category: "Phones", minPrice: 100m, maxPrice: 500m, sort: ProductListSortOption.PriceAsc)
+        var sql = listQuery.BuildQuery(20, after: cursor, before: null, category: "Phones", minPrice: 100m,
+                maxPrice: 500m, sort: ProductListSortOption.PriceAsc)
             .ToQueryString();
         Assert.Contains("TOP(@", sql, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("[p].[price] >", sql, StringComparison.OrdinalIgnoreCase);
@@ -86,14 +89,16 @@ public sealed class CatalogStep4InfrastructureTests
 
         // 3. Проверяем Source-Gen кодек событий (создание → обновление → tombstone-удаление).
         var codec = new SqlServerProductEventCodec();
-        var product = Product.Create(Guid.NewGuid(), "Phone", "Flagship", 999.95m, "Electronics", Guid.NewGuid(), BaseTime).Value;
+        var product = Product
+            .Create(Guid.NewGuid(), "Phone", "Flagship", 999.95m, "Electronics", Guid.NewGuid(), BaseTime).Value;
         Assert.True(product.Update(BaseTime.AddMinutes(1), price: 899.90m).IsSuccess);
         Assert.True(product.MarkDeleted(BaseTime.AddMinutes(2)).IsSuccess);
 
         var encoded = codec.Encode(product.Changes, product.OwnerId.Value, "00-trace-01");
         Assert.Equal(3, encoded.Count);
         var recorded = encoded.Select((ev, i) => new RecordedEvent(i + 1, ev)).ToArray();
-        var restored = codec.Restore(new EventStream(new EventStreamId(Product.AggregateTypeName, product.Id.Value), 3, recorded));
+        var restored = codec.Restore(new EventStream(new EventStreamId(Product.AggregateTypeName, product.Id.Value), 3,
+            recorded));
 
         Assert.True(restored.IsDeleted);
         Assert.Equal(3, restored.Version);
@@ -121,16 +126,19 @@ public sealed class CatalogStep4InfrastructureTests
 
         // Проверяем watermark-защиту и поддержку черновика pending при out-of-order Inventory/Order.
         Assert.Contains("ON CONFLICT (product_id) DO UPDATE", CatalogReadModelSql.UpsertCatalogSnapshotSql);
-        Assert.Contains("catalog_search_revision < EXCLUDED.catalog_search_revision", CatalogReadModelSql.UpsertCatalogSnapshotSql);
+        Assert.Contains("catalog_search_revision < EXCLUDED.catalog_search_revision",
+            CatalogReadModelSql.UpsertCatalogSnapshotSql);
         Assert.Contains("'pending'", CatalogReadModelSql.ApplyInventoryStockSql);
-        Assert.Contains("inventory_projection_version < EXCLUDED.inventory_projection_version", CatalogReadModelSql.ApplyInventoryStockSql);
+        Assert.Contains("inventory_projection_version < EXCLUDED.inventory_projection_version",
+            CatalogReadModelSql.ApplyInventoryStockSql);
         Assert.Contains("INSERT INTO catalog_card_sales_events", CatalogReadModelSql.ApplyOrderCompletedSql);
 
         // Проверяем генерацию SQL для Popular + OnlyInStock + курсор и явные Dapper AS-алиасы.
         Assert.Contains("product_id AS ProductId", CatalogReadModelSql.GetByIdSql);
         Assert.Contains("created_at_utc AS CreatedAtUtc", CatalogReadModelSql.GetByIdSql);
         var listSql = CatalogReadModelSql.BuildListSql(
-            new ProductCardListCriteria(20, "Phones", 100m, 500m, OnlyInStock: true, CatalogProductCardSortOption.Popular, null),
+            new ProductCardListCriteria(20, "Phones", 100m, 500m, OnlyInStock: true,
+                CatalogProductCardSortOption.Popular, null),
             hasCursor: true);
         Assert.Contains("total_sold_count AS TotalSoldCount", listSql);
         Assert.Contains("available_stock > 0", listSql);
@@ -175,7 +183,8 @@ public sealed class CatalogStep4InfrastructureTests
             Guid.NewGuid(), "Phone", "Desc", 250m, "Phones", ProductStatus.Active, BaseTime,
             null, null, Guid.NewGuid(), "user", true, 5, 0, 42, BaseTime, 1, 1, 1, 1);
         var encoded = CatalogReadModelCursorCodec.Encode(CatalogProductCardSortOption.Popular, record);
-        Assert.True(CatalogReadModelCursorCodec.TryDecode(encoded, CatalogProductCardSortOption.Popular, out var decoded));
+        Assert.True(CatalogReadModelCursorCodec.TryDecode(encoded, CatalogProductCardSortOption.Popular,
+            out var decoded));
         Assert.Equal(42L, decoded.TotalSoldCount);
         Assert.Equal(record.ProductId, decoded.ProductId);
         Assert.False(CatalogReadModelCursorCodec.TryDecode(encoded, CatalogProductCardSortOption.PriceAsc, out _));
@@ -201,37 +210,37 @@ public sealed class CatalogStep4InfrastructureTests
             if (request.RequestUri.PathAndQuery.EndsWith("/_search", StringComparison.Ordinal))
             {
                 var json = $$"""
-                {
-                  "hits": {
-                    "hits": [
-                      {
-                        "_source": {
-                          "id": "{{productId:D}}",
-                          "user_id": "{{ownerId:D}}",
-                          "name": "Смартфон",
-                          "description": "Описание",
-                          "category": "phones",
-                          "price": 199.50,
-                          "is_active": true
-                        },
-                        "sort": [5.25, "{{productId:D}}"]
-                      },
-                      {
-                        "_source": {
-                          "id": "{{Guid.NewGuid():D}}",
-                          "user_id": "{{ownerId:D}}",
-                          "name": "Второй",
-                          "description": "Описание",
-                          "category": "phones",
-                          "price": 299.50,
-                          "is_active": true
-                        },
-                        "sort": [4.10, "{{Guid.NewGuid():D}}"]
-                      }
-                    ]
-                  }
-                }
-                """;
+                             {
+                               "hits": {
+                                 "hits": [
+                                   {
+                                     "_source": {
+                                       "id": "{{productId:D}}",
+                                       "user_id": "{{ownerId:D}}",
+                                       "name": "Смартфон",
+                                       "description": "Описание",
+                                       "category": "phones",
+                                       "price": 199.50,
+                                       "is_active": true
+                                     },
+                                     "sort": [5.25, "{{productId:D}}"]
+                                   },
+                                   {
+                                     "_source": {
+                                       "id": "{{Guid.NewGuid():D}}",
+                                       "user_id": "{{ownerId:D}}",
+                                       "name": "Второй",
+                                       "description": "Описание",
+                                       "category": "phones",
+                                       "price": 299.50,
+                                       "is_active": true
+                                     },
+                                     "sort": [4.10, "{{Guid.NewGuid():D}}"]
+                                   }
+                                 ]
+                               }
+                             }
+                             """;
                 return new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = new StringContent(json, Encoding.UTF8, "application/json")
@@ -243,7 +252,8 @@ public sealed class CatalogStep4InfrastructureTests
                 return new HttpResponseMessage(HttpStatusCode.Conflict);
             }
 
-            if (request.Method == HttpMethod.Put && request.RequestUri.PathAndQuery.Contains("/_doc/", StringComparison.Ordinal))
+            if (request.Method == HttpMethod.Put &&
+                request.RequestUri.PathAndQuery.Contains("/_doc/", StringComparison.Ordinal))
             {
                 return new HttpResponseMessage(HttpStatusCode.Conflict);
             }
@@ -261,14 +271,16 @@ public sealed class CatalogStep4InfrastructureTests
             OpenSearchAddress = new Uri("http://opensearch.local:9200"),
             IndexAlias = "catalog-products"
         });
-        var search = new OpenSearchProductSearch(httpClient, new SearchCursorCodec(), options, metrics, TimeProvider.System);
+        var search =
+            new OpenSearchProductSearch(httpClient, new SearchCursorCodec(), options, metrics, TimeProvider.System);
 
         // 1. Поиск с ru/en полями и генерацией next_cursor.
         var tenant = Guid.NewGuid();
-        var searchCriteria = new ProductSearchCriteria("смартфон", "phones", 100m, 500m, SearchSortOption.Relevance, 1, null)
-        {
-            TenantId = tenant
-        };
+        var searchCriteria =
+            new ProductSearchCriteria("смартфон", "phones", 100m, 500m, SearchSortOption.Relevance, 1, null)
+            {
+                TenantId = tenant
+            };
         var page = await search.SearchAsync(searchCriteria);
         var item = Assert.Single(page.Items);
         Assert.Equal(productId, item.Id);
@@ -288,21 +300,25 @@ public sealed class CatalogStep4InfrastructureTests
         await search.IndexAsync(snapshot, ownerIsActive: true);
         await search.DeleteAsync(new ProductSearchTombstone(productId, ownerId, 4));
         Assert.Contains(requests, req => req.Method == HttpMethod.Post
-            && req.PathAndQuery.Contains("/_update/", StringComparison.Ordinal)
-            && req.Body!.Contains("\"revision\":5", StringComparison.Ordinal)
-            && req.Body!.Contains($"\"tenant_id\":\"{tenant:D}\"", StringComparison.Ordinal));
+                                         && req.PathAndQuery.Contains("/_update/", StringComparison.Ordinal)
+                                         && req.Body!.Contains("\"revision\":5", StringComparison.Ordinal)
+                                         && req.Body!.Contains($"\"tenant_id\":\"{tenant:D}\"",
+                                             StringComparison.Ordinal));
         Assert.Contains(requests, req => req.Method == HttpMethod.Post
-            && req.PathAndQuery.Contains("/_update/", StringComparison.Ordinal)
-            && req.Body!.Contains("\"revision\":4", StringComparison.Ordinal)
-            && req.Body!.Contains("\"is_active\":false", StringComparison.Ordinal));
+                                         && req.PathAndQuery.Contains("/_update/", StringComparison.Ordinal)
+                                         && req.Body!.Contains("\"revision\":4", StringComparison.Ordinal)
+                                         && req.Body!.Contains("\"is_active\":false", StringComparison.Ordinal));
 
         // 3. Zero-downtime переиндексация (BeginReindex → IndexRebuild → CompleteReindex) и SetOwnerActive.
         await search.BeginReindexAsync();
         await search.IndexRebuildAsync(snapshot, ownerIsActive: true);
         await search.CompleteReindexAsync();
         await search.SetOwnerActiveAsync(ownerId, isActive: false);
-        Assert.Contains(requests, req => req.PathAndQuery == "/_aliases" && req.Body!.Contains("catalog-products-rebuild", StringComparison.Ordinal));
-        Assert.Contains(requests, req => req.PathAndQuery.Contains("_update_by_query?conflicts=proceed", StringComparison.Ordinal));
+        Assert.Contains(requests,
+            req => req.PathAndQuery == "/_aliases" &&
+                   req.Body!.Contains("catalog-products-rebuild", StringComparison.Ordinal));
+        Assert.Contains(requests,
+            req => req.PathAndQuery.Contains("_update_by_query?conflicts=proceed", StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -355,8 +371,10 @@ public sealed class CatalogStep4InfrastructureTests
             .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
 
         var reader = provider.GetRequiredService<IProductSearchReader>();
-        var firstCriteria = new ProductSearchCriteria("  Phone ", " ELECTRONICS ", null, null, SearchSortOption.Relevance, 20, null);
-        var normalizedCriteria = new ProductSearchCriteria("phone", "electronics", null, null, SearchSortOption.Relevance, 20, null);
+        var firstCriteria = new ProductSearchCriteria("  Phone ", " ELECTRONICS ", null, null,
+            SearchSortOption.Relevance, 20, null);
+        var normalizedCriteria =
+            new ProductSearchCriteria("phone", "electronics", null, null, SearchSortOption.Relevance, 20, null);
 
         // 1. Одинаковый канонический SHA-256 ключ при разном регистре и пробелах.
         Assert.Equal(SearchCacheKeyBuilder.Build(firstCriteria), SearchCacheKeyBuilder.Build(normalizedCriteria));
@@ -374,7 +392,10 @@ public sealed class CatalogStep4InfrastructureTests
         Assert.Contains("hit", cacheMetrics);
 
         // 4. Запрос с курсором всегда обходит кэш (bypass).
-        var withCursor = firstCriteria with { Cursor = new SearchCursor(SearchSortOption.Relevance, 1.5, Guid.NewGuid()) };
+        var withCursor = firstCriteria with
+        {
+            Cursor = new SearchCursor(SearchSortOption.Relevance, 1.5, Guid.NewGuid())
+        };
         await reader.SearchAsync(withCursor);
         Assert.Equal(2, inner.Calls);
         Assert.Contains("bypass", cacheMetrics);
@@ -399,7 +420,9 @@ public sealed class CatalogStep4InfrastructureTests
         // 1. Валидные сигнатуры JPEG, PNG и WebP проходят проверку magic bytes даже на non-seekable потоке.
         byte[] jpegPayload = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0xAA, 0xBB];
         using (var nonSeekable = new NonSeekableStream(jpegPayload))
-        await using (var wrapped = await ImageHeaderValidator.ValidateAndWrapAsync(nonSeekable, "image/jpeg", jpegPayload.Length, 1024))
+        await using (var wrapped =
+                     await ImageHeaderValidator.ValidateAndWrapAsync(nonSeekable, "image/jpeg", jpegPayload.Length,
+                         1024))
         {
             using var copy = new MemoryStream();
             await wrapped.CopyToAsync(copy);
@@ -422,7 +445,8 @@ public sealed class CatalogStep4InfrastructureTests
         // 3. Подмена Content-Length (заявлено 14 байт, а в потоке больше лимита) пресекается PrefixedBoundedReadStream.
         byte[] oversizedJpeg = [0xFF, 0xD8, 0xFF, .. new byte[100]];
         using (var spoofedLength = new NonSeekableStream(oversizedJpeg))
-        await using (var bounded = await ImageHeaderValidator.ValidateAndWrapAsync(spoofedLength, "image/jpeg", 14, maxBytes: 32))
+        await using (var bounded =
+                     await ImageHeaderValidator.ValidateAndWrapAsync(spoofedLength, "image/jpeg", 14, maxBytes: 32))
         {
             using var sink = new MemoryStream();
             await Assert.ThrowsAsync<InvalidDataException>(() => bounded.CopyToAsync(sink));
@@ -446,7 +470,8 @@ public sealed class CatalogStep4InfrastructureTests
         var valueTask = urlBuilder.BuildPresignedUrlAsync("catalog-images", "products/123/image");
         Assert.True(valueTask.IsCompletedSuccessfully);
         var url = await valueTask;
-        Assert.StartsWith("https://cdn.productsflow.local/catalog-images/products/123/image", url, StringComparison.Ordinal);
+        Assert.StartsWith("https://cdn.productsflow.local/catalog-images/products/123/image", url,
+            StringComparison.Ordinal);
         Assert.Contains("X-Amz-Signature=", url, StringComparison.Ordinal);
     }
 
@@ -463,7 +488,8 @@ public sealed class CatalogStep4InfrastructureTests
             .AddSingleton<IConfiguration>(configuration)
             .AddCatalogApplication()
             .AddCatalogSqlServerPersistence(configureOptions: o =>
-                o.ConnectionString = "Server=localhost;Database=catalog_write;User Id=sa;Password=Test1234!;Encrypt=False")
+                o.ConnectionString =
+                    "Server=localhost;Database=catalog_write;User Id=sa;Password=Test1234!;Encrypt=False")
             .AddCatalogReadModelPostgres(configureOptions: o =>
                 o.ConnectionString = "Host=localhost;Database=catalog_read_model;Username=postgres;Password=postgres")
             .AddCatalogSearch(
@@ -586,7 +612,8 @@ public sealed class CatalogStep4InfrastructureTests
     {
         await using var provider = new ServiceCollection()
             .AddCatalogApplication()
-            .AddCatalogInfrastructure("Host=localhost;Database=catalog_transitional;Username=postgres;Password=postgres")
+            .AddCatalogInfrastructure(
+                "Host=localhost;Database=catalog_transitional;Username=postgres;Password=postgres")
             .AddCatalogIdentityClient(new Uri("http://identity.local:8080"))
             .Services
             .BuildServiceProvider(new ServiceProviderOptions
@@ -595,7 +622,8 @@ public sealed class CatalogStep4InfrastructureTests
                 ValidateOnBuild = true
             });
 
-        Assert.NotNull(provider.GetRequiredService<IDbContextFactory<ProductsFlow.Catalog.Infrastructure.Persistence.CatalogDbContext>>());
+        Assert.NotNull(provider
+            .GetRequiredService<IDbContextFactory<ProductsFlow.Catalog.Infrastructure.Persistence.CatalogDbContext>>());
         Assert.NotNull(provider.GetRequiredService<ProductsFlow.Catalog.Domain.Repositories.IProductImageReader>());
         Assert.NotNull(provider.GetRequiredService<ProductsFlow.Catalog.Domain.UnitOfWork.ICatalogUnitOfWorkFactory>());
 
@@ -643,7 +671,12 @@ public sealed class CatalogStep4InfrastructureTests
     private sealed class InMemorySearchCacheStore : ISearchCacheStore
     {
         private readonly Dictionary<string, string> store = new(StringComparer.Ordinal);
-        internal bool FailReads { get; set; }
+
+        internal bool FailReads
+        {
+            get;
+            set;
+        }
 
         public Task<string?> GetStringAsync(string key, CancellationToken cancellationToken = default)
         {
@@ -658,7 +691,8 @@ public sealed class CatalogStep4InfrastructureTests
             }
         }
 
-        public Task SetStringAsync(string key, string payload, TimeSpan ttl, CancellationToken cancellationToken = default)
+        public Task SetStringAsync(string key, string payload, TimeSpan ttl,
+            CancellationToken cancellationToken = default)
         {
             lock (this.store)
             {
@@ -676,7 +710,12 @@ public sealed class CatalogStep4InfrastructureTests
         public override bool CanSeek => false;
         public override bool CanWrite => false;
         public override long Length => throw new NotSupportedException();
-        public override long Position { get => this.position; set => throw new NotSupportedException(); }
+
+        public override long Position
+        {
+            get => this.position;
+            set => throw new NotSupportedException();
+        }
 
         public override int Read(byte[] buffer, int offset, int count)
         {
@@ -691,7 +730,10 @@ public sealed class CatalogStep4InfrastructureTests
             return available;
         }
 
-        public override void Flush() { }
+        public override void Flush()
+        {
+        }
+
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();

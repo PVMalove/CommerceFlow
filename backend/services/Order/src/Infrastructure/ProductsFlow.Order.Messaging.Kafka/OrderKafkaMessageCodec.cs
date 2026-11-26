@@ -1,39 +1,37 @@
-using System.Globalization;
-using System.Text;
 using Confluent.Kafka;
+using ProductsFlow.Messaging.Kafka.Serialization;
 
 namespace ProductsFlow.Order.Messaging.Kafka;
 
 /// <summary>
-/// Кодек сериализации и разбора сообщений <see cref="Message{TKey, TValue}"/> для Apache Kafka:
-/// формирует <c>PartitionKey = OrderId</c>, UTF-8 JSON-тело и стандартные заголовки (<c>event-id</c>,
-/// <c>event-type</c>, <c>order-id</c>, <c>schema-version</c>, <c>traceparent</c>).
+/// Кодек сериализации и разбора сообщений <see cref="OrderKafkaEnvelope"/> поверх платформенного <see cref="KafkaMessageCodec"/>:
+/// фиксирует <c>PartitionKey = OrderId</c> и валидирует заголовок <c>order-id</c> как непустой <see cref="Guid"/>.
 /// </summary>
 public static class OrderKafkaMessageCodec
 {
     /// <summary>Заголовок уникального идентификатора события (для дедупликации на стороне консьюмера).</summary>
-    public const string EventIdHeader = "event-id";
+    public const string EventIdHeader = KafkaHeaders.EventId;
 
     /// <summary>Заголовок версионированного имени события или команды.</summary>
-    public const string EventTypeHeader = "event-type";
+    public const string EventTypeHeader = KafkaHeaders.EventType;
 
     /// <summary>Заголовок идентификатора заказа.</summary>
     public const string OrderIdHeader = "order-id";
 
     /// <summary>Заголовок версии схемы полезной нагрузки.</summary>
-    public const string SchemaVersionHeader = "schema-version";
+    public const string SchemaVersionHeader = KafkaHeaders.SchemaVersion;
 
     /// <summary>Заголовок MIME-типа полезной нагрузки.</summary>
-    public const string ContentTypeHeader = "content-type";
+    public const string ContentTypeHeader = KafkaHeaders.ContentType;
 
     /// <summary>Заголовок W3C Trace Context для распределённой трассировки OpenTelemetry через Kafka.</summary>
-    public const string TraceParentHeader = "traceparent";
+    public const string TraceParentHeader = KafkaHeaders.TraceParent;
 
     /// <summary>Заголовок причины маршрутизации сообщения в DLQ-топик.</summary>
-    public const string DeadLetterReasonHeader = "dlq-reason";
+    public const string DeadLetterReasonHeader = KafkaHeaders.DeadLetterReason;
 
     /// <summary>Заголовок исходного топика для DLQ-сообщений.</summary>
-    public const string SourceTopicHeader = "dlq-source-topic";
+    public const string SourceTopicHeader = KafkaHeaders.SourceTopic;
 
     /// <summary>
     /// Кодирует <see cref="OrderKafkaEnvelope"/> в сообщение <c>Confluent.Kafka</c>.
@@ -44,36 +42,16 @@ public static class OrderKafkaMessageCodec
     public static Message<string, byte[]> Encode(OrderKafkaEnvelope envelope, int schemaVersion = 1)
     {
         ArgumentNullException.ThrowIfNull(envelope);
-        ArgumentException.ThrowIfNullOrWhiteSpace(envelope.EventType);
-        ArgumentException.ThrowIfNullOrWhiteSpace(envelope.PayloadJson);
 
-        if (envelope.EventId == Guid.Empty)
-        {
-            throw new ArgumentException("EventId must not be empty.", nameof(envelope));
-        }
+        var platformEnvelope = new KafkaEnvelope(
+            envelope.EventId,
+            envelope.EventType,
+            OrderKafkaTopics.FormatOrderPartitionKey(envelope.OrderId),
+            envelope.PayloadJson,
+            envelope.OccurredAtUtc,
+            envelope.TraceContext);
 
-        var partitionKey = OrderKafkaTopics.FormatOrderPartitionKey(envelope.OrderId);
-        var headers = new Headers
-        {
-            { EventIdHeader, Encoding.UTF8.GetBytes(envelope.EventId.ToString("D")) },
-            { EventTypeHeader, Encoding.UTF8.GetBytes(envelope.EventType) },
-            { OrderIdHeader, Encoding.UTF8.GetBytes(partitionKey) },
-            { SchemaVersionHeader, Encoding.UTF8.GetBytes(schemaVersion.ToString(CultureInfo.InvariantCulture)) },
-            { ContentTypeHeader, "application/json"u8.ToArray() }
-        };
-
-        if (!string.IsNullOrWhiteSpace(envelope.TraceContext))
-        {
-            headers.Add(TraceParentHeader, Encoding.UTF8.GetBytes(envelope.TraceContext));
-        }
-
-        return new Message<string, byte[]>
-        {
-            Key = partitionKey,
-            Value = Encoding.UTF8.GetBytes(envelope.PayloadJson),
-            Timestamp = new Timestamp(envelope.OccurredAtUtc),
-            Headers = headers
-        };
+        return KafkaMessageCodec.Encode(platformEnvelope, schemaVersion, OrderIdHeader);
     }
 
     /// <summary>
@@ -89,50 +67,30 @@ public static class OrderKafkaMessageCodec
         out string? failureReason)
     {
         envelope = null;
-        if (message is null || message.Value is null || message.Value.Length == 0)
+        if (!KafkaMessageCodec.TryDecode(message, out var platformEnvelope, out failureReason, OrderIdHeader)
+            || platformEnvelope is null)
         {
-            failureReason = "empty_payload";
+            if (failureReason == "missing_partition_key")
+            {
+                failureReason = "invalid_order_id";
+            }
+
             return false;
         }
 
-        var eventIdRaw = TryGetHeader(message.Headers, EventIdHeader);
-        if (!Guid.TryParse(eventIdRaw, out var eventId) || eventId == Guid.Empty)
-        {
-            failureReason = "invalid_event_id_header";
-            return false;
-        }
-
-        var eventType = TryGetHeader(message.Headers, EventTypeHeader);
-        if (string.IsNullOrWhiteSpace(eventType))
-        {
-            failureReason = "missing_event_type_header";
-            return false;
-        }
-
-        var orderIdRaw = TryGetHeader(message.Headers, OrderIdHeader) ?? message.Key;
-        if (!Guid.TryParse(orderIdRaw, out var orderId) || orderId == Guid.Empty)
+        if (!Guid.TryParse(platformEnvelope.PartitionKey, out var orderId) || orderId == Guid.Empty)
         {
             failureReason = "invalid_order_id";
             return false;
         }
 
-        string payloadJson;
-        try
-        {
-            payloadJson = Encoding.UTF8.GetString(message.Value);
-        }
-        catch (ArgumentException)
-        {
-            failureReason = "invalid_utf8_payload";
-            return false;
-        }
-
-        var traceContext = TryGetHeader(message.Headers, TraceParentHeader);
-        var occurredAt = message.Timestamp.Type != TimestampType.NotAvailable
-            ? new DateTimeOffset(message.Timestamp.UtcDateTime, TimeSpan.Zero)
-            : DateTimeOffset.UnixEpoch;
-
-        envelope = new OrderKafkaEnvelope(eventId, eventType, orderId, payloadJson, occurredAt, traceContext);
+        envelope = new OrderKafkaEnvelope(
+            platformEnvelope.EventId,
+            platformEnvelope.EventType,
+            orderId,
+            platformEnvelope.PayloadJson,
+            platformEnvelope.OccurredAtUtc,
+            platformEnvelope.TraceContext);
         failureReason = null;
         return true;
     }
@@ -143,13 +101,6 @@ public static class OrderKafkaMessageCodec
     /// <param name="headers">Набор заголовков сообщения Kafka.</param>
     /// <param name="name">Имя заголовка.</param>
     /// <returns>Значение заголовка либо <c>null</c>.</returns>
-    public static string? TryGetHeader(Headers? headers, string name)
-    {
-        if (headers is null || !headers.TryGetLastBytes(name, out var bytes) || bytes is null || bytes.Length == 0)
-        {
-            return null;
-        }
-
-        return Encoding.UTF8.GetString(bytes);
-    }
+    public static string? TryGetHeader(Headers? headers, string name) =>
+        KafkaHeaders.TryGet(headers, name);
 }

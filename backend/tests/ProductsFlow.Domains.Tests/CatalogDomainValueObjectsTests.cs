@@ -103,12 +103,14 @@ public sealed class CatalogDomainValueObjectsTests
         var size = ImageSizeBytes.Create(1024).Value;
 
         var first = ProductImage.Create(productId, "key-1", ImageContentType.Png, size, BaseTime, BaseTime).Value;
-        var second = ProductImage.Create(productId, "key-2", ImageContentType.Webp, size, BaseTime, BaseTime.AddMinutes(1)).Value;
+        var second = ProductImage
+            .Create(productId, "key-2", ImageContentType.Webp, size, BaseTime, BaseTime.AddMinutes(1)).Value;
 
         Assert.Equal(first, second);
         Assert.Equal(first.GetHashCode(), second.GetHashCode());
 
-        var invalidRange = ProductImage.Create(productId, "key-1", ImageContentType.Png, size, BaseTime, BaseTime.AddSeconds(-1));
+        var invalidRange = ProductImage.Create(productId, "key-1", ImageContentType.Png, size, BaseTime,
+            BaseTime.AddSeconds(-1));
         Assert.Equal("invalid_timestamp", invalidRange.Error.Code);
     }
 
@@ -119,7 +121,8 @@ public sealed class CatalogDomainValueObjectsTests
     public void PureStateEvolverComputesTransitionsDeterministically()
     {
         var evolver = new ProductStateEvolver();
-        var product = Product.Create(Guid.NewGuid(), "Keyboard", "Mechanical", 150m, "Hardware", Guid.NewGuid(), BaseTime).Value;
+        var product = Product
+            .Create(Guid.NewGuid(), "Keyboard", "Mechanical", 150m, "Hardware", Guid.NewGuid(), BaseTime).Value;
         Assert.True(product.Update(BaseTime.AddMinutes(1), price: 175m).IsSuccess);
         Assert.True(product.Deactivate(BaseTime.AddMinutes(2)).IsSuccess);
         Assert.True(product.MarkDeleted(BaseTime.AddMinutes(3)).IsSuccess);

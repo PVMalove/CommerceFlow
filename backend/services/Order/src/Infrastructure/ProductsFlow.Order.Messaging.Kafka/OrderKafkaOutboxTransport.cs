@@ -1,14 +1,13 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using Confluent.Kafka;
 using ProductsFlow.Kernel.Platform.Outbox;
+using ProductsFlow.Messaging.Kafka.Outbox;
 
 namespace ProductsFlow.Order.Messaging.Kafka;
 
 /// <summary>
 /// Адаптер <see cref="IOutboxTransport"/> поверх Apache Kafka (<see cref="IOrderEventProducer"/>).
-/// Вычисляет детерминированный <c>EventId</c> по записи outbox (для идемпотентной дедупликации при ретраях)
+/// Вычисляет детерминированный <c>EventId</c> через платформенный <see cref="KafkaOutboxEventId"/>
 /// и возвращает <c>false</c> при временной ошибке брокера <see cref="ProduceException{TKey, TValue}"/> без падения воркера.
 /// </summary>
 /// <param name="producer">Продюсер событий Order в Apache Kafka.</param>
@@ -47,17 +46,10 @@ public sealed class OrderKafkaOutboxTransport(IOrderEventProducer producer) : IO
 
     /// <summary>
     /// Формирует стабильный детерминированный идентификатор события из первичного ключа outbox и агрегата,
-    /// чтобы повторная отправка того же <see cref="OutboxMessage"/> сохраняла одинаковый заголовок <c>event-id</c>.
+    /// делегируя расчёт общему платформенному <see cref="KafkaOutboxEventId.CreateDeterministic"/>.
     /// </summary>
     /// <param name="message">Запись Transactional Outbox.</param>
     /// <returns>Детерминированный непустой <see cref="Guid"/>.</returns>
-    public static Guid CreateDeterministicEventId(OutboxMessage message)
-    {
-        ArgumentNullException.ThrowIfNull(message);
-
-        var material = $"{message.Id}:{message.AggregateId:D}:{message.EventType}";
-        Span<byte> hash = stackalloc byte[32];
-        SHA256.HashData(Encoding.UTF8.GetBytes(material), hash);
-        return new Guid(hash[..16]);
-    }
+    public static Guid CreateDeterministicEventId(OutboxMessage message) =>
+        KafkaOutboxEventId.CreateDeterministic(message);
 }

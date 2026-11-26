@@ -8,7 +8,8 @@ internal static class IdentityReactivationCompletion
     internal static async Task<bool> RecordAsync(NpgsqlDataSource source, Guid userId, Guid operationId,
         Guid keycloakLease, CancellationToken cancellationToken)
     {
-        await using var unit = await PostgresIdentityUnitOfWork.BeginAsync(source, cancellationToken: cancellationToken);
+        await using var unit =
+            await PostgresIdentityUnitOfWork.BeginAsync(source, cancellationToken: cancellationToken);
         var user = await unit.Users.GetForUpdateAsync(userId, cancellationToken);
         if (user?.PendingReactivationId != operationId)
         {

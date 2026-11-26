@@ -21,17 +21,26 @@ public sealed class OrderLine : Entity<OrderLineId>
     /// <summary>
     /// Строго типизированный идентификатор товара.
     /// </summary>
-    public ProductId ProductId { get; }
+    public ProductId ProductId
+    {
+        get;
+    }
 
     /// <summary>
     /// Положительное количество единиц товара.
     /// </summary>
-    public LineQuantity Quantity { get; }
+    public LineQuantity Quantity
+    {
+        get;
+    }
 
     /// <summary>
     /// Неотрицательная точная цена единицы товара в рублях (<see cref="decimal"/>).
     /// </summary>
-    public Money UnitPrice { get; }
+    public Money UnitPrice
+    {
+        get;
+    }
 
     /// <summary>
     /// Создаёт строку заказа с проверкой всех доменных Value Objects.

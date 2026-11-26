@@ -12,30 +12,30 @@ public sealed class IdentityLeasedOutbox(NpgsqlDataSource dataSource) : IOutboxT
     private readonly PostgresOutboxFactory transactions = new(dataSource);
 
     private const string ClaimSql = """
-        WITH pending AS (
-            SELECT id FROM outbox_messages
-            WHERE published_at IS NULL AND COALESCE(next_attempt_at, occurred_at) <= @now
-            ORDER BY COALESCE(next_attempt_at, occurred_at), id
-            LIMIT @limit FOR UPDATE SKIP LOCKED
-        ), claimed AS (
-            UPDATE outbox_messages AS message
-            SET lease_id = @lease, next_attempt_at = @until
-            FROM pending
-            WHERE message.id = pending.id
-            RETURNING message.id, message.aggregate_type, message.aggregate_id, message.event_type,
-                      message.payload, message.occurred_at, message.attempts, message.trace_context
-        )
-        SELECT * FROM claimed ORDER BY id;
-        """;
+                                    WITH pending AS (
+                                        SELECT id FROM outbox_messages
+                                        WHERE published_at IS NULL AND COALESCE(next_attempt_at, occurred_at) <= @now
+                                        ORDER BY COALESCE(next_attempt_at, occurred_at), id
+                                        LIMIT @limit FOR UPDATE SKIP LOCKED
+                                    ), claimed AS (
+                                        UPDATE outbox_messages AS message
+                                        SET lease_id = @lease, next_attempt_at = @until
+                                        FROM pending
+                                        WHERE message.id = pending.id
+                                        RETURNING message.id, message.aggregate_type, message.aggregate_id, message.event_type,
+                                                  message.payload, message.occurred_at, message.attempts, message.trace_context
+                                    )
+                                    SELECT * FROM claimed ORDER BY id;
+                                    """;
 
     private const string CompleteSql = """
-        UPDATE outbox_messages AS message
-        SET published_at = outcome.published_at, attempts = outcome.attempts,
-            next_attempt_at = outcome.next_attempt_at, lease_id = NULL
-        FROM jsonb_to_recordset(@outcomes) AS outcome(
-            id bigint, published_at timestamptz, attempts integer, next_attempt_at timestamptz)
-        WHERE message.id = outcome.id AND message.lease_id = @lease AND message.published_at IS NULL;
-        """;
+                                       UPDATE outbox_messages AS message
+                                       SET published_at = outcome.published_at, attempts = outcome.attempts,
+                                           next_attempt_at = outcome.next_attempt_at, lease_id = NULL
+                                       FROM jsonb_to_recordset(@outcomes) AS outcome(
+                                           id bigint, published_at timestamptz, attempts integer, next_attempt_at timestamptz)
+                                       WHERE message.id = outcome.id AND message.lease_id = @lease AND message.published_at IS NULL;
+                                       """;
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<OutboxMessage>> ClaimAsync(
@@ -51,7 +51,7 @@ public sealed class IdentityLeasedOutbox(NpgsqlDataSource dataSource) : IOutboxT
         while (await reader.ReadAsync(cancellationToken))
         {
             var payload = JsonSerializer.Deserialize<Dictionary<string, object?>>(reader.GetString(4))
-                ?? throw new InvalidDataException("Identity outbox payload must be an object.");
+                          ?? throw new InvalidDataException("Identity outbox payload must be an object.");
             messages.Add(new OutboxMessage(
                 reader.GetInt64(0), reader.GetString(1), reader.GetGuid(2), reader.GetString(3), payload,
                 reader.GetFieldValue<DateTimeOffset>(5), Attempts: reader.GetInt32(6),
@@ -62,7 +62,8 @@ public sealed class IdentityLeasedOutbox(NpgsqlDataSource dataSource) : IOutboxT
     }
 
     /// <inheritdoc />
-    public async Task CompleteAsync(Guid leaseId, IReadOnlyList<OutboxMessage> messages, CancellationToken cancellationToken)
+    public async Task CompleteAsync(Guid leaseId, IReadOnlyList<OutboxMessage> messages,
+        CancellationToken cancellationToken)
     {
         var json = JsonSerializer.Serialize(messages.Select(message => new
         {

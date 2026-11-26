@@ -89,10 +89,10 @@ public sealed class GetProductCardQueryHandler(
             }
 
             isVisible = admin.Value
-                && visibilityPolicy.IsVisibleInCatalog(
-                    state,
-                    new Viewer(actorOwnerId, IsAdmin: true),
-                    record.OwnerIsActive);
+                        && visibilityPolicy.IsVisibleInCatalog(
+                            state,
+                            new Viewer(actorOwnerId, IsAdmin: true),
+                            record.OwnerIsActive);
         }
 
         if (!isVisible)

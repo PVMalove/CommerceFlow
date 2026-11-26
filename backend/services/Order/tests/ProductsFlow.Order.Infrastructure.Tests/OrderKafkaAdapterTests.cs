@@ -82,10 +82,14 @@ public sealed class OrderKafkaAdapterTests
 
         var encoded = OrderKafkaMessageCodec.Encode(envelope);
         Assert.Equal(orderId.ToString("D"), encoded.Key);
-        Assert.Equal("order.completed.v1", OrderKafkaMessageCodec.TryGetHeader(encoded.Headers, OrderKafkaMessageCodec.EventTypeHeader));
-        Assert.Equal(eventId.ToString("D"), OrderKafkaMessageCodec.TryGetHeader(encoded.Headers, OrderKafkaMessageCodec.EventIdHeader));
-        Assert.Equal("1", OrderKafkaMessageCodec.TryGetHeader(encoded.Headers, OrderKafkaMessageCodec.SchemaVersionHeader));
-        Assert.Equal("application/json", OrderKafkaMessageCodec.TryGetHeader(encoded.Headers, OrderKafkaMessageCodec.ContentTypeHeader));
+        Assert.Equal("order.completed.v1",
+            OrderKafkaMessageCodec.TryGetHeader(encoded.Headers, OrderKafkaMessageCodec.EventTypeHeader));
+        Assert.Equal(eventId.ToString("D"),
+            OrderKafkaMessageCodec.TryGetHeader(encoded.Headers, OrderKafkaMessageCodec.EventIdHeader));
+        Assert.Equal("1",
+            OrderKafkaMessageCodec.TryGetHeader(encoded.Headers, OrderKafkaMessageCodec.SchemaVersionHeader));
+        Assert.Equal("application/json",
+            OrderKafkaMessageCodec.TryGetHeader(encoded.Headers, OrderKafkaMessageCodec.ContentTypeHeader));
 
         Assert.True(OrderKafkaMessageCodec.TryDecode(encoded, out var decoded, out var error));
         Assert.Null(error);
@@ -97,7 +101,8 @@ public sealed class OrderKafkaAdapterTests
         Assert.Equal(envelope.TraceContext, decoded.TraceContext);
 
         // Повреждённое сообщение без обязательных заголовков не бросает исключение, а возвращает причину для DLQ.
-        Assert.False(OrderKafkaMessageCodec.TryDecode(new Message<string, byte[]> { Key = "k", Value = "{}"u8.ToArray() }, out _, out var missingHeader));
+        Assert.False(OrderKafkaMessageCodec.TryDecode(
+            new Message<string, byte[]> { Key = "k", Value = "{}"u8.ToArray() }, out _, out var missingHeader));
         Assert.Equal("invalid_event_id_header", missingHeader);
     }
 
@@ -267,7 +272,8 @@ public sealed class OrderKafkaAdapterTests
         var validConfig = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["OrderPostgres:ConnectionString"] = "Host=localhost;Port=5432;Database=orders;Username=order_app;Password=secret",
+                ["OrderPostgres:ConnectionString"] =
+                    "Host=localhost;Port=5432;Database=orders;Username=order_app;Password=secret",
                 ["OrderPostgres:MaxPoolSize"] = "40",
                 ["OrderPostgres:MinPoolSize"] = "4",
                 ["OrderPostgres:ConnectionIdleLifetimeSeconds"] = "120"
@@ -286,7 +292,10 @@ public sealed class OrderKafkaAdapterTests
 
     private sealed class RecordingReplyHandler : IOrderKafkaReplyHandler
     {
-        public List<OrderKafkaEnvelope> Handled { get; } = [];
+        public List<OrderKafkaEnvelope> Handled
+        {
+            get;
+        } = [];
 
         public Task HandleAsync(OrderKafkaEnvelope envelope, CancellationToken cancellationToken = default)
         {
@@ -304,10 +313,28 @@ public sealed class OrderKafkaAdapterTests
 
     private sealed class FakeConfluentProducer : IProducer<string, byte[]>
     {
-        public List<(string Topic, Message<string, byte[]> Message)> SentMessages { get; } = [];
-        public bool FailNextProduce { get; set; }
-        public bool Flushed { get; private set; }
-        public bool Disposed { get; private set; }
+        public List<(string Topic, Message<string, byte[]> Message)> SentMessages
+        {
+            get;
+        } = [];
+
+        public bool FailNextProduce
+        {
+            get;
+            set;
+        }
+
+        public bool Flushed
+        {
+            get;
+            private set;
+        }
+
+        public bool Disposed
+        {
+            get;
+            private set;
+        }
 
         public Handle Handle => throw new NotSupportedException();
         public string Name => "fake-kafka-producer";
@@ -342,10 +369,12 @@ public sealed class OrderKafkaAdapterTests
             CancellationToken cancellationToken = default) =>
             ProduceAsync(topicPartition.Topic, message, cancellationToken);
 
-        public void Produce(string topic, Message<string, byte[]> message, Action<DeliveryReport<string, byte[]>>? deliveryHandler = null) =>
+        public void Produce(string topic, Message<string, byte[]> message,
+            Action<DeliveryReport<string, byte[]>>? deliveryHandler = null) =>
             throw new NotSupportedException();
 
-        public void Produce(TopicPartition topicPartition, Message<string, byte[]> message, Action<DeliveryReport<string, byte[]>>? deliveryHandler = null) =>
+        public void Produce(TopicPartition topicPartition, Message<string, byte[]> message,
+            Action<DeliveryReport<string, byte[]>>? deliveryHandler = null) =>
             throw new NotSupportedException();
 
         public int Poll(TimeSpan timeout) => 0;
@@ -363,10 +392,17 @@ public sealed class OrderKafkaAdapterTests
         public void CommitTransaction() => throw new NotSupportedException();
         public void AbortTransaction(TimeSpan timeout) => throw new NotSupportedException();
         public void AbortTransaction() => throw new NotSupportedException();
-        public void SendOffsetsToTransaction(IEnumerable<TopicPartitionOffset> offsets, IConsumerGroupMetadata groupMetadata, TimeSpan timeout) =>
+
+        public void SendOffsetsToTransaction(IEnumerable<TopicPartitionOffset> offsets,
+            IConsumerGroupMetadata groupMetadata, TimeSpan timeout) =>
             throw new NotSupportedException();
+
         public int AddBrokers(string brokers) => 0;
-        public void SetSaslCredentials(string username, string password) { }
+
+        public void SetSaslCredentials(string username, string password)
+        {
+        }
+
         public void Dispose() => Disposed = true;
     }
 }

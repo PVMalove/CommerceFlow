@@ -128,17 +128,18 @@ public static class Inject
     {
         services.AddOptions<KeycloakIdentityExchangeOptions>().Configure(configure)
             .Validate(options => options.Authority is { IsAbsoluteUri: true } uri && uri.UserInfo.Length == 0
-                && uri.Query.Length == 0 && uri.Fragment.Length == 0 && !uri.AbsolutePath.EndsWith('/')
-                && (uri.Scheme == "https" || (allowLoopbackHttp && uri.IsLoopback && uri.Scheme == "http"))
-                && !string.IsNullOrWhiteSpace(options.ClientId) && !string.IsNullOrWhiteSpace(options.ClientSecret)
-                && !string.IsNullOrWhiteSpace(options.Audience) && !string.IsNullOrWhiteSpace(options.Scope)
-                && !string.Equals(options.Audience, options.ClientId, StringComparison.Ordinal),
+                    && uri.Query.Length == 0 && uri.Fragment.Length == 0 && !uri.AbsolutePath.EndsWith('/')
+                    && (uri.Scheme == "https" || (allowLoopbackHttp && uri.IsLoopback && uri.Scheme == "http"))
+                    && !string.IsNullOrWhiteSpace(options.ClientId) && !string.IsNullOrWhiteSpace(options.ClientSecret)
+                    && !string.IsNullOrWhiteSpace(options.Audience) && !string.IsNullOrWhiteSpace(options.Scope)
+                    && !string.Equals(options.Audience, options.ClientId, StringComparison.Ordinal),
                 "Keycloak token exchange requires the realm, Catalog client credentials and a separate profile audience.")
             .ValidateOnStart();
 
         services.AddOptions<CatalogIdentityClientOptions>()
             .Validate(options => options.BaseAddress is { } uri
-                && (uri.Scheme == "https" || (allowLoopbackHttp && uri.IsLoopback && uri.Scheme == "http")),
+                                 && (uri.Scheme == "https" ||
+                                     (allowLoopbackHttp && uri.IsLoopback && uri.Scheme == "http")),
                 "The Identity profile endpoint requires HTTPS in Keycloak mode.")
             .ValidateOnStart();
 

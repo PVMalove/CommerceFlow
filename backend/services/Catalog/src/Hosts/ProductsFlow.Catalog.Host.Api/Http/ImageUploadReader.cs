@@ -31,17 +31,26 @@ public sealed class ImageUploadPayload : IAsyncDisposable
     /// <summary>
     /// Готовый транспортный отказ (<c>413</c>, <c>415</c>, <c>422</c>), если HTTP-поток некорректен; иначе <c>null</c>.
     /// </summary>
-    public IResult? ErrorResult { get; }
+    public IResult? ErrorResult
+    {
+        get;
+    }
 
     /// <summary>
     /// Точный размер загруженного содержимого в байтах.
     /// </summary>
-    public long ContentLengthBytes { get; }
+    public long ContentLengthBytes
+    {
+        get;
+    }
 
     /// <summary>
     /// Нормализованный MIME-тип (<c>image/jpeg</c>, <c>image/png</c>, <c>image/webp</c>).
     /// </summary>
-    public string ContentType { get; }
+    public string ContentType
+    {
+        get;
+    }
 
     /// <summary>
     /// Преобразует считанный поток в прикладную команду <see cref="UpsertProductImageCommand"/>.
@@ -151,7 +160,9 @@ public sealed class ImageUploadReader(CatalogHttpResults results)
             return ImageUploadPayload.Success(pooledStream!, pooledStream!.Length, partContentType, ownsStream: true);
         }
 
-        return ImageUploadPayload.Failed(results.Validation([new("file", "Файл изображения не найден в multipart-запросе")]));
+        return ImageUploadPayload.Failed(results.Validation([
+            new("file", "Файл изображения не найден в multipart-запросе")
+        ]));
     }
 
     private ImageUploadPayload ReadDirectBinary(HttpRequest request, MediaTypeHeaderValue mediaType)

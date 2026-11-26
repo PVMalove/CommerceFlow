@@ -16,29 +16,49 @@ public sealed class OrderPostgresOptions
     /// Строка подключения к базе данных PostgreSQL сервиса Order; не подлежит логированию.
     /// </summary>
     [Required]
-    public string ConnectionString { get; set; } = string.Empty;
+    public string ConnectionString
+    {
+        get;
+        set;
+    } = string.Empty;
 
     /// <summary>
     /// Таймаут выполнения команд PostgreSQL в секундах.
     /// </summary>
     [Range(1, 300)]
-    public int CommandTimeoutSeconds { get; set; } = 30;
+    public int CommandTimeoutSeconds
+    {
+        get;
+        set;
+    } = 30;
 
     /// <summary>
     /// Максимальный размер пула соединений Npgsql (применяется, если не задан явно в строке подключения).
     /// </summary>
     [Range(1, 500)]
-    public int MaxPoolSize { get; set; } = 50;
+    public int MaxPoolSize
+    {
+        get;
+        set;
+    } = 50;
 
     /// <summary>
     /// Минимальный размер пула соединений Npgsql.
     /// </summary>
     [Range(0, 100)]
-    public int MinPoolSize { get; set; } = 2;
+    public int MinPoolSize
+    {
+        get;
+        set;
+    } = 2;
 
     /// <summary>
     /// Время жизни простаивающего соединения в пуле Npgsql (в секундах).
     /// </summary>
     [Range(10, 3600)]
-    public int ConnectionIdleLifetimeSeconds { get; set; } = 300;
+    public int ConnectionIdleLifetimeSeconds
+    {
+        get;
+        set;
+    } = 300;
 }

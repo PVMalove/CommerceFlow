@@ -29,16 +29,30 @@ namespace ProductsFlow.Order.Infrastructure.Tests;
 /// </summary>
 public sealed class OrderArchitectureTests
 {
-    private static readonly Assembly DomainAssembly = typeof(global::ProductsFlow.Order.Domain.Aggregates.Order).Assembly;
-    private static readonly Assembly ApplicationAssembly = typeof(global::ProductsFlow.Order.Application.Inject).Assembly;
-    private static readonly Assembly PostgresAssembly = typeof(global::ProductsFlow.Order.Persistence.Postgres.Inject).Assembly;
-    private static readonly Assembly CatalogClientAssembly = typeof(global::ProductsFlow.Order.CatalogClient.Inject).Assembly;
+    private static readonly Assembly DomainAssembly =
+        typeof(global::ProductsFlow.Order.Domain.Aggregates.Order).Assembly;
+
+    private static readonly Assembly ApplicationAssembly =
+        typeof(global::ProductsFlow.Order.Application.Inject).Assembly;
+
+    private static readonly Assembly PostgresAssembly =
+        typeof(global::ProductsFlow.Order.Persistence.Postgres.Inject).Assembly;
+
+    private static readonly Assembly CatalogClientAssembly =
+        typeof(global::ProductsFlow.Order.CatalogClient.Inject).Assembly;
+
     private static readonly Assembly KafkaAssembly = typeof(global::ProductsFlow.Order.Messaging.Kafka.Inject).Assembly;
     private static readonly Assembly SagasAssembly = typeof(global::ProductsFlow.Order.Sagas.Inject).Assembly;
     private static readonly Assembly ApiAssembly = typeof(global::ProductsFlow.Order.Host.Api.Inject).Assembly;
-    private static readonly Assembly MigratorAssembly = typeof(global::ProductsFlow.Order.Host.Migrator.Inject).Assembly;
-    private static readonly Assembly OutboxWorkerAssembly = typeof(global::ProductsFlow.Order.Host.OutboxWorker.Inject).Assembly;
-    private static readonly Assembly SagaWorkerAssembly = typeof(global::ProductsFlow.Order.Host.SagaWorker.Inject).Assembly;
+
+    private static readonly Assembly
+        MigratorAssembly = typeof(global::ProductsFlow.Order.Host.Migrator.Inject).Assembly;
+
+    private static readonly Assembly OutboxWorkerAssembly =
+        typeof(global::ProductsFlow.Order.Host.OutboxWorker.Inject).Assembly;
+
+    private static readonly Assembly SagaWorkerAssembly =
+        typeof(global::ProductsFlow.Order.Host.SagaWorker.Inject).Assembly;
 
     /// <summary>
     /// Проверяет, что <c>ProductsFlow.Order.Domain</c> не ссылается на инфраструктурные библиотеки,
@@ -60,6 +74,8 @@ public sealed class OrderArchitectureTests
             "MassTransit",
             "RabbitMQ",
             "Confluent.Kafka",
+            "ProductsFlow.Messaging.Kafka",
+            "ProductsFlow.Messaging.RabbitMq",
             "System.Text.Json",
             "OpenTelemetry",
             "ProductsFlow.Order.Application",
@@ -91,6 +107,8 @@ public sealed class OrderArchitectureTests
             "MassTransit",
             "RabbitMQ",
             "Confluent.Kafka",
+            "ProductsFlow.Messaging.Kafka",
+            "ProductsFlow.Messaging.RabbitMq",
             "System.Text.Json",
             "OpenTelemetry",
             "ProductsFlow.Order.Infrastructure",
@@ -183,7 +201,8 @@ public sealed class OrderArchitectureTests
             .Where(type =>
                 type.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
                     .Any(ctor => ctor.GetParameters().Any(p => p.ParameterType == typeof(IHttpContextAccessor)))
-                || type.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static)
+                || type.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance |
+                                  BindingFlags.Static)
                     .Any(field => field.FieldType == typeof(IHttpContextAccessor)))
             .Select(type => type.FullName)
             .ToArray();
@@ -201,14 +220,17 @@ public sealed class OrderArchitectureTests
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["OrderPostgres:ConnectionString"] = "Host=localhost;Port=5432;Database=orders;Username=order_app;Password=secret",
+                ["OrderPostgres:ConnectionString"] =
+                    "Host=localhost;Port=5432;Database=orders;Username=order_app;Password=secret",
                 ["OrderCatalogClient:BaseAddress"] = "http://catalog-service:8000",
                 ["OrderKafka:BootstrapServers"] = "kafka:9092",
                 ["OrderApi:AllowLegacyIdentityTokens"] = "true",
                 ["Identity:BaseAddress"] = "http://identity-api:8000",
-                ["OrderMigrator:SagaConnectionString"] = "Host=localhost;Port=5432;Database=orders;Username=order_migrator;Password=secret",
+                ["OrderMigrator:SagaConnectionString"] =
+                    "Host=localhost;Port=5432;Database=orders;Username=order_migrator;Password=secret",
                 ["OrderOutboxWorker:Enabled"] = "true",
-                ["OrderSagaWorker:ConnectionString"] = "Host=localhost;Port=5432;Database=orders;Username=order_saga;Password=secret",
+                ["OrderSagaWorker:ConnectionString"] =
+                    "Host=localhost;Port=5432;Database=orders;Username=order_saga;Password=secret",
                 ["OrderSagaWorker:RabbitMqAddress"] = "amqp://rabbitmq:5672/",
                 ["OrderSagaWorker:RabbitMqUsername"] = "guest",
                 ["OrderSagaWorker:RabbitMqPassword"] = "guest"

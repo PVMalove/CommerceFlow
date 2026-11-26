@@ -16,17 +16,29 @@ public sealed class OrderMigratorOptions
     /// Строка подключения PostgreSQL для схемы состояния саги (<c>order_saga</c>); не подлежит логированию.
     /// </summary>
     [Required]
-    public string SagaConnectionString { get; set; } = string.Empty;
+    public string SagaConnectionString
+    {
+        get;
+        set;
+    } = string.Empty;
 
     /// <summary>
     /// Путь к SQL-скрипту инициализации основной схемы Order (<c>001_initial.sql</c>).
     /// </summary>
     [Required]
-    public string InitialScriptPath { get; set; } = "Migrations/001_initial.sql";
+    public string InitialScriptPath
+    {
+        get;
+        set;
+    } = "Migrations/001_initial.sql";
 
     /// <summary>
     /// Таймаут выполнения SQL-команд миграции в секундах.
     /// </summary>
     [Range(1, 600)]
-    public int CommandTimeoutSeconds { get; set; } = 60;
+    public int CommandTimeoutSeconds
+    {
+        get;
+        set;
+    } = 60;
 }

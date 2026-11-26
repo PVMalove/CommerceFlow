@@ -16,11 +16,19 @@ public sealed class CatalogSqlServerOptions
     /// Строка подключения к отдельной базе MS SQL Server сервиса Catalog; не подлежит логированию.
     /// </summary>
     [Required]
-    public string ConnectionString { get; set; } = string.Empty;
+    public string ConnectionString
+    {
+        get;
+        set;
+    } = string.Empty;
 
     /// <summary>
     /// Таймаут команд EF Core в секундах.
     /// </summary>
     [Range(1, 300)]
-    public int CommandTimeoutSeconds { get; set; } = 30;
+    public int CommandTimeoutSeconds
+    {
+        get;
+        set;
+    } = 30;
 }

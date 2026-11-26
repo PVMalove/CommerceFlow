@@ -36,7 +36,8 @@ public static class OrderSagaTransitionPolicy
     /// <param name="status">Текущий статус заказа.</param>
     /// <param name="existingAuthorizationId">Уже сохранённый идентификатор авторизации либо <c>null</c>.</param>
     /// <returns><c>true</c>, если запись поздней авторизации допустима.</returns>
-    public static bool CanRecordLateAuthorization(OrderStatus status, PaymentAuthorizationId? existingAuthorizationId) =>
+    public static bool
+        CanRecordLateAuthorization(OrderStatus status, PaymentAuthorizationId? existingAuthorizationId) =>
         status is OrderStatus.Cancelled or OrderStatus.Expired && existingAuthorizationId is null;
 
     /// <summary>

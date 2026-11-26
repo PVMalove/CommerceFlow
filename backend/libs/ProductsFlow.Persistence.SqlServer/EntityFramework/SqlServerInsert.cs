@@ -39,7 +39,8 @@ public static class SqlServerInsert
                 },
                 cancellationToken);
         }
-        catch (DbUpdateException exception) when (SqlServerErrorHelper.IsUniqueViolation(exception, constraintOrIndexName))
+        catch (DbUpdateException exception) when (SqlServerErrorHelper.IsUniqueViolation(exception,
+                                                      constraintOrIndexName))
         {
             context.Entry(entity).State = EntityState.Detached;
             return false;

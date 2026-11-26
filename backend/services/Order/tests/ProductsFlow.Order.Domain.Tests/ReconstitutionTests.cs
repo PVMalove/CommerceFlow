@@ -50,7 +50,8 @@ public sealed class ReconstitutionTests
     public void CartSnapshotPreservesCheckoutLockAndIsIndependentOfLaterChanges()
     {
         var cart = Cart.Create(CartId.NewId(), CustomerId.Create(Guid.NewGuid()).Value, CreatedAt).Value;
-        var line = cart.AddLine(CartLineId.NewId(), ProductId.Create(Guid.NewGuid()).Value, LineQuantity.Create(2).Value, CreatedAt).Value;
+        var line = cart.AddLine(CartLineId.NewId(), ProductId.Create(Guid.NewGuid()).Value,
+            LineQuantity.Create(2).Value, CreatedAt).Value;
         var orderId = OrderId.NewId();
         Assert.True(cart.LockForCheckout(orderId).IsSuccess);
 

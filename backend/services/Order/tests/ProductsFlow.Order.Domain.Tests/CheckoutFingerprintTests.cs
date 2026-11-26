@@ -37,8 +37,10 @@ public sealed class CheckoutFingerprintTests
     public void FingerprintDoesNotDependOnLineOrder()
     {
         var cart = Cart.Create(CartId.NewId(), CustomerId.Create(Guid.NewGuid()).Value, DateTimeOffset.UnixEpoch).Value;
-        _ = cart.AddLine(CartLineId.NewId(), ProductId.Create(Guid.NewGuid()).Value, LineQuantity.Create(1).Value, DateTimeOffset.UnixEpoch).Value;
-        _ = cart.AddLine(CartLineId.NewId(), ProductId.Create(Guid.NewGuid()).Value, LineQuantity.Create(2).Value, DateTimeOffset.UnixEpoch).Value;
+        _ = cart.AddLine(CartLineId.NewId(), ProductId.Create(Guid.NewGuid()).Value, LineQuantity.Create(1).Value,
+            DateTimeOffset.UnixEpoch).Value;
+        _ = cart.AddLine(CartLineId.NewId(), ProductId.Create(Guid.NewGuid()).Value, LineQuantity.Create(2).Value,
+            DateTimeOffset.UnixEpoch).Value;
         Assert.Equal(CheckoutFingerprint.Compute(cart.Lines), CheckoutFingerprint.Compute(cart.Lines.Reverse()));
     }
 }

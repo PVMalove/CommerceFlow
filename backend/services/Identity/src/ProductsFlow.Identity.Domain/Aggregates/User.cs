@@ -80,13 +80,25 @@ public sealed class User
     }
 
     /// <summary>Операция, ожидающая подтверждения барьера Catalog и отзыва Keycloak.</summary>
-    public Guid? PendingDeactivationId { get; private set; }
+    public Guid? PendingDeactivationId
+    {
+        get;
+        private set;
+    }
 
     /// <summary>Операция, ожидающая подтверждения включения профиля в Keycloak.</summary>
-    public Guid? PendingReactivationId { get; private set; }
+    public Guid? PendingReactivationId
+    {
+        get;
+        private set;
+    }
 
     /// <summary>Ревизия сохранённого состояния.</summary>
-    public long Version { get; private set; }
+    public long Version
+    {
+        get;
+        private set;
+    }
 
     /// <summary>
     /// Накопленные доменные события; чтение не очищает буфер.

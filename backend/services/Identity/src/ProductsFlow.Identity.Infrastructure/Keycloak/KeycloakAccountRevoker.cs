@@ -34,7 +34,8 @@ public sealed class KeycloakAccountRevoker(HttpClient client, KeycloakRevocation
             }
 
             var userUri = $"{adminRealm}/users/{subject:D}";
-            var (enabled, profileFailure) = await VerifyProfileAsync(userUri, subject, userId, token!, cancellationToken);
+            var (enabled, profileFailure) =
+                await VerifyProfileAsync(userUri, subject, userId, token!, cancellationToken);
             if (profileFailure is { } mismatch)
             {
                 return mismatch;
@@ -83,7 +84,8 @@ public sealed class KeycloakAccountRevoker(HttpClient client, KeycloakRevocation
             }
 
             var userUri = $"{adminRealm}/users/{subject:D}";
-            var (enabled, profileFailure) = await VerifyProfileAsync(userUri, subject, userId, token!, cancellationToken);
+            var (enabled, profileFailure) =
+                await VerifyProfileAsync(userUri, subject, userId, token!, cancellationToken);
             if (profileFailure is { } mismatch)
             {
                 return mismatch;
@@ -125,7 +127,8 @@ public sealed class KeycloakAccountRevoker(HttpClient client, KeycloakRevocation
             }
 
             var userUri = $"{adminRealm}/users/{subject:D}";
-            var (enabled, profileFailure) = await VerifyProfileAsync(userUri, subject, userId, token!, cancellationToken);
+            var (enabled, profileFailure) =
+                await VerifyProfileAsync(userUri, subject, userId, token!, cancellationToken);
             return profileFailure is { } mismatch
                 ? (null, mismatch)
                 : (new KeycloakProfileInspection(enabled), null);
@@ -146,7 +149,8 @@ public sealed class KeycloakAccountRevoker(HttpClient client, KeycloakRevocation
             new("client_secret", options.RevocationClientSecret),
             new("scope", "kc-admin-api")
         ]);
-        using var grant = await client.PostAsync(issuer + "/protocol/openid-connect/token", credentials, cancellationToken);
+        using var grant =
+            await client.PostAsync(issuer + "/protocol/openid-connect/token", credentials, cancellationToken);
         if (grant.StatusCode != HttpStatusCode.OK)
         {
             return (null, Failure(grant.StatusCode));
@@ -205,7 +209,8 @@ public sealed class KeycloakAccountRevoker(HttpClient client, KeycloakRevocation
                     continue;
                 }
 
-                using var deleted = await SendAsync(HttpMethod.Delete, $"{adminRealm}/sessions/{session}?isOffline=true",
+                using var deleted = await SendAsync(HttpMethod.Delete,
+                    $"{adminRealm}/sessions/{session}?isOffline=true",
                     token, null, cancellationToken);
                 if (deleted.StatusCode is not (HttpStatusCode.NoContent or HttpStatusCode.NotFound))
                 {
@@ -259,9 +264,10 @@ public sealed class KeycloakAccountRevoker(HttpClient client, KeycloakRevocation
     private static string ReadOfflineSession(JsonElement entry, Guid subject)
     {
         if (!TryGetId(entry, "userId", out var user) || user != subject
-            || !entry.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String
-            || id.GetString() is not { Length: > 0 and <= 256 } session
-            || !IsSessionId(session))
+                                                     || !entry.TryGetProperty("id", out var id) ||
+                                                     id.ValueKind != JsonValueKind.String
+                                                     || id.GetString() is not { Length: > 0 and <= 256 } session
+                                                     || !IsSessionId(session))
         {
             throw new JsonException("Expected an offline session belonging to the verified subject.");
         }
@@ -286,11 +292,15 @@ public sealed class KeycloakAccountRevoker(HttpClient client, KeycloakRevocation
     {
         enabled = false;
         if (!TryGetId(profile, "id", out var id) || id != subject
-            || !profile.TryGetProperty("enabled", out var state) || state.ValueKind is not (JsonValueKind.True or JsonValueKind.False)
-            || !profile.TryGetProperty("attributes", out var attributes) || attributes.ValueKind != JsonValueKind.Object
-            || !attributes.TryGetProperty("pf_user_id", out var binding) || binding.ValueKind != JsonValueKind.Array
-            || binding.GetArrayLength() != 1 || binding[0].ValueKind != JsonValueKind.String
-            || !binding[0].TryGetGuid(out var boundUser) || boundUser != userId)
+                                                 || !profile.TryGetProperty("enabled", out var state) ||
+                                                 state.ValueKind is not (JsonValueKind.True or JsonValueKind.False)
+                                                 || !profile.TryGetProperty("attributes", out var attributes) ||
+                                                 attributes.ValueKind != JsonValueKind.Object
+                                                 || !attributes.TryGetProperty("pf_user_id", out var binding) ||
+                                                 binding.ValueKind != JsonValueKind.Array
+                                                 || binding.GetArrayLength() != 1 ||
+                                                 binding[0].ValueKind != JsonValueKind.String
+                                                 || !binding[0].TryGetGuid(out var boundUser) || boundUser != userId)
         {
             return false;
         }
@@ -303,7 +313,8 @@ public sealed class KeycloakAccountRevoker(HttpClient client, KeycloakRevocation
     {
         id = Guid.Empty;
         return element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var field)
-            && field.ValueKind == JsonValueKind.String && field.TryGetGuid(out id) && id != Guid.Empty;
+                                                         && field.ValueKind == JsonValueKind.String &&
+                                                         field.TryGetGuid(out id) && id != Guid.Empty;
     }
 
     private static string? ReadAccessToken(JsonElement grant) =>
@@ -311,7 +322,8 @@ public sealed class KeycloakAccountRevoker(HttpClient client, KeycloakRevocation
         && grant.TryGetProperty("access_token", out var field) && field.ValueKind == JsonValueKind.String
         && field.GetString() is { Length: > 0 and <= 16 * 1024 } token
         && AuthenticationHeaderValue.TryParse("Bearer " + token, out _)
-            ? token : null;
+            ? token
+            : null;
 
     private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string uri, string token, HttpContent? content,
         CancellationToken cancellationToken, HttpCompletionOption completion = HttpCompletionOption.ResponseContentRead)
@@ -321,7 +333,8 @@ public sealed class KeycloakAccountRevoker(HttpClient client, KeycloakRevocation
         return await client.SendAsync(request, completion, cancellationToken);
     }
 
-    private static async Task<JsonDocument> ReadAsync(HttpResponseMessage response, CancellationToken cancellationToken) =>
+    private static async Task<JsonDocument>
+        ReadAsync(HttpResponseMessage response, CancellationToken cancellationToken) =>
         JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(cancellationToken), JsonOptions);
 
     private static string AdminRealm(string issuer)
@@ -336,5 +349,6 @@ public sealed class KeycloakAccountRevoker(HttpClient client, KeycloakRevocation
 
     private static KeycloakRevocationFailure Failure(HttpStatusCode status) =>
         status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
-            ? KeycloakRevocationFailure.AccessDenied : KeycloakRevocationFailure.Unavailable;
+            ? KeycloakRevocationFailure.AccessDenied
+            : KeycloakRevocationFailure.Unavailable;
 }

@@ -12,27 +12,32 @@ public sealed class OrderFailureReason : Enumeration
     /// <summary>
     /// Ни один товар корзины не был подтверждён складом при резервировании.
     /// </summary>
-    public static readonly OrderFailureReason NoItemsAvailable = new(1, "NO_ITEMS_AVAILABLE", requiresCompensation: false, isCustomerInitiated: false);
+    public static readonly OrderFailureReason NoItemsAvailable =
+        new(1, "NO_ITEMS_AVAILABLE", requiresCompensation: false, isCustomerInitiated: false);
 
     /// <summary>
     /// Платёжный провайдер отклонил авторизацию суммы заказа.
     /// </summary>
-    public static readonly OrderFailureReason PaymentDeclined = new(2, "PAYMENT_DECLINED", requiresCompensation: true, isCustomerInitiated: false);
+    public static readonly OrderFailureReason PaymentDeclined =
+        new(2, "PAYMENT_DECLINED", requiresCompensation: true, isCustomerInitiated: false);
 
     /// <summary>
     /// Истёк таймаут ожидания авторизации платежа.
     /// </summary>
-    public static readonly OrderFailureReason PaymentTimedOut = new(3, "PAYMENT_TIMED_OUT", requiresCompensation: true, isCustomerInitiated: false);
+    public static readonly OrderFailureReason PaymentTimedOut =
+        new(3, "PAYMENT_TIMED_OUT", requiresCompensation: true, isCustomerInitiated: false);
 
     /// <summary>
     /// Заказ отменён покупателем до начала списания средств.
     /// </summary>
-    public static readonly OrderFailureReason CancelledByCustomer = new(4, "CANCELLED_BY_CUSTOMER", requiresCompensation: true, isCustomerInitiated: true);
+    public static readonly OrderFailureReason CancelledByCustomer =
+        new(4, "CANCELLED_BY_CUSTOMER", requiresCompensation: true, isCustomerInitiated: true);
 
     /// <summary>
     /// Истёк срок удержания складского резерва до завершения оформления.
     /// </summary>
-    public static readonly OrderFailureReason ReservationExpired = new(5, "RESERVATION_EXPIRED", requiresCompensation: false, isCustomerInitiated: false);
+    public static readonly OrderFailureReason ReservationExpired =
+        new(5, "RESERVATION_EXPIRED", requiresCompensation: false, isCustomerInitiated: false);
 
     private OrderFailureReason(int id, string name, bool requiresCompensation, bool isCustomerInitiated)
         : base(id, name)
@@ -44,12 +49,18 @@ public sealed class OrderFailureReason : Enumeration
     /// <summary>
     /// Признак того, что данная причина обычно требует компенсационных команд саги.
     /// </summary>
-    public bool RequiresCompensation { get; }
+    public bool RequiresCompensation
+    {
+        get;
+    }
 
     /// <summary>
     /// Признак того, что завершение инициировано самим покупателем.
     /// </summary>
-    public bool IsCustomerInitiated { get; }
+    public bool IsCustomerInitiated
+    {
+        get;
+    }
 
     /// <summary>
     /// Возвращает все зарегистрированные причины завершения заказа.

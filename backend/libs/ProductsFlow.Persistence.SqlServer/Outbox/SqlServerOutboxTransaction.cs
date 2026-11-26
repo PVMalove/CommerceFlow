@@ -16,30 +16,30 @@ internal sealed class SqlServerOutboxTransaction(
     int commandTimeoutSeconds) : IOutboxTransaction
 {
     private const string ClaimSql = """
-        SELECT TOP (@limit)
-            id,
-            aggregate_type,
-            aggregate_id,
-            event_type,
-            payload,
-            occurred_at,
-            published_at,
-            attempts,
-            next_attempt_at,
-            trace_context
-        FROM dbo.outbox_messages WITH (UPDLOCK, READPAST, ROWLOCK)
-        WHERE published_at IS NULL
-          AND (next_attempt_at IS NULL OR next_attempt_at <= @now)
-        ORDER BY id ASC;
-        """;
+                                    SELECT TOP (@limit)
+                                        id,
+                                        aggregate_type,
+                                        aggregate_id,
+                                        event_type,
+                                        payload,
+                                        occurred_at,
+                                        published_at,
+                                        attempts,
+                                        next_attempt_at,
+                                        trace_context
+                                    FROM dbo.outbox_messages WITH (UPDLOCK, READPAST, ROWLOCK)
+                                    WHERE published_at IS NULL
+                                      AND (next_attempt_at IS NULL OR next_attempt_at <= @now)
+                                    ORDER BY id ASC;
+                                    """;
 
     private const string SaveSql = """
-        UPDATE dbo.outbox_messages
-        SET published_at = @published_at,
-            attempts = @attempts,
-            next_attempt_at = @next_attempt_at
-        WHERE id = @id;
-        """;
+                                   UPDATE dbo.outbox_messages
+                                   SET published_at = @published_at,
+                                       attempts = @attempts,
+                                       next_attempt_at = @next_attempt_at
+                                   WHERE id = @id;
+                                   """;
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<OutboxMessage>> ClaimUnpublishedAsync(
@@ -70,7 +70,7 @@ internal sealed class SqlServerOutboxTransaction(
     {
         var payloadJson = reader.GetString(4);
         var payload = JsonSerializer.Deserialize<Dictionary<string, object?>>(payloadJson)
-            ?? throw new InvalidDataException("Outbox payload must be a JSON object.");
+                      ?? throw new InvalidDataException("Outbox payload must be a JSON object.");
 
         return new OutboxMessage(
             Id: reader.GetInt64(0),

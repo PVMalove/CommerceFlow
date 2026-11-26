@@ -30,7 +30,8 @@ public sealed class CartAndOrderUseCasesTests
         services.AddSingleton<ICheckoutTransactionFactory>(harness);
         services.AddSingleton<ICheckoutUnitOfWorkFactory>(harness);
         services.AddOrderAllUseCases();
-        var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+        var provider = services.BuildServiceProvider(new ServiceProviderOptions
+            { ValidateScopes = true, ValidateOnBuild = true });
         return (provider, harness);
     }
 
@@ -105,8 +106,10 @@ public sealed class CartAndOrderUseCasesTests
         harness.OrdersById[order.Id.Value] = order;
 
         // Владелец и админ видят заказ, чужой пользователь получает order_forbidden.
-        Assert.True((await getOrder.Handle(new GetOrderQuery(owner, order.Id.Value), CancellationToken.None)).IsSuccess);
-        Assert.True((await getOrder.Handle(new GetOrderQuery(admin, order.Id.Value), CancellationToken.None)).IsSuccess);
+        Assert.True((await getOrder.Handle(new GetOrderQuery(owner, order.Id.Value), CancellationToken.None))
+            .IsSuccess);
+        Assert.True((await getOrder.Handle(new GetOrderQuery(admin, order.Id.Value), CancellationToken.None))
+            .IsSuccess);
         Assert.Equal("order_forbidden",
             (await getOrder.Handle(new GetOrderQuery(otherUser, order.Id.Value), CancellationToken.None)).Error.Code);
 
@@ -129,7 +132,8 @@ public sealed class CartAndOrderUseCasesTests
         pivotOrder.ApplyAllocationResult();
         harness.OrdersById[pivotOrder.Id.Value] = pivotOrder;
 
-        var cannotCancel = await cancelOrder.Handle(new CancelOrderCommand(owner, pivotOrder.Id.Value), CancellationToken.None);
+        var cannotCancel =
+            await cancelOrder.Handle(new CancelOrderCommand(owner, pivotOrder.Id.Value), CancellationToken.None);
         Assert.Equal("order_cannot_be_cancelled", cannotCancel.Error.Code);
     }
 }

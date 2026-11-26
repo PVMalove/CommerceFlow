@@ -12,9 +12,12 @@ internal readonly record struct ListProductsRequest(
     [property: FromQuery(Name = "limit")] string? Limit,
     [property: FromQuery(Name = "after")] string? After,
     [property: FromQuery(Name = "before")] string? Before,
-    [property: FromQuery(Name = "category")] string? Category,
-    [property: FromQuery(Name = "min_price")] string? MinPrice,
-    [property: FromQuery(Name = "max_price")] string? MaxPrice,
+    [property: FromQuery(Name = "category")]
+    string? Category,
+    [property: FromQuery(Name = "min_price")]
+    string? MinPrice,
+    [property: FromQuery(Name = "max_price")]
+    string? MaxPrice,
     [property: FromQuery(Name = "sort")] string? Sort)
 {
     public ListProductsQuery ToQuery() => new(

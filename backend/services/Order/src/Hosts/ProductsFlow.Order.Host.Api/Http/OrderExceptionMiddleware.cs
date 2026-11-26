@@ -44,7 +44,8 @@ public sealed class OrderExceptionMiddleware(
                 context.Request.Method,
                 context.Request.Path.Value ?? string.Empty,
                 exception);
-            await results.Failure(StatusCodes.Status500InternalServerError, "INTERNAL_SERVER_ERROR", "Внутренняя ошибка сервера")
+            await results.Failure(StatusCodes.Status500InternalServerError, "INTERNAL_SERVER_ERROR",
+                    "Внутренняя ошибка сервера")
                 .ExecuteAsync(context);
         }
     }

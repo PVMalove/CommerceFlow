@@ -18,30 +18,30 @@ public sealed class SqlServerOutboxTransactionFactory(
     IOptionsMonitor<SqlServerPersistenceOptions>? optionsMonitor = null) : IOutboxTransactionFactory, ILeasedOutbox
 {
     private const string ClaimSql = """
-        ;WITH pending AS (
-            SELECT TOP (@limit) *
-            FROM dbo.outbox_messages WITH (UPDLOCK, READPAST, READCOMMITTEDLOCK)
-            WHERE published_at IS NULL
-              AND (next_attempt_at IS NULL OR next_attempt_at <= @now)
-            ORDER BY next_attempt_at, id
-        )
-        UPDATE pending
-        SET lease_id = @lease_id, next_attempt_at = @lease_until
-        OUTPUT inserted.id, inserted.aggregate_type, inserted.aggregate_id, inserted.event_type,
-               inserted.payload, inserted.occurred_at, inserted.published_at, inserted.attempts,
-               inserted.next_attempt_at, inserted.trace_context;
-        """;
+                                    ;WITH pending AS (
+                                        SELECT TOP (@limit) *
+                                        FROM dbo.outbox_messages WITH (UPDLOCK, READPAST, READCOMMITTEDLOCK)
+                                        WHERE published_at IS NULL
+                                          AND (next_attempt_at IS NULL OR next_attempt_at <= @now)
+                                        ORDER BY next_attempt_at, id
+                                    )
+                                    UPDATE pending
+                                    SET lease_id = @lease_id, next_attempt_at = @lease_until
+                                    OUTPUT inserted.id, inserted.aggregate_type, inserted.aggregate_id, inserted.event_type,
+                                           inserted.payload, inserted.occurred_at, inserted.published_at, inserted.attempts,
+                                           inserted.next_attempt_at, inserted.trace_context;
+                                    """;
 
     private const string CompleteSql = """
-        UPDATE message
-        SET published_at = outcome.published_at, attempts = outcome.attempts,
-            next_attempt_at = outcome.next_attempt_at, lease_id = NULL
-        FROM dbo.outbox_messages AS message
-        INNER JOIN OPENJSON(@outcomes) WITH (
-            id bigint, published_at datetimeoffset, attempts int, next_attempt_at datetimeoffset
-        ) AS outcome ON outcome.id = message.id
-        WHERE message.lease_id = @lease_id AND message.published_at IS NULL;
-        """;
+                                       UPDATE message
+                                       SET published_at = outcome.published_at, attempts = outcome.attempts,
+                                           next_attempt_at = outcome.next_attempt_at, lease_id = NULL
+                                       FROM dbo.outbox_messages AS message
+                                       INNER JOIN OPENJSON(@outcomes) WITH (
+                                           id bigint, published_at datetimeoffset, attempts int, next_attempt_at datetimeoffset
+                                       ) AS outcome ON outcome.id = message.id
+                                       WHERE message.lease_id = @lease_id AND message.published_at IS NULL;
+                                       """;
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<OutboxMessage>> ClaimAsync(
@@ -69,7 +69,8 @@ public sealed class SqlServerOutboxTransactionFactory(
     }
 
     /// <inheritdoc />
-    public async Task CompleteAsync(Guid leaseId, IReadOnlyList<OutboxMessage> messages, CancellationToken cancellationToken)
+    public async Task CompleteAsync(Guid leaseId, IReadOnlyList<OutboxMessage> messages,
+        CancellationToken cancellationToken)
     {
         var json = JsonSerializer.Serialize(messages.Select(message => new
         {

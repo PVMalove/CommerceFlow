@@ -16,7 +16,8 @@ namespace ProductsFlow.Order.Application.Tests;
 /// </summary>
 public sealed class CheckoutCommandHandlerTests
 {
-    private static (ServiceProvider Provider, InMemoryOrderApplicationHarness Harness, ICommandHandler<CheckoutCommand, OrderView> Handler)
+    private static (ServiceProvider Provider, InMemoryOrderApplicationHarness Harness,
+        ICommandHandler<CheckoutCommand, OrderView> Handler)
         BuildSut()
     {
         var harness = new InMemoryOrderApplicationHarness();
@@ -26,7 +27,8 @@ public sealed class CheckoutCommandHandlerTests
         services.AddSingleton<ICheckoutTransactionFactory>(harness);
         services.AddOrderApplication();
 
-        var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+        var provider = services.BuildServiceProvider(new ServiceProviderOptions
+            { ValidateScopes = true, ValidateOnBuild = true });
         var handler = provider.GetRequiredService<ICommandHandler<CheckoutCommand, OrderView>>();
         return (provider, harness, handler);
     }
@@ -70,7 +72,8 @@ public sealed class CheckoutCommandHandlerTests
         var emptyResult = await handler.Handle(command, CancellationToken.None);
         Assert.Equal("empty_cart", emptyResult.Error.Code);
 
-        var cart = CartAggregate.Create(CartId.NewId(), CustomerId.Create(userId).Value, InMemoryOrderApplicationHarness.FixedUtcNow).Value;
+        var cart = CartAggregate.Create(CartId.NewId(), CustomerId.Create(userId).Value,
+            InMemoryOrderApplicationHarness.FixedUtcNow).Value;
         var line = cart.AddLine(CartLineId.NewId(), ProductId.Create(productId).Value, LineQuantity.Create(2).Value,
             InMemoryOrderApplicationHarness.FixedUtcNow).Value;
         harness.CartsByUser[userId] = cart;
@@ -114,7 +117,8 @@ public sealed class CheckoutCommandHandlerTests
 
         var userId = Guid.NewGuid();
         var productId = Guid.NewGuid();
-        var cart = CartAggregate.Create(CartId.NewId(), CustomerId.Create(userId).Value, InMemoryOrderApplicationHarness.FixedUtcNow).Value;
+        var cart = CartAggregate.Create(CartId.NewId(), CustomerId.Create(userId).Value,
+            InMemoryOrderApplicationHarness.FixedUtcNow).Value;
         cart.AddLine(CartLineId.NewId(), ProductId.Create(productId).Value, LineQuantity.Create(1).Value,
             InMemoryOrderApplicationHarness.FixedUtcNow);
         harness.CartsByUser[userId] = cart;

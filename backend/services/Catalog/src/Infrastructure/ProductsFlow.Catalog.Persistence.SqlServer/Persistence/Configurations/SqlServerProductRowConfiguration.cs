@@ -16,7 +16,8 @@ internal sealed class SqlServerProductRowConfiguration : IEntityTypeConfiguratio
         builder.HasKey(row => row.Id).HasName("PK_products");
         builder.Property(row => row.Id).HasColumnName("id").ValueGeneratedNever();
         builder.Property(row => row.Name).HasColumnName("name").HasMaxLength(200).IsRequired();
-        builder.Property(row => row.Description).HasColumnName("description").HasColumnType("nvarchar(max)").IsRequired();
+        builder.Property(row => row.Description).HasColumnName("description").HasColumnType("nvarchar(max)")
+            .IsRequired();
         builder.Property(row => row.Price).HasColumnName("price").HasColumnType("decimal(18,2)").IsRequired();
         builder.Property(row => row.Category).HasColumnName("category").HasMaxLength(200).IsRequired();
         builder.Property(row => row.UserId).HasColumnName("user_id").IsRequired();
@@ -67,7 +68,8 @@ internal sealed class SqlServerProductAuditRowConfiguration : IEntityTypeConfigu
         builder.Property(row => row.ProductId).HasColumnName("product_id").IsRequired();
         builder.Property(row => row.ActorUserId).HasColumnName("actor_user_id").HasMaxLength(64);
         builder.Property(row => row.Action).HasColumnName("action").HasMaxLength(64).IsRequired();
-        builder.Property(row => row.Description).HasColumnName("description").HasColumnType("nvarchar(max)").IsRequired();
+        builder.Property(row => row.Description).HasColumnName("description").HasColumnType("nvarchar(max)")
+            .IsRequired();
         builder.Property(row => row.CreatedAt).HasColumnName("created_at").IsRequired();
         builder.HasIndex(row => new { row.ProductId, row.CreatedAt, row.Id })
             .HasDatabaseName("IX_product_audit_product_created_id");

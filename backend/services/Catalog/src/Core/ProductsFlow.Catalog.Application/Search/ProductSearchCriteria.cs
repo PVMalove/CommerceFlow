@@ -22,5 +22,9 @@ public sealed record ProductSearchCriteria(
     SearchCursor? Cursor)
 {
     /// <summary>Tenant ресурса или запроса. Null используется для доверенных legacy-операций.</summary>
-    public Guid? TenantId { get; init; }
+    public Guid? TenantId
+    {
+        get;
+        init;
+    }
 }

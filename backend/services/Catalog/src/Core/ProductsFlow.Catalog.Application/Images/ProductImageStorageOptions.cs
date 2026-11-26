@@ -17,16 +17,28 @@ public sealed class ProductImageStorageOptions
     /// Имя бакета S3/MinIO для изображений товаров.
     /// </summary>
     [Required]
-    public string BucketName { get; set; } = "catalog-images";
+    public string BucketName
+    {
+        get;
+        set;
+    } = "catalog-images";
 
     /// <summary>
     /// Срок жизни временного подписанного URL изображения.
     /// </summary>
-    public TimeSpan PresignedUrlExpiry { get; set; } = TimeSpan.FromHours(1);
+    public TimeSpan PresignedUrlExpiry
+    {
+        get;
+        set;
+    } = TimeSpan.FromHours(1);
 
     /// <summary>
     /// Префикс общих seed-объектов в S3, которые не удаляются при замене или удалении картинки товара.
     /// </summary>
     [Required]
-    public string SeedKeyPrefix { get; set; } = "seed/";
+    public string SeedKeyPrefix
+    {
+        get;
+        set;
+    } = "seed/";
 }

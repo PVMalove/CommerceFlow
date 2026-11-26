@@ -282,11 +282,15 @@ public static class SupportInfrastructure
             var profileAudience = settings["Keycloak:ProfileAudience"] ?? "identity-profile";
             var profileScope = settings["Keycloak:ProfileScope"] ?? "identity-profile";
             if (string.IsNullOrWhiteSpace(supportAudience) || string.IsNullOrWhiteSpace(profileAudience)
-                || string.Equals(supportAudience, identityAudience, StringComparison.Ordinal)
-                || string.Equals(profileAudience, identityAudience, StringComparison.Ordinal)
-                || string.Equals(supportAudience, profileAudience, StringComparison.Ordinal))
+                                                           || string.Equals(supportAudience, identityAudience,
+                                                               StringComparison.Ordinal)
+                                                           || string.Equals(profileAudience, identityAudience,
+                                                               StringComparison.Ordinal)
+                                                           || string.Equals(supportAudience, profileAudience,
+                                                               StringComparison.Ordinal))
             {
-                throw new InvalidOperationException("Support, Identity API and Identity profile require distinct OIDC audiences.");
+                throw new InvalidOperationException(
+                    "Support, Identity API and Identity profile require distinct OIDC audiences.");
             }
 
             services.AddKeycloakTokenVerification(authority, supportAudience, allowLoopbackHttp);
@@ -300,11 +304,13 @@ public static class SupportInfrastructure
                     options.Scope = profileScope;
                 })
                 .Validate(options => options.Authority is { IsAbsoluteUri: true } uri && uri.UserInfo.Length == 0
-                    && uri.Query.Length == 0 && uri.Fragment.Length == 0 && !uri.AbsolutePath.EndsWith('/')
-                    && (uri.Scheme == Uri.UriSchemeHttps || (allowLoopbackHttp && uri.IsLoopback && uri.Scheme == Uri.UriSchemeHttp))
-                    && !string.IsNullOrWhiteSpace(options.ClientId) && !string.IsNullOrWhiteSpace(options.ClientSecret)
-                    && !string.IsNullOrWhiteSpace(options.Audience) && !string.IsNullOrWhiteSpace(options.Scope)
-                    && !string.Equals(options.Audience, options.ClientId, StringComparison.Ordinal),
+                        && uri.Query.Length == 0 && uri.Fragment.Length == 0 && !uri.AbsolutePath.EndsWith('/')
+                        && (uri.Scheme == Uri.UriSchemeHttps ||
+                            (allowLoopbackHttp && uri.IsLoopback && uri.Scheme == Uri.UriSchemeHttp))
+                        && !string.IsNullOrWhiteSpace(options.ClientId) &&
+                        !string.IsNullOrWhiteSpace(options.ClientSecret)
+                        && !string.IsNullOrWhiteSpace(options.Audience) && !string.IsNullOrWhiteSpace(options.Scope)
+                        && !string.Equals(options.Audience, options.ClientId, StringComparison.Ordinal),
                     "Keycloak token exchange requires the realm, Support client credentials and a separate profile audience.")
                 .ValidateOnStart();
 

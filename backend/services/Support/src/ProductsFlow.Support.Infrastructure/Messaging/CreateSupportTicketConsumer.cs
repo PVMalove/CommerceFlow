@@ -1,11 +1,11 @@
 using System.Diagnostics;
 using ProductsFlow.Kernel.Platform.Outbox;
 using ProductsFlow.Support.Application.Intakes;
-using ProductsFlow.Support.Api.Messaging;
 using MassTransit;
 using Microsoft.EntityFrameworkCore;
 using ProductsFlow.Support.Infrastructure.Persistence;
 using ProductsFlow.Support.Domain.Aggregates;
+using ProductsFlow.Support.Infrastructure.Wire;
 
 namespace ProductsFlow.Support.Infrastructure.Messaging;
 

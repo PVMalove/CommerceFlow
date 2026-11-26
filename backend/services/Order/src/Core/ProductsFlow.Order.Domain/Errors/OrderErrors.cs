@@ -56,14 +56,16 @@ public static class OrderErrors
     /// </summary>
     /// <returns>Ошибка валидации с кодом <c>invalid_line_quantity</c>.</returns>
     public static DomainError InvalidLineQuantity() =>
-        DomainError.Validation("invalid_line_quantity", "Количество единиц товара должно быть положительным", "quantity");
+        DomainError.Validation("invalid_line_quantity", "Количество единиц товара должно быть положительным",
+            "quantity");
 
     /// <summary>
     /// Возвращает ошибку переполнения количества товара при объединении строк.
     /// </summary>
     /// <returns>Ошибка валидации с кодом <c>line_quantity_overflow</c>.</returns>
     public static DomainError LineQuantityOverflow() =>
-        DomainError.Validation("line_quantity_overflow", "Суммарное количество единиц товара превышает допустимый предел",
+        DomainError.Validation("line_quantity_overflow",
+            "Суммарное количество единиц товара превышает допустимый предел",
             "quantity");
 
     /// <summary>
@@ -92,12 +94,14 @@ public static class OrderErrors
     /// </summary>
     /// <returns>Ошибка валидации с кодом <c>invalid_timestamp</c>.</returns>
     public static DomainError InvalidTimestamp() =>
-        DomainError.Validation("invalid_timestamp", "Требуется явная временная метка события или операции", "occurred_at");
+        DomainError.Validation("invalid_timestamp", "Требуется явная временная метка события или операции",
+            "occurred_at");
 
     /// <summary>
     /// Возвращает ошибку пустого идентификатора причины события (<c>causation_id</c>).
     /// </summary>
     /// <returns>Ошибка валидации с кодом <c>invalid_causation_id</c>.</returns>
     public static DomainError InvalidCausationId() =>
-        DomainError.Validation("invalid_causation_id", "Идентификатор причины события не может быть пустым", "causation_id");
+        DomainError.Validation("invalid_causation_id", "Идентификатор причины события не может быть пустым",
+            "causation_id");
 }

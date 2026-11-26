@@ -67,8 +67,9 @@ public sealed class SearchProductsQueryHandler(
 
         if (tenant is not null)
         {
-            await using var unit = await (transactions ?? throw new InvalidOperationException("Tenant image reader missing."))
-                .BeginAsync(cancellationToken: cancellationToken);
+            await using var unit =
+                await (transactions ?? throw new InvalidOperationException("Tenant image reader missing."))
+                    .BeginAsync(cancellationToken: cancellationToken);
             var scopedItems = await imageUrlAttacher.AttachAsync(page.Items, unit.Products, cancellationToken);
             return Result.Success<Page<ProductView>, DomainError>(new Page<ProductView>(scopedItems, page.PageInfo));
         }

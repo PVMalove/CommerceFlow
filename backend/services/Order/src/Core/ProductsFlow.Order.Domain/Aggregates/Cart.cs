@@ -31,12 +31,18 @@ public sealed class Cart : Entity<CartId>
     /// <summary>
     /// Строго типизированный идентификатор покупателя.
     /// </summary>
-    public CustomerId UserId { get; }
+    public CustomerId UserId
+    {
+        get;
+    }
 
     /// <summary>
     /// Явно зафиксированное время создания корзины в UTC.
     /// </summary>
-    public DateTimeOffset CreatedAtUtc { get; }
+    public DateTimeOffset CreatedAtUtc
+    {
+        get;
+    }
 
     /// <summary>
     /// Строки корзины, доступные только для чтения.

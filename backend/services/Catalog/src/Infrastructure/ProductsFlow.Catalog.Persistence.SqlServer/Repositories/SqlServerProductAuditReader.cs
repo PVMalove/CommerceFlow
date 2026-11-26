@@ -28,11 +28,11 @@ public sealed class SqlServerProductAuditReader(CatalogSqlServerDbContext contex
         if (beforeId is { } id)
         {
             query = from row in query
-                    from anchor in context.Audit
-                    where anchor.Id == id && anchor.ProductId == productId
-                        && (row.CreatedAt < anchor.CreatedAt
-                            || (row.CreatedAt == anchor.CreatedAt && row.Id < anchor.Id))
-                    select row;
+                from anchor in context.Audit
+                where anchor.Id == id && anchor.ProductId == productId
+                                      && (row.CreatedAt < anchor.CreatedAt
+                                          || (row.CreatedAt == anchor.CreatedAt && row.Id < anchor.Id))
+                select row;
         }
 
         return ReadAsync(query, limit, cancellationToken);
@@ -42,7 +42,8 @@ public sealed class SqlServerProductAuditReader(CatalogSqlServerDbContext contex
         IQueryable<SqlServerProductAuditRow> query, int? limit, CancellationToken cancellationToken)
     {
         var entries = new List<ProductAuditEntry>();
-        IQueryable<SqlServerProductAuditRow> rows = query.OrderByDescending(row => row.CreatedAt).ThenByDescending(row => row.Id);
+        IQueryable<SqlServerProductAuditRow> rows = query.OrderByDescending(row => row.CreatedAt)
+            .ThenByDescending(row => row.Id);
         if (limit.HasValue)
         {
             rows = rows.Take(limit.Value);

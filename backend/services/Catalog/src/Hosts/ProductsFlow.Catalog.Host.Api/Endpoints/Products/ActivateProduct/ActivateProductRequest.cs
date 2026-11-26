@@ -8,7 +8,8 @@ namespace ProductsFlow.Catalog.Api.Endpoints.Products.ActivateProduct;
 /// Параметры маршрута активации товара (<c>PATCH /api/v1/products/{productId}/activate</c>) с O(1) привязкой <see cref="AuthenticatedActor"/>.
 /// </summary>
 internal readonly record struct ActivateProductRequest(
-    [property: FromRoute(Name = "productId")] Guid ProductId,
+    [property: FromRoute(Name = "productId")]
+    Guid ProductId,
     AuthenticatedActor Actor)
 {
     public ActivateProductCommand ToCommand() => new(ProductId, Actor);

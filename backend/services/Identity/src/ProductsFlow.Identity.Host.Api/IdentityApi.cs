@@ -13,7 +13,7 @@ using ProductsFlow.Observability.Middleware;
 using ProductsFlow.Security.Identity;
 using ProductsFlow.Security.Identity.Configuration;
 
-namespace ProductsFlow.Identity.Api;
+namespace ProductsFlow.Identity.Host.Api;
 
 /// <summary>Административный HTTP API Identity и отдельный OIDC-профиль для Catalog.</summary>
 public static class IdentityApi
@@ -26,7 +26,7 @@ public static class IdentityApi
         bool allowLoopbackHttp = false)
     {
         var database = configuration.GetConnectionString("Identity")
-            ?? throw new InvalidOperationException("ConnectionStrings:Identity is required.");
+                       ?? throw new InvalidOperationException("ConnectionStrings:Identity is required.");
         var authority = configuration["Keycloak:Authority"] ?? "";
         var audience = configuration["Keycloak:IdentityAudience"] ?? "identity-api";
         var profile = configuration["Keycloak:ProfileAudience"] ?? "identity-profile";
@@ -34,11 +34,12 @@ public static class IdentityApi
         var support = configuration["Keycloak:SupportAudience"] ?? "support-api";
         var profileParties = ResolveProfileAuthorizedParties(configuration, catalog, support);
         if (string.IsNullOrWhiteSpace(profile) || profileParties.Count == 0
-            || string.Equals(profile, audience, StringComparison.Ordinal)
-            || profileParties.Contains(audience)
-            || profileParties.Contains(profile))
+                                               || string.Equals(profile, audience, StringComparison.Ordinal)
+                                               || profileParties.Contains(audience)
+                                               || profileParties.Contains(profile))
         {
-            throw new InvalidOperationException("Identity API, profile and downstream API clients require distinct OIDC audiences.");
+            throw new InvalidOperationException(
+                "Identity API, profile and downstream API clients require distinct OIDC audiences.");
         }
 
         services.AddSingleton(_ => NpgsqlDataSource.Create(database));
@@ -57,7 +58,8 @@ public static class IdentityApi
         services.AddSingleton<IdentitySloMetricsSampler>();
         services.AddHostedService(provider => provider.GetRequiredService<IdentitySloMetricsSampler>());
         services.AddAuthentication()
-            .AddScheme<IdentityBearerOptions, IdentityBearerHandler>(AdminScheme, options => options.Audience = audience)
+            .AddScheme<IdentityBearerOptions, IdentityBearerHandler>(AdminScheme,
+                options => options.Audience = audience)
             .AddScheme<IdentityBearerOptions, IdentityBearerHandler>(ProfileScheme, options =>
             {
                 options.Audience = profile;
@@ -65,7 +67,8 @@ public static class IdentityApi
             });
         services.AddAuthorizationBuilder()
             .AddPolicy(AdminScheme, policy => policy.AddAuthenticationSchemes(AdminScheme).RequireAuthenticatedUser())
-            .AddPolicy(ProfileScheme, policy => policy.AddAuthenticationSchemes(ProfileScheme).RequireAuthenticatedUser());
+            .AddPolicy(ProfileScheme,
+                policy => policy.AddAuthenticationSchemes(ProfileScheme).RequireAuthenticatedUser());
         services.AddProblemDetails();
         services.ConfigureHttpJsonOptions(options =>
             options.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower);
@@ -263,8 +266,8 @@ public static class IdentityApi
             context.Response.Headers.CacheControl = "no-store";
             var id = Actor(principal);
             await using var command = source.CreateCommand("""
-                SELECT role, is_active FROM users WHERE id = @id AND NOT is_deleted
-                """);
+                                                           SELECT role, is_active FROM users WHERE id = @id AND NOT is_deleted
+                                                           """);
             command.Parameters.AddWithValue("id", id);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             if (!await reader.ReadAsync(cancellationToken))
@@ -272,7 +275,8 @@ public static class IdentityApi
                 return Results.NotFound();
             }
 
-            return Results.Ok(new ApiResponse<object>(new { Id = id, Role = reader.GetString(0), IsActive = reader.GetBoolean(1) }));
+            return Results.Ok(new ApiResponse<object>(new
+                { Id = id, Role = reader.GetString(0), IsActive = reader.GetBoolean(1) }));
         }).RequireAuthorization(ProfileScheme);
 
         app.MapGet("/health/live", static () => Results.Ok()).AllowAnonymous();
@@ -296,7 +300,8 @@ public static class IdentityApi
         return app;
     }
 
-    private static Guid Actor(ClaimsPrincipal principal) => Guid.Parse(principal.FindFirstValue(ClaimTypes.NameIdentifier)!);
+    private static Guid Actor(ClaimsPrincipal principal) =>
+        Guid.Parse(principal.FindFirstValue(ClaimTypes.NameIdentifier)!);
 
     private static IResult Fail(DomainError error) =>
         Results.Json(ApiErrors.FromDomain(error), statusCode: ApiErrors.StatusCode(error.Type));

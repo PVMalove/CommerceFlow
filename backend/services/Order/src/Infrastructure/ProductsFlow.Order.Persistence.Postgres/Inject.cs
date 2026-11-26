@@ -66,7 +66,8 @@ public static class Inject
 
             if (!connectionStringBuilder.ShouldSerialize("Minimum Pool Size"))
             {
-                connectionStringBuilder.MinPoolSize = Math.Min(options.MinPoolSize, connectionStringBuilder.MaxPoolSize);
+                connectionStringBuilder.MinPoolSize =
+                    Math.Min(options.MinPoolSize, connectionStringBuilder.MaxPoolSize);
             }
 
             if (!connectionStringBuilder.ShouldSerialize("Connection Idle Lifetime"))

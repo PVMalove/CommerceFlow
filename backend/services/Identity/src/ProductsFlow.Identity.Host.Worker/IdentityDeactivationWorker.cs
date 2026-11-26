@@ -37,7 +37,8 @@ public sealed partial class IdentityDeactivationWorker(
                 await using var connection = await connections.CreateConnectionAsync(stoppingToken);
                 var confirmationQueue = await consumers.DeclareAsync(connection, "identity",
                     OwnerBarrierProof.ConfirmationQueue, [], Topology.DefaultRetryStages, stoppingToken);
-                var retryQueues = Topology.DefaultRetryStages.Keys.Select(stage => $"{confirmationQueue}.{stage}").ToArray();
+                var retryQueues = Topology.DefaultRetryStages.Keys.Select(stage => $"{confirmationQueue}.{stage}")
+                    .ToArray();
                 await using var subscription = await consumers.StartAsync(connection, confirmationQueue,
                     ConfirmAsync, retryQueues, stoppingToken);
                 await using var transport = await transports.CreateWithRoutingAsync(connection,
@@ -75,6 +76,7 @@ public sealed partial class IdentityDeactivationWorker(
     private async Task ConfirmAsync(IncomingEvent message, CancellationToken cancellationToken) =>
         _ = await confirmations.ApplyConfirmationAsync(message, cancellationToken);
 
-    [LoggerMessage(EventId = 1, Level = LogLevel.Warning, Message = "Identity worker reconnect scheduled ({ErrorType})")]
+    [LoggerMessage(EventId = 1, Level = LogLevel.Warning,
+        Message = "Identity worker reconnect scheduled ({ErrorType})")]
     private static partial void LogReconnect(ILogger logger, string errorType);
 }

@@ -57,7 +57,8 @@ public sealed class ApplyReservationReleaseCommandHandler(
                 await unit.Carts.SaveAsync(cart, cancellationToken);
             }
         }
-        else if (outcome is ReservationReleaseOutcome.ExpiredLinesTaken or ReservationReleaseOutcome.CompensationCompleted)
+        else if (outcome is ReservationReleaseOutcome.ExpiredLinesTaken
+                 or ReservationReleaseOutcome.CompensationCompleted)
         {
             var cart = await unit.Carts.GetOrCreateForUserAsync(order.UserId.Value, cancellationToken);
             var hasLockedForOrder = cart.Lines.Any(line => line.LockedByOrderId == order.Id);

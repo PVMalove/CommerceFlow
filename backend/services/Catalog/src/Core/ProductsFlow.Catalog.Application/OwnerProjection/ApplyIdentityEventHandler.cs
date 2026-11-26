@@ -62,7 +62,7 @@ public sealed class ApplyIdentityEventHandler(
             {
                 // A newer activation can win an out-of-order delivery. Never attest an active barrier.
                 if (applied || await unit.Owners.LockForWriteAsync(change.Value.UserId, cancellationToken)
-                                  is { IsActive: false })
+                        is { IsActive: false })
                 {
                     var signer = proof ?? throw new InvalidOperationException("Catalog barrier proof key is missing.");
                     var signature = signer.Sign(change.Value.UserId, operationId, header.Value.MessageId);

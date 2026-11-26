@@ -13,7 +13,11 @@ namespace ProductsFlow.Identity.Domain.DomainEvents;
 public sealed record UserEvent(string EventType, Guid UserId, string? Email = null, Role? Role = null) : IDomainEvent
 {
     /// <summary>Корреляция запроса и завершения деактивации.</summary>
-    public Guid? OperationId { get; init; }
+    public Guid? OperationId
+    {
+        get;
+        init;
+    }
 
     /// <summary>
     /// Идентификатор доменного события.

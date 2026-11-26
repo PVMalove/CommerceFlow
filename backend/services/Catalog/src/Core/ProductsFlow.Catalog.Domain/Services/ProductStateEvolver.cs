@@ -70,8 +70,10 @@ public sealed class ProductStateEvolver
                 SearchRevision = deleted.SearchRevision
             },
             ProductUpdatedEvent updated => EvolveUpdated(in current, updated),
-            ProductActivatedEvent activated => EvolveActivityChange(in current, activated.State, ProductStatus.Active, activated.SearchRevision),
-            ProductDeactivatedEvent deactivated => EvolveActivityChange(in current, deactivated.State, ProductStatus.Inactive, deactivated.SearchRevision),
+            ProductActivatedEvent activated => EvolveActivityChange(in current, activated.State, ProductStatus.Active,
+                activated.SearchRevision),
+            ProductDeactivatedEvent deactivated => EvolveActivityChange(in current, deactivated.State,
+                ProductStatus.Inactive, deactivated.SearchRevision),
             _ => throw new InvalidDataException($"Unsupported product domain event type '{domainEvent.EventType}'.")
         };
     }

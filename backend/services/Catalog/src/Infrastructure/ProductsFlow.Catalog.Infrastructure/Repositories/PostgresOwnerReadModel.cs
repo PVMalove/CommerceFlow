@@ -16,9 +16,8 @@ namespace ProductsFlow.Catalog.Infrastructure.Repositories;
 public sealed class PostgresOwnerReadModel(CatalogDbContext context) : IOwnerReadModel
 {
     private static readonly Func<CatalogDbContext, Guid, CancellationToken, Task<OwnerRow?>>
-        GetByUserIdCompiled = EF.CompileAsyncQuery(
-            (CatalogDbContext db, Guid userId, CancellationToken _) =>
-                db.Owners.AsNoTracking().SingleOrDefault(row => row.UserId == userId));
+        GetByUserIdCompiled = EF.CompileAsyncQuery((CatalogDbContext db, Guid userId, CancellationToken _) =>
+            db.Owners.AsNoTracking().SingleOrDefault(row => row.UserId == userId));
 
     /// <inheritdoc />
     public async Task<OwnerSnapshot?> GetAsync(Guid userId, CancellationToken cancellationToken = default)
@@ -95,22 +94,24 @@ public sealed class PostgresOwnerReadModel(CatalogDbContext context) : IOwnerRea
                                                      || (isActive.HasValue &&
                                                          (row.ActivityVersion ?? row.LastAppliedOutboxId) < outboxId)))
             .ExecuteUpdateAsync(setters => setters
-                .SetProperty(row => row.Role,
-                    row => role != null && (row.RoleVersion ?? row.LastAppliedOutboxId) < outboxId ? role : row.Role)
-                .SetProperty(row => row.IsActive,
-                    row => isActive.HasValue && (row.ActivityVersion ?? row.LastAppliedOutboxId) < outboxId
-                        ? isActive.GetValueOrDefault()
-                        : row.IsActive)
-                .SetProperty(row => row.RoleVersion,
-                    row => role != null && (row.RoleVersion ?? row.LastAppliedOutboxId) < outboxId
-                        ? outboxId
-                        : row.RoleVersion ?? row.LastAppliedOutboxId)
-                .SetProperty(row => row.ActivityVersion,
-                    row => isActive.HasValue && (row.ActivityVersion ?? row.LastAppliedOutboxId) < outboxId
-                        ? outboxId
-                        : row.ActivityVersion ?? row.LastAppliedOutboxId)
-                .SetProperty(row => row.LastAppliedOutboxId,
-                    row => row.LastAppliedOutboxId < outboxId ? outboxId : row.LastAppliedOutboxId),
+                    .SetProperty(row => row.Role,
+                        row => role != null && (row.RoleVersion ?? row.LastAppliedOutboxId) < outboxId
+                            ? role
+                            : row.Role)
+                    .SetProperty(row => row.IsActive,
+                        row => isActive.HasValue && (row.ActivityVersion ?? row.LastAppliedOutboxId) < outboxId
+                            ? isActive.GetValueOrDefault()
+                            : row.IsActive)
+                    .SetProperty(row => row.RoleVersion,
+                        row => role != null && (row.RoleVersion ?? row.LastAppliedOutboxId) < outboxId
+                            ? outboxId
+                            : row.RoleVersion ?? row.LastAppliedOutboxId)
+                    .SetProperty(row => row.ActivityVersion,
+                        row => isActive.HasValue && (row.ActivityVersion ?? row.LastAppliedOutboxId) < outboxId
+                            ? outboxId
+                            : row.ActivityVersion ?? row.LastAppliedOutboxId)
+                    .SetProperty(row => row.LastAppliedOutboxId,
+                        row => row.LastAppliedOutboxId < outboxId ? outboxId : row.LastAppliedOutboxId),
                 cancellationToken) == 1;
     }
 }

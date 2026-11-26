@@ -11,10 +11,16 @@ public interface ICatalogActorFeature
     /// <summary>
     /// Подтверждённый вызывающий текущего запроса.
     /// </summary>
-    CatalogActor Actor { get; }
+    CatalogActor Actor
+    {
+        get;
+    }
 }
 
 internal sealed class CatalogActorFeature(CatalogActor actor) : ICatalogActorFeature
 {
-    public CatalogActor Actor { get; } = actor;
+    public CatalogActor Actor
+    {
+        get;
+    } = actor;
 }

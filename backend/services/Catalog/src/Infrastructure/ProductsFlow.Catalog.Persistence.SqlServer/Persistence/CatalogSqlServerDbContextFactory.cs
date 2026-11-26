@@ -10,6 +10,6 @@ public sealed class CatalogSqlServerDbContextFactory : IDesignTimeDbContextFacto
     public CatalogSqlServerDbContext CreateDbContext(string[] args) =>
         new(new DbContextOptionsBuilder<CatalogSqlServerDbContext>()
             .UseSqlServer(Environment.GetEnvironmentVariable("CatalogSqlServer__ConnectionString")
-                ?? "Server=localhost;Database=catalog;Integrated Security=true")
+                          ?? "Server=localhost;Database=catalog;Integrated Security=true")
             .Options);
 }

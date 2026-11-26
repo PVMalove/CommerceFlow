@@ -10,7 +10,8 @@ internal static partial class RequestContextLog
     [LoggerMessage(
         EventId = 1001,
         Level = LogLevel.Information,
-        Message = "HTTP {Method} {Path} responded {StatusCode} in {DurationMs:F2} ms (request_id={RequestId}, trace_id={TraceId}, actor_id={ActorId})")]
+        Message =
+            "HTTP {Method} {Path} responded {StatusCode} in {DurationMs:F2} ms (request_id={RequestId}, trace_id={TraceId}, actor_id={ActorId})")]
     internal static partial void RequestCompleted(
         ILogger logger,
         string method,

@@ -64,8 +64,10 @@ public static class Inject
             });
 
         services.AddTransient<IProductSearchReader>(provider => provider.GetRequiredService<OpenSearchProductSearch>());
-        services.AddTransient<IProductSearchIndexer>(provider => provider.GetRequiredService<OpenSearchProductSearch>());
-        services.AddTransient<IProductSearchReindexer>(provider => provider.GetRequiredService<OpenSearchProductSearch>());
+        services.AddTransient<IProductSearchIndexer>(provider =>
+            provider.GetRequiredService<OpenSearchProductSearch>());
+        services.AddTransient<IProductSearchReindexer>(provider =>
+            provider.GetRequiredService<OpenSearchProductSearch>());
 
         if (enableRedisCache)
         {

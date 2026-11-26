@@ -24,8 +24,9 @@ public sealed class ListProductCardsQueryValidator : AbstractValidator<ListProdu
 
         RuleFor(query => query)
             .Must(query => (!query.MinPrice.HasValue || query.MinPrice.Value >= 0m)
-                && (!query.MaxPrice.HasValue || query.MaxPrice.Value >= 0m)
-                && (!query.MinPrice.HasValue || !query.MaxPrice.HasValue || query.MinPrice.Value <= query.MaxPrice.Value))
+                           && (!query.MaxPrice.HasValue || query.MaxPrice.Value >= 0m)
+                           && (!query.MinPrice.HasValue || !query.MaxPrice.HasValue ||
+                               query.MinPrice.Value <= query.MaxPrice.Value))
             .WithDomainError(CatalogApplicationErrors.InvalidPriceRange());
     }
 }

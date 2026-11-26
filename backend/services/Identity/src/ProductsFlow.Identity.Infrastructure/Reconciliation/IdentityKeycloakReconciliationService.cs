@@ -37,7 +37,8 @@ public sealed class IdentityKeycloakReconciliationService(NpgsqlDataSource sourc
         await using var connection = await source.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
-        var (actor, target) = await LockActorAndTargetAsync(connection, transaction, actorId, userId, cancellationToken);
+        var (actor, target) =
+            await LockActorAndTargetAsync(connection, transaction, actorId, userId, cancellationToken);
         if (actor is not { IsActive: true, IsDeleted: false, Role: "admin" })
         {
             return Result.Failure<Guid, DomainError>(
@@ -61,9 +62,9 @@ public sealed class IdentityKeycloakReconciliationService(NpgsqlDataSource sourc
         }
 
         await using (var existing = new NpgsqlCommand("""
-            SELECT id FROM identity_keycloak_reconciliations
-            WHERE user_id = @user_id AND completed_at IS NULL
-            """, connection, transaction))
+                                                      SELECT id FROM identity_keycloak_reconciliations
+                                                      WHERE user_id = @user_id AND completed_at IS NULL
+                                                      """, connection, transaction))
         {
             existing.Parameters.AddWithValue("user_id", userId);
             if (await existing.ExecuteScalarAsync(cancellationToken) is Guid pending)
@@ -74,12 +75,12 @@ public sealed class IdentityKeycloakReconciliationService(NpgsqlDataSource sourc
 
         var id = Guid.NewGuid();
         await using (var insert = new NpgsqlCommand("""
-            INSERT INTO identity_keycloak_reconciliations
-                (id, user_id, requested_at, keycloak_issuer, keycloak_subject)
-            SELECT @id, @user_id, statement_timestamp(), link.issuer, link.subject
-            FROM (SELECT @user_id AS id) AS target
-            LEFT JOIN identity_keycloak_links AS link ON link.user_id = target.id
-            """, connection, transaction))
+                                                    INSERT INTO identity_keycloak_reconciliations
+                                                        (id, user_id, requested_at, keycloak_issuer, keycloak_subject)
+                                                    SELECT @id, @user_id, statement_timestamp(), link.issuer, link.subject
+                                                    FROM (SELECT @user_id AS id) AS target
+                                                    LEFT JOIN identity_keycloak_links AS link ON link.user_id = target.id
+                                                    """, connection, transaction))
         {
             insert.Parameters.AddWithValue("id", id);
             insert.Parameters.AddWithValue("user_id", userId);
@@ -87,10 +88,10 @@ public sealed class IdentityKeycloakReconciliationService(NpgsqlDataSource sourc
         }
 
         await using (var audit = new NpgsqlCommand("""
-            INSERT INTO user_audit_logs (user_id, actor_user_id, action, description)
-            VALUES (@user_id, @actor_id, 'keycloak_reconciliation_requested',
-                    'Запрошена административная сверка привязки и статуса Keycloak')
-            """, connection, transaction))
+                                                   INSERT INTO user_audit_logs (user_id, actor_user_id, action, description)
+                                                   VALUES (@user_id, @actor_id, 'keycloak_reconciliation_requested',
+                                                           'Запрошена административная сверка привязки и статуса Keycloak')
+                                                   """, connection, transaction))
         {
             audit.Parameters.AddWithValue("user_id", userId);
             audit.Parameters.AddWithValue("actor_id", actorId);
@@ -111,17 +112,18 @@ public sealed class IdentityKeycloakReconciliationService(NpgsqlDataSource sourc
         if (limit is < 1 or > MaxBatchLimit)
         {
             return Result.Failure<HistoricalReconciliationBatch, DomainError>(
-                DomainError.Validation("invalid_reconciliation_limit", $"Лимит должен быть в диапазоне 1..{MaxBatchLimit}"));
+                DomainError.Validation("invalid_reconciliation_limit",
+                    $"Лимит должен быть в диапазоне 1..{MaxBatchLimit}"));
         }
 
         await using var connection = await source.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
         await using (var verifyAdmin = new NpgsqlCommand("""
-            SELECT 1 FROM users
-            WHERE id = @actor_id AND is_active AND NOT is_deleted AND role = 'admin'
-            FOR SHARE
-            """, connection, transaction))
+                                                         SELECT 1 FROM users
+                                                         WHERE id = @actor_id AND is_active AND NOT is_deleted AND role = 'admin'
+                                                         FOR SHARE
+                                                         """, connection, transaction))
         {
             verifyAdmin.Parameters.AddWithValue("actor_id", actorId);
             if (await verifyAdmin.ExecuteScalarAsync(cancellationToken) is null)
@@ -133,42 +135,42 @@ public sealed class IdentityKeycloakReconciliationService(NpgsqlDataSource sourc
 
         var candidates = new List<(Guid UserId, string Issuer, Guid Subject)>();
         await using (var find = new NpgsqlCommand("""
-            SELECT u.id, link.issuer, link.subject
-            FROM users AS u
-            JOIN identity_keycloak_links AS link ON link.user_id = u.id
-            WHERE (NOT u.is_active OR u.is_deleted)
-              AND u.pending_deactivation_id IS NULL
-              AND u.pending_reactivation_id IS NULL
-              AND NOT EXISTS (
-                  SELECT 1 FROM identity_keycloak_reconciliations AS pending
-                  WHERE pending.user_id = u.id AND pending.completed_at IS NULL
-              )
-              AND NOT EXISTS (
-                  SELECT 1 FROM identity_deactivation_operations AS d
-                  WHERE d.user_id = u.id
-                    AND d.completed_at IS NOT NULL
-                    AND d.keycloak_revoked_at IS NOT NULL
-                    AND d.completed_at >= COALESCE((
-                        SELECT MAX(r.completed_at)
-                        FROM identity_reactivation_operations AS r
-                        WHERE r.user_id = u.id AND r.completed_at IS NOT NULL
-                    ), '-infinity'::timestamptz)
-              )
-              AND NOT EXISTS (
-                  SELECT 1 FROM identity_keycloak_reconciliations AS done
-                  WHERE done.user_id = u.id
-                    AND done.completed_at IS NOT NULL
-                    AND done.outcome = 'revoked'
-                    AND done.completed_at >= COALESCE((
-                        SELECT MAX(r.completed_at)
-                        FROM identity_reactivation_operations AS r
-                        WHERE r.user_id = u.id AND r.completed_at IS NOT NULL
-                    ), '-infinity'::timestamptz)
-              )
-            ORDER BY u.updated_at, u.id
-            LIMIT @limit
-            FOR UPDATE OF u SKIP LOCKED
-            """, connection, transaction))
+                                                  SELECT u.id, link.issuer, link.subject
+                                                  FROM users AS u
+                                                  JOIN identity_keycloak_links AS link ON link.user_id = u.id
+                                                  WHERE (NOT u.is_active OR u.is_deleted)
+                                                    AND u.pending_deactivation_id IS NULL
+                                                    AND u.pending_reactivation_id IS NULL
+                                                    AND NOT EXISTS (
+                                                        SELECT 1 FROM identity_keycloak_reconciliations AS pending
+                                                        WHERE pending.user_id = u.id AND pending.completed_at IS NULL
+                                                    )
+                                                    AND NOT EXISTS (
+                                                        SELECT 1 FROM identity_deactivation_operations AS d
+                                                        WHERE d.user_id = u.id
+                                                          AND d.completed_at IS NOT NULL
+                                                          AND d.keycloak_revoked_at IS NOT NULL
+                                                          AND d.completed_at >= COALESCE((
+                                                              SELECT MAX(r.completed_at)
+                                                              FROM identity_reactivation_operations AS r
+                                                              WHERE r.user_id = u.id AND r.completed_at IS NOT NULL
+                                                          ), '-infinity'::timestamptz)
+                                                    )
+                                                    AND NOT EXISTS (
+                                                        SELECT 1 FROM identity_keycloak_reconciliations AS done
+                                                        WHERE done.user_id = u.id
+                                                          AND done.completed_at IS NOT NULL
+                                                          AND done.outcome = 'revoked'
+                                                          AND done.completed_at >= COALESCE((
+                                                              SELECT MAX(r.completed_at)
+                                                              FROM identity_reactivation_operations AS r
+                                                              WHERE r.user_id = u.id AND r.completed_at IS NOT NULL
+                                                          ), '-infinity'::timestamptz)
+                                                    )
+                                                  ORDER BY u.updated_at, u.id
+                                                  LIMIT @limit
+                                                  FOR UPDATE OF u SKIP LOCKED
+                                                  """, connection, transaction))
         {
             find.Parameters.AddWithValue("limit", limit);
             await using var reader = await find.ExecuteReaderAsync(cancellationToken);
@@ -183,12 +185,12 @@ public sealed class IdentityKeycloakReconciliationService(NpgsqlDataSource sourc
         {
             var id = Guid.NewGuid();
             await using var insert = new NpgsqlCommand("""
-                INSERT INTO identity_keycloak_reconciliations
-                    (id, user_id, requested_at, keycloak_issuer, keycloak_subject)
-                VALUES (@id, @user_id, statement_timestamp(), @issuer, @subject)
-                ON CONFLICT (user_id) WHERE completed_at IS NULL DO NOTHING
-                RETURNING id
-                """, connection, transaction);
+                                                       INSERT INTO identity_keycloak_reconciliations
+                                                           (id, user_id, requested_at, keycloak_issuer, keycloak_subject)
+                                                       VALUES (@id, @user_id, statement_timestamp(), @issuer, @subject)
+                                                       ON CONFLICT (user_id) WHERE completed_at IS NULL DO NOTHING
+                                                       RETURNING id
+                                                       """, connection, transaction);
             insert.Parameters.AddWithValue("id", id);
             insert.Parameters.AddWithValue("user_id", candidate.UserId);
             insert.Parameters.AddWithValue("issuer", candidate.Issuer);
@@ -197,10 +199,10 @@ public sealed class IdentityKeycloakReconciliationService(NpgsqlDataSource sourc
             {
                 ids.Add(inserted);
                 await using var audit = new NpgsqlCommand("""
-                    INSERT INTO user_audit_logs (user_id, actor_user_id, action, description)
-                    VALUES (@user_id, @actor_id, 'keycloak_reconciliation_requested',
-                            'Запрошена пакетная сверка исторической деактивации с Keycloak')
-                    """, connection, transaction);
+                                                          INSERT INTO user_audit_logs (user_id, actor_user_id, action, description)
+                                                          VALUES (@user_id, @actor_id, 'keycloak_reconciliation_requested',
+                                                                  'Запрошена пакетная сверка исторической деактивации с Keycloak')
+                                                          """, connection, transaction);
                 audit.Parameters.AddWithValue("user_id", candidate.UserId);
                 audit.Parameters.AddWithValue("actor_id", actorId);
                 await audit.ExecuteNonQueryAsync(cancellationToken);
@@ -217,12 +219,12 @@ public sealed class IdentityKeycloakReconciliationService(NpgsqlDataSource sourc
         Guid actorId, Guid userId, Guid reconciliationId, CancellationToken cancellationToken = default)
     {
         await using var command = source.CreateCommand("""
-            SELECT rec.requested_at, rec.completed_at, rec.outcome, rec.keycloak_failure
-            FROM users AS actor
-            LEFT JOIN identity_keycloak_reconciliations AS rec
-                ON rec.id = @reconciliation_id AND rec.user_id = @user_id
-            WHERE actor.id = @actor_id AND actor.is_active AND NOT actor.is_deleted AND actor.role = 'admin'
-            """);
+                                                       SELECT rec.requested_at, rec.completed_at, rec.outcome, rec.keycloak_failure
+                                                       FROM users AS actor
+                                                       LEFT JOIN identity_keycloak_reconciliations AS rec
+                                                           ON rec.id = @reconciliation_id AND rec.user_id = @user_id
+                                                       WHERE actor.id = @actor_id AND actor.is_active AND NOT actor.is_deleted AND actor.role = 'admin'
+                                                       """);
         command.Parameters.AddWithValue("actor_id", actorId);
         command.Parameters.AddWithValue("user_id", userId);
         command.Parameters.AddWithValue("reconciliation_id", reconciliationId);
@@ -269,9 +271,9 @@ public sealed class IdentityKeycloakReconciliationService(NpgsqlDataSource sourc
         NpgsqlConnection connection, NpgsqlTransaction transaction, Guid id, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand("""
-            SELECT role, is_active, is_deleted, pending_deactivation_id, pending_reactivation_id
-            FROM users WHERE id = @id FOR UPDATE
-            """, connection, transaction);
+                                                    SELECT role, is_active, is_deleted, pending_deactivation_id, pending_reactivation_id
+                                                    FROM users WHERE id = @id FOR UPDATE
+                                                    """, connection, transaction);
         command.Parameters.AddWithValue("id", id);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken)

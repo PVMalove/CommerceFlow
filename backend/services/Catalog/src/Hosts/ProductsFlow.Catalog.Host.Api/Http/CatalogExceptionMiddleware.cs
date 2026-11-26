@@ -50,7 +50,9 @@ public sealed class CatalogExceptionMiddleware(
                 context.Request.Method,
                 context.Request.Path.Value ?? string.Empty,
                 exception.Message);
-            await results.Validation([new("file", "Файл не соответствует допустимому формату или превышает лимит размера")])
+            await results.Validation([
+                    new("file", "Файл не соответствует допустимому формату или превышает лимит размера")
+                ])
                 .ExecuteAsync(context);
         }
         catch (Exception exception) when (!context.Response.HasStarted)

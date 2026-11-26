@@ -124,7 +124,8 @@ public sealed class ProductAuthorizer(IIdentityGateway identity)
         }
 
         if (!hydrated.Value.IsActive || (actor.Id != targetOwnerId
-                && !string.Equals(hydrated.Value.Role, AdminRoleWireName, StringComparison.Ordinal)))
+                                         && !string.Equals(hydrated.Value.Role, AdminRoleWireName,
+                                             StringComparison.Ordinal)))
         {
             return Result.Failure<IdentityUser?, DomainError>(CatalogApplicationErrors.ProductAccessDenied());
         }
@@ -150,7 +151,8 @@ public sealed class ProductAuthorizer(IIdentityGateway identity)
 
         var current = await owners.LockForWriteAsync(actor.Id, cancellationToken);
         return current is { IsComplete: true, IsActive: true }
-               && (actor.Id == targetOwnerId || string.Equals(current.Role, AdminRoleWireName, StringComparison.Ordinal))
+               && (actor.Id == targetOwnerId ||
+                   string.Equals(current.Role, AdminRoleWireName, StringComparison.Ordinal))
             ? UnitResult.Success<DomainError>()
             : UnitResult.Failure(CatalogApplicationErrors.ProductAccessDenied());
     }

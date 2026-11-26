@@ -40,7 +40,8 @@ public sealed class PostgresCatalogProductCardProjector(
         command.Parameters.Add(new NpgsqlParameter("@name", NpgsqlDbType.Varchar) { Value = snapshot.Name.Value });
         command.Parameters.Add(new NpgsqlParameter("@description", NpgsqlDbType.Text) { Value = snapshot.Description });
         command.Parameters.Add(new NpgsqlParameter("@price", NpgsqlDbType.Numeric) { Value = snapshot.Price.Value });
-        command.Parameters.Add(new NpgsqlParameter("@category", NpgsqlDbType.Varchar) { Value = snapshot.Category.Value });
+        command.Parameters.Add(new NpgsqlParameter("@category", NpgsqlDbType.Varchar)
+            { Value = snapshot.Category.Value });
         command.Parameters.Add(new NpgsqlParameter("@status", NpgsqlDbType.Varchar) { Value = status });
         command.Parameters.Add(new NpgsqlParameter("@created_at_utc", NpgsqlDbType.TimestampTz)
         {
@@ -156,9 +157,11 @@ public sealed class PostgresCatalogProductCardProjector(
         await using var command = dataSource.CreateCommand(CatalogReadModelSql.ApplyInventoryStockSql);
         command.CommandTimeout = optionsMonitor.CurrentValue.CommandTimeoutSeconds;
         command.Parameters.Add(new NpgsqlParameter("@product_id", NpgsqlDbType.Uuid) { Value = productId.Value });
-        command.Parameters.Add(new NpgsqlParameter("@available_stock", NpgsqlDbType.Integer) { Value = availableStock });
+        command.Parameters.Add(new NpgsqlParameter("@available_stock", NpgsqlDbType.Integer)
+            { Value = availableStock });
         command.Parameters.Add(new NpgsqlParameter("@reserved_stock", NpgsqlDbType.Integer) { Value = reservedStock });
-        command.Parameters.Add(new NpgsqlParameter("@inventory_version", NpgsqlDbType.Bigint) { Value = inventoryVersion });
+        command.Parameters.Add(new NpgsqlParameter("@inventory_version", NpgsqlDbType.Bigint)
+            { Value = inventoryVersion });
 
         return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
     }
@@ -179,7 +182,8 @@ public sealed class PostgresCatalogProductCardProjector(
         {
             Value = soldAtUtc.ToUniversalTime()
         });
-        command.Parameters.Add(new NpgsqlParameter("@order_version", NpgsqlDbType.Bigint) { Value = orderEventVersion });
+        command.Parameters.Add(new NpgsqlParameter("@order_version", NpgsqlDbType.Bigint)
+            { Value = orderEventVersion });
 
         return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
     }

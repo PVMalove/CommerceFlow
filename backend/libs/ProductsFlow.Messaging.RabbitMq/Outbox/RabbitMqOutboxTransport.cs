@@ -53,7 +53,7 @@ public sealed class RabbitMqOutboxTransport : IOutboxTransport, IAsyncDisposable
         try
         {
             var (exchange, key) = this.routing?.Invoke(message.EventType)
-                ?? (Kernel.Platform.Outbox.Outbox.EventsExchange, message.EventType);
+                                  ?? (Kernel.Platform.Outbox.Outbox.EventsExchange, message.EventType);
             await this.channel.BasicPublishAsync(exchange, key,
                 mandatory: true, properties, JsonSerializer.SerializeToUtf8Bytes(message.Payload), cancellationToken);
             return true;

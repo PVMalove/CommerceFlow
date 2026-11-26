@@ -43,7 +43,8 @@ public sealed class UpsertProductImageCommandHandler(
         var actorOwnerId = OwnerId.Create(command.Actor.Id);
         if (actorOwnerId.IsFailure)
         {
-            return Result.Failure<ProductImageMutationView, DomainError>(CatalogApplicationErrors.ProductAccessDenied());
+            return Result.Failure<ProductImageMutationView, DomainError>(CatalogApplicationErrors
+                .ProductAccessDenied());
         }
 
         var contentType = ImageContentType.Create(command.ContentType);
@@ -72,7 +73,8 @@ public sealed class UpsertProductImageCommandHandler(
             var product = await readUnit.Products.GetSnapshotAsync(productId.Value, cancellationToken);
             if (product is null)
             {
-                return Result.Failure<ProductImageMutationView, DomainError>(CatalogApplicationErrors.ProductNotFound());
+                return Result.Failure<ProductImageMutationView, DomainError>(CatalogApplicationErrors
+                    .ProductNotFound());
             }
 
             ownerId = product.OwnerId;
@@ -97,8 +99,8 @@ public sealed class UpsertProductImageCommandHandler(
             cancellationToken);
 
         await using (var writeUnit = await transactions.BeginAsync(
-            actorUserId: command.Actor.Id,
-            cancellationToken: cancellationToken))
+                         actorUserId: command.Actor.Id,
+                         cancellationToken: cancellationToken))
         {
             var access = await authorizer.RequireActiveWriterAsync(
                 writeUnit.Owners, command.Actor, ownerId.Value, hydrated.Value, cancellationToken);
@@ -113,7 +115,8 @@ public sealed class UpsertProductImageCommandHandler(
                 cancellationToken);
             if (currentProduct is null)
             {
-                return Result.Failure<ProductImageMutationView, DomainError>(CatalogApplicationErrors.ProductNotFound());
+                return Result.Failure<ProductImageMutationView, DomainError>(CatalogApplicationErrors
+                    .ProductNotFound());
             }
 
             existingImage = await writeUnit.Products.GetProductImageAsync(productId.Value, cancellationToken);

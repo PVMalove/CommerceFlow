@@ -143,7 +143,7 @@ public sealed class CatalogSearchEventParser(IdentityEventParser identityParser)
         try
         {
             return JsonSerializer.Deserialize(utf8Payload, CatalogSearchEventJsonContext.Default.ProductEventPayloadDto)
-                   is { } dto && dto.TenantId != Guid.Empty
+                is { } dto && dto.TenantId != Guid.Empty
                 ? dto
                 : throw new InvalidDataException("Product event carries invalid tenant data.");
         }

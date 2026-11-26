@@ -1,4 +1,4 @@
-using ProductsFlow.Identity.Api;
+using ProductsFlow.Identity.Host.Api;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddIdentityApi(builder.Configuration, builder.Environment.IsEnvironment("Testing"));

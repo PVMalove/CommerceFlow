@@ -23,10 +23,17 @@ public sealed class CatalogReadModelEventParser(IdentityEventParser identityPars
     /// <param name="ProductId">Идентификатор товара.</param>
     /// <param name="ImageS3Key">Ключ объекта в S3/MinIO либо <c>null</c> при удалении.</param>
     /// <param name="ImageUpdatedAtUtc">Время обновления метаданных изображения либо <c>null</c>.</param>
-    public sealed record ImageMetadataProjection(ProductId ProductId, string? ImageS3Key, DateTimeOffset? ImageUpdatedAtUtc)
+    public sealed record ImageMetadataProjection(
+        ProductId ProductId,
+        string? ImageS3Key,
+        DateTimeOffset? ImageUpdatedAtUtc)
     {
         /// <summary>Tenant изображения.</summary>
-        public Guid? TenantId { get; init; }
+        public Guid? TenantId
+        {
+            get;
+            init;
+        }
     }
 
     /// <summary>
@@ -130,10 +137,14 @@ public sealed class CatalogReadModelEventParser(IdentityEventParser identityPars
         var ownerId = OwnerId.Create(dto.UserId ?? Guid.Empty);
         var name = ProductName.Create(dto.Name ?? string.Empty);
         var category = ProductCategory.Create(dto.Category ?? string.Empty);
-        var price = dto.Price.HasValue ? ProductPrice.Create(dto.Price.Value) : CSharpFunctionalExtensions.Result.Failure<ProductPrice, ProductsFlow.Kernel.Domain.Errors.DomainError>(ProductsFlow.Catalog.Domain.Errors.ProductErrors.InvalidPrice());
+        var price = dto.Price.HasValue
+            ? ProductPrice.Create(dto.Price.Value)
+            : CSharpFunctionalExtensions.Result.Failure<ProductPrice, ProductsFlow.Kernel.Domain.Errors.DomainError>(
+                ProductsFlow.Catalog.Domain.Errors.ProductErrors.InvalidPrice());
         var revision = SearchRevision.Create(dto.SearchRevision ?? 0);
 
-        if (productId.IsFailure || ownerId.IsFailure || name.IsFailure || category.IsFailure || price.IsFailure || revision.IsFailure)
+        if (productId.IsFailure || ownerId.IsFailure || name.IsFailure || category.IsFailure || price.IsFailure ||
+            revision.IsFailure)
         {
             throw new InvalidDataException($"Product event '{message.EventType}' violates domain invariants.");
         }
@@ -145,7 +156,8 @@ public sealed class CatalogReadModelEventParser(IdentityEventParser identityPars
             _ => (dto.IsActive ?? true) ? ProductStatus.Active : ProductStatus.Inactive
         };
 
-        var createdAt = (dto.CreatedAtUtc ?? dto.CreatedAt ?? dto.OccurredAt ?? DateTimeOffset.UtcNow).ToUniversalTime();
+        var createdAt = (dto.CreatedAtUtc ?? dto.CreatedAt ?? dto.OccurredAt ?? DateTimeOffset.UtcNow)
+            .ToUniversalTime();
         var state = new ProductState(
             productId.Value,
             name.Value,
@@ -178,7 +190,8 @@ public sealed class CatalogReadModelEventParser(IdentityEventParser identityPars
         }
 
         return new ParsedReadModelEvent(
-            CatalogSnapshot: new ProjectProductCatalogSnapshotCommand(productId.Value, revision.Value, Snapshot: null) { TenantId = dto.TenantId });
+            CatalogSnapshot: new ProjectProductCatalogSnapshotCommand(productId.Value, revision.Value, Snapshot: null)
+                { TenantId = dto.TenantId });
     }
 
     private static ParsedReadModelEvent ParseProductImage(IncomingEvent message)
@@ -233,7 +246,9 @@ public sealed class CatalogReadModelEventParser(IdentityEventParser identityPars
     {
         var dto = Deserialize(message.Body.Span, CatalogReadModelEventJsonContext.Default.ReadModelOrderEventDto);
         var version = ResolveVersion(dto.OutboxId, message.MessageId)
-            is var eventId and > 0 ? eventId : dto.Version.GetValueOrDefault();
+            is var eventId and > 0
+            ? eventId
+            : dto.Version.GetValueOrDefault();
         var soldAt = (dto.CompletedAt ?? dto.OccurredAt ?? DateTimeOffset.UtcNow).ToUniversalTime();
 
         if (version <= 0)

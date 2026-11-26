@@ -42,7 +42,7 @@ helm/
 | --- | --- | --- |
 | `order-db-migrator-secret` | `connection-string` | `Migrator` (PostgreSQL Order, права DDL) |
 | `order-saga-db-migrator-secret` | `connection-string` | `Migrator` (PostgreSQL `order_saga`, права DDL) |
-| `order-db-runtime-secret` | `connection-string` | `API`, `OutboxWorker` (права DML) |
+| `order-db-runtime-secret` | `connection-string` | `API`, `OutboxWorker`, `SagaWorker` (права DML) |
 | `order-saga-db-runtime-secret` | `connection-string` | `SagaWorker` (права DML) |
 | `order-rabbitmq-secret` | `username`, `password` | `SagaWorker` |
 

@@ -9,10 +9,18 @@ public sealed class SqlServerCatalogOperationContext
     /// <summary>
     /// Идентификатор инициатора операции либо <c>null</c> для фоновых сценариев.
     /// </summary>
-    public Guid? ActorUserId { get; set; }
+    public Guid? ActorUserId
+    {
+        get;
+        set;
+    }
 
     /// <summary>
     /// Контекст распределённой трассировки W3C либо <c>null</c>.
     /// </summary>
-    public string? TraceContext { get; set; }
+    public string? TraceContext
+    {
+        get;
+        set;
+    }
 }

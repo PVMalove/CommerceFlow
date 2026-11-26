@@ -39,7 +39,8 @@ public static class OrderMigratorCommandLine
             .ToArray();
         if (unknownFlags.Length > 0)
         {
-            throw new ArgumentException($"Unsupported maintenance command: {string.Join(", ", unknownFlags)}.", nameof(args));
+            throw new ArgumentException($"Unsupported maintenance command: {string.Join(", ", unknownFlags)}.",
+                nameof(args));
         }
 
         var hostArgs = args

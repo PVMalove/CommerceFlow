@@ -59,11 +59,23 @@ internal sealed class UserRow
         set;
     }
 
-    public Guid? PendingDeactivationId { get; set; }
+    public Guid? PendingDeactivationId
+    {
+        get;
+        set;
+    }
 
-    public Guid? PendingReactivationId { get; set; }
+    public Guid? PendingReactivationId
+    {
+        get;
+        set;
+    }
 
-    public long Version { get; set; }
+    public long Version
+    {
+        get;
+        set;
+    }
 
     /// <summary>
     /// Время последнего изменения UTC.

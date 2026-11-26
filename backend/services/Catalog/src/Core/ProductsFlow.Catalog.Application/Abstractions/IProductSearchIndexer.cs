@@ -49,12 +49,14 @@ public interface IProductSearchIndexer
         Guid userId,
         bool isActive,
         CancellationToken cancellationToken = default);
+
     /// <summary>Применяет состояние владельца с защитой от устаревших событий.</summary>
     /// <param name="userId">Идентификатор владельца.</param>
     /// <param name="isActive">Признак активности.</param>
     /// <param name="ownerVersion">Версия события Identity.</param>
     /// <param name="cancellationToken">Токен отмены запроса.</param>
     /// <returns>Задача обновления индекса.</returns>
-    Task SetOwnerActiveAsync(Guid userId, bool isActive, long ownerVersion, CancellationToken cancellationToken = default) =>
+    Task SetOwnerActiveAsync(Guid userId, bool isActive, long ownerVersion,
+        CancellationToken cancellationToken = default) =>
         SetOwnerActiveAsync(userId, isActive, cancellationToken);
 }

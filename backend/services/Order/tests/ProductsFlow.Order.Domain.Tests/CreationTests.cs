@@ -24,16 +24,19 @@ public sealed class CreationTests
         Assert.Equal("invalid_timestamp",
             Cart.Create(CartId.NewId(), CustomerId.Create(Guid.NewGuid()).Value, default).Error.Code);
 
-        Assert.True(OrderLine.Create(default, ProductId.Create(Guid.NewGuid()).Value, LineQuantity.Create(1).Value, Money.Zero).IsFailure);
+        Assert.True(OrderLine.Create(default, ProductId.Create(Guid.NewGuid()).Value, LineQuantity.Create(1).Value,
+            Money.Zero).IsFailure);
         Assert.True(OrderLine.Create(OrderLineId.NewId(), default, LineQuantity.Create(1).Value, Money.Zero).IsFailure);
         Assert.True(OrderLine.CreateFromKopecks(Guid.Empty, Guid.NewGuid(), 1, 100).IsFailure);
         Assert.True(OrderLine.CreateFromKopecks(Guid.NewGuid(), Guid.Empty, 1, 100).IsFailure);
 
         var line = OrderLine.CreateFromKopecks(Guid.NewGuid(), Guid.NewGuid(), 1, 100).Value;
-        Assert.Equal("invalid_order", Aggregates.Order.Create(default, CustomerId.Create(Guid.NewGuid()).Value, [line], Now).Error.Code);
+        Assert.Equal("invalid_order",
+            Aggregates.Order.Create(default, CustomerId.Create(Guid.NewGuid()).Value, [line], Now).Error.Code);
         Assert.Equal("invalid_order", Aggregates.Order.Create(OrderId.NewId(), default, [line], Now).Error.Code);
         Assert.Equal("invalid_timestamp",
-            Aggregates.Order.Create(OrderId.NewId(), CustomerId.Create(Guid.NewGuid()).Value, [line], default).Error.Code);
+            Aggregates.Order.Create(OrderId.NewId(), CustomerId.Create(Guid.NewGuid()).Value, [line], default).Error
+                .Code);
     }
 
     /// <summary>
@@ -48,7 +51,8 @@ public sealed class CreationTests
         Assert.True(Aggregates.Order.Create(OrderId.NewId(), user, [null!], Now).IsFailure);
 
         var first = OrderLine.CreateFromKopecks(Guid.NewGuid(), Guid.NewGuid(), 1, 100).Value;
-        var duplicateId = OrderLine.Create(first.Id, ProductId.Create(Guid.NewGuid()).Value, LineQuantity.Create(1).Value, Money.Zero).Value;
+        var duplicateId = OrderLine.Create(first.Id, ProductId.Create(Guid.NewGuid()).Value,
+            LineQuantity.Create(1).Value, Money.Zero).Value;
         var duplicateProduct =
             OrderLine.Create(OrderLineId.NewId(), first.ProductId, LineQuantity.Create(1).Value, Money.Zero).Value;
 
@@ -72,6 +76,7 @@ public sealed class CreationTests
         Assert.True(OrderLine.CreateFromKopecks(Guid.NewGuid(), Guid.NewGuid(), -1, 100).IsFailure);
         Assert.True(OrderLine.CreateFromKopecks(Guid.NewGuid(), Guid.NewGuid(), 1, -1).IsFailure);
         Assert.True(OrderLine.CreateFromKopecks(Guid.NewGuid(), Guid.NewGuid(), 1, 0).IsSuccess);
-        Assert.True(OrderLine.Create(OrderLineId.NewId(), ProductId.Create(Guid.NewGuid()).Value, default, Money.Zero).IsFailure);
+        Assert.True(OrderLine.Create(OrderLineId.NewId(), ProductId.Create(Guid.NewGuid()).Value, default, Money.Zero)
+            .IsFailure);
     }
 }

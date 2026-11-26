@@ -121,7 +121,8 @@ internal static partial class OrderKafkaLog
     [LoggerMessage(
         EventId = 5101,
         Level = LogLevel.Information,
-        Message = "Kafka produced {EventType} ({EventId}) to {Topic} [partition={Partition}, offset={Offset}] in {ElapsedMs:F2} ms")]
+        Message =
+            "Kafka produced {EventType} ({EventId}) to {Topic} [partition={Partition}, offset={Offset}] in {ElapsedMs:F2} ms")]
     internal static partial void Produced(
         ILogger logger,
         string eventType,
@@ -134,7 +135,8 @@ internal static partial class OrderKafkaLog
     [LoggerMessage(
         EventId = 5102,
         Level = LogLevel.Warning,
-        Message = "Kafka produce failed for {EventType} ({EventId}) to {Topic} with broker error {ErrorCode}: {Reason}")]
+        Message =
+            "Kafka produce failed for {EventType} ({EventId}) to {Topic} with broker error {ErrorCode}: {Reason}")]
     internal static partial void ProduceFailed(
         ILogger logger,
         Exception exception,

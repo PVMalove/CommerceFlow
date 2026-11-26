@@ -11,16 +11,29 @@ public interface IOrderActorFeature
     /// <summary>
     /// Подтверждённый участник текущего HTTP-запроса.
     /// </summary>
-    Actor Actor { get; }
+    Actor Actor
+    {
+        get;
+    }
 
     /// <summary>
     /// Исходный bearer-токен покупателя для межсервисного вызова котировки Catalog.
     /// </summary>
-    string BearerToken { get; }
+    string BearerToken
+    {
+        get;
+    }
 }
 
 internal sealed class OrderActorFeature(Actor actor, string bearerToken) : IOrderActorFeature
 {
-    public Actor Actor { get; } = actor;
-    public string BearerToken { get; } = bearerToken;
+    public Actor Actor
+    {
+        get;
+    } = actor;
+
+    public string BearerToken
+    {
+        get;
+    } = bearerToken;
 }

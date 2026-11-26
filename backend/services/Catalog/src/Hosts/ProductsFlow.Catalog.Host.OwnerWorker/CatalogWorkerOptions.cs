@@ -33,7 +33,11 @@ public sealed class CatalogWorkerOptions
     } = "";
 
     /// <summary>Общий ключ подтверждений Catalog и Identity в Base64.</summary>
-    public string? DeactivationProofKey { get; set; }
+    public string? DeactivationProofKey
+    {
+        get;
+        set;
+    }
 
     /// <summary>
     /// Имя durable quorum-очереди пользовательских событий Catalog.

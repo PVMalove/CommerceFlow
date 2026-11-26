@@ -23,7 +23,8 @@ public sealed class GetProductImageQueryHandler(
     IQueryHandler<GetProductQuery, ProductView> productQueryHandler,
     ICatalogUnitOfWorkFactory transactions,
     IProductImageUrlBuilder urlBuilder,
-    IOptionsMonitor<ProductImageStorageOptions> storageOptionsMonitor) : IQueryHandler<GetProductImageQuery, ProductImageView>
+    IOptionsMonitor<ProductImageStorageOptions> storageOptionsMonitor)
+    : IQueryHandler<GetProductImageQuery, ProductImageView>
 {
     /// <inheritdoc />
     public async Task<Result<ProductImageView, DomainError>> Handle(

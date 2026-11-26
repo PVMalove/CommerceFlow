@@ -177,14 +177,17 @@ public sealed class CatalogArchitectureTests
     public void EndpointsValidatorsHandlersAndDomainEventsAreSealed()
     {
         var nonSealedEndpoints = ApiAssembly.GetTypes()
-            .Where(type => type is { IsClass: true, IsAbstract: false } && typeof(IEndpoint).IsAssignableFrom(type) && !type.IsSealed)
+            .Where(type => type is { IsClass: true, IsAbstract: false } && typeof(IEndpoint).IsAssignableFrom(type) &&
+                           !type.IsSealed)
             .Select(type => type.FullName)
             .ToArray();
         Assert.Empty(nonSealedEndpoints);
 
         var nonSealedValidators = new[] { ApplicationAssembly, ApiAssembly }
             .SelectMany(assembly => assembly.GetTypes())
-            .Where(type => type is { IsClass: true, IsAbstract: false } && ImplementsGenericInterface(type, typeof(IValidator<>)) && !type.IsSealed)
+            .Where(type =>
+                type is { IsClass: true, IsAbstract: false } &&
+                ImplementsGenericInterface(type, typeof(IValidator<>)) && !type.IsSealed)
             .Select(type => type.FullName)
             .ToArray();
         Assert.Empty(nonSealedValidators);
@@ -200,7 +203,9 @@ public sealed class CatalogArchitectureTests
         Assert.Empty(nonSealedHandlers);
 
         var nonSealedEvents = DomainAssembly.GetTypes()
-            .Where(type => type is { IsClass: true, IsAbstract: false } && typeof(ProductDomainEvent).IsAssignableFrom(type) && !type.IsSealed)
+            .Where(type =>
+                type is { IsClass: true, IsAbstract: false } && typeof(ProductDomainEvent).IsAssignableFrom(type) &&
+                !type.IsSealed)
             .Select(type => type.FullName)
             .ToArray();
         Assert.Empty(nonSealedEvents);
@@ -217,7 +222,8 @@ public sealed class CatalogArchitectureTests
             .Where(type =>
                 type.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
                     .Any(ctor => ctor.GetParameters().Any(p => p.ParameterType == typeof(IHttpContextAccessor)))
-                || type.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static)
+                || type.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance |
+                                  BindingFlags.Static)
                     .Any(field => field.FieldType == typeof(IHttpContextAccessor)))
             .Select(type => type.FullName)
             .ToArray();
@@ -277,5 +283,6 @@ public sealed class CatalogArchitectureTests
     }
 
     private static bool ImplementsGenericInterface(Type type, Type genericInterfaceDefinition) =>
-        type.GetInterfaces().Any(iface => iface.IsGenericType && iface.GetGenericTypeDefinition() == genericInterfaceDefinition);
+        type.GetInterfaces().Any(iface =>
+            iface.IsGenericType && iface.GetGenericTypeDefinition() == genericInterfaceDefinition);
 }

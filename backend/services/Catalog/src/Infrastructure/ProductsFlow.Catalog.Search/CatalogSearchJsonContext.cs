@@ -27,14 +27,20 @@ internal sealed record CachedSearchItemDto(
 /// </summary>
 internal sealed record OpenSearchProductDocument(
     [property: JsonPropertyName("id")] Guid Id,
-    [property: JsonPropertyName("user_id")] Guid UserId,
+    [property: JsonPropertyName("user_id")]
+    Guid UserId,
     [property: JsonPropertyName("name")] string Name,
-    [property: JsonPropertyName("description")] string Description,
-    [property: JsonPropertyName("category")] string Category,
+    [property: JsonPropertyName("description")]
+    string Description,
+    [property: JsonPropertyName("category")]
+    string Category,
     [property: JsonPropertyName("price")] decimal Price,
-    [property: JsonPropertyName("is_active")] bool IsActive,
-    [property: JsonPropertyName("owner_is_active")] bool OwnerIsActive,
-    [property: JsonPropertyName("created_at")] DateTimeOffset CreatedAt);
+    [property: JsonPropertyName("is_active")]
+    bool IsActive,
+    [property: JsonPropertyName("owner_is_active")]
+    bool OwnerIsActive,
+    [property: JsonPropertyName("created_at")]
+    DateTimeOffset CreatedAt);
 
 /// <summary>
 /// Source-generated JSON-контекст для Redis-кэша и документов OpenSearch (0 рефлексии на горячем пути).

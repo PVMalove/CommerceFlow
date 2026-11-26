@@ -9,5 +9,9 @@ namespace ProductsFlow.Catalog.Application.OwnerProjection;
 public sealed record OwnerProjectionChange(Guid UserId, string? Role, bool? IsActive)
 {
     /// <summary>Идентификатор операции, для которой требуется подтверждение Catalog.</summary>
-    public Guid? DeactivationId { get; init; }
+    public Guid? DeactivationId
+    {
+        get;
+        init;
+    }
 }

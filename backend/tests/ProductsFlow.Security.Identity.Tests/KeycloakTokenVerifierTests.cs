@@ -33,8 +33,11 @@ public sealed class KeycloakTokenVerifierTests
         Assert.Equal(1, transport.JwksReads);
 
         Assert.True((await verifier.VerifyAsync(KeycloakToken(key, clock.Now, userId, expires: clock.Now))).IsFailure);
-        Assert.True((await verifier.VerifyAsync(KeycloakToken(key, clock.Now, userId, notBefore: clock.Now.AddSeconds(1)))).IsFailure);
-        Assert.True((await verifier.VerifyAsync(KeycloakToken(key, clock.Now, userId, extraBinding: Guid.NewGuid()))).IsFailure);
+        Assert.True(
+            (await verifier.VerifyAsync(KeycloakToken(key, clock.Now, userId, notBefore: clock.Now.AddSeconds(1))))
+            .IsFailure);
+        Assert.True((await verifier.VerifyAsync(KeycloakToken(key, clock.Now, userId, extraBinding: Guid.NewGuid())))
+            .IsFailure);
 
         transport.Jwks = rotated.Jwks();
         Assert.Equal(userId, (await verifier.VerifyAsync(KeycloakToken(rotated, clock.Now, userId))).Value);
@@ -58,8 +61,10 @@ public sealed class KeycloakTokenVerifierTests
         var supportExchanged = KeycloakToken(key, clock.Now, userId, audience: "identity-profile", azp: "support-api");
         var foreignClient = KeycloakToken(key, clock.Now, userId, audience: "identity-profile", azp: "order-api");
 
-        Assert.Equal(userId, (await verifier.VerifyForAudienceAsync(catalogExchanged, "identity-profile", allowed)).Value);
-        Assert.Equal(userId, (await verifier.VerifyForAudienceAsync(supportExchanged, "identity-profile", allowed)).Value);
+        Assert.Equal(userId,
+            (await verifier.VerifyForAudienceAsync(catalogExchanged, "identity-profile", allowed)).Value);
+        Assert.Equal(userId,
+            (await verifier.VerifyForAudienceAsync(supportExchanged, "identity-profile", allowed)).Value);
         Assert.True((await verifier.VerifyForAudienceAsync(foreignClient, "identity-profile", allowed)).IsFailure);
         Assert.True((await verifier.VerifyForAudienceAsync(catalogExchanged, "identity-profile",
             new HashSet<string>(StringComparer.Ordinal))).IsFailure);
@@ -77,7 +82,8 @@ public sealed class KeycloakTokenVerifierTests
                      (Issuer, Issuer + "/some-other-path")
                  })
         {
-            using var transport = new OidcTransport { MetadataIssuer = metadata.Item1, JwksUri = metadata.Item2, Jwks = key.Jwks() };
+            using var transport = new OidcTransport
+                { MetadataIssuer = metadata.Item1, JwksUri = metadata.Item2, Jwks = key.Jwks() };
             await using var services = Services(transport);
             var verifier = services.GetRequiredService<IAccessTokenVerifier>();
             var token = KeycloakToken(key, services.GetRequiredService<IdentityTestClock>().Now, Guid.NewGuid());
@@ -117,18 +123,44 @@ public sealed class KeycloakTokenVerifierTests
             claims.Add(new Claim("pf_user_id", id.ToString("D")));
         }
 
-        return key.Token(now, issuer: Issuer, audience: audience, expires: expires, notBefore: notBefore, claims: claims);
+        return key.Token(now, issuer: Issuer, audience: audience, expires: expires, notBefore: notBefore,
+            claims: claims);
     }
 
     private sealed class OidcTransport : HttpMessageHandler
     {
-        internal string MetadataIssuer { get; init; } = Issuer;
-        internal string JwksUri { get; init; } = Certificates;
-        internal string Jwks { get; set; } = "";
-        internal int MetadataReads { get; private set; }
-        internal int JwksReads { get; private set; }
+        internal string MetadataIssuer
+        {
+            get;
+            init;
+        } = Issuer;
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        internal string JwksUri
+        {
+            get;
+            init;
+        } = Certificates;
+
+        internal string Jwks
+        {
+            get;
+            set;
+        } = "";
+
+        internal int MetadataReads
+        {
+            get;
+            private set;
+        }
+
+        internal int JwksReads
+        {
+            get;
+            private set;
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
+            CancellationToken cancellationToken)
         {
             string body;
             if (request.RequestUri!.AbsoluteUri == Issuer + "/.well-known/openid-configuration")

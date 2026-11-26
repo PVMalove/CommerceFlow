@@ -1,3 +1,4 @@
+using ProductsFlow.Messaging.Kafka.Serialization;
 using ProductsFlow.Order.Domain.Enums;
 
 namespace ProductsFlow.Order.Messaging.Kafka;
@@ -25,7 +26,7 @@ public static class OrderKafkaTopics
     /// <summary>
     /// Суффикс топиков доставок с неисправимыми ошибками (Dead Letter Queue).
     /// </summary>
-    public const string DeadLetterSuffix = ".dlq.v1";
+    public const string DeadLetterSuffix = KafkaHeaders.DeadLetterSuffix;
 
     /// <summary>
     /// Формирует детерминированный ключ партиционирования Kafka по идентификатору заказа.
@@ -50,13 +51,8 @@ public static class OrderKafkaTopics
     /// <param name="sourceTopic">Исходный топик Kafka.</param>
     /// <returns>Имя DLQ-топика с суффиксом <see cref="DeadLetterSuffix"/>.</returns>
     /// <exception cref="ArgumentException"><paramref name="sourceTopic"/> пуст или состоит из пробелов.</exception>
-    public static string DeadLetterTopic(string sourceTopic)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(sourceTopic);
-        return sourceTopic.EndsWith(DeadLetterSuffix, StringComparison.Ordinal)
-            ? sourceTopic
-            : string.Concat(sourceTopic, DeadLetterSuffix);
-    }
+    public static string DeadLetterTopic(string sourceTopic) =>
+        KafkaHeaders.FormatDeadLetterTopic(sourceTopic);
 
     /// <summary>
     /// Определяет целевой топик Kafka по каноническому имени события или команды.

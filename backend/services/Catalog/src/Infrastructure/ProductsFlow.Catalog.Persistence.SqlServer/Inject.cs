@@ -67,8 +67,10 @@ public static class Inject
         });
 
         services.AddSingleton<SqlServerCatalogUnitOfWorkFactory>();
-        services.AddSingleton<ICatalogUnitOfWorkFactory>(provider => provider.GetRequiredService<SqlServerCatalogUnitOfWorkFactory>());
-        services.AddSingleton<ICatalogTenantStore>(provider => provider.GetRequiredService<SqlServerCatalogUnitOfWorkFactory>());
+        services.AddSingleton<ICatalogUnitOfWorkFactory>(provider =>
+            provider.GetRequiredService<SqlServerCatalogUnitOfWorkFactory>());
+        services.AddSingleton<ICatalogTenantStore>(provider =>
+            provider.GetRequiredService<SqlServerCatalogUnitOfWorkFactory>());
         services.AddSingleton<IProductImageReader, SqlServerProductImageReader>();
         services.AddSingleton<IOwnerSearchStateStore, SqlServerOwnerSearchStateStore>();
         services.AddSingleton<IOutboxTransactionFactory>(provider =>

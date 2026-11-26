@@ -33,18 +33,18 @@ public sealed record IdentitySloSnapshot(
 public sealed partial class IdentitySloMetricsSampler : BackgroundService
 {
     private const string SnapshotSql = """
-        SELECT
-            (SELECT count(*) FROM identity_deactivation_operations WHERE completed_at IS NULL),
-            (SELECT COALESCE(GREATEST(0, EXTRACT(EPOCH FROM (now() - min(requested_at)))), 0)::double precision
-             FROM identity_deactivation_operations WHERE completed_at IS NULL),
-            (SELECT count(*) FROM identity_reactivation_operations WHERE completed_at IS NULL),
-            (SELECT COALESCE(GREATEST(0, EXTRACT(EPOCH FROM (now() - min(requested_at)))), 0)::double precision
-             FROM identity_reactivation_operations WHERE completed_at IS NULL),
-            (SELECT count(*) FROM identity_keycloak_reconciliations WHERE completed_at IS NULL),
-            (SELECT count(*) FROM outbox_messages WHERE published_at IS NULL),
-            (SELECT COALESCE(GREATEST(0, EXTRACT(EPOCH FROM (now() - min(occurred_at)))), 0)::double precision
-             FROM outbox_messages WHERE published_at IS NULL)
-        """;
+                                       SELECT
+                                           (SELECT count(*) FROM identity_deactivation_operations WHERE completed_at IS NULL),
+                                           (SELECT COALESCE(GREATEST(0, EXTRACT(EPOCH FROM (now() - min(requested_at)))), 0)::double precision
+                                            FROM identity_deactivation_operations WHERE completed_at IS NULL),
+                                           (SELECT count(*) FROM identity_reactivation_operations WHERE completed_at IS NULL),
+                                           (SELECT COALESCE(GREATEST(0, EXTRACT(EPOCH FROM (now() - min(requested_at)))), 0)::double precision
+                                            FROM identity_reactivation_operations WHERE completed_at IS NULL),
+                                           (SELECT count(*) FROM identity_keycloak_reconciliations WHERE completed_at IS NULL),
+                                           (SELECT count(*) FROM outbox_messages WHERE published_at IS NULL),
+                                           (SELECT COALESCE(GREATEST(0, EXTRACT(EPOCH FROM (now() - min(occurred_at)))), 0)::double precision
+                                            FROM outbox_messages WHERE published_at IS NULL)
+                                       """;
 
     private readonly NpgsqlDataSource source;
     private readonly TimeProvider clock;

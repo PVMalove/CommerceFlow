@@ -145,7 +145,8 @@ public sealed class ProductEventSourcingTests
                     State = second.State with { SearchRevision = revision3 }
                 }
             ],
-            "owner" => [first, second with { EventId = Guid.NewGuid(), OwnerId = OwnerId.Create(Guid.NewGuid()).Value }],
+            "owner" =>
+                [first, second with { EventId = Guid.NewGuid(), OwnerId = OwnerId.Create(Guid.NewGuid()).Value }],
             "deleted-first" => [deletion],
             "after-deletion" => [first, second, deletion, second with { EventId = Guid.NewGuid() }],
             "created-inactive" => [first with { State = first.State with { Status = ProductStatus.Inactive } }],

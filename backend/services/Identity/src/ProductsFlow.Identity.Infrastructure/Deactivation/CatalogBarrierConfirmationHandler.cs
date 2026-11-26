@@ -46,6 +46,6 @@ public sealed class CatalogBarrierConfirmationHandler(NpgsqlDataSource dataSourc
     {
         id = Guid.Empty;
         return body.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
-            && value.TryGetGuid(out id) && id != Guid.Empty;
+                                                        && value.TryGetGuid(out id) && id != Guid.Empty;
     }
 }

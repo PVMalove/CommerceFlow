@@ -112,7 +112,8 @@ public sealed class OrderHostApiHttpTests
         harness.QuotesByProductId[productId] = 2500;
 
         Guid cartLineId;
-        using (var added = await client.PostAsync("/api/v1/cart/lines", JsonContent(new { product_id = productId, quantity = 2 })))
+        using (var added = await client.PostAsync("/api/v1/cart/lines",
+                   JsonContent(new { product_id = productId, quantity = 2 })))
         {
             Assert.Equal(HttpStatusCode.OK, added.StatusCode);
             using var doc = JsonDocument.Parse(await added.Content.ReadAsStringAsync());
@@ -129,11 +130,13 @@ public sealed class OrderHostApiHttpTests
                 doc.RootElement.GetProperty("error").GetProperty("details")[0].GetProperty("field").GetString());
         }
 
-        using (var updated = await client.PutAsync($"/api/v1/cart/lines/{cartLineId}", JsonContent(new { quantity = 3 })))
+        using (var updated =
+               await client.PutAsync($"/api/v1/cart/lines/{cartLineId}", JsonContent(new { quantity = 3 })))
         {
             Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
             using var doc = JsonDocument.Parse(await updated.Content.ReadAsStringAsync());
-            Assert.Equal(3, doc.RootElement.GetProperty("data").GetProperty("lines")[0].GetProperty("quantity").GetInt32());
+            Assert.Equal(3,
+                doc.RootElement.GetProperty("data").GetProperty("lines")[0].GetProperty("quantity").GetInt32());
         }
 
         // 3. Checkout: missing payment_method_token -> 422, valid with Idempotency-Key header -> 201 Created.
@@ -194,7 +197,8 @@ public sealed class OrderHostApiHttpTests
             [OrderLine.CreateFromKopecks(Guid.NewGuid(), productId, 1, 1000).Value],
             InMemoryApiHarness.FixedUtcNow).Value;
         pivotOrder.ApplyReservationResult(new HashSet<ProductId> { ProductId.Create(productId).Value });
-        pivotOrder.ApplyAuthorizationResult(AuthorizationOutcome.Authorized, PaymentAuthorizationId.Create(Guid.NewGuid()).Value);
+        pivotOrder.ApplyAuthorizationResult(AuthorizationOutcome.Authorized,
+            PaymentAuthorizationId.Create(Guid.NewGuid()).Value);
         pivotOrder.ApplyAllocationResult();
         harness.OrdersById[pivotOrder.Id.Value] = pivotOrder;
 
@@ -250,7 +254,8 @@ public sealed class OrderHostApiHttpTests
         builder.Services.AddOrderAllUseCases();
         builder.Services.AddOrderApiTransport();
         builder.Services.AddHealthChecks()
-            .AddCheck("order-postgres", () => readyHealthy ? HealthCheckResult.Healthy() : HealthCheckResult.Unhealthy("db down"),
+            .AddCheck("order-postgres",
+                () => readyHealthy ? HealthCheckResult.Healthy() : HealthCheckResult.Unhealthy("db down"),
                 tags: [GetReadinessEndpoint.ReadyTag]);
 
         var app = builder.Build();
@@ -280,15 +285,44 @@ public sealed class OrderHostApiHttpTests
     {
         public static readonly DateTimeOffset FixedUtcNow = DateTimeOffset.Parse("2026-03-15T12:00:00Z");
 
-        public Dictionary<string, Guid> Tokens { get; } = [];
-        public Dictionary<Guid, Cart> CartsByUser { get; } = [];
-        public Dictionary<Guid, OrderAggregate> OrdersById { get; } = [];
-        public Dictionary<(Guid, string), IdempotencyKeyRecord> KeysByUserAndKey { get; } = [];
-        public Dictionary<Guid, long> QuotesByProductId { get; } = [];
-        public bool ThrowOnBegin { get; set; }
-        public TimeProvider Clock { get; } = new FixedTimeProvider(FixedUtcNow);
+        public Dictionary<string, Guid> Tokens
+        {
+            get;
+        } = [];
 
-        public Task<Result<Guid, DomainError>> VerifyAsync(string token, CancellationToken cancellationToken = default) =>
+        public Dictionary<Guid, Cart> CartsByUser
+        {
+            get;
+        } = [];
+
+        public Dictionary<Guid, OrderAggregate> OrdersById
+        {
+            get;
+        } = [];
+
+        public Dictionary<(Guid, string), IdempotencyKeyRecord> KeysByUserAndKey
+        {
+            get;
+        } = [];
+
+        public Dictionary<Guid, long> QuotesByProductId
+        {
+            get;
+        } = [];
+
+        public bool ThrowOnBegin
+        {
+            get;
+            set;
+        }
+
+        public TimeProvider Clock
+        {
+            get;
+        } = new FixedTimeProvider(FixedUtcNow);
+
+        public Task<Result<Guid, DomainError>>
+            VerifyAsync(string token, CancellationToken cancellationToken = default) =>
             Task.FromResult(Tokens.TryGetValue(token, out var userId)
                 ? Result.Success<Guid, DomainError>(userId)
                 : Result.Failure<Guid, DomainError>(DomainError.Unauthorized("invalid_token", "Invalid token.")));
@@ -401,7 +435,8 @@ public sealed class OrderHostApiHttpTests
             }
         }
 
-        private sealed class OrderRepo(InMemoryApiHarness owner, Dictionary<Guid, OrderAggregate> staged) : IOrderRepository
+        private sealed class OrderRepo(InMemoryApiHarness owner, Dictionary<Guid, OrderAggregate> staged)
+            : IOrderRepository
         {
             public Task<OrderAggregate?> GetByIdAsync(Guid orderId, CancellationToken cancellationToken = default) =>
                 GetLockedByIdAsync(orderId, cancellationToken);
@@ -429,7 +464,8 @@ public sealed class OrderHostApiHttpTests
         private sealed class KeyRepo(InMemoryApiHarness owner, Dictionary<(Guid, string), IdempotencyKeyRecord> staged)
             : IIdempotencyKeyRepository
         {
-            public Task<IdempotencyKeyRecord?> GetAsync(Guid userId, string key, CancellationToken cancellationToken = default)
+            public Task<IdempotencyKeyRecord?> GetAsync(Guid userId, string key,
+                CancellationToken cancellationToken = default)
             {
                 if (staged.TryGetValue((userId, key), out var s)) return Task.FromResult<IdempotencyKeyRecord?>(s);
                 owner.KeysByUserAndKey.TryGetValue((userId, key), out var stored);
@@ -445,12 +481,23 @@ public sealed class OrderHostApiHttpTests
 
         private sealed class NoopOutbox : ISagaCommandOutboxRepository
         {
-            public Task EnqueueAsync(Guid orderId, IReadOnlyList<OrderLine> lines, CancellationToken cancellationToken = default) => Task.CompletedTask;
-            public Task EnqueueAuthorizationAsync(Guid orderId, long amountKopecks, string paymentMethodToken, CancellationToken cancellationToken = default) => Task.CompletedTask;
-            public Task EnqueueReleaseAsync(Guid orderId, CancellationToken cancellationToken = default) => Task.CompletedTask;
-            public Task EnqueueAllocationAsync(Guid orderId, CancellationToken cancellationToken = default) => Task.CompletedTask;
-            public Task EnqueueCaptureAsync(Guid orderId, Guid authorizationId, CancellationToken cancellationToken = default) => Task.CompletedTask;
-            public Task EnqueueVoidAsync(Guid orderId, Guid authorizationId, CancellationToken cancellationToken = default) => Task.CompletedTask;
+            public Task EnqueueAsync(Guid orderId, IReadOnlyList<OrderLine> lines,
+                CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+            public Task EnqueueAuthorizationAsync(Guid orderId, long amountKopecks, string paymentMethodToken,
+                CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+            public Task EnqueueReleaseAsync(Guid orderId, CancellationToken cancellationToken = default) =>
+                Task.CompletedTask;
+
+            public Task EnqueueAllocationAsync(Guid orderId, CancellationToken cancellationToken = default) =>
+                Task.CompletedTask;
+
+            public Task EnqueueCaptureAsync(Guid orderId, Guid authorizationId,
+                CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+            public Task EnqueueVoidAsync(Guid orderId, Guid authorizationId,
+                CancellationToken cancellationToken = default) => Task.CompletedTask;
         }
     }
 }

@@ -71,7 +71,8 @@ public sealed class GetProductAuditQueryHandler(
         }
 
         await using var auditUnit = await transactions.BeginAsync(cancellationToken: cancellationToken);
-        var entries = await auditUnit.Audit.GetPageAsync(query.ProductId, query.Limit, query.BeforeId, cancellationToken);
+        var entries =
+            await auditUnit.Audit.GetPageAsync(query.ProductId, query.Limit, query.BeforeId, cancellationToken);
         return Result.Success<IReadOnlyList<ProductAuditEntry>, DomainError>(entries);
     }
 }

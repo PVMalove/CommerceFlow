@@ -152,24 +152,30 @@ public sealed class JwksAccessTokenVerifier(
         // Resource tokens are downscoped to one audience. Reject multi-purpose tokens.
         using var values = audiences.GetEnumerator();
         return values.MoveNext() && string.Equals(values.Current, expected, StringComparison.Ordinal)
-            && !values.MoveNext();
+                                 && !values.MoveNext();
     }
 
     private static bool IsKeycloakAccessToken(JwtSecurityToken jwt, string? authorizedParty,
         IReadOnlySet<string>? authorizedParties) =>
         jwt.Payload.TryGetValue("typ", out var type) && type is "Bearer"
-        && jwt.Payload.ContainsKey(JwtRegisteredClaimNames.Iat)
-        && jwt.Payload.TryGetValue(JwtRegisteredClaimNames.Jti, out var id) && id is string { Length: > 0 }
-        && jwt.Payload.TryGetValue("azp", out var azp) && azp is string { Length: > 0 } client
-        && (authorizedParty is null || string.Equals(client, authorizedParty, StringComparison.Ordinal))
-        && (authorizedParties is null || authorizedParties.Contains(client));
+                                                     && jwt.Payload.ContainsKey(JwtRegisteredClaimNames.Iat)
+                                                     && jwt.Payload.TryGetValue(JwtRegisteredClaimNames.Jti,
+                                                         out var id) && id is string { Length: > 0 }
+                                                     && jwt.Payload.TryGetValue("azp", out var azp) && azp is string
+                                                     {
+                                                         Length: > 0
+                                                     } client
+                                                     && (authorizedParty is null || string.Equals(client,
+                                                         authorizedParty, StringComparison.Ordinal))
+                                                     && (authorizedParties is null ||
+                                                         authorizedParties.Contains(client));
 
     private static bool TryReadUniqueId(System.Security.Claims.ClaimsPrincipal principal, string claim, out Guid id)
     {
         id = Guid.Empty;
         using var values = principal.FindAll(claim).GetEnumerator();
         return values.MoveNext() && Guid.TryParse(values.Current.Value, out id) &&
-            id != Guid.Empty && !values.MoveNext();
+               id != Guid.Empty && !values.MoveNext();
     }
 
     private async Task<SecurityKey?> ResolveAsync(string kid, CancellationToken cancellationToken)
@@ -295,10 +301,12 @@ public sealed class JwksAccessTokenVerifier(
         var root = metadata.RootElement;
         var expected = issuer + "/protocol/openid-connect/certs";
         return root.ValueKind == JsonValueKind.Object
-            && root.TryGetProperty("issuer", out var actualIssuer) && actualIssuer.ValueKind == JsonValueKind.String
-            && actualIssuer.GetString() == issuer
-            && root.TryGetProperty("jwks_uri", out var jwks) && jwks.ValueKind == JsonValueKind.String
-            && jwks.GetString() == expected ? expected : null;
+               && root.TryGetProperty("issuer", out var actualIssuer) && actualIssuer.ValueKind == JsonValueKind.String
+               && actualIssuer.GetString() == issuer
+               && root.TryGetProperty("jwks_uri", out var jwks) && jwks.ValueKind == JsonValueKind.String
+               && jwks.GetString() == expected
+            ? expected
+            : null;
     }
 
     /// <summary>

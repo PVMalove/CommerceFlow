@@ -1,4 +1,4 @@
-namespace ProductsFlow.Support.Api.Messaging;
+namespace ProductsFlow.Support.Infrastructure.Wire;
 
 /// <summary>
 /// Запрашивает обновление операторской доски после фиксации изменения в PostgreSQL.

@@ -77,7 +77,8 @@ public static class Inject
             .Validate(
                 value => !string.IsNullOrWhiteSpace(value.Username) && !string.IsNullOrEmpty(value.Password),
                 "RabbitMQ credentials are required.")
-            .Validate(value => value.ParallelPublishers is >= 1 and <= 16, "Parallel publishers must be between 1 and 16.")
+            .Validate(value => value.ParallelPublishers is >= 1 and <= 16,
+                "Parallel publishers must be between 1 and 16.")
             .Validate(value => value.BatchSize is >= 1 and <= 1000, "Batch size must be between 1 and 1000.")
             .Validate(
                 value => value.PublishTimeout > TimeSpan.Zero && value.PublishTimeout.TotalMilliseconds <= int.MaxValue,

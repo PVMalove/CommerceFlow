@@ -43,14 +43,12 @@ public sealed class PostgresProductRepository(
     ITransactionalEventOutbox outbox) : IProductRepository
 {
     private static readonly Func<CatalogDbContext, Guid, CancellationToken, Task<ProductImageRow?>>
-        GetImageByProductIdCompiled = EF.CompileAsyncQuery(
-            (CatalogDbContext db, Guid productId, CancellationToken _) =>
-                db.Images.AsNoTracking().SingleOrDefault(row => row.ProductId == productId));
+        GetImageByProductIdCompiled = EF.CompileAsyncQuery((CatalogDbContext db, Guid productId, CancellationToken _) =>
+            db.Images.AsNoTracking().SingleOrDefault(row => row.ProductId == productId));
 
     private static readonly Func<CatalogDbContext, Guid, CancellationToken, Task<bool>>
-        ProductExistsCompiled = EF.CompileAsyncQuery(
-            (CatalogDbContext db, Guid productId, CancellationToken _) =>
-                db.Products.AsNoTracking().Any(row => row.Id == productId));
+        ProductExistsCompiled = EF.CompileAsyncQuery((CatalogDbContext db, Guid productId, CancellationToken _) =>
+            db.Products.AsNoTracking().Any(row => row.Id == productId));
 
     /// <inheritdoc />
     public async Task<ProductState?> GetSnapshotAsync(
@@ -92,7 +90,8 @@ public sealed class PostgresProductRepository(
 
         if (product.ExpectedVersion != 0 || product.Changes.Count == 0)
         {
-            throw new InvalidOperationException("AddAsync requires a newly created product aggregate with pending changes.");
+            throw new InvalidOperationException(
+                "AddAsync requires a newly created product aggregate with pending changes.");
         }
 
         return ExecuteAtomicAsync(async () =>
@@ -389,7 +388,9 @@ public sealed class PostgresProductRepository(
             if (change.EventTypeInfo.PublishesToOutbox)
             {
                 outboxEvents ??= new List<IDomainEvent>(product.Changes.Count);
-                outboxEvents.Add(context.RequestTenantId is { } tenantId ? new CatalogTenantEvent(change, tenantId) : change);
+                outboxEvents.Add(context.RequestTenantId is { } tenantId
+                    ? new CatalogTenantEvent(change, tenantId)
+                    : change);
             }
         }
 
@@ -450,7 +451,8 @@ public sealed class PostgresProductRepository(
         CancellationToken cancellationToken)
     {
         if (context.RequestTenantId.HasValue && !forUpdate
-            && !await context.Products.AsNoTracking().AnyAsync(row => row.Id == productId.Value, cancellationToken))
+                                             && !await context.Products.AsNoTracking()
+                                                 .AnyAsync(row => row.Id == productId.Value, cancellationToken))
         {
             return null;
         }

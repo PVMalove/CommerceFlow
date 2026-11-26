@@ -16,42 +16,70 @@ public sealed class CatalogSearchWorkerOptions
     /// Абсолютный AMQP(S)-адрес брокера RabbitMQ без учётных данных.
     /// </summary>
     [Required]
-    public Uri? RabbitMqAddress { get; set; }
+    public Uri? RabbitMqAddress
+    {
+        get;
+        set;
+    }
 
     /// <summary>
     /// Имя пользователя RabbitMQ.
     /// </summary>
     [Required]
-    public string RabbitMqUsername { get; set; } = string.Empty;
+    public string RabbitMqUsername
+    {
+        get;
+        set;
+    } = string.Empty;
 
     /// <summary>
     /// Пароль RabbitMQ (исключён из логов и сообщений об ошибках).
     /// </summary>
     [Required]
-    public string RabbitMqPassword { get; set; } = string.Empty;
+    public string RabbitMqPassword
+    {
+        get;
+        set;
+    } = string.Empty;
 
     /// <summary>
     /// Имя durable quorum-очереди RabbitMQ для событий поиска.
     /// </summary>
     [Required]
-    public string QueueName { get; set; } = "catalog.search-events";
+    public string QueueName
+    {
+        get;
+        set;
+    } = "catalog.search-events";
 
     /// <summary>
     /// Порт внутреннего HTTP-сервера метрик Prometheus для воркера поиска.
     /// </summary>
     [Range(1024, 65535)]
-    public int MetricsPort { get; set; } = 9100;
+    public int MetricsPort
+    {
+        get;
+        set;
+    } = 9100;
 
     /// <summary>
     /// Задержка перед повторным подключением к брокеру при разрыве соединения в секундах.
     /// </summary>
     [Range(1, 300)]
-    public int ReconnectDelaySeconds { get; set; } = 5;
+    public int ReconnectDelaySeconds
+    {
+        get;
+        set;
+    } = 5;
 
     /// <summary>
     /// Упорядоченные этапы retry-очередей с TTL в миллисекундах перед отправкой в DLQ.
     /// </summary>
-    public Dictionary<string, int> RetryStages { get; set; } = new()
+    public Dictionary<string, int> RetryStages
+    {
+        get;
+        set;
+    } = new()
     {
         ["retry.5s"] = 5_000,
         ["retry.30s"] = 30_000,

@@ -21,9 +21,9 @@ public sealed class ProductVisibilityPolicy
         ArgumentNullException.ThrowIfNull(product);
 
         return !product.IsDeleted
-            && (viewer.IsAdmin
-                || product.IsActive
-                || (viewer.UserId.HasValue && viewer.UserId.Value == product.OwnerId));
+               && (viewer.IsAdmin
+                   || product.IsActive
+                   || (viewer.UserId.HasValue && viewer.UserId.Value == product.OwnerId));
     }
 
     /// <summary>
@@ -37,9 +37,9 @@ public sealed class ProductVisibilityPolicy
         ArgumentNullException.ThrowIfNull(state);
 
         return !state.IsDeleted
-            && (viewer.IsAdmin
-                || state.IsActive
-                || (viewer.UserId.HasValue && viewer.UserId.Value == state.OwnerId));
+               && (viewer.IsAdmin
+                   || state.IsActive
+                   || (viewer.UserId.HasValue && viewer.UserId.Value == state.OwnerId));
     }
 
     /// <summary>

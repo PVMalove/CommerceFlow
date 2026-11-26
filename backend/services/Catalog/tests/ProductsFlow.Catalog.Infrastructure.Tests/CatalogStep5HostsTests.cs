@@ -72,8 +72,10 @@ public sealed class CatalogStep5HostsTests
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["CatalogSqlServer:ConnectionString"] = "Server=localhost;Database=catalog_write;User Id=sa;Password=Test1234!;Encrypt=False",
-                ["CatalogReadModelPostgres:ConnectionString"] = "Host=localhost;Database=catalog_read_model;Username=postgres;Password=postgres",
+                ["CatalogSqlServer:ConnectionString"] =
+                    "Server=localhost;Database=catalog_write;User Id=sa;Password=Test1234!;Encrypt=False",
+                ["CatalogReadModelPostgres:ConnectionString"] =
+                    "Host=localhost;Database=catalog_read_model;Username=postgres;Password=postgres",
                 ["CatalogSearch:OpenSearchAddress"] = "http://opensearch.local:9200",
                 ["CatalogStorage:Endpoint"] = "http://minio-internal:9000",
                 ["CatalogStorage:PublicEndpoint"] = "https://cdn.productsflow.local",
@@ -214,7 +216,8 @@ public sealed class CatalogStep5HostsTests
             new DelegateQueryHandler<SearchProductsQuery, Page<ProductView>>((query, _) =>
             {
                 Interlocked.Increment(ref searchCalls);
-                var item = new ProductView(productId, "Телефон", "Описание", 499.90m, "phones", userId, true, "https://cdn/img.jpg");
+                var item = new ProductView(productId, "Телефон", "Описание", 499.90m, "phones", userId, true,
+                    "https://cdn/img.jpg");
                 return Task.FromResult(Result.Success<Page<ProductView>, DomainError>(
                     new Page<ProductView>([item], new PageInfo("cursor-2", null, true, false))));
             }));
@@ -251,7 +254,8 @@ public sealed class CatalogStep5HostsTests
                 uploadedBytes = memory.ToArray();
                 uploadedContentType = cmd.ContentType;
                 uploadedLength = cmd.ContentLengthBytes;
-                return Result.Success<ProductImageMutationView, DomainError>(new ProductImageMutationView(nextReplaced));
+                return Result.Success<ProductImageMutationView, DomainError>(
+                    new ProductImageMutationView(nextReplaced));
             }));
 
         await using var app = builder.Build();
@@ -271,6 +275,7 @@ public sealed class CatalogStep5HostsTests
                 var metricsText = await metricsResponse.Content.ReadAsStringAsync();
                 Assert.Contains("# TYPE ", metricsText);
             }
+
             isReady = false;
             Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health/live")).StatusCode);
             Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.GetAsync("/health/ready")).StatusCode);
@@ -279,7 +284,8 @@ public sealed class CatalogStep5HostsTests
             using var invalidSearch = await client.GetAsync("/api/v1/products/search?limit=0&sort=bogus&min_price=NaN");
             Assert.Equal(HttpStatusCode.UnprocessableEntity, invalidSearch.StatusCode);
             using var invalidSearchDoc = JsonDocument.Parse(await invalidSearch.Content.ReadAsStringAsync());
-            Assert.Equal("VALIDATION_ERROR", invalidSearchDoc.RootElement.GetProperty("error").GetProperty("code").GetString());
+            Assert.Equal("VALIDATION_ERROR",
+                invalidSearchDoc.RootElement.GetProperty("error").GetProperty("code").GetString());
             Assert.Equal(3, invalidSearchDoc.RootElement.GetProperty("error").GetProperty("details").GetArrayLength());
             Assert.Equal(0, searchCalls);
 
@@ -296,7 +302,8 @@ public sealed class CatalogStep5HostsTests
             Assert.Equal(HttpStatusCode.UnprocessableEntity, invalidCards.StatusCode);
             Assert.Equal(0, cardsCalls);
 
-            using var cardsResponse = await client.GetAsync("/api/v1/catalog/cards?only_in_stock=true&sort=popular&limit=10");
+            using var cardsResponse =
+                await client.GetAsync("/api/v1/catalog/cards?only_in_stock=true&sort=popular&limit=10");
             Assert.Equal(HttpStatusCode.OK, cardsResponse.StatusCode);
             using var cardsDoc = JsonDocument.Parse(await cardsResponse.Content.ReadAsStringAsync());
             Assert.Equal(99, cardsDoc.RootElement.GetProperty("data")[0].GetProperty("total_sold_count").GetInt64());
@@ -328,7 +335,8 @@ public sealed class CatalogStep5HostsTests
                 fileContent.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
                 form.Add(fileContent, "file", "photo.jpg");
 
-                using var request = new HttpRequestMessage(HttpMethod.Put, $"/api/v1/products/{productId}/image") { Content = form };
+                using var request = new HttpRequestMessage(HttpMethod.Put, $"/api/v1/products/{productId}/image")
+                    { Content = form };
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "valid-jwt");
                 using var response = await client.SendAsync(request);
                 Assert.Equal(HttpStatusCode.Created, response.StatusCode);
@@ -346,7 +354,8 @@ public sealed class CatalogStep5HostsTests
                 fileContent.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
                 form.Add(fileContent, "file", "photo2.jpg");
 
-                using var request = new HttpRequestMessage(HttpMethod.Put, $"/api/v1/products/{productId}/image") { Content = form };
+                using var request = new HttpRequestMessage(HttpMethod.Put, $"/api/v1/products/{productId}/image")
+                    { Content = form };
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "valid-jwt");
                 using var response = await client.SendAsync(request);
                 Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -371,8 +380,8 @@ public sealed class CatalogStep5HostsTests
         Result<CheckoutQuoteView, DomainError> nextResult = Result.Success<CheckoutQuoteView, DomainError>(
             new CheckoutQuoteView(productId, "Flagship", 19950, 2, 0));
 
-        var handler = new DelegateQueryHandler<GetCheckoutQuoteQuery, CheckoutQuoteView>(
-            (_, _) => Task.FromResult(nextResult));
+        var handler =
+            new DelegateQueryHandler<GetCheckoutQuoteQuery, CheckoutQuoteView>((_, _) => Task.FromResult(nextResult));
         var service = new CatalogQuoteGrpcService(handler, new CatalogActorAccessor());
         var callContext = CreateGrpcContext(actorId);
 
@@ -386,22 +395,26 @@ public sealed class CatalogStep5HostsTests
 
         // 2. Невалидный GUID -> InvalidArgument
         var invalidId = await Assert.ThrowsAsync<RpcException>(() =>
-            service.GetCheckoutQuote(new GetCheckoutQuoteRequest { ProductId = "not-a-guid", Quantity = 1 }, callContext));
+            service.GetCheckoutQuote(new GetCheckoutQuoteRequest { ProductId = "not-a-guid", Quantity = 1 },
+                callContext));
         Assert.Equal(StatusCode.InvalidArgument, invalidId.StatusCode);
 
         // 3. Маппинг DomainError -> gRPC StatusCode
         nextResult = Result.Failure<CheckoutQuoteView, DomainError>(CatalogApplicationErrors.ProductNotFound());
         Assert.Equal(StatusCode.NotFound, (await Assert.ThrowsAsync<RpcException>(() =>
-            service.GetCheckoutQuote(new GetCheckoutQuoteRequest { ProductId = productId.ToString("D"), Quantity = 1 }, callContext))).StatusCode);
+            service.GetCheckoutQuote(new GetCheckoutQuoteRequest { ProductId = productId.ToString("D"), Quantity = 1 },
+                callContext))).StatusCode);
 
         nextResult = Result.Failure<CheckoutQuoteView, DomainError>(
             DomainError.Conflict("CHECKOUT_QUOTE_PRODUCT_HIDDEN", "Товар недоступен для оформления"));
         Assert.Equal(StatusCode.FailedPrecondition, (await Assert.ThrowsAsync<RpcException>(() =>
-            service.GetCheckoutQuote(new GetCheckoutQuoteRequest { ProductId = productId.ToString("D"), Quantity = 1 }, callContext))).StatusCode);
+            service.GetCheckoutQuote(new GetCheckoutQuoteRequest { ProductId = productId.ToString("D"), Quantity = 1 },
+                callContext))).StatusCode);
 
         nextResult = Result.Failure<CheckoutQuoteView, DomainError>(CatalogApplicationErrors.IdentityUnavailable());
         Assert.Equal(StatusCode.Unavailable, (await Assert.ThrowsAsync<RpcException>(() =>
-            service.GetCheckoutQuote(new GetCheckoutQuoteRequest { ProductId = productId.ToString("D"), Quantity = 1 }, callContext))).StatusCode);
+            service.GetCheckoutQuote(new GetCheckoutQuoteRequest { ProductId = productId.ToString("D"), Quantity = 1 },
+                callContext))).StatusCode);
 
         // 4. Интерцептор экранирует неожиданные сбои без утечки секретов и маппит отмену клиента в Cancelled
         var interceptor = new CatalogGrpcExceptionInterceptor(NullLogger<CatalogGrpcExceptionInterceptor>.Instance);
@@ -445,26 +458,30 @@ public sealed class CatalogStep5HostsTests
         // 1. До события Identity владелец неизвестен -> deny-by-default (ownerIsActive = false)
         var createdJson = Encoding.UTF8.GetBytes(
             $$"""{"product_id":"{{productId:D}}","user_id":"{{ownerId:D}}","name":"Phone","description":"Desc","category":"phones","price":500,"is_active":true,"search_revision":1}""");
-        await processor.ProcessAsync(new IncomingEvent(createdJson, "1", "product.created.v2", "product.created.v2", emptyTrace));
+        await processor.ProcessAsync(new IncomingEvent(createdJson, "1", "product.created.v2", "product.created.v2",
+            emptyTrace));
         Assert.Single(indexer.Indexed);
         Assert.False(indexer.Indexed[0].OwnerIsActive);
 
         // 2. Событие активации владельца -> сохраняется в store и пробрасывается SetOwnerActiveAsync(true)
         var activatedUserJson = Encoding.UTF8.GetBytes($$"""{"user_id":"{{ownerId:D}}","is_active":true}""");
-        await processor.ProcessAsync(new IncomingEvent(activatedUserJson, "10", "user.activated.v1", "user.activated.v1", emptyTrace));
+        await processor.ProcessAsync(new IncomingEvent(activatedUserJson, "10", "user.activated.v1",
+            "user.activated.v1", emptyTrace));
         Assert.Single(indexer.OwnerUpdates);
         Assert.True(indexer.OwnerUpdates[0].IsActive);
 
         // 3. Повторное обновление товара теперь индексируется с ownerIsActive = true
         var updatedJson = Encoding.UTF8.GetBytes(
             $$"""{"product_id":"{{productId:D}}","user_id":"{{ownerId:D}}","name":"Phone Pro","description":"Desc","category":"phones","price":600,"is_active":true,"search_revision":2}""");
-        await processor.ProcessAsync(new IncomingEvent(updatedJson, "2", "product.updated.v2", "product.updated.v2", emptyTrace));
+        await processor.ProcessAsync(new IncomingEvent(updatedJson, "2", "product.updated.v2", "product.updated.v2",
+            emptyTrace));
         Assert.True(indexer.Indexed[1].OwnerIsActive);
 
         // 4. Tombstone удаления товара
         var deletedJson = Encoding.UTF8.GetBytes(
             $$"""{"product_id":"{{productId:D}}","user_id":"{{ownerId:D}}","search_revision":3}""");
-        await processor.ProcessAsync(new IncomingEvent(deletedJson, "3", "product.deleted.v2", "product.deleted.v2", emptyTrace));
+        await processor.ProcessAsync(new IncomingEvent(deletedJson, "3", "product.deleted.v2", "product.deleted.v2",
+            emptyTrace));
         Assert.Single(indexer.Deleted);
         Assert.Equal(3, indexer.Deleted[0].SearchRevision);
     }
@@ -528,24 +545,31 @@ public sealed class CatalogStep5HostsTests
         // 1. Catalog: created + image_updated + deleted
         var productJson = Encoding.UTF8.GetBytes(
             $$"""{"product_id":"{{product1:D}}","user_id":"{{ownerId:D}}","name":"Laptop","description":"Pro","category":"tech","price":1500.50,"is_active":true,"search_revision":1}""");
-        await processor.ProcessAsync(new IncomingEvent(productJson, "1", "product.created.v2", "product.created.v2", emptyTrace));
+        await processor.ProcessAsync(new IncomingEvent(productJson, "1", "product.created.v2", "product.created.v2",
+            emptyTrace));
         Assert.Single(catalogCommands);
         Assert.NotNull(catalogCommands[0].Snapshot);
 
-        var imageJson = Encoding.UTF8.GetBytes($$"""{"product_id":"{{product1:D}}","s3_key":"products/{{product1:D}}/image"}""");
-        await processor.ProcessAsync(new IncomingEvent(imageJson, "2", "product.image_updated.v2", "product.image_updated.v2", emptyTrace));
+        var imageJson =
+            Encoding.UTF8.GetBytes($$"""{"product_id":"{{product1:D}}","s3_key":"products/{{product1:D}}/image"}""");
+        await processor.ProcessAsync(new IncomingEvent(imageJson, "2", "product.image_updated.v2",
+            "product.image_updated.v2", emptyTrace));
         Assert.Single(projector.Images);
 
         // 2. Identity: user.role_changed.v1
         var identityJson = Encoding.UTF8.GetBytes($$"""{"user_id":"{{ownerId:D}}","new_role":"admin"}""");
-        await processor.ProcessAsync(new IncomingEvent(identityJson, "50", "user.role_changed.v1", "user.role_changed.v1", emptyTrace));
+        await processor.ProcessAsync(new IncomingEvent(identityJson, "50", "user.role_changed.v1",
+            "user.role_changed.v1", emptyTrace));
         Assert.Single(projector.Owners);
         Assert.Equal("admin", projector.Owners[0].Role);
         Assert.Equal(50L, projector.Owners[0].OutboxVersion);
 
         // 3. Inventory: inventory.stock_updated.v1
-        var inventoryJson = Encoding.UTF8.GetBytes($$"""{"product_id":"{{product1:D}}","available_stock":25,"reserved_stock":3,"version":77}""");
-        await processor.ProcessAsync(new IncomingEvent(inventoryJson, "77", "inventory.stock_updated.v1", "inventory.stock_updated.v1", emptyTrace));
+        var inventoryJson =
+            Encoding.UTF8.GetBytes(
+                $$"""{"product_id":"{{product1:D}}","available_stock":25,"reserved_stock":3,"version":77}""");
+        await processor.ProcessAsync(new IncomingEvent(inventoryJson, "77", "inventory.stock_updated.v1",
+            "inventory.stock_updated.v1", emptyTrace));
         Assert.Single(inventoryCommands);
         Assert.Equal(25, inventoryCommands[0].AvailableStock);
         Assert.Equal(77L, inventoryCommands[0].InventoryVersion);
@@ -553,14 +577,16 @@ public sealed class CatalogStep5HostsTests
         // 4. Order: order.completed.v1 с массивом items[]
         var orderJson = Encoding.UTF8.GetBytes(
             $$"""{"version":1,"items":[{"product_id":"{{product1:D}}","quantity":2},{"product_id":"{{product2:D}}","quantity":5},{"product_id":"{{product1:D}}","quantity":3}]}""");
-        await processor.ProcessAsync(new IncomingEvent(orderJson, "101", "order.completed.v1", "order.completed.v1", emptyTrace));
+        await processor.ProcessAsync(new IncomingEvent(orderJson, "101", "order.completed.v1", "order.completed.v1",
+            emptyTrace));
         Assert.Equal(2, orderCommands.Count);
         Assert.Equal(5, orderCommands[0].SoldDelta);
         Assert.Equal(5, orderCommands[1].SoldDelta);
         Assert.All(orderCommands, command => Assert.Equal(101, command.OrderEventVersion));
     }
 
-    private static TestServerCallContext CreateGrpcContext(Guid subjectId, CancellationToken cancellationToken = default)
+    private static TestServerCallContext CreateGrpcContext(Guid subjectId,
+        CancellationToken cancellationToken = default)
     {
         var httpContext = new DefaultHttpContext();
         var identity = new ClaimsIdentity([new Claim("sub", subjectId.ToString("D"))], "Bearer");
@@ -581,7 +607,8 @@ public sealed class CatalogStep5HostsTests
     }
 
     private sealed class DelegateQueryHandler<TQuery, TResponse>(
-        Func<TQuery, CancellationToken, Task<Result<TResponse, DomainError>>> execute) : IQueryHandler<TQuery, TResponse>
+        Func<TQuery, CancellationToken, Task<Result<TResponse, DomainError>>> execute)
+        : IQueryHandler<TQuery, TResponse>
         where TQuery : IQuery<TResponse>
     {
         public Task<Result<TResponse, DomainError>> Handle(TQuery query, CancellationToken cancellationToken) =>
@@ -589,7 +616,8 @@ public sealed class CatalogStep5HostsTests
     }
 
     private sealed class DelegateCommandHandler<TCommand, TResponse>(
-        Func<TCommand, CancellationToken, Task<Result<TResponse, DomainError>>> execute) : ICommandHandler<TCommand, TResponse>
+        Func<TCommand, CancellationToken, Task<Result<TResponse, DomainError>>> execute)
+        : ICommandHandler<TCommand, TResponse>
         where TCommand : ICommand<TResponse>
     {
         public Task<Result<TResponse, DomainError>> Handle(TCommand command, CancellationToken cancellationToken) =>
@@ -606,12 +634,29 @@ public sealed class CatalogStep5HostsTests
 
     private sealed class RecordingSearchIndexer : IProductSearchIndexer
     {
-        internal List<(ProductSearchSnapshot Snapshot, bool OwnerIsActive)> Indexed { get; } = [];
-        internal List<ProductSearchTombstone> Deleted { get; } = [];
-        internal List<(Guid UserId, bool IsActive)> OwnerUpdates { get; } = [];
-        internal Exception? OwnerUpdateFailure { get; set; }
+        internal List<(ProductSearchSnapshot Snapshot, bool OwnerIsActive)> Indexed
+        {
+            get;
+        } = [];
 
-        public Task IndexAsync(ProductSearchSnapshot snapshot, bool ownerIsActive, CancellationToken cancellationToken = default)
+        internal List<ProductSearchTombstone> Deleted
+        {
+            get;
+        } = [];
+
+        internal List<(Guid UserId, bool IsActive)> OwnerUpdates
+        {
+            get;
+        } = [];
+
+        internal Exception? OwnerUpdateFailure
+        {
+            get;
+            set;
+        }
+
+        public Task IndexAsync(ProductSearchSnapshot snapshot, bool ownerIsActive,
+            CancellationToken cancellationToken = default)
         {
             Indexed.Add((snapshot, ownerIsActive));
             return Task.CompletedTask;
@@ -660,26 +705,41 @@ public sealed class CatalogStep5HostsTests
 
     private sealed class RecordingCardProjector : ICatalogProductCardProjector
     {
-        internal List<(ProductId ProductId, string? Key)> Images { get; } = [];
-        internal List<(OwnerId OwnerId, string? Role, bool? IsActive, long OutboxVersion)> Owners { get; } = [];
+        internal List<(ProductId ProductId, string? Key)> Images
+        {
+            get;
+        } = [];
 
-        public Task<bool> UpsertCatalogSnapshotAsync(ProductState snapshot, CancellationToken cancellationToken = default) => Task.FromResult(true);
-        public Task<bool> MarkDeletedAsync(ProductId productId, SearchRevision searchRevision, CancellationToken cancellationToken = default) => Task.FromResult(true);
+        internal List<(OwnerId OwnerId, string? Role, bool? IsActive, long OutboxVersion)> Owners
+        {
+            get;
+        } = [];
 
-        public Task ApplyImageMetadataAsync(ProductId productId, string? imageS3Key, DateTimeOffset? imageUpdatedAtUtc, CancellationToken cancellationToken = default)
+        public Task<bool> UpsertCatalogSnapshotAsync(ProductState snapshot,
+            CancellationToken cancellationToken = default) => Task.FromResult(true);
+
+        public Task<bool> MarkDeletedAsync(ProductId productId, SearchRevision searchRevision,
+            CancellationToken cancellationToken = default) => Task.FromResult(true);
+
+        public Task ApplyImageMetadataAsync(ProductId productId, string? imageS3Key, DateTimeOffset? imageUpdatedAtUtc,
+            CancellationToken cancellationToken = default)
         {
             Images.Add((productId, imageS3Key));
             return Task.CompletedTask;
         }
 
-        public Task<int> ApplyOwnerStateAsync(OwnerId ownerId, string? role, bool? isActive, long outboxVersion, CancellationToken cancellationToken = default)
+        public Task<int> ApplyOwnerStateAsync(OwnerId ownerId, string? role, bool? isActive, long outboxVersion,
+            CancellationToken cancellationToken = default)
         {
             Owners.Add((ownerId, role, isActive, outboxVersion));
             return Task.FromResult(1);
         }
 
-        public Task<bool> ApplyInventoryStockAsync(ProductId productId, int availableStock, int reservedStock, long inventoryVersion, CancellationToken cancellationToken = default) => Task.FromResult(true);
-        public Task<bool> ApplyOrderCompletedAsync(ProductId productId, int soldDelta, DateTimeOffset soldAtUtc, long orderEventVersion, CancellationToken cancellationToken = default) => Task.FromResult(true);
+        public Task<bool> ApplyInventoryStockAsync(ProductId productId, int availableStock, int reservedStock,
+            long inventoryVersion, CancellationToken cancellationToken = default) => Task.FromResult(true);
+
+        public Task<bool> ApplyOrderCompletedAsync(ProductId productId, int soldDelta, DateTimeOffset soldAtUtc,
+            long orderEventVersion, CancellationToken cancellationToken = default) => Task.FromResult(true);
     }
 
     private sealed class TestServerCallContext : ServerCallContext
@@ -697,14 +757,39 @@ public sealed class CatalogStep5HostsTests
         protected override string HostCore => "localhost:8081";
         protected override string PeerCore => "ipv4:127.0.0.1:50000";
         protected override DateTime DeadlineCore => DateTime.UtcNow.AddMinutes(1);
-        protected override Metadata RequestHeadersCore { get; } = [];
+
+        protected override Metadata RequestHeadersCore
+        {
+            get;
+        } = [];
+
         protected override CancellationToken CancellationTokenCore => this.cancellationToken;
-        protected override Metadata ResponseTrailersCore { get; } = [];
-        protected override Status StatusCore { get; set; }
-        protected override WriteOptions? WriteOptionsCore { get; set; }
-        protected override AuthContext AuthContextCore => new("anonymous", new Dictionary<string, List<AuthProperty>>());
+
+        protected override Metadata ResponseTrailersCore
+        {
+            get;
+        } = [];
+
+        protected override Status StatusCore
+        {
+            get;
+            set;
+        }
+
+        protected override WriteOptions? WriteOptionsCore
+        {
+            get;
+            set;
+        }
+
+        protected override AuthContext AuthContextCore =>
+            new("anonymous", new Dictionary<string, List<AuthProperty>>());
+
         protected override IDictionary<object, object> UserStateCore => this.userState;
-        protected override ContextPropagationToken CreatePropagationTokenCore(ContextPropagationOptions? options) => throw new NotSupportedException();
+
+        protected override ContextPropagationToken CreatePropagationTokenCore(ContextPropagationOptions? options) =>
+            throw new NotSupportedException();
+
         protected override Task WriteResponseHeadersAsyncCore(Metadata responseHeaders) => Task.CompletedTask;
     }
 }

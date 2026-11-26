@@ -34,7 +34,7 @@ docker build -f services/Order/Dockerfile --target outbox-worker -t productsflow
 | `service-api.yaml` | `Service` (`ClusterIP`) | Внутренняя точка входа `order-service` (`8000 → 8080`) |
 | `ingress.yaml` | `Ingress` | Внешние маршруты `/api/v1/orders` и `/api/v1/cart` (**`/metrics` и `/health/*` наружу не открываются!**) |
 | `job-migrator.yaml` | `Job` | Одноразовая миграция основной БД PostgreSQL и схемы `order_saga` (`--migrate`), Workstation GC, DDL-секреты |
-| `deployment-saga-worker.yaml` | `Deployment` | Воркер оркестратора саги MassTransit + диспетчер таймаутов (`replicas: 2`) |
+| `deployment-saga-worker.yaml` | `Deployment` | Воркер оркестратора саги MassTransit + диспетчер таймаутов + опциональный Kafka-consumer ответов саги (`replicas: 2`) |
 | `deployment-outbox-worker.yaml` | `Deployment` | Изолированный воркер PostgreSQL Outbox (`FOR UPDATE SKIP LOCKED`) → Apache Kafka (`replicas: 2`) |
 | `pdb.yaml` | `PodDisruptionBudget` (3 шт.) | Защита доступности `order-api`, `order-saga-worker` и `order-outbox-worker` при обслуживании нод |
 | `hpa.yaml` | `HorizontalPodAutoscaler` (2 шт.) | Автомасштабирование `order-api` и `order-saga-worker` по CPU (70%, `scaleDown` stabilization 180 s) |

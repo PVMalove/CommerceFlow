@@ -8,14 +8,22 @@ namespace ProductsFlow.Catalog.Domain.DomainEvents;
 /// <param name="IdentityVersion">Версия запроса в outbox Identity.</param>
 /// <param name="Signature">Подпись выделенным ключом протокола.</param>
 public sealed record OwnerWriteBarrierCommitted(
-    Guid UserId, Guid OperationId, long IdentityVersion, string Signature) : IDomainEvent
+    Guid UserId,
+    Guid OperationId,
+    long IdentityVersion,
+    string Signature) : IDomainEvent
 {
+    /// <inheritdoc />
+    public Guid EventId
+    {
+        get;
+    } = Guid.NewGuid();
 
     /// <inheritdoc />
-    public Guid EventId { get; } = Guid.NewGuid();
-
-    /// <inheritdoc />
-    public DateTimeOffset OccurredOnUtc { get; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset OccurredOnUtc
+    {
+        get;
+    } = DateTimeOffset.UtcNow;
 
     /// <inheritdoc />
     public string EventType => "catalog.owner_write_barrier_committed.v1";

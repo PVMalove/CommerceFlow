@@ -17,18 +17,30 @@ public sealed class ProductsFlowObservabilityOptions
     /// Если не задан (и не установлена переменная <c>OTEL_EXPORTER_OTLP_ENDPOINT</c>), OTLP-экспортёр не подключается,
     /// чтобы локальный запуск и unit-тесты работали без коллектора и без сетевых ошибок.
     /// </summary>
-    public Uri? OtlpEndpoint { get; set; }
+    public Uri? OtlpEndpoint
+    {
+        get;
+        set;
+    }
 
     /// <summary>
     /// Версия сервиса для атрибута ресурса <c>service.version</c>.
     /// </summary>
     [Required]
-    public string ServiceVersion { get; set; } = "1.0.0";
+    public string ServiceVersion
+    {
+        get;
+        set;
+    } = "1.0.0";
 
     /// <summary>
     /// Включает локальный scrape-эндпоинт Prometheus (<c>GET /metrics</c>) в веб-хостах.
     /// </summary>
-    public bool PrometheusEnabled { get; set; } = true;
+    public bool PrometheusEnabled
+    {
+        get;
+        set;
+    } = true;
 
     /// <summary>
     /// Окно плавного завершения <c>HostOptions.ShutdownTimeout</c> в секундах.
@@ -36,11 +48,19 @@ public sealed class ProductsFlowObservabilityOptions
     /// (формула: <c>preStop 5s + ShutdownTimeout 20s + буфер 5s = 30s</c>).
     /// </summary>
     [Range(1, 120)]
-    public int ShutdownTimeoutSeconds { get; set; } = 20;
+    public int ShutdownTimeoutSeconds
+    {
+        get;
+        set;
+    } = 20;
 
     /// <summary>
     /// Интервал периодического экспорта метрик по OTLP в миллисекундах.
     /// </summary>
     [Range(1000, 300000)]
-    public int MetricExportIntervalMilliseconds { get; set; } = 15_000;
+    public int MetricExportIntervalMilliseconds
+    {
+        get;
+        set;
+    } = 15_000;
 }

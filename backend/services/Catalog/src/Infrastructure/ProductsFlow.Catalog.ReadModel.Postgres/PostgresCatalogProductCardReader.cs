@@ -161,26 +161,125 @@ public sealed class PostgresCatalogProductCardReader(
     /// </summary>
     internal sealed class CatalogProductCardReadRow
     {
-        public Guid ProductId { get; init; }
-        public string Name { get; init; } = string.Empty;
-        public string Description { get; init; } = string.Empty;
-        public decimal Price { get; init; }
-        public string Category { get; init; } = string.Empty;
-        public string Status { get; init; } = string.Empty;
-        public DateTime CreatedAtUtc { get; init; }
-        public string? ImageS3Key { get; init; }
-        public DateTime? ImageUpdatedAtUtc { get; init; }
-        public Guid OwnerId { get; init; }
-        public string OwnerRole { get; init; } = string.Empty;
-        public bool OwnerIsActive { get; init; }
-        public int AvailableStock { get; init; }
-        public int ReservedStock { get; init; }
-        public long TotalSoldCount { get; init; }
-        public DateTime? LastSoldAtUtc { get; init; }
-        public int CatalogSearchRevision { get; init; }
-        public long OwnerProjectionVersion { get; init; }
-        public long InventoryProjectionVersion { get; init; }
-        public long OrderProjectionVersion { get; init; }
+        public Guid ProductId
+        {
+            get;
+            init;
+        }
+
+        public string Name
+        {
+            get;
+            init;
+        } = string.Empty;
+
+        public string Description
+        {
+            get;
+            init;
+        } = string.Empty;
+
+        public decimal Price
+        {
+            get;
+            init;
+        }
+
+        public string Category
+        {
+            get;
+            init;
+        } = string.Empty;
+
+        public string Status
+        {
+            get;
+            init;
+        } = string.Empty;
+
+        public DateTime CreatedAtUtc
+        {
+            get;
+            init;
+        }
+
+        public string? ImageS3Key
+        {
+            get;
+            init;
+        }
+
+        public DateTime? ImageUpdatedAtUtc
+        {
+            get;
+            init;
+        }
+
+        public Guid OwnerId
+        {
+            get;
+            init;
+        }
+
+        public string OwnerRole
+        {
+            get;
+            init;
+        } = string.Empty;
+
+        public bool OwnerIsActive
+        {
+            get;
+            init;
+        }
+
+        public int AvailableStock
+        {
+            get;
+            init;
+        }
+
+        public int ReservedStock
+        {
+            get;
+            init;
+        }
+
+        public long TotalSoldCount
+        {
+            get;
+            init;
+        }
+
+        public DateTime? LastSoldAtUtc
+        {
+            get;
+            init;
+        }
+
+        public int CatalogSearchRevision
+        {
+            get;
+            init;
+        }
+
+        public long OwnerProjectionVersion
+        {
+            get;
+            init;
+        }
+
+        public long InventoryProjectionVersion
+        {
+            get;
+            init;
+        }
+
+        public long OrderProjectionVersion
+        {
+            get;
+            init;
+        }
 
         internal CatalogProductCardRecord ToRecord()
         {

@@ -21,20 +21,75 @@ internal sealed class InMemoryOrderApplicationHarness
 {
     public static readonly DateTimeOffset FixedUtcNow = DateTimeOffset.Parse("2026-03-15T12:00:00Z");
 
-    public Dictionary<Guid, CartAggregate> CartsByUser { get; } = [];
-    public Dictionary<Guid, OrderAggregate> OrdersById { get; } = [];
-    public Dictionary<(Guid UserId, string Key), IdempotencyKeyRecord> KeysByUserAndKey { get; } = [];
-    public List<StartOrderSaga> EnqueuedSagas { get; } = [];
-    public List<string> OutboxCommands { get; } = [];
-    public List<OrderDomainEvent> PublishedDomainEvents { get; } = [];
-    public Dictionary<Guid, long> QuotesByProductId { get; } = [];
+    public Dictionary<Guid, CartAggregate> CartsByUser
+    {
+        get;
+    } = [];
 
-    public int BeginCalls { get; private set; }
-    public int CommitCalls { get; private set; }
-    public int QuoteCalls { get; private set; }
-    public bool FailCatalog { get; set; }
-    public long DefaultQuoteKopecks { get; set; } = 1500;
-    public TimeProvider Clock { get; } = new FixedTimeProvider(FixedUtcNow);
+    public Dictionary<Guid, OrderAggregate> OrdersById
+    {
+        get;
+    } = [];
+
+    public Dictionary<(Guid UserId, string Key), IdempotencyKeyRecord> KeysByUserAndKey
+    {
+        get;
+    } = [];
+
+    public List<StartOrderSaga> EnqueuedSagas
+    {
+        get;
+    } = [];
+
+    public List<string> OutboxCommands
+    {
+        get;
+    } = [];
+
+    public List<OrderDomainEvent> PublishedDomainEvents
+    {
+        get;
+    } = [];
+
+    public Dictionary<Guid, long> QuotesByProductId
+    {
+        get;
+    } = [];
+
+    public int BeginCalls
+    {
+        get;
+        private set;
+    }
+
+    public int CommitCalls
+    {
+        get;
+        private set;
+    }
+
+    public int QuoteCalls
+    {
+        get;
+        private set;
+    }
+
+    public bool FailCatalog
+    {
+        get;
+        set;
+    }
+
+    public long DefaultQuoteKopecks
+    {
+        get;
+        set;
+    } = 1500;
+
+    public TimeProvider Clock
+    {
+        get;
+    } = new FixedTimeProvider(FixedUtcNow);
 
     public Task<ICheckoutUnitOfWork> BeginAsync(CancellationToken cancellationToken = default)
     {
@@ -144,7 +199,8 @@ internal sealed class InMemoryOrderApplicationHarness
         }
     }
 
-    private sealed class CartRepo(InMemoryOrderApplicationHarness owner, Dictionary<Guid, CartAggregate> staged) : ICartRepository
+    private sealed class CartRepo(InMemoryOrderApplicationHarness owner, Dictionary<Guid, CartAggregate> staged)
+        : ICartRepository
     {
         public Task<CartAggregate> GetOrCreateForUserAsync(Guid userId, CancellationToken cancellationToken = default)
         {
@@ -187,7 +243,8 @@ internal sealed class InMemoryOrderApplicationHarness
 
         public Task<CartAggregate?> GetLineOwnerAsync(Guid lineId, CancellationToken cancellationToken = default)
         {
-            var found = owner.CartsByUser.Values.FirstOrDefault(cart => cart.Lines.Any(line => line.Id.Value == lineId));
+            var found = owner.CartsByUser.Values.FirstOrDefault(cart =>
+                cart.Lines.Any(line => line.Id.Value == lineId));
             return found is null
                 ? Task.FromResult<CartAggregate?>(null)
                 : GetLockedForUserAsync(found.UserId.Value, cancellationToken);
@@ -246,7 +303,8 @@ internal sealed class InMemoryOrderApplicationHarness
         InMemoryOrderApplicationHarness owner,
         Dictionary<(Guid, string), IdempotencyKeyRecord> staged) : IIdempotencyKeyRepository
     {
-        public Task<IdempotencyKeyRecord?> GetAsync(Guid userId, string key, CancellationToken cancellationToken = default)
+        public Task<IdempotencyKeyRecord?> GetAsync(Guid userId, string key,
+            CancellationToken cancellationToken = default)
         {
             if (staged.TryGetValue((userId, key), out var s))
             {
@@ -266,7 +324,8 @@ internal sealed class InMemoryOrderApplicationHarness
 
     private sealed class OutboxRepo(List<string> stagedOutbox) : ISagaCommandOutboxRepository
     {
-        public Task EnqueueAsync(Guid orderId, IReadOnlyList<OrderLine> lines, CancellationToken cancellationToken = default)
+        public Task EnqueueAsync(Guid orderId, IReadOnlyList<OrderLine> lines,
+            CancellationToken cancellationToken = default)
         {
             stagedOutbox.Add($"reserve:{orderId}");
             return Task.CompletedTask;
@@ -291,7 +350,8 @@ internal sealed class InMemoryOrderApplicationHarness
             return Task.CompletedTask;
         }
 
-        public Task EnqueueCaptureAsync(Guid orderId, Guid authorizationId, CancellationToken cancellationToken = default)
+        public Task EnqueueCaptureAsync(Guid orderId, Guid authorizationId,
+            CancellationToken cancellationToken = default)
         {
             stagedOutbox.Add($"capture:{orderId}:{authorizationId}");
             return Task.CompletedTask;

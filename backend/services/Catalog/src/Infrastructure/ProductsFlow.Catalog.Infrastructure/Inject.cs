@@ -66,8 +66,10 @@ public static class Inject
 
         services.AddSingleton<IProductImageReader, PostgresProductImageReader>();
         services.AddSingleton<PostgresCatalogUnitOfWorkFactory>();
-        services.AddSingleton<ICatalogUnitOfWorkFactory>(provider => provider.GetRequiredService<PostgresCatalogUnitOfWorkFactory>());
-        services.AddSingleton<ICatalogTenantStore>(provider => provider.GetRequiredService<PostgresCatalogUnitOfWorkFactory>());
+        services.AddSingleton<ICatalogUnitOfWorkFactory>(provider =>
+            provider.GetRequiredService<PostgresCatalogUnitOfWorkFactory>());
+        services.AddSingleton<ICatalogTenantStore>(provider =>
+            provider.GetRequiredService<PostgresCatalogUnitOfWorkFactory>());
         return services;
     }
 

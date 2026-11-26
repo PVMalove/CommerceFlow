@@ -17,11 +17,19 @@ public sealed class CatalogReadModelPostgresOptions
     /// Строка подключения к выделенной PostgreSQL Read-Model БД; не подлежит логированию.
     /// </summary>
     [Required]
-    public string ConnectionString { get; set; } = string.Empty;
+    public string ConnectionString
+    {
+        get;
+        set;
+    } = string.Empty;
 
     /// <summary>
     /// Таймаут SQL-команд чтения и проекции в секундах.
     /// </summary>
     [Range(1, 120)]
-    public int CommandTimeoutSeconds { get; set; } = 15;
+    public int CommandTimeoutSeconds
+    {
+        get;
+        set;
+    } = 15;
 }

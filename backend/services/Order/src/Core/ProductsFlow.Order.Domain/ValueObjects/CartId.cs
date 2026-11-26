@@ -17,7 +17,10 @@ public readonly record struct CartId : IComparable<CartId>, IComparable
     /// <summary>
     /// Базовое значение <see cref="Guid"/>.
     /// </summary>
-    public Guid Value { get; }
+    public Guid Value
+    {
+        get;
+    }
 
     /// <summary>
     /// Признак неинициализированного пустого идентификатора (<c>default(CartId)</c>).

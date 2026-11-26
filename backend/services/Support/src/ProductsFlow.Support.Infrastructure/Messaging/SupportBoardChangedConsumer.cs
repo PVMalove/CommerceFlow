@@ -1,5 +1,5 @@
-using ProductsFlow.Support.Api.Messaging;
 using MassTransit;
+using ProductsFlow.Support.Infrastructure.Wire;
 
 namespace ProductsFlow.Support.Infrastructure.Messaging;
 

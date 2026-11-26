@@ -84,8 +84,10 @@ public sealed class OpenSearchProductSearch(
 
         var body = BuildProductUpdate(snapshot, ownerIsActive, ownerVersion,
             snapshot.ProductId, snapshot.UserId, snapshot.SearchRevision, snapshot.TenantId);
-        await WriteProductAsync(IndexAlias, snapshot.ProductId, body, isAlias: true, ignoreMissing: false, cancellationToken);
-        await WriteProductAsync(RebuildAlias, snapshot.ProductId, body, isAlias: true, ignoreMissing: true, cancellationToken);
+        await WriteProductAsync(IndexAlias, snapshot.ProductId, body, isAlias: true, ignoreMissing: false,
+            cancellationToken);
+        await WriteProductAsync(RebuildAlias, snapshot.ProductId, body, isAlias: true, ignoreMissing: true,
+            cancellationToken);
     }
 
     /// <inheritdoc />
@@ -96,11 +98,12 @@ public sealed class OpenSearchProductSearch(
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         var target = Volatile.Read(ref this.reindexTarget)
-            ?? throw new InvalidOperationException("Search reindex has not been started.");
+                     ?? throw new InvalidOperationException("Search reindex has not been started.");
 
         var body = BuildProductUpdate(snapshot, ownerIsActive, 0,
             snapshot.ProductId, snapshot.UserId, snapshot.SearchRevision, snapshot.TenantId);
-        return WriteProductAsync(target, snapshot.ProductId, body, isAlias: false, ignoreMissing: false, cancellationToken);
+        return WriteProductAsync(target, snapshot.ProductId, body, isAlias: false, ignoreMissing: false,
+            cancellationToken);
     }
 
     /// <inheritdoc />
@@ -120,9 +123,9 @@ public sealed class OpenSearchProductSearch(
 
             using (var createContent = CreateJsonContent(BuildIndexDefinitionJson()))
             using (var createResponse = await httpClient.PutAsync(
-                $"/{Uri.EscapeDataString(target)}",
-                createContent,
-                cancellationToken))
+                       $"/{Uri.EscapeDataString(target)}",
+                       createContent,
+                       cancellationToken))
             {
                 createResponse.EnsureSuccessStatusCode();
             }
@@ -148,7 +151,7 @@ public sealed class OpenSearchProductSearch(
     public async Task CompleteReindexAsync(CancellationToken cancellationToken = default)
     {
         var target = Volatile.Read(ref this.reindexTarget)
-            ?? throw new InvalidOperationException("Search reindex has not been started.");
+                     ?? throw new InvalidOperationException("Search reindex has not been started.");
 
         var startedAt = Stopwatch.GetTimestamp();
         try
@@ -177,9 +180,12 @@ public sealed class OpenSearchProductSearch(
         ArgumentNullException.ThrowIfNull(tombstone);
 
         await EnsureIndexAsync(cancellationToken);
-        var body = BuildProductUpdate(null, false, 0, tombstone.ProductId, tombstone.UserId, tombstone.SearchRevision, tombstone.TenantId);
-        await WriteProductAsync(IndexAlias, tombstone.ProductId, body, isAlias: true, ignoreMissing: false, cancellationToken);
-        await WriteProductAsync(RebuildAlias, tombstone.ProductId, body, isAlias: true, ignoreMissing: true, cancellationToken);
+        var body = BuildProductUpdate(null, false, 0, tombstone.ProductId, tombstone.UserId, tombstone.SearchRevision,
+            tombstone.TenantId);
+        await WriteProductAsync(IndexAlias, tombstone.ProductId, body, isAlias: true, ignoreMissing: false,
+            cancellationToken);
+        await WriteProductAsync(RebuildAlias, tombstone.ProductId, body, isAlias: true, ignoreMissing: true,
+            cancellationToken);
     }
 
     /// <inheritdoc />
@@ -221,13 +227,15 @@ public sealed class OpenSearchProductSearch(
                 {
                     response.EnsureSuccessStatusCode();
                     using var result = await JsonDocument.ParseAsync(
-                        await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken);
+                        await response.Content.ReadAsStreamAsync(cancellationToken),
+                        cancellationToken: cancellationToken);
                     var outcome = result.RootElement;
                     if ((outcome.TryGetProperty("timed_out", out var timedOut) && timedOut.GetBoolean())
                         || (outcome.TryGetProperty("version_conflicts", out var conflicts) && conflicts.GetInt64() > 0)
                         || (outcome.TryGetProperty("failures", out var failures) && failures.GetArrayLength() > 0))
                     {
-                        throw new InvalidOperationException("OpenSearch owner projection finished with unapplied documents.");
+                        throw new InvalidOperationException(
+                            "OpenSearch owner projection finished with unapplied documents.");
                     }
                 }
 
@@ -235,33 +243,34 @@ public sealed class OpenSearchProductSearch(
             }
             catch
             {
-                metrics.RecordOpenSearch("update_owner", "error", Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
+                metrics.RecordOpenSearch("update_owner", "error",
+                    Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
                 throw;
             }
         }
     }
 
     private const string ApplyProductScript = """
-        if (ctx._source.search_revision != null && ctx._source.tenant_id != params.tenant_id) {
-            ctx.op = 'none';
-            return;
-        }
-        boolean changed = false;
-        if (ctx._source.search_revision == null || ctx._source.search_revision < params.revision) {
-            def ownerActivity = ctx._source.owner_is_active;
-            ctx._source.putAll(params.product);
-            if (params.tenant_id != null) { ctx._source.tenant_id = params.tenant_id; }
-            if (ownerActivity != null) { ctx._source.owner_is_active = ownerActivity; }
-            ctx._source.search_revision = params.revision;
-            changed = true;
-        }
-        if (params.has_owner && (ctx._source.owner_version == null || ctx._source.owner_version < params.owner_version)) {
-            ctx._source.owner_version = params.owner_version;
-            ctx._source.owner_is_active = params.owner_active;
-            changed = true;
-        }
-        if (!changed) { ctx.op = 'none'; }
-        """;
+                                              if (ctx._source.search_revision != null && ctx._source.tenant_id != params.tenant_id) {
+                                                  ctx.op = 'none';
+                                                  return;
+                                              }
+                                              boolean changed = false;
+                                              if (ctx._source.search_revision == null || ctx._source.search_revision < params.revision) {
+                                                  def ownerActivity = ctx._source.owner_is_active;
+                                                  ctx._source.putAll(params.product);
+                                                  if (params.tenant_id != null) { ctx._source.tenant_id = params.tenant_id; }
+                                                  if (ownerActivity != null) { ctx._source.owner_is_active = ownerActivity; }
+                                                  ctx._source.search_revision = params.revision;
+                                                  changed = true;
+                                              }
+                                              if (params.has_owner && (ctx._source.owner_version == null || ctx._source.owner_version < params.owner_version)) {
+                                                  ctx._source.owner_version = params.owner_version;
+                                                  ctx._source.owner_is_active = params.owner_active;
+                                                  changed = true;
+                                              }
+                                              if (!changed) { ctx.op = 'none'; }
+                                              """;
 
     private static byte[] BuildProductUpdate(ProductSearchSnapshot? snapshot, bool ownerIsActive, long ownerVersion,
         Guid productId, Guid ownerId, int revision, Guid? tenantId)
@@ -285,6 +294,7 @@ public sealed class OpenSearchProductSearch(
         {
             writer.WriteNull("tenant_id");
         }
+
         writer.WriteNumber("owner_version", ownerVersion);
         writer.WriteBoolean("owner_active", ownerIsActive);
         writer.WriteBoolean("has_owner", snapshot is not null);
@@ -365,7 +375,8 @@ public sealed class OpenSearchProductSearch(
 
             if (response.StatusCode is HttpStatusCode.OK or HttpStatusCode.Created)
             {
-                var aliasPayload = $$$"""{"actions":[{"add":{"index":"{{{concreteIndex}}}","alias":"{{{IndexAlias}}}"}}]}""";
+                var aliasPayload =
+                    $$$"""{"actions":[{"add":{"index":"{{{concreteIndex}}}","alias":"{{{IndexAlias}}}"}}]}""";
                 using var aliasContent = CreateJsonContent(aliasPayload);
                 using var aliasResponse = await httpClient.PostAsync("/_aliases", aliasContent, cancellationToken);
                 aliasResponse.EnsureSuccessStatusCode();
@@ -579,46 +590,46 @@ public sealed class OpenSearchProductSearch(
     private static string BuildIndexDefinitionJson()
     {
         return """
-        {
-          "settings": {
-            "number_of_shards": 1,
-            "number_of_replicas": 0,
-            "analysis": {
-              "normalizer": {
-                "lowercase": { "type": "custom", "filter": ["lowercase"] }
-              }
-            }
-          },
-          "mappings": {
-            "properties": {
-              "name": {
-                "type": "text",
-                "fields": {
-                  "ru": { "type": "text", "analyzer": "russian" },
-                  "en": { "type": "text", "analyzer": "english" }
-                }
-              },
-              "description": {
-                "type": "text",
-                "fields": {
-                  "ru": { "type": "text", "analyzer": "russian" },
-                  "en": { "type": "text", "analyzer": "english" }
-                }
-              },
-              "id": { "type": "keyword" },
-              "user_id": { "type": "keyword" },
-              "category": { "type": "keyword", "normalizer": "lowercase" },
-              "price": { "type": "double" },
-              "tenant_id": { "type": "keyword" },
-              "is_active": { "type": "boolean" },
-              "owner_is_active": { "type": "boolean" },
-              "owner_version": { "type": "long" },
-              "search_revision": { "type": "integer" },
-              "created_at": { "type": "date" }
-            }
-          }
-        }
-        """;
+               {
+                 "settings": {
+                   "number_of_shards": 1,
+                   "number_of_replicas": 0,
+                   "analysis": {
+                     "normalizer": {
+                       "lowercase": { "type": "custom", "filter": ["lowercase"] }
+                     }
+                   }
+                 },
+                 "mappings": {
+                   "properties": {
+                     "name": {
+                       "type": "text",
+                       "fields": {
+                         "ru": { "type": "text", "analyzer": "russian" },
+                         "en": { "type": "text", "analyzer": "english" }
+                       }
+                     },
+                     "description": {
+                       "type": "text",
+                       "fields": {
+                         "ru": { "type": "text", "analyzer": "russian" },
+                         "en": { "type": "text", "analyzer": "english" }
+                       }
+                     },
+                     "id": { "type": "keyword" },
+                     "user_id": { "type": "keyword" },
+                     "category": { "type": "keyword", "normalizer": "lowercase" },
+                     "price": { "type": "double" },
+                     "tenant_id": { "type": "keyword" },
+                     "is_active": { "type": "boolean" },
+                     "owner_is_active": { "type": "boolean" },
+                     "owner_version": { "type": "long" },
+                     "search_revision": { "type": "integer" },
+                     "created_at": { "type": "date" }
+                   }
+                 }
+               }
+               """;
     }
 
     private static StringContent CreateJsonContent(string json)

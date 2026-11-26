@@ -47,7 +47,8 @@ public sealed class IdentityKeycloakLinkService(NpgsqlDataSource source)
             || subject == Guid.Empty)
         {
             return Result.Failure<ProvisionKeycloakLinkResult, DomainError>(
-                DomainError.Validation("invalid_keycloak_link", "Требуется доверенный issuer realm и непустой UUID субъекта"));
+                DomainError.Validation("invalid_keycloak_link",
+                    "Требуется доверенный issuer realm и непустой UUID субъекта"));
         }
 
         await using var connection = await source.OpenConnectionAsync(cancellationToken);
@@ -76,29 +77,32 @@ public sealed class IdentityKeycloakLinkService(NpgsqlDataSource source)
         {
             if (string.Equals(existing.Issuer, issuer, StringComparison.Ordinal) && existing.Subject == subject)
             {
-                var pendingId = await ReadPendingReconciliationIdAsync(connection, transaction, userId, cancellationToken);
+                var pendingId =
+                    await ReadPendingReconciliationIdAsync(connection, transaction, userId, cancellationToken);
                 return Result.Success<ProvisionKeycloakLinkResult, DomainError>(
                     new ProvisionKeycloakLinkResult(existing, pendingId, Created: false));
             }
 
             return Result.Failure<ProvisionKeycloakLinkResult, DomainError>(
-                DomainError.Conflict("keycloak_link_conflict", "Для пользователя уже зафиксирована другая привязка Keycloak"));
+                DomainError.Conflict("keycloak_link_conflict",
+                    "Для пользователя уже зафиксирована другая привязка Keycloak"));
         }
 
         if (await HasConflictingInFlightTargetAsync(connection, transaction, user, issuer, subject, cancellationToken))
         {
             return Result.Failure<ProvisionKeycloakLinkResult, DomainError>(
-                DomainError.Conflict("keycloak_link_conflict", "Текущая операция уже привязана к другому субъекту Keycloak"));
+                DomainError.Conflict("keycloak_link_conflict",
+                    "Текущая операция уже привязана к другому субъекту Keycloak"));
         }
 
         IdentityKeycloakLink created;
         try
         {
             await using var insert = new NpgsqlCommand("""
-                INSERT INTO identity_keycloak_links (user_id, issuer, subject, created_by)
-                VALUES (@user_id, @issuer, @subject, @actor_id)
-                RETURNING created_at, verified_at
-                """, connection, transaction);
+                                                       INSERT INTO identity_keycloak_links (user_id, issuer, subject, created_by)
+                                                       VALUES (@user_id, @issuer, @subject, @actor_id)
+                                                       RETURNING created_at, verified_at
+                                                       """, connection, transaction);
             insert.Parameters.AddWithValue("user_id", userId);
             insert.Parameters.AddWithValue("issuer", issuer);
             insert.Parameters.AddWithValue("subject", subject);
@@ -112,7 +116,8 @@ public sealed class IdentityKeycloakLinkService(NpgsqlDataSource source)
         catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
         {
             return Result.Failure<ProvisionKeycloakLinkResult, DomainError>(
-                DomainError.Conflict("keycloak_subject_already_linked", "Этот субъект Keycloak уже привязан к другой учётной записи"));
+                DomainError.Conflict("keycloak_subject_already_linked",
+                    "Этот субъект Keycloak уже привязан к другой учётной записи"));
         }
 
         await AppendAuditAsync(connection, transaction, userId, actorId, "keycloak_link_provisioned",
@@ -131,7 +136,8 @@ public sealed class IdentityKeycloakLinkService(NpgsqlDataSource source)
         }
         else
         {
-            reconciliationId = await EnqueueReconciliationAsync(connection, transaction, userId, issuer, subject, cancellationToken);
+            reconciliationId =
+                await EnqueueReconciliationAsync(connection, transaction, userId, issuer, subject, cancellationToken);
         }
 
         await transaction.CommitAsync(cancellationToken);
@@ -144,11 +150,11 @@ public sealed class IdentityKeycloakLinkService(NpgsqlDataSource source)
         Guid actorId, Guid userId, CancellationToken cancellationToken = default)
     {
         await using var command = source.CreateCommand("""
-            SELECT link.issuer, link.subject, link.created_at, link.verified_at
-            FROM users AS actor
-            LEFT JOIN identity_keycloak_links AS link ON link.user_id = @user_id
-            WHERE actor.id = @actor_id AND actor.is_active AND NOT actor.is_deleted AND actor.role = 'admin'
-            """);
+                                                       SELECT link.issuer, link.subject, link.created_at, link.verified_at
+                                                       FROM users AS actor
+                                                       LEFT JOIN identity_keycloak_links AS link ON link.user_id = @user_id
+                                                       WHERE actor.id = @actor_id AND actor.is_active AND NOT actor.is_deleted AND actor.role = 'admin'
+                                                       """);
         command.Parameters.AddWithValue("actor_id", actorId);
         command.Parameters.AddWithValue("user_id", userId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -190,9 +196,9 @@ public sealed class IdentityKeycloakLinkService(NpgsqlDataSource source)
         NpgsqlConnection connection, NpgsqlTransaction transaction, Guid id, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand("""
-            SELECT role, is_active, is_deleted, pending_deactivation_id, pending_reactivation_id
-            FROM users WHERE id = @id FOR UPDATE
-            """, connection, transaction);
+                                                    SELECT role, is_active, is_deleted, pending_deactivation_id, pending_reactivation_id
+                                                    FROM users WHERE id = @id FOR UPDATE
+                                                    """, connection, transaction);
         command.Parameters.AddWithValue("id", id);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken)
@@ -206,9 +212,9 @@ public sealed class IdentityKeycloakLinkService(NpgsqlDataSource source)
         NpgsqlConnection connection, NpgsqlTransaction transaction, Guid userId, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand("""
-            SELECT issuer, subject, created_at, verified_at
-            FROM identity_keycloak_links WHERE user_id = @user_id
-            """, connection, transaction);
+                                                    SELECT issuer, subject, created_at, verified_at
+                                                    FROM identity_keycloak_links WHERE user_id = @user_id
+                                                    """, connection, transaction);
         command.Parameters.AddWithValue("user_id", userId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken)
@@ -223,13 +229,15 @@ public sealed class IdentityKeycloakLinkService(NpgsqlDataSource source)
         CancellationToken cancellationToken)
     {
         if (user.PendingDeactivationId is { } deactId
-            && await HasDifferentTargetAsync(connection, transaction, "identity_deactivation_operations", deactId, issuer, subject, cancellationToken))
+            && await HasDifferentTargetAsync(connection, transaction, "identity_deactivation_operations", deactId,
+                issuer, subject, cancellationToken))
         {
             return true;
         }
 
         return user.PendingReactivationId is { } reactId
-            && await HasDifferentTargetAsync(connection, transaction, "identity_reactivation_operations", reactId, issuer, subject, cancellationToken);
+               && await HasDifferentTargetAsync(connection, transaction, "identity_reactivation_operations", reactId,
+                   issuer, subject, cancellationToken);
     }
 
     private static async Task<bool> HasDifferentTargetAsync(
@@ -237,8 +245,8 @@ public sealed class IdentityKeycloakLinkService(NpgsqlDataSource source)
         string issuer, Guid subject, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand($"""
-            SELECT keycloak_issuer, keycloak_subject FROM {table} WHERE id = @id
-            """, connection, transaction);
+                                                     SELECT keycloak_issuer, keycloak_subject FROM {table} WHERE id = @id
+                                                     """, connection, transaction);
         command.Parameters.AddWithValue("id", operationId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken) || reader.IsDBNull(0) || reader.IsDBNull(1))
@@ -254,11 +262,11 @@ public sealed class IdentityKeycloakLinkService(NpgsqlDataSource source)
         Guid operationId, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand($"""
-            UPDATE {table}
-            SET keycloak_next_attempt_at = statement_timestamp()
-            WHERE id = @id AND completed_at IS NULL AND {completedColumn} IS NULL
-              AND keycloak_lease_id IS NULL AND keycloak_failure = 'binding_missing'
-            """, connection, transaction);
+                                                     UPDATE {table}
+                                                     SET keycloak_next_attempt_at = statement_timestamp()
+                                                     WHERE id = @id AND completed_at IS NULL AND {completedColumn} IS NULL
+                                                       AND keycloak_lease_id IS NULL AND keycloak_failure = 'binding_missing'
+                                                     """, connection, transaction);
         command.Parameters.AddWithValue("id", operationId);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
@@ -269,12 +277,12 @@ public sealed class IdentityKeycloakLinkService(NpgsqlDataSource source)
     {
         var candidate = Guid.NewGuid();
         await using var command = new NpgsqlCommand("""
-            INSERT INTO identity_keycloak_reconciliations
-                (id, user_id, requested_at, keycloak_issuer, keycloak_subject)
-            VALUES (@id, @user_id, statement_timestamp(), @issuer, @subject)
-            ON CONFLICT (user_id) WHERE completed_at IS NULL DO NOTHING
-            RETURNING id
-            """, connection, transaction);
+                                                    INSERT INTO identity_keycloak_reconciliations
+                                                        (id, user_id, requested_at, keycloak_issuer, keycloak_subject)
+                                                    VALUES (@id, @user_id, statement_timestamp(), @issuer, @subject)
+                                                    ON CONFLICT (user_id) WHERE completed_at IS NULL DO NOTHING
+                                                    RETURNING id
+                                                    """, connection, transaction);
         command.Parameters.AddWithValue("id", candidate);
         command.Parameters.AddWithValue("user_id", userId);
         command.Parameters.AddWithValue("issuer", issuer);
@@ -291,9 +299,9 @@ public sealed class IdentityKeycloakLinkService(NpgsqlDataSource source)
         NpgsqlConnection connection, NpgsqlTransaction transaction, Guid userId, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand("""
-            SELECT id FROM identity_keycloak_reconciliations
-            WHERE user_id = @user_id AND completed_at IS NULL
-            """, connection, transaction);
+                                                    SELECT id FROM identity_keycloak_reconciliations
+                                                    WHERE user_id = @user_id AND completed_at IS NULL
+                                                    """, connection, transaction);
         command.Parameters.AddWithValue("user_id", userId);
         return await command.ExecuteScalarAsync(cancellationToken) is Guid id ? id : null;
     }
@@ -303,9 +311,9 @@ public sealed class IdentityKeycloakLinkService(NpgsqlDataSource source)
         string action, string description, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand("""
-            INSERT INTO user_audit_logs (user_id, actor_user_id, action, description)
-            VALUES (@user_id, @actor_id, @action, @description)
-            """, connection, transaction);
+                                                    INSERT INTO user_audit_logs (user_id, actor_user_id, action, description)
+                                                    VALUES (@user_id, @actor_id, @action, @description)
+                                                    """, connection, transaction);
         command.Parameters.AddWithValue("user_id", userId);
         command.Parameters.AddWithValue("actor_id", actorId);
         command.Parameters.AddWithValue("action", action);

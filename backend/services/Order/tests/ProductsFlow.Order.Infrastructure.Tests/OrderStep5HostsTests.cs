@@ -121,7 +121,8 @@ public sealed class OrderStep5HostsTests
             provider.GetRequiredService<OrderKafkaReplyProcessor>(),
             provider.GetRequiredService<OrderSagaKafkaReplyHandler>(),
             new StaticOptionsMonitor<OrderKafkaOptions>(new OrderKafkaOptions { BootstrapServers = "kafka:9092" }),
-            new StaticOptionsMonitor<OrderSagaWorkerOptions>(new OrderSagaWorkerOptions { KafkaConsumeTimeoutMilliseconds = 50 }),
+            new StaticOptionsMonitor<OrderSagaWorkerOptions>(new OrderSagaWorkerOptions
+                { KafkaConsumeTimeoutMilliseconds = 50 }),
             NullLogger<OrderKafkaSagaReplyWorker>.Instance);
 
         var authId = Guid.NewGuid();
@@ -140,7 +141,8 @@ public sealed class OrderStep5HostsTests
 
         for (var step = 0; step < 5; step++)
         {
-            Assert.True(await worker.ConsumeOneAsync(fakeConsumer, OrderKafkaTopics.SagaReplies, CancellationToken.None));
+            Assert.True(
+                await worker.ConsumeOneAsync(fakeConsumer, OrderKafkaTopics.SagaReplies, CancellationToken.None));
         }
 
         Assert.False(await worker.ConsumeOneAsync(fakeConsumer, OrderKafkaTopics.SagaReplies, CancellationToken.None));
@@ -185,13 +187,18 @@ public sealed class OrderStep5HostsTests
     private sealed class SequenceOutboxTransport(bool[] outcomes) : IOutboxTransport
     {
         private int index;
+
         public Task<bool> PublishAsync(OutboxMessage message, CancellationToken cancellationToken) =>
             Task.FromResult(outcomes[index++]);
     }
 
     private sealed class FakeOutboxTransactionFactory(IReadOnlyList<OutboxMessage> pending) : IOutboxTransactionFactory
     {
-        public FakeOutboxTransaction? LastTransaction { get; private set; }
+        public FakeOutboxTransaction? LastTransaction
+        {
+            get;
+            private set;
+        }
 
         public Task<IOutboxTransaction> BeginAsync(CancellationToken cancellationToken)
         {
@@ -202,10 +209,19 @@ public sealed class OrderStep5HostsTests
 
     private sealed class FakeOutboxTransaction(IReadOnlyList<OutboxMessage> pending) : IOutboxTransaction
     {
-        public List<OutboxMessage> SavedMessages { get; } = [];
-        public bool Committed { get; private set; }
+        public List<OutboxMessage> SavedMessages
+        {
+            get;
+        } = [];
 
-        public Task<IReadOnlyList<OutboxMessage>> ClaimUnpublishedAsync(int batchSize, DateTimeOffset now, CancellationToken cancellationToken) =>
+        public bool Committed
+        {
+            get;
+            private set;
+        }
+
+        public Task<IReadOnlyList<OutboxMessage>> ClaimUnpublishedAsync(int batchSize, DateTimeOffset now,
+            CancellationToken cancellationToken) =>
             Task.FromResult(pending);
 
         public Task SaveAsync(OutboxMessage message, CancellationToken cancellationToken)
@@ -225,7 +241,10 @@ public sealed class OrderStep5HostsTests
 
     private sealed class RecordingOrderEventProducer : IOrderEventProducer
     {
-        public List<(string SourceTopic, string Reason)> DeadLetters { get; } = [];
+        public List<(string SourceTopic, string Reason)> DeadLetters
+        {
+            get;
+        } = [];
 
         public Task PublishAsync(OrderKafkaEnvelope envelope, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
@@ -244,8 +263,15 @@ public sealed class OrderStep5HostsTests
 
     private sealed class FakeKafkaConsumer(Queue<ConsumeResult<string, byte[]>> queue) : IConsumer<string, byte[]>
     {
-        public List<long> StoredOffsets { get; } = [];
-        public List<long> CommittedOffsets { get; } = [];
+        public List<long> StoredOffsets
+        {
+            get;
+        } = [];
+
+        public List<long> CommittedOffsets
+        {
+            get;
+        } = [];
 
         public string MemberId => "member-1";
         public List<TopicPartition> Assignment => [];
@@ -267,37 +293,105 @@ public sealed class OrderStep5HostsTests
         public void StoreOffset(TopicPartitionOffset offset) => StoredOffsets.Add(offset.Offset.Value);
         public void Commit(ConsumeResult<string, byte[]> result) => CommittedOffsets.Add(result.Offset.Value);
         public List<TopicPartitionOffset> Commit() => [];
-        public void Commit(IEnumerable<TopicPartitionOffset> offsets) { }
-        public void Subscribe(IEnumerable<string> topics) { }
-        public void Subscribe(string topic) { }
-        public void Unsubscribe() { }
-        public void Assign(TopicPartition partition) { }
-        public void Assign(TopicPartitionOffset partition) { }
-        public void Assign(IEnumerable<TopicPartitionOffset> partitions) { }
-        public void Assign(IEnumerable<TopicPartition> partitions) { }
-        public void IncrementalAssign(IEnumerable<TopicPartitionOffset> partitions) { }
-        public void IncrementalAssign(IEnumerable<TopicPartition> partitions) { }
-        public void IncrementalUnassign(IEnumerable<TopicPartition> partitions) { }
-        public void Unassign() { }
-        public void Seek(TopicPartitionOffset tpo) { }
-        public void Pause(IEnumerable<TopicPartition> partitions) { }
-        public void Resume(IEnumerable<TopicPartition> partitions) { }
+
+        public void Commit(IEnumerable<TopicPartitionOffset> offsets)
+        {
+        }
+
+        public void Subscribe(IEnumerable<string> topics)
+        {
+        }
+
+        public void Subscribe(string topic)
+        {
+        }
+
+        public void Unsubscribe()
+        {
+        }
+
+        public void Assign(TopicPartition partition)
+        {
+        }
+
+        public void Assign(TopicPartitionOffset partition)
+        {
+        }
+
+        public void Assign(IEnumerable<TopicPartitionOffset> partitions)
+        {
+        }
+
+        public void Assign(IEnumerable<TopicPartition> partitions)
+        {
+        }
+
+        public void IncrementalAssign(IEnumerable<TopicPartitionOffset> partitions)
+        {
+        }
+
+        public void IncrementalAssign(IEnumerable<TopicPartition> partitions)
+        {
+        }
+
+        public void IncrementalUnassign(IEnumerable<TopicPartition> partitions)
+        {
+        }
+
+        public void Unassign()
+        {
+        }
+
+        public void Seek(TopicPartitionOffset tpo)
+        {
+        }
+
+        public void Pause(IEnumerable<TopicPartition> partitions)
+        {
+        }
+
+        public void Resume(IEnumerable<TopicPartition> partitions)
+        {
+        }
+
         public List<TopicPartitionOffset> Committed(TimeSpan timeout) => [];
         public List<TopicPartitionOffset> Committed(IEnumerable<TopicPartition> partitions, TimeSpan timeout) => [];
         public Offset Position(TopicPartition partition) => Offset.Unset;
-        public List<TopicPartitionOffset> OffsetsForTimes(IEnumerable<TopicPartitionTimestamp> timestampsToSearch, TimeSpan timeout) => [];
+
+        public List<TopicPartitionOffset> OffsetsForTimes(IEnumerable<TopicPartitionTimestamp> timestampsToSearch,
+            TimeSpan timeout) => [];
+
         public WatermarkOffsets GetWatermarkOffsets(TopicPartition topicPartition) => new(Offset.Unset, Offset.Unset);
-        public WatermarkOffsets QueryWatermarkOffsets(TopicPartition topicPartition, TimeSpan timeout) => new(Offset.Unset, Offset.Unset);
-        public void Close() { }
+
+        public WatermarkOffsets QueryWatermarkOffsets(TopicPartition topicPartition, TimeSpan timeout) =>
+            new(Offset.Unset, Offset.Unset);
+
+        public void Close()
+        {
+        }
+
         public int AddBrokers(string brokers) => 0;
-        public void SetSaslCredentials(string username, string password) { }
-        public void Dispose() { }
+
+        public void SetSaslCredentials(string username, string password)
+        {
+        }
+
+        public void Dispose()
+        {
+        }
     }
 
     private sealed class InMemorySagaStore : ICheckoutUnitOfWorkFactory
     {
-        public Dictionary<Guid, OrderAggregate> Orders { get; } = [];
-        public List<OrderDomainEvent> PublishedEvents { get; } = [];
+        public Dictionary<Guid, OrderAggregate> Orders
+        {
+            get;
+        } = [];
+
+        public List<OrderDomainEvent> PublishedEvents
+        {
+            get;
+        } = [];
 
         public Task<ICheckoutUnitOfWork> BeginAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<ICheckoutUnitOfWork>(new Unit(this));
@@ -360,21 +454,41 @@ public sealed class OrderStep5HostsTests
         {
             public Task<Cart> GetOrCreateForUserAsync(Guid userId, CancellationToken cancellationToken = default) =>
                 Task.FromResult(Cart.Create(CartId.NewId(), CustomerId.Create(userId).Value, FixedUtcNow).Value);
-            public Task<Cart?> GetForUserAsync(Guid userId, CancellationToken cancellationToken = default) => Task.FromResult<Cart?>(null);
-            public Task<Cart?> GetLockedForUserAsync(Guid userId, CancellationToken cancellationToken = default) => Task.FromResult<Cart?>(null);
-            public Task<Cart?> GetLineOwnerAsync(Guid lineId, CancellationToken cancellationToken = default) => Task.FromResult<Cart?>(null);
-            public Task<Cart?> GetLockedByOrderAsync(Guid orderId, CancellationToken cancellationToken = default) => Task.FromResult<Cart?>(null);
+
+            public Task<Cart?> GetForUserAsync(Guid userId, CancellationToken cancellationToken = default) =>
+                Task.FromResult<Cart?>(null);
+
+            public Task<Cart?> GetLockedForUserAsync(Guid userId, CancellationToken cancellationToken = default) =>
+                Task.FromResult<Cart?>(null);
+
+            public Task<Cart?> GetLineOwnerAsync(Guid lineId, CancellationToken cancellationToken = default) =>
+                Task.FromResult<Cart?>(null);
+
+            public Task<Cart?> GetLockedByOrderAsync(Guid orderId, CancellationToken cancellationToken = default) =>
+                Task.FromResult<Cart?>(null);
+
             public Task SaveAsync(Cart cart, CancellationToken cancellationToken = default) => Task.CompletedTask;
         }
 
         private sealed class NoopOutboxRepo : ISagaCommandOutboxRepository
         {
-            public Task EnqueueAsync(Guid orderId, IReadOnlyList<OrderLine> lines, CancellationToken cancellationToken = default) => Task.CompletedTask;
-            public Task EnqueueAuthorizationAsync(Guid orderId, long amountKopecks, string paymentMethodToken, CancellationToken cancellationToken = default) => Task.CompletedTask;
-            public Task EnqueueReleaseAsync(Guid orderId, CancellationToken cancellationToken = default) => Task.CompletedTask;
-            public Task EnqueueAllocationAsync(Guid orderId, CancellationToken cancellationToken = default) => Task.CompletedTask;
-            public Task EnqueueCaptureAsync(Guid orderId, Guid authorizationId, CancellationToken cancellationToken = default) => Task.CompletedTask;
-            public Task EnqueueVoidAsync(Guid orderId, Guid authorizationId, CancellationToken cancellationToken = default) => Task.CompletedTask;
+            public Task EnqueueAsync(Guid orderId, IReadOnlyList<OrderLine> lines,
+                CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+            public Task EnqueueAuthorizationAsync(Guid orderId, long amountKopecks, string paymentMethodToken,
+                CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+            public Task EnqueueReleaseAsync(Guid orderId, CancellationToken cancellationToken = default) =>
+                Task.CompletedTask;
+
+            public Task EnqueueAllocationAsync(Guid orderId, CancellationToken cancellationToken = default) =>
+                Task.CompletedTask;
+
+            public Task EnqueueCaptureAsync(Guid orderId, Guid authorizationId,
+                CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+            public Task EnqueueVoidAsync(Guid orderId, Guid authorizationId,
+                CancellationToken cancellationToken = default) => Task.CompletedTask;
         }
     }
 }

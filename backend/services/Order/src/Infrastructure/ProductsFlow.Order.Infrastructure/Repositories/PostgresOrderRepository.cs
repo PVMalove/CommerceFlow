@@ -144,7 +144,8 @@ public sealed class PostgresOrderRepository(OrderDbContext context, string? trac
             .OrderBy(line => line.Id)
             .ToListAsync(ct);
         var lines = lineRows
-            .Select(line => OrderLine.CreateFromKopecks(line.Id, line.ProductId, line.Quantity, line.UnitPriceKopecks).Value)
+            .Select(line => OrderLine.CreateFromKopecks(line.Id, line.ProductId, line.Quantity, line.UnitPriceKopecks)
+                .Value)
             .ToList();
         return OrderAggregate.Reconstitute(new OrderState(
             OrderId.Create(row.Id).Value,

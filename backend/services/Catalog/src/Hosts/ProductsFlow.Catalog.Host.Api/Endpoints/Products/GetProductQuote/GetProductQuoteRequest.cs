@@ -9,8 +9,10 @@ namespace ProductsFlow.Catalog.Api.Endpoints.Products.GetProductQuote;
 /// Параметры запроса котировки (<c>GET /api/v1/products/{productId}/quote?quantity=...</c>) с O(1) привязкой <see cref="AuthenticatedActor"/>.
 /// </summary>
 internal readonly record struct GetProductQuoteRequest(
-    [property: FromRoute(Name = "productId")] Guid ProductId,
-    [property: FromQuery(Name = "quantity")] string? Quantity,
+    [property: FromRoute(Name = "productId")]
+    Guid ProductId,
+    [property: FromQuery(Name = "quantity")]
+    string? Quantity,
     AuthenticatedActor Actor)
 {
     public GetCheckoutQuoteQuery ToQuery() =>

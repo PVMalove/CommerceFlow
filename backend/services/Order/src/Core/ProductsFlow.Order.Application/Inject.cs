@@ -55,7 +55,9 @@ public static class Inject
         AddOrderApplicationCore(services);
 
         services.AddTransient<ICommandHandler<AddCartLineCommand, CartView>, AddCartLineCommandHandler>();
-        services.AddTransient<ICommandHandler<UpdateCartLineQuantityCommand, CartView>, UpdateCartLineQuantityCommandHandler>();
+        services
+            .AddTransient<ICommandHandler<UpdateCartLineQuantityCommand, CartView>,
+                UpdateCartLineQuantityCommandHandler>();
         services.AddTransient<ICommandHandler<RemoveCartLineCommand>, RemoveCartLineCommandHandler>();
         services.AddTransient<IQueryHandler<GetCartQuery, CartView>, GetCartQueryHandler>();
 
@@ -103,11 +105,20 @@ public static class Inject
 
         AddOrderApplicationCore(services);
 
-        services.AddTransient<ICommandHandler<ApplyReservationResultCommand, OrderView>, ApplyReservationResultCommandHandler>();
-        services.AddTransient<ICommandHandler<ApplyAuthorizationResultCommand, OrderView>, ApplyAuthorizationResultCommandHandler>();
-        services.AddTransient<ICommandHandler<ApplyAllocationResultCommand, OrderView>, ApplyAllocationResultCommandHandler>();
-        services.AddTransient<ICommandHandler<ApplyCaptureResultCommand, OrderView>, ApplyCaptureResultCommandHandler>();
-        services.AddTransient<ICommandHandler<ApplyReservationReleaseCommand, OrderView>, ApplyReservationReleaseCommandHandler>();
+        services
+            .AddTransient<ICommandHandler<ApplyReservationResultCommand, OrderView>,
+                ApplyReservationResultCommandHandler>();
+        services
+            .AddTransient<ICommandHandler<ApplyAuthorizationResultCommand, OrderView>,
+                ApplyAuthorizationResultCommandHandler>();
+        services
+            .AddTransient<ICommandHandler<ApplyAllocationResultCommand, OrderView>,
+                ApplyAllocationResultCommandHandler>();
+        services
+            .AddTransient<ICommandHandler<ApplyCaptureResultCommand, OrderView>, ApplyCaptureResultCommandHandler>();
+        services
+            .AddTransient<ICommandHandler<ApplyReservationReleaseCommand, OrderView>,
+                ApplyReservationReleaseCommandHandler>();
 
         DecorateCommand<ApplyReservationResultCommand, OrderView>(services);
         DecorateCommand<ApplyAuthorizationResultCommand, OrderView>(services);
@@ -158,7 +169,8 @@ public static class Inject
     private static void DecorateCommand<TCommand, TResponse>(IServiceCollection services)
         where TCommand : ICommand<TResponse>
     {
-        services.Decorate<ICommandHandler<TCommand, TResponse>, ValidationCommandHandlerDecorator<TCommand, TResponse>>();
+        services
+            .Decorate<ICommandHandler<TCommand, TResponse>, ValidationCommandHandlerDecorator<TCommand, TResponse>>();
         services.Decorate<ICommandHandler<TCommand, TResponse>, MetricsCommandHandlerDecorator<TCommand, TResponse>>();
         services.Decorate<ICommandHandler<TCommand, TResponse>, LoggingCommandHandlerDecorator<TCommand, TResponse>>();
     }

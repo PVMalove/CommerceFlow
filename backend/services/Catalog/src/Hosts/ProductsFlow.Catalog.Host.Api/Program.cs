@@ -28,7 +28,7 @@ if (useLegacyPostgres)
     if (builder.Configuration.GetValue("CatalogApi:AllowLegacyIdentityTokens", false))
     {
         var identityAddress = new Uri(builder.Configuration["Identity:BaseAddress"]
-            ?? throw new InvalidOperationException("Identity:BaseAddress is required."));
+                                      ?? throw new InvalidOperationException("Identity:BaseAddress is required."));
         builder.Services.AddCatalogHttpApi(connectionString, identityAddress,
             options => builder.Configuration.GetSection("Identity:Token").Bind(options));
     }

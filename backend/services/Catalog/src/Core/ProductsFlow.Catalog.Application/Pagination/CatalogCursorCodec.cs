@@ -205,10 +205,10 @@ public sealed class CatalogCursorCodec : ICatalogCursorCodec
     private static bool IsValid(CatalogListCursor cursor, ProductListSortOption sort)
     {
         return Enum.IsDefined(sort)
-            && cursor.Sort == sort
-            && (sort == ProductListSortOption.Newest
-                ? cursor.DateValue.HasValue && !cursor.PriceValue.HasValue
-                : cursor.PriceValue.HasValue && !cursor.DateValue.HasValue);
+               && cursor.Sort == sort
+               && (sort == ProductListSortOption.Newest
+                   ? cursor.DateValue.HasValue && !cursor.PriceValue.HasValue
+                   : cursor.PriceValue.HasValue && !cursor.DateValue.HasValue);
     }
 
     private static ReadOnlySpan<byte> SortUtf8(ProductListSortOption sort)

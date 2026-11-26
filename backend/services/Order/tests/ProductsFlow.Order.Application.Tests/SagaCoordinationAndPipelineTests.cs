@@ -34,7 +34,8 @@ public sealed class SagaCoordinationAndPipelineTests
         services.AddSingleton<ICheckoutTransactionFactory>(harness);
         services.AddSingleton<ICheckoutUnitOfWorkFactory>(harness);
         services.AddOrderAllUseCases();
-        var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+        var provider = services.BuildServiceProvider(new ServiceProviderOptions
+            { ValidateScopes = true, ValidateOnBuild = true });
         return (provider, harness);
     }
 
@@ -60,9 +61,12 @@ public sealed class SagaCoordinationAndPipelineTests
             ],
             InMemoryOrderApplicationHarness.FixedUtcNow).Value;
 
-        var cart = CartAggregate.Create(CartId.NewId(), CustomerId.Create(userId).Value, InMemoryOrderApplicationHarness.FixedUtcNow).Value;
-        cart.AddLine(CartLineId.NewId(), confirmedProduct, LineQuantity.Create(2).Value, InMemoryOrderApplicationHarness.FixedUtcNow);
-        cart.AddLine(CartLineId.NewId(), unavailableProduct, LineQuantity.Create(1).Value, InMemoryOrderApplicationHarness.FixedUtcNow);
+        var cart = CartAggregate.Create(CartId.NewId(), CustomerId.Create(userId).Value,
+            InMemoryOrderApplicationHarness.FixedUtcNow).Value;
+        cart.AddLine(CartLineId.NewId(), confirmedProduct, LineQuantity.Create(2).Value,
+            InMemoryOrderApplicationHarness.FixedUtcNow);
+        cart.AddLine(CartLineId.NewId(), unavailableProduct, LineQuantity.Create(1).Value,
+            InMemoryOrderApplicationHarness.FixedUtcNow);
         cart.LockForCheckout(order.Id);
 
         harness.OrdersById[order.Id.Value] = order;
@@ -73,7 +77,8 @@ public sealed class SagaCoordinationAndPipelineTests
         var allocate = provider.GetRequiredService<ICommandHandler<ApplyAllocationResultCommand, OrderView>>();
         var capture = provider.GetRequiredService<ICommandHandler<ApplyCaptureResultCommand, OrderView>>();
 
-        var r1 = await reserve.Handle(new ApplyReservationResultCommand(order.Id.Value, [confirmedProduct.Value]), CancellationToken.None);
+        var r1 = await reserve.Handle(new ApplyReservationResultCommand(order.Id.Value, [confirmedProduct.Value]),
+            CancellationToken.None);
         Assert.Equal(SagaStep.AwaitingAuthorization, r1.Value.Step);
         Assert.Equal(30.00m, r1.Value.TotalAmount);
         var remainingCartLine = Assert.Single(harness.CartsByUser[userId].Lines);
@@ -126,7 +131,8 @@ public sealed class SagaCoordinationAndPipelineTests
         var authorize = provider.GetRequiredService<ICommandHandler<ApplyAuthorizationResultCommand, OrderView>>();
         var release = provider.GetRequiredService<ICommandHandler<ApplyReservationReleaseCommand, OrderView>>();
 
-        await cancel.Handle(new CancelOrderCommand(new Actor(userId, ActorRole.User), order.Id.Value), CancellationToken.None);
+        await cancel.Handle(new CancelOrderCommand(new Actor(userId, ActorRole.User), order.Id.Value),
+            CancellationToken.None);
 
         var lateAuthId = Guid.NewGuid();
         await authorize.Handle(
@@ -136,7 +142,8 @@ public sealed class SagaCoordinationAndPipelineTests
             new ApplyAuthorizationResultCommand(order.Id.Value, AuthorizationOutcome.Authorized, Guid.NewGuid()),
             CancellationToken.None);
 
-        Assert.Single(harness.OutboxCommands, cmd => cmd.StartsWith($"void:{order.Id.Value}:", StringComparison.Ordinal));
+        Assert.Single(harness.OutboxCommands,
+            cmd => cmd.StartsWith($"void:{order.Id.Value}:", StringComparison.Ordinal));
 
         // Новый заказ на этапе AwaitingAuthorization: при истечении резерва строки возвращаются в корзину.
         var expiring = OrderAggregate.Create(
@@ -197,7 +204,8 @@ public sealed class SagaCoordinationAndPipelineTests
             [OrderLine.CreateFromKopecks(Guid.NewGuid(), productId.Value, 1, 100).Value],
             InMemoryOrderApplicationHarness.FixedUtcNow).Value;
         order.ApplyReservationResult(new HashSet<ProductId> { productId });
-        order.ApplyAuthorizationResult(AuthorizationOutcome.Authorized, PaymentAuthorizationId.Create(Guid.NewGuid()).Value);
+        order.ApplyAuthorizationResult(AuthorizationOutcome.Authorized,
+            PaymentAuthorizationId.Create(Guid.NewGuid()).Value);
         harness.OrdersById[order.Id.Value] = order;
 
         var ok = await handler.Handle(new ApplyAllocationResultCommand(order.Id.Value), CancellationToken.None);

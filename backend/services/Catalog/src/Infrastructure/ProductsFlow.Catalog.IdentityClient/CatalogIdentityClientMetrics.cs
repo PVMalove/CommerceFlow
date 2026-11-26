@@ -27,7 +27,8 @@ public sealed class CatalogIdentityClientMetrics : IDisposable
         this.requests = this.meter.CreateCounter<long>(
             "catalog.identity.requests",
             unit: "{requests}",
-            description: "Количество обращений Catalog к сервису Identity по исходу (ok/denied/unavailable/cancelled).");
+            description:
+            "Количество обращений Catalog к сервису Identity по исходу (ok/denied/unavailable/cancelled).");
         this.durationMs = this.meter.CreateHistogram<double>(
             "catalog.identity.duration_ms",
             unit: "ms",

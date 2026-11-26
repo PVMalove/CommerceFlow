@@ -14,13 +14,25 @@ namespace ProductsFlow.Identity.Domain.Snapshots;
 public sealed record UserState(Guid Id, Email Email, string PasswordHash, Role Role, bool IsActive, bool IsDeleted)
 {
     /// <summary>Операция, ожидающая барьер Catalog и отзыв Keycloak.</summary>
-    public Guid? PendingDeactivationId { get; init; }
+    public Guid? PendingDeactivationId
+    {
+        get;
+        init;
+    }
 
     /// <summary>Операция, ожидающая подтверждение включения профиля в Keycloak.</summary>
-    public Guid? PendingReactivationId { get; init; }
+    public Guid? PendingReactivationId
+    {
+        get;
+        init;
+    }
 
     /// <summary>Ревизия хранилища для обнаружения устаревших мутаций.</summary>
-    public long Version { get; init; }
+    public long Version
+    {
+        get;
+        init;
+    }
 
     /// <inheritdoc />
     public override string ToString() =>

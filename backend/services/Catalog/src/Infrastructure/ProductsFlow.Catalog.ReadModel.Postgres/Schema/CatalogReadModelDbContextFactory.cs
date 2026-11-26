@@ -10,6 +10,6 @@ public sealed class CatalogReadModelDbContextFactory : IDesignTimeDbContextFacto
     public CatalogReadModelDbContext CreateDbContext(string[] args) =>
         new(new DbContextOptionsBuilder<CatalogReadModelDbContext>()
             .UseNpgsql(Environment.GetEnvironmentVariable("CatalogReadModelPostgres__ConnectionString")
-                ?? "Host=localhost;Database=catalog_readmodel;Username=postgres")
+                       ?? "Host=localhost;Database=catalog_readmodel;Username=postgres")
             .Options);
 }

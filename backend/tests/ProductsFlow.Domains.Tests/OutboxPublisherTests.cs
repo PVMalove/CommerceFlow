@@ -123,7 +123,11 @@ public class OutboxPublisherTests
     private sealed class LeasedTransactions : IOutboxTransactionFactory, ILeasedOutbox
     {
         private Guid lease;
-        public List<IReadOnlyList<OutboxMessage>> Completed { get; } = [];
+
+        public List<IReadOnlyList<OutboxMessage>> Completed
+        {
+            get;
+        } = [];
 
         public Task<IOutboxTransaction> BeginAsync(CancellationToken cancellationToken) =>
             throw new InvalidOperationException("A leased outbox must not open a long transaction.");
@@ -140,10 +144,12 @@ public class OutboxPublisherTests
             lease = leaseId;
             return Task.FromResult<IReadOnlyList<OutboxMessage>>([
                 new(1, "Test", Guid.NewGuid(), "test.v1", new Dictionary<string, object?>(), now),
-                new(2, "Test", Guid.NewGuid(), "test.v1", new Dictionary<string, object?>(), now)]);
+                new(2, "Test", Guid.NewGuid(), "test.v1", new Dictionary<string, object?>(), now)
+            ]);
         }
 
-        public Task CompleteAsync(Guid leaseId, IReadOnlyList<OutboxMessage> messages, CancellationToken cancellationToken)
+        public Task CompleteAsync(Guid leaseId, IReadOnlyList<OutboxMessage> messages,
+            CancellationToken cancellationToken)
         {
             Assert.Equal(lease, leaseId);
             Completed.Add(messages);

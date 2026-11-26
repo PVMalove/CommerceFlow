@@ -16,9 +16,8 @@ public sealed class PostgresProductImageReader(IDbContextFactory<CatalogDbContex
     : IProductImageReader
 {
     private static readonly Func<CatalogDbContext, Guid, CancellationToken, Task<ProductImageRow?>>
-        GetByIdCompiled = EF.CompileAsyncQuery(
-            (CatalogDbContext db, Guid productId, CancellationToken _) =>
-                db.Images.AsNoTracking().SingleOrDefault(row => row.ProductId == productId));
+        GetByIdCompiled = EF.CompileAsyncQuery((CatalogDbContext db, Guid productId, CancellationToken _) =>
+            db.Images.AsNoTracking().SingleOrDefault(row => row.ProductId == productId));
 
     /// <inheritdoc />
     public async Task<ProductImage?> GetProductImageAsync(

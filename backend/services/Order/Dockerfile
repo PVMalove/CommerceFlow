@@ -18,6 +18,7 @@ COPY global.json Directory.Build.props Directory.Packages.props ./
 
 COPY libs/ProductsFlow.Kernel.Domain/ProductsFlow.Kernel.Domain.csproj libs/ProductsFlow.Kernel.Domain/
 COPY libs/ProductsFlow.Kernel.Platform/ProductsFlow.Kernel.Platform.csproj libs/ProductsFlow.Kernel.Platform/
+COPY libs/ProductsFlow.Messaging.Kafka/ProductsFlow.Messaging.Kafka.csproj libs/ProductsFlow.Messaging.Kafka/
 COPY libs/ProductsFlow.Persistence.Postgres/ProductsFlow.Persistence.Postgres.csproj libs/ProductsFlow.Persistence.Postgres/
 COPY libs/ProductsFlow.Order.Contracts/ProductsFlow.Order.Contracts.csproj libs/ProductsFlow.Order.Contracts/
 COPY libs/ProductsFlow.Security.Identity/ProductsFlow.Security.Identity.csproj libs/ProductsFlow.Security.Identity/

@@ -13,9 +13,8 @@ namespace ProductsFlow.Catalog.Persistence.SqlServer.Repositories;
 public sealed class SqlServerOwnerReadModel(CatalogSqlServerDbContext context) : IOwnerReadModel
 {
     private static readonly Func<CatalogSqlServerDbContext, Guid, CancellationToken, Task<SqlServerOwnerRow?>>
-        GetByIdCompiled = EF.CompileAsyncQuery(
-            (CatalogSqlServerDbContext db, Guid userId, CancellationToken _) =>
-                db.Owners.AsNoTracking().SingleOrDefault(row => row.UserId == userId));
+        GetByIdCompiled = EF.CompileAsyncQuery((CatalogSqlServerDbContext db, Guid userId, CancellationToken _) =>
+            db.Owners.AsNoTracking().SingleOrDefault(row => row.UserId == userId));
 
     /// <inheritdoc />
     public async Task<OwnerSnapshot?> GetAsync(Guid userId, CancellationToken cancellationToken = default)
@@ -33,10 +32,10 @@ public sealed class SqlServerOwnerReadModel(CatalogSqlServerDbContext context) :
         }
 
         var row = await context.Owners.FromSqlInterpolated($"""
-                SELECT user_id, role, is_active, last_applied_outbox_id, role_version, activity_version
-                FROM dbo.owner_read_model WITH (UPDLOCK, ROWLOCK)
-                WHERE user_id = {userId}
-                """).AsNoTracking().SingleOrDefaultAsync(cancellationToken);
+                                                            SELECT user_id, role, is_active, last_applied_outbox_id, role_version, activity_version
+                                                            FROM dbo.owner_read_model WITH (UPDLOCK, ROWLOCK)
+                                                            WHERE user_id = {userId}
+                                                            """).AsNoTracking().SingleOrDefaultAsync(cancellationToken);
         return ToSnapshot(row);
     }
 

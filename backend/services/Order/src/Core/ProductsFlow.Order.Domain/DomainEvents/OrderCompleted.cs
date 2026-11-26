@@ -34,7 +34,11 @@ public sealed record OrderCompleted : OrderDomainEvent
     /// <summary>
     /// Оплаченные товарные строки заказа для начисления статистики продаж и аналитики.
     /// </summary>
-    public IReadOnlyList<OrderLine> Lines { get; init; }
+    public IReadOnlyList<OrderLine> Lines
+    {
+        get;
+        init;
+    }
 
     /// <inheritdoc/>
     public override IReadOnlyDictionary<string, object?> ToPayload()

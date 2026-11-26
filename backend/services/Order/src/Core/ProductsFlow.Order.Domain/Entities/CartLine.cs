@@ -25,25 +25,43 @@ public sealed class CartLine : Entity<CartLineId>
     /// <summary>
     /// Строго типизированный идентификатор товара.
     /// </summary>
-    public ProductId ProductId { get; }
+    public ProductId ProductId
+    {
+        get;
+    }
 
     /// <summary>
     /// Положительное количество единиц товара в строке.
     /// </summary>
-    public LineQuantity Quantity { get; internal set; }
+    public LineQuantity Quantity
+    {
+        get;
+        internal set;
+    }
 
     /// <summary>
     /// Время добавления строки в корзину в UTC.
     /// </summary>
-    public DateTimeOffset AddedAtUtc { get; }
+    public DateTimeOffset AddedAtUtc
+    {
+        get;
+    }
 
     /// <summary>
     /// Идентификатор заказа, закрепившего строку на время оформления; <c>null</c> означает свободную строку.
     /// </summary>
-    public OrderId? LockedByOrderId { get; internal set; }
+    public OrderId? LockedByOrderId
+    {
+        get;
+        internal set;
+    }
 
     /// <summary>
     /// Причина недоступности товара после частичного резервирования или возврата; <c>null</c>, если товар доступен.
     /// </summary>
-    public string? UnavailableReason { get; internal set; }
+    public string? UnavailableReason
+    {
+        get;
+        internal set;
+    }
 }

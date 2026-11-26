@@ -10,7 +10,8 @@ namespace ProductsFlow.Catalog.Infrastructure.Transactions;
 
 /// <summary>Создаёт scope и транзакцию с единым пулируемым контекстом для всех адаптеров Catalog.</summary>
 /// <param name="scopes">Фабрика областей видимости адаптеров.</param>
-public sealed class PostgresCatalogUnitOfWorkFactory(IServiceScopeFactory scopes) : ICatalogUnitOfWorkFactory, ICatalogTenantStore
+public sealed class PostgresCatalogUnitOfWorkFactory(IServiceScopeFactory scopes)
+    : ICatalogUnitOfWorkFactory, ICatalogTenantStore
 {
     /// <inheritdoc />
     public Task<ICatalogUnitOfWork> BeginAsync(
@@ -58,9 +59,9 @@ public sealed class PostgresCatalogUnitOfWorkFactory(IServiceScopeFactory scopes
             var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
 
             if (tenantId is { } tenant && actorUserId is { } actor
-                && await context.TenantMemberships
-                    .Where(row => row.TenantId == tenant && row.UserId == actor)
-                    .ForUpdate().AsNoTracking().SingleOrDefaultAsync(cancellationToken) is null)
+                                       && await context.TenantMemberships
+                                           .Where(row => row.TenantId == tenant && row.UserId == actor)
+                                           .ForUpdate().AsNoTracking().SingleOrDefaultAsync(cancellationToken) is null)
             {
                 throw new CatalogTenantAccessDeniedException();
             }

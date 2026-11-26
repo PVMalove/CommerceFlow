@@ -38,6 +38,7 @@ public static class SearchCacheKeyBuilder
             {
                 writer.WriteNullValue();
             }
+
             WriteNormalized(writer, criteria.Query);
             WriteNormalized(writer, criteria.Category);
             WriteNullableDecimal(writer, criteria.MinPrice);

@@ -4,5 +4,9 @@ namespace ProductsFlow.Catalog.Application.Authorization;
 public sealed class CatalogRequestTenant
 {
     /// <summary>Идентификатор tenant. Назначается после проверки контекста запроса.</summary>
-    public Guid Id { get; set; }
+    public Guid Id
+    {
+        get;
+        set;
+    }
 }

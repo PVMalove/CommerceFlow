@@ -38,8 +38,10 @@ public sealed class CartTests
     public void CheckoutLocksLinesAndPartialReservationLeavesUnavailableItems()
     {
         var cart = NewCart();
-        var confirmed = cart.AddLine(CartLineId.NewId(), ProductId.Create(Guid.NewGuid()).Value, LineQuantity.Create(1).Value, Now).Value;
-        var unavailable = cart.AddLine(CartLineId.NewId(), ProductId.Create(Guid.NewGuid()).Value, LineQuantity.Create(2).Value, Now).Value;
+        var confirmed = cart.AddLine(CartLineId.NewId(), ProductId.Create(Guid.NewGuid()).Value,
+            LineQuantity.Create(1).Value, Now).Value;
+        var unavailable = cart.AddLine(CartLineId.NewId(), ProductId.Create(Guid.NewGuid()).Value,
+            LineQuantity.Create(2).Value, Now).Value;
         var orderId = OrderId.NewId();
         Assert.True(cart.LockForCheckout(orderId).IsSuccess);
         Assert.Equal("line_locked", cart.RemoveLine(confirmed.Id).Error.Code);
@@ -60,7 +62,8 @@ public sealed class CartTests
     public void UnlockAndResolutionOnlyAffectLinesOwnedByTheOrder()
     {
         var cart = NewCart();
-        var line = cart.AddLine(CartLineId.NewId(), ProductId.Create(Guid.NewGuid()).Value, LineQuantity.Create(1).Value, Now).Value;
+        var line = cart.AddLine(CartLineId.NewId(), ProductId.Create(Guid.NewGuid()).Value,
+            LineQuantity.Create(1).Value, Now).Value;
         var owner = OrderId.NewId();
         Assert.True(cart.LockForCheckout(owner).IsSuccess);
         cart.UnlockAll(OrderId.NewId());
@@ -77,9 +80,11 @@ public sealed class CartTests
     public void CompensationMergesFreeLinesAndPreservesLockedLines()
     {
         var cart = NewCart();
-        var locked = cart.AddLine(CartLineId.NewId(), ProductId.Create(Guid.NewGuid()).Value, LineQuantity.Create(3).Value, Now).Value;
+        var locked = cart.AddLine(CartLineId.NewId(), ProductId.Create(Guid.NewGuid()).Value,
+            LineQuantity.Create(3).Value, Now).Value;
         Assert.True(cart.LockForCheckout(OrderId.NewId()).IsSuccess);
-        var free = cart.AddLine(CartLineId.NewId(), ProductId.Create(Guid.NewGuid()).Value, LineQuantity.Create(1).Value, Now).Value;
+        var free = cart.AddLine(CartLineId.NewId(), ProductId.Create(Guid.NewGuid()).Value,
+            LineQuantity.Create(1).Value, Now).Value;
         var returnedProduct = ProductId.Create(Guid.NewGuid()).Value;
 
         var returned = cart.ReturnOrderLines(

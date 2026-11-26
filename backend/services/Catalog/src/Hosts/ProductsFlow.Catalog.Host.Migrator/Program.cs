@@ -89,7 +89,8 @@ if (command == "--reindex-search")
     }
 
     await reindexer.CompleteReindexAsync();
-    reindexLogger.LogInformation("Zero-downtime переиндексация OpenSearch завершена: {IndexedCount} товаров", indexedCount);
+    reindexLogger.LogInformation("Zero-downtime переиндексация OpenSearch завершена: {IndexedCount} товаров",
+        indexedCount);
     return;
 }
 

@@ -17,7 +17,10 @@ public readonly record struct ProductId : IComparable<ProductId>, IComparable
     /// <summary>
     /// Базовое значение <see cref="Guid"/>.
     /// </summary>
-    public Guid Value { get; }
+    public Guid Value
+    {
+        get;
+    }
 
     /// <summary>
     /// Признак неинициализированного пустого идентификатора (<c>default(ProductId)</c>).

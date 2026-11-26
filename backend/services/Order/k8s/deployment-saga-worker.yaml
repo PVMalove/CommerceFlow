@@ -40,6 +40,17 @@ spec:
               value: grpc
             - name: Observability__ShutdownTimeoutSeconds
               value: "20"
+            - name: OrderPostgres__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: order-db-runtime-secret
+                  key: connection-string
+            - name: OrderKafka__BootstrapServers
+              value: kafka:9092
+            - name: OrderKafka__ClientId
+              value: order-saga-worker
+            - name: OrderSagaWorker__EnableKafkaReplyConsumer
+              value: "false"
             - name: OrderSagaWorker__ConnectionString
               valueFrom:
                 secretKeyRef:

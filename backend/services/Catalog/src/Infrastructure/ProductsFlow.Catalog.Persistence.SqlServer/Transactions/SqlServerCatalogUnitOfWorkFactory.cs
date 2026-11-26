@@ -76,10 +76,10 @@ public sealed class SqlServerCatalogUnitOfWorkFactory(
             var identityEvents = new SqlServerProcessedIdentityEventRepository(context, clock);
 
             if (tenantId is { } tenant && actorUserId is { } actor
-                && await context.TenantMemberships.FromSqlInterpolated($"""
-                    SELECT tenant_id, user_id FROM dbo.catalog_tenant_memberships WITH (UPDLOCK, ROWLOCK)
-                    WHERE tenant_id = {tenant} AND user_id = {actor}
-                    """).AsNoTracking().SingleOrDefaultAsync(cancellationToken) is null)
+                                       && await context.TenantMemberships.FromSqlInterpolated($"""
+                                            SELECT tenant_id, user_id FROM dbo.catalog_tenant_memberships WITH (UPDLOCK, ROWLOCK)
+                                            WHERE tenant_id = {tenant} AND user_id = {actor}
+                                            """).AsNoTracking().SingleOrDefaultAsync(cancellationToken) is null)
             {
                 throw new CatalogTenantAccessDeniedException();
             }

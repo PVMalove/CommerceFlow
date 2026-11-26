@@ -17,42 +17,70 @@ public sealed class CatalogReadModelWorkerOptions
     /// Абсолютный AMQP(S)-адрес брокера RabbitMQ без учётных данных.
     /// </summary>
     [Required]
-    public Uri? RabbitMqAddress { get; set; }
+    public Uri? RabbitMqAddress
+    {
+        get;
+        set;
+    }
 
     /// <summary>
     /// Имя пользователя RabbitMQ.
     /// </summary>
     [Required]
-    public string RabbitMqUsername { get; set; } = string.Empty;
+    public string RabbitMqUsername
+    {
+        get;
+        set;
+    } = string.Empty;
 
     /// <summary>
     /// Пароль RabbitMQ (исключён из логов и ошибок).
     /// </summary>
     [Required]
-    public string RabbitMqPassword { get; set; } = string.Empty;
+    public string RabbitMqPassword
+    {
+        get;
+        set;
+    } = string.Empty;
 
     /// <summary>
     /// Имя durable quorum-очереди RabbitMQ для событий кросс-сервисной витрины.
     /// </summary>
     [Required]
-    public string QueueName { get; set; } = "catalog.read-model-events";
+    public string QueueName
+    {
+        get;
+        set;
+    } = "catalog.read-model-events";
 
     /// <summary>
     /// Порт внутреннего HTTP-сервера метрик Prometheus.
     /// </summary>
     [Range(1024, 65535)]
-    public int MetricsPort { get; set; } = 9101;
+    public int MetricsPort
+    {
+        get;
+        set;
+    } = 9101;
 
     /// <summary>
     /// Задержка переподключения к брокеру при сбое в секундах.
     /// </summary>
     [Range(1, 300)]
-    public int ReconnectDelaySeconds { get; set; } = 5;
+    public int ReconnectDelaySeconds
+    {
+        get;
+        set;
+    } = 5;
 
     /// <summary>
     /// Упорядоченные этапы retry-очередей с TTL в миллисекундах перед переводом в DLQ.
     /// </summary>
-    public Dictionary<string, int> RetryStages { get; set; } = new()
+    public Dictionary<string, int> RetryStages
+    {
+        get;
+        set;
+    } = new()
     {
         ["retry.5s"] = 5_000,
         ["retry.30s"] = 30_000,

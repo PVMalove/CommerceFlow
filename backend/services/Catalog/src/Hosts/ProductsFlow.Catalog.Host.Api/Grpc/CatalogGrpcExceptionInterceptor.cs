@@ -13,7 +13,8 @@ namespace ProductsFlow.Catalog.Api.Grpc;
 /// <param name="logger">Журнал ошибок транспорта.</param>
 /// <param name="tenantStore">Реестр членства, подключённый к write-БД.</param>
 public sealed class CatalogGrpcExceptionInterceptor(
-    ILogger<CatalogGrpcExceptionInterceptor> logger, ICatalogTenantStore? tenantStore = null) : Interceptor
+    ILogger<CatalogGrpcExceptionInterceptor> logger,
+    ICatalogTenantStore? tenantStore = null) : Interceptor
 {
     /// <inheritdoc />
     public override async Task<TResponse> UnaryServerHandler<TRequest, TResponse>(

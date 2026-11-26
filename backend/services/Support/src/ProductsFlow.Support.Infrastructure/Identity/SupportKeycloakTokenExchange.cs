@@ -8,19 +8,39 @@ namespace ProductsFlow.Support.Infrastructure.Identity;
 public sealed class SupportKeycloakExchangeOptions
 {
     /// <summary>Точный HTTPS issuer realm Keycloak.</summary>
-    public Uri? Authority { get; set; }
+    public Uri? Authority
+    {
+        get;
+        set;
+    }
 
     /// <summary>Конфиденциальный клиент Support, совпадающий с его входящей аудиторией.</summary>
-    public string ClientId { get; set; } = "support-api";
+    public string ClientId
+    {
+        get;
+        set;
+    } = "support-api";
 
     /// <summary>Секрет конфиденциального клиента Support из Secret.</summary>
-    public string ClientSecret { get; set; } = "";
+    public string ClientSecret
+    {
+        get;
+        set;
+    } = "";
 
     /// <summary>Аудитория минимального профиля Identity.</summary>
-    public string Audience { get; set; } = "identity-profile";
+    public string Audience
+    {
+        get;
+        set;
+    } = "identity-profile";
 
     /// <summary>Scope с mapper целевой аудитории профиля.</summary>
-    public string Scope { get; set; } = "identity-profile";
+    public string Scope
+    {
+        get;
+        set;
+    } = "identity-profile";
 }
 
 /// <summary>Обменивает access token Support на ограниченный токен профиля Identity через Standard Token Exchange.</summary>
@@ -46,7 +66,8 @@ public sealed class SupportKeycloakTokenExchange(HttpClient client, IOptions<Sup
             new("client_id", configuration.ClientId),
             new("client_secret", configuration.ClientSecret)
         ]);
-        using var response = await client.PostAsync(configuration.Authority!.AbsoluteUri + "/protocol/openid-connect/token",
+        using var response = await client.PostAsync(
+            configuration.Authority!.AbsoluteUri + "/protocol/openid-connect/token",
             content, cancellationToken);
         if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
         {

@@ -36,8 +36,8 @@ public sealed class SqlServerProductRepository(
     ITransactionalEventOutbox outbox) : IProductRepository
 {
     private static readonly Func<CatalogSqlServerDbContext, Guid, CancellationToken, Task<SqlServerProductImageRow?>>
-        GetImageByProductIdCompiled = EF.CompileAsyncQuery(
-            (CatalogSqlServerDbContext db, Guid productId, CancellationToken _) =>
+        GetImageByProductIdCompiled =
+            EF.CompileAsyncQuery((CatalogSqlServerDbContext db, Guid productId, CancellationToken _) =>
                 db.Images.AsNoTracking().SingleOrDefault(row => row.ProductId == productId));
 
     /// <inheritdoc />
@@ -80,7 +80,8 @@ public sealed class SqlServerProductRepository(
 
         if (product.ExpectedVersion != 0 || product.Changes.Count == 0)
         {
-            throw new InvalidOperationException("AddAsync requires a newly created product aggregate with pending changes.");
+            throw new InvalidOperationException(
+                "AddAsync requires a newly created product aggregate with pending changes.");
         }
 
         return ExecuteAtomicAsync(async () =>
@@ -437,7 +438,8 @@ public sealed class SqlServerProductRepository(
         CancellationToken cancellationToken)
     {
         if (context.RequestTenantId.HasValue && !forUpdate
-            && !await context.Products.AsNoTracking().AnyAsync(row => row.Id == productId.Value, cancellationToken))
+                                             && !await context.Products.AsNoTracking()
+                                                 .AnyAsync(row => row.Id == productId.Value, cancellationToken))
         {
             return null;
         }
@@ -469,7 +471,8 @@ public sealed class SqlServerProductRepository(
 
         if (productId.IsFailure || contentType.IsFailure || sizeBytes.IsFailure)
         {
-            throw new InvalidDataException($"Stored SQL Server product image row '{row.ProductId}' violates domain invariants.");
+            throw new InvalidDataException(
+                $"Stored SQL Server product image row '{row.ProductId}' violates domain invariants.");
         }
 
         return ProductImage.Reconstitute(

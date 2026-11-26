@@ -42,7 +42,8 @@ public sealed class OrderTests
         Assert.False(order.ApplyReservationResult(new HashSet<ProductId> { product2 }));
         Assert.True(order.ApplyAuthorizationResult(AuthorizationOutcome.Authorized, authorization));
         Assert.True(order.ApplyAllocationResult());
-        Assert.False(order.ApplyCaptureResult(PaymentAuthorizationId.Create(Guid.NewGuid()).Value, causationId, CompletedAt));
+        Assert.False(order.ApplyCaptureResult(PaymentAuthorizationId.Create(Guid.NewGuid()).Value, causationId,
+            CompletedAt));
         Assert.False(order.ApplyCaptureResult(authorization, Guid.Empty, CompletedAt));
         Assert.False(order.ApplyCaptureResult(authorization, causationId, default));
         Assert.True(order.ApplyCaptureResult(authorization, causationId, CompletedAt));
@@ -90,7 +91,8 @@ public sealed class OrderTests
 
         var declined = CreateOrder();
         declined.ApplyReservationResult(new HashSet<ProductId> { product1 });
-        Assert.True(declined.ApplyAuthorizationResult(AuthorizationOutcome.Declined, PaymentAuthorizationId.Create(Guid.NewGuid()).Value));
+        Assert.True(declined.ApplyAuthorizationResult(AuthorizationOutcome.Declined,
+            PaymentAuthorizationId.Create(Guid.NewGuid()).Value));
         Assert.Equal(OrderStatus.Failed, declined.Status);
         Assert.Equal(OrderFailureReason.PaymentDeclined, declined.FailureReasonKind);
         Assert.Equal(SagaStep.Compensating, declined.Step);
@@ -129,7 +131,8 @@ public sealed class OrderTests
     {
         var order = CreateOrder();
         order.ApplyReservationResult(new HashSet<ProductId> { product1 });
-        order.ApplyAuthorizationResult(AuthorizationOutcome.Authorized, PaymentAuthorizationId.Create(Guid.NewGuid()).Value);
+        order.ApplyAuthorizationResult(AuthorizationOutcome.Authorized,
+            PaymentAuthorizationId.Create(Guid.NewGuid()).Value);
         order.ApplyAllocationResult();
         Assert.False(order.Cancel());
         Assert.False(order.Expire());

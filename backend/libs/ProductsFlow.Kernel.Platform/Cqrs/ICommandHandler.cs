@@ -19,7 +19,6 @@ public interface ICommandHandler<in TCommand>
     Task<UnitResult<DomainError>> Handle(TCommand command, CancellationToken cancellationToken);
 }
 
-
 /// <summary>
 /// Обработчик команды CQRS с возвращаемым значением <typeparamref name="TResponse"/>
 /// </summary>
@@ -36,4 +35,3 @@ public interface ICommandHandler<in TCommand, TResponse>
     /// <returns>Успешное значение <typeparamref name="TResponse"/> либо доменная/прикладная ошибка.</returns>
     Task<Result<TResponse, DomainError>> Handle(TCommand command, CancellationToken cancellationToken);
 }
-

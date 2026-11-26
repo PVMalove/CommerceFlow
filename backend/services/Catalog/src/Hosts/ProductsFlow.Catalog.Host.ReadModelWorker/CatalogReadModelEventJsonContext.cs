@@ -8,52 +8,116 @@ namespace ProductsFlow.Catalog.Host.ReadModelWorker;
 internal sealed class ReadModelProductEventDto
 {
     [JsonPropertyName("tenant_id")]
-    public Guid? TenantId { get; init; }
+    public Guid? TenantId
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("product_id")]
-    public Guid? ProductId { get; init; }
+    public Guid? ProductId
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("id")]
-    public Guid? Id { get; init; }
+    public Guid? Id
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("user_id")]
-    public Guid? UserId { get; init; }
+    public Guid? UserId
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("name")]
-    public string? Name { get; init; }
+    public string? Name
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("description")]
-    public string? Description { get; init; }
+    public string? Description
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("category")]
-    public string? Category { get; init; }
+    public string? Category
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("price")]
-    public decimal? Price { get; init; }
+    public decimal? Price
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("is_active")]
-    public bool? IsActive { get; init; }
+    public bool? IsActive
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("search_revision")]
-    public int? SearchRevision { get; init; }
+    public int? SearchRevision
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("created_at")]
-    public DateTimeOffset? CreatedAt { get; init; }
+    public DateTimeOffset? CreatedAt
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("created_at_utc")]
-    public DateTimeOffset? CreatedAtUtc { get; init; }
+    public DateTimeOffset? CreatedAtUtc
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("occurred_at")]
-    public DateTimeOffset? OccurredAt { get; init; }
+    public DateTimeOffset? OccurredAt
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("s3_key")]
-    public string? S3Key { get; init; }
+    public string? S3Key
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("image_s3_key")]
-    public string? ImageS3Key { get; init; }
+    public string? ImageS3Key
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("updated_at")]
-    public DateTimeOffset? UpdatedAt { get; init; }
+    public DateTimeOffset? UpdatedAt
+    {
+        get;
+        init;
+    }
 }
 
 /// <summary>
@@ -62,25 +126,53 @@ internal sealed class ReadModelProductEventDto
 internal sealed class ReadModelInventoryEventDto
 {
     [JsonPropertyName("product_id")]
-    public Guid? ProductId { get; init; }
+    public Guid? ProductId
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("available_stock")]
-    public int? AvailableStock { get; init; }
+    public int? AvailableStock
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("available")]
-    public int? Available { get; init; }
+    public int? Available
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("reserved_stock")]
-    public int? ReservedStock { get; init; }
+    public int? ReservedStock
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("reserved")]
-    public int? Reserved { get; init; }
+    public int? Reserved
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("version")]
-    public long? Version { get; init; }
+    public long? Version
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("outbox_id")]
-    public long? OutboxId { get; init; }
+    public long? OutboxId
+    {
+        get;
+        init;
+    }
 }
 
 /// <summary>
@@ -89,10 +181,18 @@ internal sealed class ReadModelInventoryEventDto
 internal sealed class ReadModelOrderItemDto
 {
     [JsonPropertyName("product_id")]
-    public Guid? ProductId { get; init; }
+    public Guid? ProductId
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("quantity")]
-    public int? Quantity { get; init; }
+    public int? Quantity
+    {
+        get;
+        init;
+    }
 }
 
 /// <summary>
@@ -102,25 +202,53 @@ internal sealed class ReadModelOrderItemDto
 internal sealed class ReadModelOrderEventDto
 {
     [JsonPropertyName("product_id")]
-    public Guid? ProductId { get; init; }
+    public Guid? ProductId
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("quantity")]
-    public int? Quantity { get; init; }
+    public int? Quantity
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("items")]
-    public ReadModelOrderItemDto[]? Items { get; init; }
+    public ReadModelOrderItemDto[]? Items
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("completed_at")]
-    public DateTimeOffset? CompletedAt { get; init; }
+    public DateTimeOffset? CompletedAt
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("occurred_at")]
-    public DateTimeOffset? OccurredAt { get; init; }
+    public DateTimeOffset? OccurredAt
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("version")]
-    public long? Version { get; init; }
+    public long? Version
+    {
+        get;
+        init;
+    }
 
     [JsonPropertyName("outbox_id")]
-    public long? OutboxId { get; init; }
+    public long? OutboxId
+    {
+        get;
+        init;
+    }
 }
 
 /// <summary>

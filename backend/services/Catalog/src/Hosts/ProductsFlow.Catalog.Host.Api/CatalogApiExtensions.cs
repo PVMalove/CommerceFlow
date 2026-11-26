@@ -56,7 +56,8 @@ public static class CatalogApiExtensions
         if (string.Equals(audience, identityAudience, StringComparison.Ordinal) ||
             string.Equals(profileAudience, identityAudience, StringComparison.Ordinal))
         {
-            throw new InvalidOperationException("Catalog, Identity API and Identity profile require distinct audiences.");
+            throw new InvalidOperationException(
+                "Catalog, Identity API and Identity profile require distinct audiences.");
         }
 
         services.AddKeycloakTokenVerification(authority, audience, allowLoopbackHttp);

@@ -10,10 +10,14 @@ namespace ProductsFlow.Catalog.Api.Endpoints.Cards.ListProductCards;
 /// </summary>
 internal readonly record struct ListProductCardsRequest(
     [property: FromQuery(Name = "limit")] string? Limit,
-    [property: FromQuery(Name = "category")] string? Category,
-    [property: FromQuery(Name = "min_price")] string? MinPrice,
-    [property: FromQuery(Name = "max_price")] string? MaxPrice,
-    [property: FromQuery(Name = "only_in_stock")] string? OnlyInStock,
+    [property: FromQuery(Name = "category")]
+    string? Category,
+    [property: FromQuery(Name = "min_price")]
+    string? MinPrice,
+    [property: FromQuery(Name = "max_price")]
+    string? MaxPrice,
+    [property: FromQuery(Name = "only_in_stock")]
+    string? OnlyInStock,
     [property: FromQuery(Name = "sort")] string? Sort,
     [property: FromQuery(Name = "after")] string? After)
 {

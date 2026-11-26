@@ -25,7 +25,8 @@ public static class SqlServerAtomic
         ArgumentNullException.ThrowIfNull(work);
 
         var transaction = context.Database.CurrentTransaction
-            ?? throw new InvalidOperationException("SqlServerAtomic requires an active database transaction.");
+                          ?? throw new InvalidOperationException(
+                              "SqlServerAtomic requires an active database transaction.");
 
         // SQL Server допускает до 32 символов в имени savepoint.
         var savepointName = Guid.NewGuid().ToString("N");

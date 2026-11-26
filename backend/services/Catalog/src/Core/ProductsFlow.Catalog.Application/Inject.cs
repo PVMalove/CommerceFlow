@@ -61,13 +61,16 @@ public static class Inject
         services.AddTransient<ICommandHandler<CreateProductCommand, ProductView>, CreateProductCommandHandler>();
         services.AddTransient<ICommandHandler<UpdateProductCommand, ProductView>, UpdateProductCommandHandler>();
         services.AddTransient<ICommandHandler<ActivateProductCommand, ProductView>, ActivateProductCommandHandler>();
-        services.AddTransient<ICommandHandler<DeactivateProductCommand, ProductView>, DeactivateProductCommandHandler>();
+        services
+            .AddTransient<ICommandHandler<DeactivateProductCommand, ProductView>, DeactivateProductCommandHandler>();
         services.AddTransient<ICommandHandler<DeleteProductCommand>, DeleteProductCommandHandler>();
         services.AddTransient<ICommandHandler<ApplyIdentityEventCommand>, ApplyIdentityEventHandler>();
 
         services.AddTransient<IQueryHandler<GetProductQuery, ProductView>, GetProductQueryHandler>();
         services.AddTransient<IQueryHandler<ListProductsQuery, Page<ProductView>>, ListProductsQueryHandler>();
-        services.AddTransient<IQueryHandler<GetProductAuditQuery, IReadOnlyList<ProductAuditEntry>>, GetProductAuditQueryHandler>();
+        services
+            .AddTransient<IQueryHandler<GetProductAuditQuery, IReadOnlyList<ProductAuditEntry>>,
+                GetProductAuditQueryHandler>();
         services.AddTransient<IQueryHandler<GetCheckoutQuoteQuery, CheckoutQuoteView>, GetCheckoutQuoteQueryHandler>();
 
         // Open-generic конвейер Scrutor: порядок Decorate идёт изнутри наружу →
@@ -116,11 +119,14 @@ public static class Inject
     {
         services.AddLogging();
         services.TryAddSingleton<CatalogApplicationMetrics>();
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidator<UpsertProductImageCommand>, UpsertProductImageCommandValidator>());
+        services.TryAddEnumerable(ServiceDescriptor
+            .Singleton<IValidator<UpsertProductImageCommand>, UpsertProductImageCommandValidator>());
         services.TryAddTransient<ProductImageUrlAttacher>();
         ConfigureImageStorageOptions(services, configureOptions);
 
-        services.AddTransient<ICommandHandler<UpsertProductImageCommand, ProductImageMutationView>, UpsertProductImageCommandHandler>();
+        services
+            .AddTransient<ICommandHandler<UpsertProductImageCommand, ProductImageMutationView>,
+                UpsertProductImageCommandHandler>();
         services.AddTransient<ICommandHandler<DeleteProductImageCommand>, DeleteProductImageCommandHandler>();
         services.AddTransient<IQueryHandler<GetProductImageQuery, ProductImageView>, GetProductImageQueryHandler>();
 
@@ -145,7 +151,8 @@ public static class Inject
         services.AddLogging();
         services.TryAddSingleton<CatalogApplicationMetrics>();
         services.TryAddSingleton<ISearchCursorCodec, SearchCursorCodec>();
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidator<SearchProductsQuery>, SearchProductsQueryValidator>());
+        services.TryAddEnumerable(ServiceDescriptor
+            .Singleton<IValidator<SearchProductsQuery>, SearchProductsQueryValidator>());
         services.TryAddTransient<ProductImageUrlAttacher>();
         ConfigureImageStorageOptions(services, configureOptions);
 
@@ -171,12 +178,17 @@ public static class Inject
         services.TryAddSingleton<CatalogApplicationMetrics>();
         services.TryAddSingleton<ProductVisibilityPolicy>();
         services.TryAddTransient<ProductAuthorizer>();
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidator<ListProductCardsQuery>, ListProductCardsQueryValidator>());
+        services.TryAddEnumerable(ServiceDescriptor
+            .Singleton<IValidator<ListProductCardsQuery>, ListProductCardsQueryValidator>());
         ConfigureImageStorageOptions(services, configureOptions);
 
         services.AddTransient<IQueryHandler<GetProductCardQuery, CatalogProductCardView>, GetProductCardQueryHandler>();
-        services.AddTransient<IQueryHandler<ListProductCardsQuery, Page<CatalogProductCardView>>, ListProductCardsQueryHandler>();
-        services.AddTransient<ICommandHandler<ProjectProductCatalogSnapshotCommand>, ProjectProductCatalogSnapshotCommandHandler>();
+        services
+            .AddTransient<IQueryHandler<ListProductCardsQuery, Page<CatalogProductCardView>>,
+                ListProductCardsQueryHandler>();
+        services
+            .AddTransient<ICommandHandler<ProjectProductCatalogSnapshotCommand>,
+                ProjectProductCatalogSnapshotCommandHandler>();
         services.AddTransient<ICommandHandler<ProjectInventoryStockCommand>, ProjectInventoryStockCommandHandler>();
         services.AddTransient<ICommandHandler<ProjectOrderSalesCommand>, ProjectOrderSalesCommandHandler>();
 
@@ -201,7 +213,9 @@ public static class Inject
         services.TryAddSingleton<CatalogApplicationMetrics>();
         services.TryAddSingleton<IdentityEventParser>();
 
-        services.AddTransient<ICommandHandler<ProjectProductCatalogSnapshotCommand>, ProjectProductCatalogSnapshotCommandHandler>();
+        services
+            .AddTransient<ICommandHandler<ProjectProductCatalogSnapshotCommand>,
+                ProjectProductCatalogSnapshotCommandHandler>();
         services.AddTransient<ICommandHandler<ProjectInventoryStockCommand>, ProjectInventoryStockCommandHandler>();
         services.AddTransient<ICommandHandler<ProjectOrderSalesCommand>, ProjectOrderSalesCommandHandler>();
 
@@ -229,7 +243,8 @@ public static class Inject
     private static void DecorateCommand<TCommand, TResponse>(IServiceCollection services)
         where TCommand : ICommand<TResponse>
     {
-        services.Decorate<ICommandHandler<TCommand, TResponse>, ValidationCommandHandlerDecorator<TCommand, TResponse>>();
+        services
+            .Decorate<ICommandHandler<TCommand, TResponse>, ValidationCommandHandlerDecorator<TCommand, TResponse>>();
         services.Decorate<ICommandHandler<TCommand, TResponse>, MetricsCommandHandlerDecorator<TCommand, TResponse>>();
         services.Decorate<ICommandHandler<TCommand, TResponse>, LoggingCommandHandlerDecorator<TCommand, TResponse>>();
     }

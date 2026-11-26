@@ -65,8 +65,10 @@ public sealed class ValueObjectsAndPricingTests
 
         var lines = new[]
         {
-            OrderLine.Create(OrderLineId.NewId(), ProductId.Create(Guid.NewGuid()).Value, LineQuantity.Create(3).Value, Money.Create(12.345m).Value).Value,
-            OrderLine.Create(OrderLineId.NewId(), ProductId.Create(Guid.NewGuid()).Value, LineQuantity.Create(2).Value, Money.Create(10.00m).Value).Value
+            OrderLine.Create(OrderLineId.NewId(), ProductId.Create(Guid.NewGuid()).Value, LineQuantity.Create(3).Value,
+                Money.Create(12.345m).Value).Value,
+            OrderLine.Create(OrderLineId.NewId(), ProductId.Create(Guid.NewGuid()).Value, LineQuantity.Create(2).Value,
+                Money.Create(10.00m).Value).Value
         };
 
         var total = OrderPricingService.CalculateTotal(lines);
@@ -140,6 +142,7 @@ public sealed class ValueObjectsAndPricingTests
         Assert.True(OrderSagaTransitionPolicy.CanRecordLateAuthorization(OrderStatus.Cancelled, null));
         Assert.True(OrderSagaTransitionPolicy.CanRecordLateAuthorization(OrderStatus.Expired, null));
         Assert.False(OrderSagaTransitionPolicy.CanRecordLateAuthorization(OrderStatus.Pending, null));
-        Assert.False(OrderSagaTransitionPolicy.CanRecordLateAuthorization(OrderStatus.Cancelled, PaymentAuthorizationId.Create(Guid.NewGuid()).Value));
+        Assert.False(OrderSagaTransitionPolicy.CanRecordLateAuthorization(OrderStatus.Cancelled,
+            PaymentAuthorizationId.Create(Guid.NewGuid()).Value));
     }
 }

@@ -119,7 +119,8 @@ public sealed class HttpIdentityGateway(
         {
             if (logger is not null)
             {
-                CatalogIdentityClientLog.TransportFailed(logger, exception.GetType().Name, tokenExchange is null ? exception : null);
+                CatalogIdentityClientLog.TransportFailed(logger, exception.GetType().Name,
+                    tokenExchange is null ? exception : null);
             }
 
             RecordMetric("unavailable", startedAt);

@@ -114,7 +114,8 @@ public sealed class Product : EventSourcedAggregate<ProductId, ProductDomainEven
             (errors ??= new List<DomainError>(3)).Add(ProductErrors.InvalidName());
         }
 
-        if (category.Value is null || category.Value.Length is < ProductCategory.MinLength or > ProductCategory.MaxLength)
+        if (category.Value is null ||
+            category.Value.Length is < ProductCategory.MinLength or > ProductCategory.MaxLength)
         {
             (errors ??= new List<DomainError>(3)).Add(ProductErrors.InvalidCategory());
         }

@@ -25,8 +25,8 @@ if (useLegacyPostgres)
 }
 else
 {
-    builder.Services.AddCatalogSqlServerOwnerWorker(
-        options => builder.Configuration.GetSection("RabbitMq").Bind(options));
+    builder.Services.AddCatalogSqlServerOwnerWorker(options =>
+        builder.Configuration.GetSection("RabbitMq").Bind(options));
 }
 
 using var host = builder.Build();

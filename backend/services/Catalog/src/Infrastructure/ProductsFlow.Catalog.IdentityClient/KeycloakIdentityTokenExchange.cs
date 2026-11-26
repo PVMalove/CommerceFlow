@@ -11,19 +11,39 @@ namespace ProductsFlow.Catalog.IdentityClient;
 public sealed class KeycloakIdentityExchangeOptions
 {
     /// <summary>Доверенный realm Keycloak.</summary>
-    public Uri? Authority { get; set; }
+    public Uri? Authority
+    {
+        get;
+        set;
+    }
 
     /// <summary>Конфиденциальный клиент Catalog, совпадающий с его входящей аудиторией.</summary>
-    public string ClientId { get; set; } = "";
+    public string ClientId
+    {
+        get;
+        set;
+    } = "";
 
     /// <summary>Секрет клиента из Secret.</summary>
-    public string ClientSecret { get; set; } = "";
+    public string ClientSecret
+    {
+        get;
+        set;
+    } = "";
 
     /// <summary>Аудитория минимального профиля Identity.</summary>
-    public string Audience { get; set; } = "identity-profile";
+    public string Audience
+    {
+        get;
+        set;
+    } = "identity-profile";
 
     /// <summary>Scope с mapper целевой аудитории на клиенте Catalog.</summary>
-    public string Scope { get; set; } = "identity-profile";
+    public string Scope
+    {
+        get;
+        set;
+    } = "identity-profile";
 }
 
 /// <summary>Получает ограниченный bearer профиля с помощью Standard Token Exchange Keycloak.</summary>
@@ -32,7 +52,8 @@ public sealed class KeycloakIdentityTokenExchange(HttpClient client, IOptions<Ke
     private const string AccessTokenType = "urn:ietf:params:oauth:token-type:access_token";
 
     /// <summary>Обменивает предъявленный Catalog access token на bearer с ранее настроенной аудиторией профиля.</summary>
-    public async Task<Result<string, DomainError>> ExchangeAsync(string subjectToken, CancellationToken cancellationToken)
+    public async Task<Result<string, DomainError>> ExchangeAsync(string subjectToken,
+        CancellationToken cancellationToken)
     {
         var configuration = options.Value;
         using var content = new FormUrlEncodedContent(
@@ -46,7 +67,8 @@ public sealed class KeycloakIdentityTokenExchange(HttpClient client, IOptions<Ke
             new("client_id", configuration.ClientId),
             new("client_secret", configuration.ClientSecret)
         ]);
-        using var response = await client.PostAsync(configuration.Authority!.AbsoluteUri + "/protocol/openid-connect/token",
+        using var response = await client.PostAsync(
+            configuration.Authority!.AbsoluteUri + "/protocol/openid-connect/token",
             content, cancellationToken);
         if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
         {

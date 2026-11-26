@@ -41,12 +41,14 @@ public sealed class MetricsCommandHandlerDecorator<TCommand, TResponse>(
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            metrics.Record(HandlerName, "command", "cancelled", "cancelled", Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            metrics.Record(HandlerName, "command", "cancelled", "cancelled",
+                Stopwatch.GetElapsedTime(start).TotalMilliseconds);
             throw;
         }
         catch (Exception)
         {
-            metrics.Record(HandlerName, "command", "exception", "unhandled", Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            metrics.Record(HandlerName, "command", "exception", "unhandled",
+                Stopwatch.GetElapsedTime(start).TotalMilliseconds);
             throw;
         }
     }

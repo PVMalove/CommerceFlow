@@ -16,46 +16,78 @@ public sealed class CatalogStorageOptions
     /// Внутренний адрес S3/MinIO для операций загрузки и удаления внутри кластера.
     /// </summary>
     [Required]
-    public Uri? Endpoint { get; set; }
+    public Uri? Endpoint
+    {
+        get;
+        set;
+    }
 
     /// <summary>
     /// Публичный адрес, используемый при формировании AWS SigV4 presigned URL для браузеров клиентов.
     /// </summary>
     [Required]
-    public Uri? PublicEndpoint { get; set; }
+    public Uri? PublicEndpoint
+    {
+        get;
+        set;
+    }
 
     /// <summary>
     /// Имя приватного bucket для изображений товаров.
     /// </summary>
     [Required]
-    public string BucketName { get; set; } = "product-chunks";
+    public string BucketName
+    {
+        get;
+        set;
+    } = "product-chunks";
 
     /// <summary>
     /// Ключ доступа S3/MinIO (передаётся через переменные окружения или секреты).
     /// </summary>
     [Required]
-    public string AccessKey { get; set; } = string.Empty;
+    public string AccessKey
+    {
+        get;
+        set;
+    } = string.Empty;
 
     /// <summary>
     /// Секретный ключ S3/MinIO (передаётся через переменные окружения или секреты).
     /// </summary>
     [Required]
-    public string SecretKey { get; set; } = string.Empty;
+    public string SecretKey
+    {
+        get;
+        set;
+    } = string.Empty;
 
     /// <summary>
     /// Срок действия presigned URL в секундах.
     /// </summary>
     [Range(30, 3600)]
-    public int PresignedUrlTtlSeconds { get; set; } = 300;
+    public int PresignedUrlTtlSeconds
+    {
+        get;
+        set;
+    } = 300;
 
     /// <summary>
     /// Префикс общих seed-объектов, защищённых от удаления.
     /// </summary>
     [Required]
-    public string SeedKeyPrefix { get; set; } = "seed/";
+    public string SeedKeyPrefix
+    {
+        get;
+        set;
+    } = "seed/";
 
     /// <summary>
     /// Использовать path-style адресацию (обязательно для MinIO).
     /// </summary>
-    public bool ForcePathStyle { get; set; } = true;
+    public bool ForcePathStyle
+    {
+        get;
+        set;
+    } = true;
 }

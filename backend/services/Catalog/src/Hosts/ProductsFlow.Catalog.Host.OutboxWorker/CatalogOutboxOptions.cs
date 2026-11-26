@@ -42,7 +42,11 @@ public sealed class CatalogOutboxOptions
     } = 50;
 
     /// <summary>Число независимых издателей на один процесс, каждый со своим каналом подтверждений.</summary>
-    public int ParallelPublishers { get; set; } = 1;
+    public int ParallelPublishers
+    {
+        get;
+        set;
+    } = 1;
 
     /// <summary>
     /// Предельное время ожидания подтверждения одной публикации; по умолчанию пять секунд.

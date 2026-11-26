@@ -12,7 +12,8 @@ public static class OrderApplicationErrors
     /// </summary>
     /// <returns>Ошибка валидации <c>invalid_actor</c>.</returns>
     public static DomainError InvalidActor() =>
-        DomainError.Validation("invalid_actor", "Требуется аутентифицированный пользователь с непустым идентификатором.", "actor");
+        DomainError.Validation("invalid_actor",
+            "Требуется аутентифицированный пользователь с непустым идентификатором.", "actor");
 
     /// <summary>
     /// Возвращает ошибку отсутствия заказа с указанным идентификатором.
@@ -33,7 +34,8 @@ public static class OrderApplicationErrors
     /// </summary>
     /// <returns>Ошибка конфликта <c>order_cannot_be_cancelled</c>.</returns>
     public static DomainError OrderCannotBeCancelled() =>
-        DomainError.Conflict("order_cannot_be_cancelled", "Заказ нельзя отменить после начала списания либо завершения.");
+        DomainError.Conflict("order_cannot_be_cancelled",
+            "Заказ нельзя отменить после начала списания либо завершения.");
 
     /// <summary>
     /// Возвращает ошибку отсутствия корзины пользователя.
@@ -47,21 +49,24 @@ public static class OrderApplicationErrors
     /// </summary>
     /// <returns>Ошибка валидации <c>invalid_reservation_result</c>.</returns>
     public static DomainError InvalidReservationResult() =>
-        DomainError.Validation("invalid_reservation_result", "Набор подтверждённых товаров не может быть null или содержать пустые идентификаторы.");
+        DomainError.Validation("invalid_reservation_result",
+            "Набор подтверждённых товаров не может быть null или содержать пустые идентификаторы.");
 
     /// <summary>
     /// Возвращает ошибку некорректных параметров ответа авторизации PSP.
     /// </summary>
     /// <returns>Ошибка валидации <c>invalid_authorization_result</c>.</returns>
     public static DomainError InvalidAuthorizationResult() =>
-        DomainError.Validation("invalid_authorization_result", "При успешной авторизации требуется непустой идентификатор авторизации PSP.");
+        DomainError.Validation("invalid_authorization_result",
+            "При успешной авторизации требуется непустой идентификатор авторизации PSP.");
 
     /// <summary>
     /// Возвращает ошибку некорректных параметров ответа списания PSP.
     /// </summary>
     /// <returns>Ошибка валидации <c>invalid_capture_result</c>.</returns>
     public static DomainError InvalidCaptureResult() =>
-        DomainError.Validation("invalid_capture_result", "Для завершения списания требуются непустые идентификаторы заказа, авторизации и causation.");
+        DomainError.Validation("invalid_capture_result",
+            "Для завершения списания требуются непустые идентификаторы заказа, авторизации и causation.");
 
     /// <summary>
     /// Возвращает ошибку неприменимого перехода состояния саги.

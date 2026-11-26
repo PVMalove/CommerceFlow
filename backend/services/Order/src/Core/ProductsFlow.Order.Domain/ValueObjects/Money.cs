@@ -29,7 +29,10 @@ public readonly record struct Money : IComparable<Money>
     /// <summary>
     /// Точное десятичное значение денежной суммы в рублях.
     /// </summary>
-    public decimal Value { get; }
+    public decimal Value
+    {
+        get;
+    }
 
     /// <summary>
     /// Создаёт неотрицательную денежную сумму в рублях из <see cref="decimal"/>.

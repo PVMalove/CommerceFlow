@@ -40,7 +40,8 @@ public static class CartErrors
     /// </summary>
     /// <returns>Ошибка валидации с кодом <c>quantity_overflow</c>.</returns>
     public static DomainError QuantityOverflow() =>
-        DomainError.Validation("quantity_overflow", "Суммарное количество товара в строке превышает предел", "quantity");
+        DomainError.Validation("quantity_overflow", "Суммарное количество товара в строке превышает предел",
+            "quantity");
 
     /// <summary>
     /// Возвращает ошибку неинициализированной временной метки операции корзины.

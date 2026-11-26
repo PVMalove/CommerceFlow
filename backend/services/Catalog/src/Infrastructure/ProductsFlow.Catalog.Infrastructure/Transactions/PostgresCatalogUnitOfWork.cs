@@ -52,22 +52,34 @@ public sealed class PostgresCatalogUnitOfWork : ICatalogUnitOfWork
     /// <summary>
     /// Репозиторий товаров в текущей транзакции.
     /// </summary>
-    public IProductRepository Products { get; }
+    public IProductRepository Products
+    {
+        get;
+    }
 
     /// <summary>
     /// Проекция владельцев в текущей транзакции.
     /// </summary>
-    public IOwnerReadModel Owners { get; }
+    public IOwnerReadModel Owners
+    {
+        get;
+    }
 
     /// <summary>
     /// История изменений товаров в текущей транзакции.
     /// </summary>
-    public IProductAuditReader Audit { get; }
+    public IProductAuditReader Audit
+    {
+        get;
+    }
 
     /// <summary>
     /// Inbox пользовательских событий в текущей транзакции.
     /// </summary>
-    public IProcessedIdentityEventRepository IdentityEvents { get; }
+    public IProcessedIdentityEventRepository IdentityEvents
+    {
+        get;
+    }
 
     /// <inheritdoc />
     public Task AppendOutboxAsync(IDomainEvent message, CancellationToken cancellationToken = default) =>

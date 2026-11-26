@@ -26,17 +26,21 @@ public static class IdentityWorkerRegistration
                                  && uri.Scheme is "amqp" or "amqps"
                                  && uri.UserInfo.Length == 0 && uri.Query.Length == 0 && uri.Fragment.Length == 0
                                  && !string.IsNullOrWhiteSpace(options.Username)
-                                 && !string.IsNullOrEmpty(options.Password), "Invalid Identity broker connection options.")
+                                 && !string.IsNullOrEmpty(options.Password),
+                "Invalid Identity broker connection options.")
             .Validate(options => !string.IsNullOrWhiteSpace(options.CatalogOwnerQueue)
                                  && Encoding.UTF8.GetByteCount(options.CatalogOwnerQueue) <= 255
-                                 && options.PollInterval > TimeSpan.Zero && options.PollInterval <= TimeSpan.FromMinutes(1)
-                                 && options.ReconnectDelay > TimeSpan.Zero && options.ReconnectDelay <= TimeSpan.FromMinutes(1),
+                                 && options.PollInterval > TimeSpan.Zero &&
+                                 options.PollInterval <= TimeSpan.FromMinutes(1)
+                                 && options.ReconnectDelay > TimeSpan.Zero &&
+                                 options.ReconnectDelay <= TimeSpan.FromMinutes(1),
                 "Invalid Identity worker polling, reconnect, or routing options.")
             .ValidateOnStart();
 
         services.AddSingleton(_ => NpgsqlDataSource.Create(connectionString));
         services.AddSingleton<OwnerBarrierProof>(provider =>
-            new OwnerBarrierProof(provider.GetRequiredService<IOptions<IdentityWorkerOptions>>().Value.DeactivationProofKey));
+            new OwnerBarrierProof(provider.GetRequiredService<IOptions<IdentityWorkerOptions>>().Value
+                .DeactivationProofKey));
         services.AddSingleton<IConnectionFactory>(provider =>
         {
             var options = provider.GetRequiredService<IOptions<IdentityWorkerOptions>>().Value;

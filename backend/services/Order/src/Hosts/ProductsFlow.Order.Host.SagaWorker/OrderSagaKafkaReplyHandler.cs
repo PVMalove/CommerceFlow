@@ -62,7 +62,8 @@ public sealed class OrderSagaKafkaReplyHandler(
                         cancellationToken);
                     if (result.IsFailure)
                     {
-                        OrderSagaWorkerLog.ReplyCommandFailed(logger, envelope.EventType, envelope.OrderId, result.Error.Code);
+                        OrderSagaWorkerLog.ReplyCommandFailed(logger, envelope.EventType, envelope.OrderId,
+                            result.Error.Code);
                     }
 
                     break;
@@ -76,7 +77,8 @@ public sealed class OrderSagaKafkaReplyHandler(
                         cancellationToken);
                     if (result.IsFailure)
                     {
-                        OrderSagaWorkerLog.ReplyCommandFailed(logger, envelope.EventType, envelope.OrderId, result.Error.Code);
+                        OrderSagaWorkerLog.ReplyCommandFailed(logger, envelope.EventType, envelope.OrderId,
+                            result.Error.Code);
                     }
 
                     break;
@@ -88,7 +90,8 @@ public sealed class OrderSagaKafkaReplyHandler(
                         cancellationToken);
                     if (result.IsFailure)
                     {
-                        OrderSagaWorkerLog.ReplyCommandFailed(logger, envelope.EventType, envelope.OrderId, result.Error.Code);
+                        OrderSagaWorkerLog.ReplyCommandFailed(logger, envelope.EventType, envelope.OrderId,
+                            result.Error.Code);
                     }
 
                     break;
@@ -101,7 +104,8 @@ public sealed class OrderSagaKafkaReplyHandler(
                         cancellationToken);
                     if (result.IsFailure)
                     {
-                        OrderSagaWorkerLog.ReplyCommandFailed(logger, envelope.EventType, envelope.OrderId, result.Error.Code);
+                        OrderSagaWorkerLog.ReplyCommandFailed(logger, envelope.EventType, envelope.OrderId,
+                            result.Error.Code);
                     }
 
                     break;
@@ -114,7 +118,8 @@ public sealed class OrderSagaKafkaReplyHandler(
                         cancellationToken);
                     if (result.IsFailure)
                     {
-                        OrderSagaWorkerLog.ReplyCommandFailed(logger, envelope.EventType, envelope.OrderId, result.Error.Code);
+                        OrderSagaWorkerLog.ReplyCommandFailed(logger, envelope.EventType, envelope.OrderId,
+                            result.Error.Code);
                     }
 
                     break;

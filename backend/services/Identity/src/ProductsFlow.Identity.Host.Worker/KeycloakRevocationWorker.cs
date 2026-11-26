@@ -33,7 +33,7 @@ public static class KeycloakRevocationRegistration
         {
             var options = provider.GetRequiredService<IOptions<KeycloakRevocationOptions>>().Value;
             if (!IsRealmAuthority(options.Authority) || string.IsNullOrWhiteSpace(options.RevocationClientId)
-                || string.IsNullOrWhiteSpace(options.RevocationClientSecret))
+                                                     || string.IsNullOrWhiteSpace(options.RevocationClientSecret))
             {
                 return new UnconfiguredRevoker();
             }
@@ -73,17 +73,21 @@ public static class KeycloakRevocationRegistration
     }
 
     // Keep the Catalog outbox and confirmation consumer available without safe Keycloak credentials.
-    private sealed class UnconfiguredRevoker : IKeycloakAccountRevoker, IKeycloakAccountActivator, IKeycloakAccountInspector
+    private sealed class UnconfiguredRevoker : IKeycloakAccountRevoker, IKeycloakAccountActivator,
+        IKeycloakAccountInspector
     {
         public Task<KeycloakRevocationFailure?> RevokeAsync(string issuer, Guid subject, Guid userId,
-            CancellationToken cancellationToken) => Task.FromResult<KeycloakRevocationFailure?>(KeycloakRevocationFailure.AccessDenied);
+            CancellationToken cancellationToken) =>
+            Task.FromResult<KeycloakRevocationFailure?>(KeycloakRevocationFailure.AccessDenied);
 
         public Task<KeycloakRevocationFailure?> EnableAsync(string issuer, Guid subject, Guid userId,
-            CancellationToken cancellationToken) => Task.FromResult<KeycloakRevocationFailure?>(KeycloakRevocationFailure.AccessDenied);
+            CancellationToken cancellationToken) =>
+            Task.FromResult<KeycloakRevocationFailure?>(KeycloakRevocationFailure.AccessDenied);
 
         public Task<(KeycloakProfileInspection? Profile, KeycloakRevocationFailure? Failure)> InspectAsync(
             string issuer, Guid subject, Guid userId, CancellationToken cancellationToken) =>
-            Task.FromResult<(KeycloakProfileInspection?, KeycloakRevocationFailure?)>((null, KeycloakRevocationFailure.AccessDenied));
+            Task.FromResult<(KeycloakProfileInspection?, KeycloakRevocationFailure?)>((null,
+                KeycloakRevocationFailure.AccessDenied));
     }
 }
 

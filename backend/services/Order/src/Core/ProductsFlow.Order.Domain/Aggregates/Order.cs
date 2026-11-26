@@ -32,27 +32,45 @@ public sealed class Order : Entity<OrderId>
     /// <summary>
     /// Строго типизированный идентификатор покупателя.
     /// </summary>
-    public CustomerId UserId { get; }
+    public CustomerId UserId
+    {
+        get;
+    }
 
     /// <summary>
     /// Явно зафиксированное время создания заказа в UTC.
     /// </summary>
-    public DateTimeOffset CreatedAtUtc { get; }
+    public DateTimeOffset CreatedAtUtc
+    {
+        get;
+    }
 
     /// <summary>
     /// Текущее состояние жизненного цикла заказа.
     /// </summary>
-    public OrderStatus Status { get; private set; } = OrderStatus.Pending;
+    public OrderStatus Status
+    {
+        get;
+        private set;
+    } = OrderStatus.Pending;
 
     /// <summary>
     /// Текущий этап оркестрации саги оформления.
     /// </summary>
-    public SagaStep Step { get; private set; } = SagaStep.AwaitingReservation;
+    public SagaStep Step
+    {
+        get;
+        private set;
+    } = SagaStep.AwaitingReservation;
 
     /// <summary>
     /// Строковый код причины неуспешного завершения, отмены или истечения заказа; <c>null</c>, если заказ успешен или в работе.
     /// </summary>
-    public string? FailureReason { get; private set; }
+    public string? FailureReason
+    {
+        get;
+        private set;
+    }
 
     /// <summary>
     /// Типизированная причина завершения заказа (<see cref="OrderFailureReason"/>), если код известен домену.
@@ -63,7 +81,11 @@ public sealed class Order : Entity<OrderId>
     /// <summary>
     /// Строго типизированный идентификатор известной платёжной авторизации PSP либо <c>null</c>.
     /// </summary>
-    public PaymentAuthorizationId? PaymentAuthorizationId { get; private set; }
+    public PaymentAuthorizationId? PaymentAuthorizationId
+    {
+        get;
+        private set;
+    }
 
     /// <summary>
     /// Оплачиваемые товарные строки заказа, доступные только для чтения.
@@ -278,7 +300,8 @@ public sealed class Order : Entity<OrderId>
     /// <param name="causationId">Непустой идентификатор сообщения списания, вызвавшего событие.</param>
     /// <param name="occurredAtUtc">Явное время завершения заказа в UTC (не <c>default</c>).</param>
     /// <returns><c>true</c>, если переход применён; <c>false</c>, если операция неприменима, повторна или параметры пусты.</returns>
-    public bool ApplyCaptureResult(PaymentAuthorizationId authorizationId, Guid causationId, DateTimeOffset occurredAtUtc)
+    public bool ApplyCaptureResult(PaymentAuthorizationId authorizationId, Guid causationId,
+        DateTimeOffset occurredAtUtc)
     {
         if (Step != SagaStep.AwaitingCapture
             || authorizationId.IsEmpty

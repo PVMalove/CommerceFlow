@@ -23,8 +23,8 @@ if (useLegacyPostgres)
 }
 else
 {
-    builder.Services.AddCatalogSqlServerOutboxWorker(
-        options => builder.Configuration.GetSection("RabbitMq").Bind(options));
+    builder.Services.AddCatalogSqlServerOutboxWorker(options =>
+        builder.Configuration.GetSection("RabbitMq").Bind(options));
 }
 
 using var host = builder.Build();

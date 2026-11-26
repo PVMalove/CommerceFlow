@@ -101,8 +101,10 @@ public sealed class MinioProductImageStorage(
                 cancellationToken);
         }
         catch (AmazonS3Exception exception) when (exception.StatusCode == HttpStatusCode.NotFound
-                                                  || string.Equals(exception.ErrorCode, "NoSuchKey", StringComparison.Ordinal)
-                                                  || string.Equals(exception.ErrorCode, "NotFound", StringComparison.Ordinal))
+                                                  || string.Equals(exception.ErrorCode, "NoSuchKey",
+                                                      StringComparison.Ordinal)
+                                                  || string.Equals(exception.ErrorCode, "NotFound",
+                                                      StringComparison.Ordinal))
         {
             // Идемпотентное удаление: отсутствие объекта в S3 считается успехом.
         }

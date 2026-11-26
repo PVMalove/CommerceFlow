@@ -10,9 +10,12 @@ namespace ProductsFlow.Catalog.Api.Endpoints.Search.SearchProducts;
 /// </summary>
 internal readonly record struct SearchProductsRequest(
     [property: FromQuery(Name = "q")] string? Query,
-    [property: FromQuery(Name = "category")] string? Category,
-    [property: FromQuery(Name = "min_price")] string? MinPrice,
-    [property: FromQuery(Name = "max_price")] string? MaxPrice,
+    [property: FromQuery(Name = "category")]
+    string? Category,
+    [property: FromQuery(Name = "min_price")]
+    string? MinPrice,
+    [property: FromQuery(Name = "max_price")]
+    string? MaxPrice,
     [property: FromQuery(Name = "sort")] string? Sort,
     [property: FromQuery(Name = "limit")] string? Limit,
     [property: FromQuery(Name = "cursor")] string? Cursor)

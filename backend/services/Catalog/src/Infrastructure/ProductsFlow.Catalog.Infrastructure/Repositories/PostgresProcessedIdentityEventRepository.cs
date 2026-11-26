@@ -17,9 +17,8 @@ public sealed class PostgresProcessedIdentityEventRepository(CatalogDbContext co
     : IProcessedIdentityEventRepository
 {
     private static readonly Func<CatalogDbContext, long, CancellationToken, Task<ProcessedIdentityEventRow?>>
-        GetByMessageIdCompiled = EF.CompileAsyncQuery(
-            (CatalogDbContext db, long messageId, CancellationToken _) =>
-                db.ProcessedIdentityEvents.AsNoTracking().SingleOrDefault(row => row.MessageId == messageId));
+        GetByMessageIdCompiled = EF.CompileAsyncQuery((CatalogDbContext db, long messageId, CancellationToken _) =>
+            db.ProcessedIdentityEvents.AsNoTracking().SingleOrDefault(row => row.MessageId == messageId));
 
     /// <inheritdoc />
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="messageId"/> неположителен.</exception>

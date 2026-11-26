@@ -121,7 +121,8 @@ public sealed class CatalogApplicationPipelineTests
 
         Assert.True(result.IsFailure);
         var list = Assert.IsType<DomainErrorList>(result.Error);
-        Assert.Equal(["invalid_name", "invalid_category", "invalid_price"], list.Errors.Select(error => error.Code).ToArray());
+        Assert.Equal(["invalid_name", "invalid_category", "invalid_price"],
+            list.Errors.Select(error => error.Code).ToArray());
         Assert.Equal(0, uowFactory.BeginCalls);
         Assert.Equal(0, identity.Calls);
     }
@@ -144,7 +145,8 @@ public sealed class CatalogApplicationPipelineTests
         Assert.True(decoded.IsSuccess);
         Assert.Equal(cursor, decoded.Value);
         Assert.Equal("PRODUCT_SEARCH_INVALID_CURSOR", codec.Decode(encoded, SearchSortOption.Newest).Error.Code);
-        Assert.Equal("PRODUCT_SEARCH_INVALID_CURSOR", codec.Decode("not-valid!!!", SearchSortOption.Relevance).Error.Code);
+        Assert.Equal("PRODUCT_SEARCH_INVALID_CURSOR",
+            codec.Decode("not-valid!!!", SearchSortOption.Relevance).Error.Code);
     }
 
     /// <summary>
@@ -156,7 +158,8 @@ public sealed class CatalogApplicationPipelineTests
     public async Task ImageUseCasesStreamWithoutLohPreserveSeedObjectsAndSignViaValueTaskAsync()
     {
         var ownerId = OwnerId.Create(Guid.NewGuid()).Value;
-        var product = Product.Create(Guid.NewGuid(), "Laptop", "Pro", 1500m, "Computers", ownerId.Value, BaseTime).Value;
+        var product = Product.Create(Guid.NewGuid(), "Laptop", "Pro", 1500m, "Computers", ownerId.Value, BaseTime)
+            .Value;
         var seedImage = ProductImage.Create(
             product.Id,
             "seed/default.png",
@@ -182,7 +185,8 @@ public sealed class CatalogApplicationPipelineTests
             })
             .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
 
-        var upsert = provider.GetRequiredService<ICommandHandler<UpsertProductImageCommand, ProductImageMutationView>>();
+        var upsert =
+            provider.GetRequiredService<ICommandHandler<UpsertProductImageCommand, ProductImageMutationView>>();
         var getImage = provider.GetRequiredService<IQueryHandler<GetProductImageQuery, ProductImageView>>();
         var deleteImage = provider.GetRequiredService<ICommandHandler<DeleteProductImageCommand>>();
         var actor = new CatalogActor(ownerId.Value, "owner-token");
@@ -219,7 +223,8 @@ public sealed class CatalogApplicationPipelineTests
         Assert.Contains($"catalog-bucket/{key}", fetched.Value.ImageUrl);
 
         // 4. Удаление собственного (не seed/) изображения удаляет объект из S3.
-        var deleted = await deleteImage.Handle(new DeleteProductImageCommand(product.Id.Value, actor), CancellationToken.None);
+        var deleted = await deleteImage.Handle(new DeleteProductImageCommand(product.Id.Value, actor),
+            CancellationToken.None);
         Assert.True(deleted.IsSuccess);
         Assert.Equal(key, Assert.Single(storage.DeletedKeys));
     }
@@ -236,10 +241,10 @@ public sealed class CatalogApplicationPipelineTests
         var secondId = ProductId.NewId();
         var ownerId = Guid.NewGuid();
         var searchReader = new StubProductSearchReader(
-            [
-                new ProductView(firstId.Value, "Phone A", "Desc", 100m, "Phones", ownerId, true),
-                new ProductView(secondId.Value, "Phone B", "Desc", 200m, "Phones", ownerId, true)
-            ]);
+        [
+            new ProductView(firstId.Value, "Phone A", "Desc", 100m, "Phones", ownerId, true),
+            new ProductView(secondId.Value, "Phone B", "Desc", 200m, "Phones", ownerId, true)
+        ]);
         var imageReader = new StubProductImageReader(
             new Dictionary<ProductId, ProductImage>
             {
@@ -315,12 +320,14 @@ public sealed class CatalogApplicationPipelineTests
             .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
 
         var getCard = provider.GetRequiredService<IQueryHandler<GetProductCardQuery, CatalogProductCardView>>();
-        var listCards = provider.GetRequiredService<IQueryHandler<ListProductCardsQuery, Page<CatalogProductCardView>>>();
+        var listCards =
+            provider.GetRequiredService<IQueryHandler<ListProductCardsQuery, Page<CatalogProductCardView>>>();
         var projectStock = provider.GetRequiredService<ICommandHandler<ProjectInventoryStockCommand>>();
         var projectSales = provider.GetRequiredService<ICommandHandler<ProjectOrderSalesCommand>>();
 
         // 1. Публичное чтение карточки возвращает данные 4 сервисов за 1 запрос к Read DB и 0 HTTP-вызовов.
-        var cardResult = await getCard.Handle(new GetProductCardQuery(productId.Value, Actor: null), CancellationToken.None);
+        var cardResult =
+            await getCard.Handle(new GetProductCardQuery(productId.Value, Actor: null), CancellationToken.None);
         Assert.True(cardResult.IsSuccess);
         Assert.Equal(0, identity.Calls);
         Assert.Equal(12, cardResult.Value.AvailableStock);
@@ -330,8 +337,11 @@ public sealed class CatalogApplicationPipelineTests
         Assert.NotNull(cardResult.Value.ImageUrl);
 
         // 2. Проекции из Inventory и Order обновляют Read-Model БД по версиям.
-        Assert.True((await projectStock.Handle(new ProjectInventoryStockCommand(productId.Value, 5, 1, 8), CancellationToken.None)).IsSuccess);
-        Assert.True((await projectSales.Handle(new ProjectOrderSalesCommand(productId.Value, 3, BaseTime.AddHours(3), 16), CancellationToken.None)).IsSuccess);
+        Assert.True((await projectStock.Handle(new ProjectInventoryStockCommand(productId.Value, 5, 1, 8),
+            CancellationToken.None)).IsSuccess);
+        Assert.True((await projectSales.Handle(
+                new ProjectOrderSalesCommand(productId.Value, 3, BaseTime.AddHours(3), 16), CancellationToken.None))
+            .IsSuccess);
 
         var listed = await listCards.Handle(
             new ListProductCardsQuery(Limit: 10, OnlyInStock: true, Sort: CatalogProductCardSortOption.Popular),
@@ -350,7 +360,11 @@ public sealed class CatalogApplicationPipelineTests
 
     private sealed class StubIdentityGateway : IIdentityGateway
     {
-        internal int Calls { get; private set; }
+        internal int Calls
+        {
+            get;
+            private set;
+        }
 
         public Task<Result<IdentityUser, DomainError>> FetchCurrentUserAsync(
             string token,
@@ -364,8 +378,16 @@ public sealed class CatalogApplicationPipelineTests
 
     private sealed class StubImageStorage : IProductImageStorage
     {
-        internal int PutCalls { get; private set; }
-        internal List<string> DeletedKeys { get; } = [];
+        internal int PutCalls
+        {
+            get;
+            private set;
+        }
+
+        internal List<string> DeletedKeys
+        {
+            get;
+        } = [];
 
         public ValueTask<string> BuildPresignedUrlAsync(
             string bucketName,
@@ -408,11 +430,17 @@ public sealed class CatalogApplicationPipelineTests
         }
     }
 
-    private sealed class StubProductImageReader(IReadOnlyDictionary<ProductId, ProductImage> images) : IProductImageReader
+    private sealed class StubProductImageReader(IReadOnlyDictionary<ProductId, ProductImage> images)
+        : IProductImageReader
     {
-        internal int BatchCalls { get; private set; }
+        internal int BatchCalls
+        {
+            get;
+            private set;
+        }
 
-        public Task<ProductImage?> GetProductImageAsync(ProductId productId, CancellationToken cancellationToken = default)
+        public Task<ProductImage?> GetProductImageAsync(ProductId productId,
+            CancellationToken cancellationToken = default)
         {
             return Task.FromResult(images.TryGetValue(productId, out var image) ? image : null);
         }
@@ -431,9 +459,12 @@ public sealed class CatalogApplicationPipelineTests
     {
         private CatalogProductCardRecord current = initial;
 
-        public Task<CatalogProductCardRecord?> GetByIdAsync(ProductId productId, CancellationToken cancellationToken = default)
+        public Task<CatalogProductCardRecord?> GetByIdAsync(ProductId productId,
+            CancellationToken cancellationToken = default)
         {
-            return Task.FromResult<CatalogProductCardRecord?>(this.current.ProductId == productId.Value ? this.current : null);
+            return Task.FromResult<CatalogProductCardRecord?>(this.current.ProductId == productId.Value
+                ? this.current
+                : null);
         }
 
         public Task<Page<CatalogProductCardRecord>> ListAsync(
@@ -446,27 +477,32 @@ public sealed class CatalogApplicationPipelineTests
             return Task.FromResult(new Page<CatalogProductCardRecord>(items, new PageInfo(null, null, false, false)));
         }
 
-        public Task<bool> UpsertCatalogSnapshotAsync(ProductState snapshot, CancellationToken cancellationToken = default)
+        public Task<bool> UpsertCatalogSnapshotAsync(ProductState snapshot,
+            CancellationToken cancellationToken = default)
         {
             return Task.FromResult(true);
         }
 
-        public Task<bool> MarkDeletedAsync(ProductId productId, SearchRevision searchRevision, CancellationToken cancellationToken = default)
+        public Task<bool> MarkDeletedAsync(ProductId productId, SearchRevision searchRevision,
+            CancellationToken cancellationToken = default)
         {
             return Task.FromResult(true);
         }
 
-        public Task ApplyImageMetadataAsync(ProductId productId, string? imageS3Key, DateTimeOffset? imageUpdatedAtUtc, CancellationToken cancellationToken = default)
+        public Task ApplyImageMetadataAsync(ProductId productId, string? imageS3Key, DateTimeOffset? imageUpdatedAtUtc,
+            CancellationToken cancellationToken = default)
         {
             return Task.CompletedTask;
         }
 
-        public Task<int> ApplyOwnerStateAsync(OwnerId ownerId, string? role, bool? isActive, long outboxVersion, CancellationToken cancellationToken = default)
+        public Task<int> ApplyOwnerStateAsync(OwnerId ownerId, string? role, bool? isActive, long outboxVersion,
+            CancellationToken cancellationToken = default)
         {
             return Task.FromResult(1);
         }
 
-        public Task<bool> ApplyInventoryStockAsync(ProductId productId, int availableStock, int reservedStock, long inventoryVersion, CancellationToken cancellationToken = default)
+        public Task<bool> ApplyInventoryStockAsync(ProductId productId, int availableStock, int reservedStock,
+            long inventoryVersion, CancellationToken cancellationToken = default)
         {
             if (inventoryVersion <= this.current.InventoryProjectionVersion)
             {
@@ -482,7 +518,8 @@ public sealed class CatalogApplicationPipelineTests
             return Task.FromResult(true);
         }
 
-        public Task<bool> ApplyOrderCompletedAsync(ProductId productId, int soldDelta, DateTimeOffset soldAtUtc, long orderEventVersion, CancellationToken cancellationToken = default)
+        public Task<bool> ApplyOrderCompletedAsync(ProductId productId, int soldDelta, DateTimeOffset soldAtUtc,
+            long orderEventVersion, CancellationToken cancellationToken = default)
         {
             if (orderEventVersion <= this.current.OrderProjectionVersion)
             {
@@ -504,7 +541,12 @@ public sealed class CatalogApplicationPipelineTests
     {
         private readonly StubProductRepository repository = new(product, initialImage);
 
-        internal int BeginCalls { get; private set; }
+        internal int BeginCalls
+        {
+            get;
+            private set;
+        }
+
         internal ProductImage? StoredImage => this.repository.StoredImage;
 
         public Task<ICatalogUnitOfWork> BeginAsync(
@@ -513,10 +555,12 @@ public sealed class CatalogApplicationPipelineTests
             CancellationToken cancellationToken = default)
         {
             BeginCalls++;
-            return Task.FromResult<ICatalogUnitOfWork>(new StubCatalogUnitOfWork(this.repository, new StubOwnerReadModel(product?.OwnerId.Value)));
+            return Task.FromResult<ICatalogUnitOfWork>(new StubCatalogUnitOfWork(this.repository,
+                new StubOwnerReadModel(product?.OwnerId.Value)));
         }
 
-        private sealed class StubCatalogUnitOfWork(IProductRepository products, IOwnerReadModel owners) : ICatalogUnitOfWork
+        private sealed class StubCatalogUnitOfWork(IProductRepository products, IOwnerReadModel owners)
+            : ICatalogUnitOfWork
         {
             public IProductRepository Products => products;
             public IOwnerReadModel Owners => owners;
@@ -554,29 +598,37 @@ public sealed class CatalogApplicationPipelineTests
                 CancellationToken cancellationToken = default) => throw new NotSupportedException();
         }
 
-        private sealed class StubProductRepository(Product? storedProduct, ProductImage? storedImage) : IProductRepository
+        private sealed class StubProductRepository(Product? storedProduct, ProductImage? storedImage)
+            : IProductRepository
         {
             private ProductImage? currentImage = storedImage;
             internal ProductImage? StoredImage => this.currentImage;
 
-            public Task<Product?> GetByIdAsync(ProductId productId, bool forUpdate = false, CancellationToken cancellationToken = default)
+            public Task<Product?> GetByIdAsync(ProductId productId, bool forUpdate = false,
+                CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(storedProduct is not null && storedProduct.Id == productId ? storedProduct : null);
+                return Task.FromResult(
+                    storedProduct is not null && storedProduct.Id == productId ? storedProduct : null);
             }
 
-            public Task<UnitResult<DomainError>> AddAsync(Product product, CancellationToken cancellationToken = default)
+            public Task<UnitResult<DomainError>> AddAsync(Product product,
+                CancellationToken cancellationToken = default)
             {
                 return Task.FromResult(UnitResult.Success<DomainError>());
             }
 
-            public Task<UnitResult<DomainError>> SaveAsync(Product product, CancellationToken cancellationToken = default)
+            public Task<UnitResult<DomainError>> SaveAsync(Product product,
+                CancellationToken cancellationToken = default)
             {
                 return Task.FromResult(UnitResult.Success<DomainError>());
             }
 
-            public Task<ProductImage?> GetProductImageAsync(ProductId productId, CancellationToken cancellationToken = default)
+            public Task<ProductImage?> GetProductImageAsync(ProductId productId,
+                CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(this.currentImage is not null && this.currentImage.ProductId == productId ? this.currentImage : null);
+                return Task.FromResult(this.currentImage is not null && this.currentImage.ProductId == productId
+                    ? this.currentImage
+                    : null);
             }
 
             public Task<IReadOnlyDictionary<ProductId, ProductImage>> GetProductImagesByIdsAsync(
@@ -592,13 +644,15 @@ public sealed class CatalogApplicationPipelineTests
                 return Task.FromResult<IReadOnlyDictionary<ProductId, ProductImage>>(map);
             }
 
-            public Task<ProductImage> UpsertProductImageAsync(ProductImage image, OwnerId actorUserId, CancellationToken cancellationToken = default)
+            public Task<ProductImage> UpsertProductImageAsync(ProductImage image, OwnerId actorUserId,
+                CancellationToken cancellationToken = default)
             {
                 this.currentImage = image;
                 return Task.FromResult(image);
             }
 
-            public Task DeleteProductImageAsync(ProductId productId, OwnerId actorUserId, CancellationToken cancellationToken = default)
+            public Task DeleteProductImageAsync(ProductId productId, OwnerId actorUserId,
+                CancellationToken cancellationToken = default)
             {
                 this.currentImage = null;
                 return Task.CompletedTask;

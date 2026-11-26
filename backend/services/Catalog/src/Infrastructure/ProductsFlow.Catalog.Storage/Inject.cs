@@ -61,8 +61,10 @@ public static class Inject
             return new MinioProductImageStorage(internalClient, publicClient, monitor, ownsClients: true);
         });
 
-        services.AddSingleton<IProductImageStorage>(provider => provider.GetRequiredService<MinioProductImageStorage>());
-        services.AddSingleton<IProductImageUrlBuilder>(provider => provider.GetRequiredService<MinioProductImageStorage>());
+        services.AddSingleton<IProductImageStorage>(provider =>
+            provider.GetRequiredService<MinioProductImageStorage>());
+        services.AddSingleton<IProductImageUrlBuilder>(provider =>
+            provider.GetRequiredService<MinioProductImageStorage>());
 
         return services;
     }

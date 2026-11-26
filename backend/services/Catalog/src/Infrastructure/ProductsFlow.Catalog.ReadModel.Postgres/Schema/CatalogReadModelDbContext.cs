@@ -76,10 +76,14 @@ internal sealed class CatalogProductCardRowConfiguration : IEntityTypeConfigurat
         builder.Property(row => row.ReservedStock).HasColumnName("reserved_stock").HasDefaultValue(0).IsRequired();
         builder.Property(row => row.TotalSoldCount).HasColumnName("total_sold_count").HasDefaultValue(0L).IsRequired();
         builder.Property(row => row.LastSoldAtUtc).HasColumnName("last_sold_at_utc");
-        builder.Property(row => row.CatalogSearchRevision).HasColumnName("catalog_search_revision").HasDefaultValue(0).IsRequired();
-        builder.Property(row => row.OwnerProjectionVersion).HasColumnName("owner_projection_version").HasDefaultValue(0L).IsRequired();
-        builder.Property(row => row.InventoryProjectionVersion).HasColumnName("inventory_projection_version").HasDefaultValue(0L).IsRequired();
-        builder.Property(row => row.OrderProjectionVersion).HasColumnName("order_projection_version").HasDefaultValue(0L).IsRequired();
+        builder.Property(row => row.CatalogSearchRevision).HasColumnName("catalog_search_revision").HasDefaultValue(0)
+            .IsRequired();
+        builder.Property(row => row.OwnerProjectionVersion).HasColumnName("owner_projection_version")
+            .HasDefaultValue(0L).IsRequired();
+        builder.Property(row => row.InventoryProjectionVersion).HasColumnName("inventory_projection_version")
+            .HasDefaultValue(0L).IsRequired();
+        builder.Property(row => row.OrderProjectionVersion).HasColumnName("order_projection_version")
+            .HasDefaultValue(0L).IsRequired();
 
         builder.Property(row => row.LegacyOrderCutoff).HasColumnName("legacy_order_cutoff").HasDefaultValue(0L);
 

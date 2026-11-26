@@ -17,9 +17,8 @@ public sealed class SqlServerProductImageReader(IDbContextFactory<CatalogSqlServ
     : IProductImageReader
 {
     private static readonly Func<CatalogSqlServerDbContext, Guid, CancellationToken, Task<SqlServerProductImageRow?>>
-        GetByIdCompiled = EF.CompileAsyncQuery(
-            (CatalogSqlServerDbContext db, Guid productId, CancellationToken _) =>
-                db.Images.AsNoTracking().SingleOrDefault(row => row.ProductId == productId));
+        GetByIdCompiled = EF.CompileAsyncQuery((CatalogSqlServerDbContext db, Guid productId, CancellationToken _) =>
+            db.Images.AsNoTracking().SingleOrDefault(row => row.ProductId == productId));
 
     /// <inheritdoc />
     public async Task<ProductImage?> GetProductImageAsync(
@@ -77,7 +76,8 @@ public sealed class SqlServerProductImageReader(IDbContextFactory<CatalogSqlServ
 
         if (productId.IsFailure || contentType.IsFailure || sizeBytes.IsFailure)
         {
-            throw new InvalidDataException($"Stored SQL Server product image row '{row.ProductId}' violates domain invariants.");
+            throw new InvalidDataException(
+                $"Stored SQL Server product image row '{row.ProductId}' violates domain invariants.");
         }
 
         return ProductImage.Reconstitute(

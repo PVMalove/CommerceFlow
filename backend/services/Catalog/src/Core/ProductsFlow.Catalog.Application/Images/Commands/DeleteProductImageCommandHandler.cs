@@ -64,8 +64,8 @@ public sealed class DeleteProductImageCommandHandler(
 
         string s3Key;
         await using (var writeUnit = await transactions.BeginAsync(
-            actorUserId: command.Actor.Id,
-            cancellationToken: cancellationToken))
+                         actorUserId: command.Actor.Id,
+                         cancellationToken: cancellationToken))
         {
             var access = await authorizer.RequireActiveWriterAsync(
                 writeUnit.Owners, command.Actor, ownerId.Value, hydrated.Value, cancellationToken);
