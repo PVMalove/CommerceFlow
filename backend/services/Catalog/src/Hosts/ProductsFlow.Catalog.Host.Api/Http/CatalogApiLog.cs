@@ -10,7 +10,8 @@ internal static partial class CatalogApiLog
         EventId = 6001,
         Level = LogLevel.Error,
         Message = "Unhandled HTTP exception in Catalog API for {Method} {Path}.")]
-    internal static partial void UnhandledHttpException(
+    internal static partial void 
+        UnhandledHttpException(
         ILogger logger,
         string method,
         string path,
