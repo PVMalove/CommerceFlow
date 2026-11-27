@@ -216,6 +216,32 @@ public sealed class SupportStep6OpsAndObservabilityTests
         var helmMigrator = File.ReadAllText(Path.Combine(dir, "helm", "support", "templates", "job-migrator.yaml"));
         Assert.Contains("argocd.argoproj.io/hook: PreSync", helmMigrator, StringComparison.Ordinal);
 
+        string[] expectedHelmTemplates =
+        [
+            "_helpers.tpl",
+            "deployment-api.yaml",
+            "deployment-ticket-worker.yaml",
+            "deployment-voice-worker.yaml",
+            "deployment-telegram-worker.yaml",
+            "service-api.yaml",
+            "ingress.yaml",
+            "hpa.yaml",
+            "pdb.yaml",
+            "networkpolicy.yaml",
+            "job-migrator.yaml"
+        ];
+
+        foreach (var template in expectedHelmTemplates)
+        {
+            var templatePath = Path.Combine(dir, "helm", "support", "templates", template);
+            Assert.True(File.Exists(templatePath), $"Missing Support Helm template: {template}");
+        }
+
+        var helmTelegram = File.ReadAllText(Path.Combine(dir, "helm", "support", "templates", "deployment-telegram-worker.yaml"));
+        Assert.Contains("replicas: 1", helmTelegram, StringComparison.Ordinal);
+        Assert.Contains("Recreate", helmTelegram, StringComparison.Ordinal);
+        Assert.DoesNotContain("/metrics", File.ReadAllText(Path.Combine(dir, "helm", "support", "templates", "ingress.yaml")), StringComparison.Ordinal);
+
         var argoDev = File.ReadAllText(Path.Combine(dir, "helm", "argocd", "application-dev.yaml"));
         Assert.Contains("automated:", argoDev, StringComparison.Ordinal);
         Assert.Contains("prune: true", argoDev, StringComparison.Ordinal);

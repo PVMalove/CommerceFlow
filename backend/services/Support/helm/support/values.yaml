@@ -1,7 +1,10 @@
+# Базовые значения для всех окружений (переопределяются в values-dev.yaml / values-prod.yaml)
 global:
   imageRegistry: ghcr.io/pvmalove/productsflow
   imageTag: latest
   imagePullPolicy: IfNotPresent
+  imagePullSecrets: []
+  # Десятичный процент лимита кучи .NET (шаблон преобразует в hex для DOTNET_GCHeapHardLimitPercent: 75 -> 0x4B)
   gcHeapHardLimitPercent: 75
   gcDynamicAdaptationMode: "1"
   terminationGracePeriodSeconds: 30
@@ -11,39 +14,152 @@ global:
 secrets:
   dbRuntimeSecretName: support-db-runtime-secret
   dbMigratorSecretName: support-db-migrator-secret
+  dbConnectionStringKey: connection-string
   rabbitMqSecretName: support-rabbitmq-secret
+  rabbitMqUsernameKey: username
+  rabbitMqPasswordKey: password
   redisSecretName: support-redis-secret
+  redisConnectionStringKey: connection-string
   audioSecretName: support-audio-secret
+  audioEndpointKey: endpoint
+  audioAccessKeyKey: access-key
+  audioSecretKeyKey: secret-key
   telegramSecretName: support-telegram-secret
+  telegramBotTokenKey: bot-token
+  keycloakSecretName: support-keycloak-secret
+  keycloakClientSecretKey: support-client-secret
 
 config:
   environment: Production
+  publicOrigin: https://support.productsflow.local
   rabbitMqAddress: amqp://rabbitmq:5672/
   redisBoardChannel: support:board:events
   redisVoiceStreamKey: support:voice:jobs
   audioBucketName: support-audio
   whisperBaseAddress: http://support-whisper:8090
   identityBaseAddress: https://identity.productsflow.local
+  keycloakAuthority: https://auth.productsflow.local/realms/productsflow
+  keycloakSupportAudience: support-api
+  keycloakIdentityAudience: identity-api
+  keycloakProfileAudience: identity-profile
+  keycloakProfileScope: identity-profile
+
+observability:
+  otlpEndpoint: ""
+  prometheusEnabled: true
+
+pdb:
+  enabled: true
+  minAvailable: 1
+
+networkPolicy:
+  enabled: false
+  egressPorts: [5432, 5672, 6379, 9000, 8090, 8080, 4317, 443]
+
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
 
 api:
   enabled: true
   replicaCount: 2
   imageRepository: support-api
+  ports:
+    http: 8080
+  service:
+    type: ClusterIP
+    httpPort: 80
+  probes:
+    livenessPath: /health/live
+    readinessPath: /health/ready
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 8
+    targetCPUUtilizationPercentage: 70
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 512Mi
+
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "11m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+  hosts:
+    - host: support.productsflow.local
+      paths:
+        - path: /api/v1/support
+          pathType: Prefix
+        - path: /api/support
+          pathType: Prefix
+        - path: /ws/support
+          pathType: Prefix
+  tls: []
 
 migrator:
   enabled: true
   imageRepository: support-migrator
-  args: ["--migrate", "--prepare-audio"]
+  args:
+    - "--migrate"
+    - "--prepare-audio"
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 600
+  resources:
+    requests:
+      cpu: 100m
+      memory: 192Mi
+    limits:
+      cpu: 500m
+      memory: 384Mi
 
 ticketWorker:
   enabled: true
   replicaCount: 2
   imageRepository: support-ticket-worker
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 512Mi
 
 voiceWorker:
   enabled: true
   replicaCount: 2
   imageRepository: support-voice-worker
+  terminationGracePeriodSeconds: 35
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 65
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 512Mi
 
 telegramWorker:
   enabled: true
@@ -51,3 +167,10 @@ telegramWorker:
   replicaCount: 1
   strategy: Recreate
   imageRepository: support-telegram-worker
+  resources:
+    requests:
+      cpu: 100m
+      memory: 192Mi
+    limits:
+      cpu: 500m
+      memory: 384Mi

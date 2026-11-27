@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using CSharpFunctionalExtensions;
@@ -9,10 +10,13 @@ namespace ProductsFlow.Order.CatalogClient;
 
 /// <summary>
 /// Получает авторитетную цену Catalog от имени покупателя, проверяя товар и количество в ответе.
+/// Поддерживает ограниченный параллельный батчинг позиций корзины без удержания транзакции БД.
 /// </summary>
 /// <param name="client">Клиент, созданный через <see cref="IHttpClientFactory"/> с ограничением времени и размера ответа.</param>
 public sealed class HttpCheckoutQuoteProvider(HttpClient client) : ICheckoutQuoteProvider
 {
+    private const int DefaultMaxBatchConcurrency = 8;
+
     /// <summary>
     /// Запрашивает quote с отдельным bearer-заголовком и возвращает единый отказ при ошибке Catalog.
     /// </summary>
@@ -31,8 +35,7 @@ public sealed class HttpCheckoutQuoteProvider(HttpClient client) : ICheckoutQuot
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (productId == Guid.Empty || quantity <= 0 || string.IsNullOrWhiteSpace(bearerToken)
-            || bearerToken.Any(character => char.IsWhiteSpace(character) || char.IsControl(character)))
+        if (productId == Guid.Empty || quantity <= 0 || !IsValidToken(bearerToken))
         {
             return Result.Failure<long, DomainError>(CheckoutErrors.CatalogUnavailable());
         }
@@ -71,6 +74,95 @@ public sealed class HttpCheckoutQuoteProvider(HttpClient client) : ICheckoutQuot
         {
             return Result.Failure<long, DomainError>(CheckoutErrors.CatalogUnavailable());
         }
+    }
+
+    /// <inheritdoc />
+    public async Task<Result<IReadOnlyDictionary<Guid, long>, DomainError>> GetUnitPricesKopecksAsync(
+        IReadOnlyList<CheckoutQuoteItem> items,
+        string bearerToken,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (items.Count == 0)
+        {
+            return Result.Success<IReadOnlyDictionary<Guid, long>, DomainError>(new Dictionary<Guid, long>(0));
+        }
+
+        if (!IsValidToken(bearerToken))
+        {
+            return Result.Failure<IReadOnlyDictionary<Guid, long>, DomainError>(CheckoutErrors.CatalogUnavailable());
+        }
+
+        if (items.Count == 1)
+        {
+            var single = items[0];
+            var singleResult = await GetUnitPriceKopecksAsync(
+                single.ProductId, single.Quantity, bearerToken, cancellationToken);
+            if (singleResult.IsFailure)
+            {
+                return Result.Failure<IReadOnlyDictionary<Guid, long>, DomainError>(singleResult.Error);
+            }
+
+            return Result.Success<IReadOnlyDictionary<Guid, long>, DomainError>(
+                new Dictionary<Guid, long>(1) { [single.ProductId] = singleResult.Value });
+        }
+
+        var prices = new ConcurrentDictionary<Guid, long>();
+        DomainError? firstError = null;
+
+        await Parallel.ForEachAsync(
+            items,
+            new ParallelOptions
+            {
+                MaxDegreeOfParallelism = Math.Min(DefaultMaxBatchConcurrency, items.Count),
+                CancellationToken = cancellationToken
+            },
+            async (item, token) =>
+            {
+                if (Volatile.Read(ref firstError) is not null)
+                {
+                    return;
+                }
+
+                var quote = await GetUnitPriceKopecksAsync(item.ProductId, item.Quantity, bearerToken, token);
+                if (quote.IsFailure)
+                {
+                    Interlocked.CompareExchange(ref firstError, quote.Error, null);
+                    return;
+                }
+
+                prices[item.ProductId] = quote.Value;
+            });
+
+        if (firstError is not null)
+        {
+            return Result.Failure<IReadOnlyDictionary<Guid, long>, DomainError>(firstError);
+        }
+
+        return Result.Success<IReadOnlyDictionary<Guid, long>, DomainError>(
+            new Dictionary<Guid, long>(prices));
+    }
+
+    internal static bool IsValidToken(string? token)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return false;
+        }
+
+        var span = token.AsSpan();
+        for (var index = 0; index < span.Length; index++)
+        {
+            var character = span[index];
+            if (char.IsWhiteSpace(character) || char.IsControl(character))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private Result<long, DomainError> ReadPrice(JsonElement body, Guid productId, int quantity)

@@ -1,0 +1,93 @@
+{{- if .Values.ticketWorker.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "support.fullname" . }}-ticket-worker
+  labels:
+    {{- include "support.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "support.fullname" . }}-ticket-worker
+    app.kubernetes.io/component: worker
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  {{- if not .Values.ticketWorker.autoscaling.enabled }}
+  replicas: {{ .Values.ticketWorker.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "support.fullname" . }}-ticket-worker
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        {{- include "support.labels" . | nindent 8 }}
+        app.kubernetes.io/name: {{ include "support.fullname" . }}-ticket-worker
+        app.kubernetes.io/component: worker
+    spec:
+      terminationGracePeriodSeconds: {{ .Values.global.terminationGracePeriodSeconds }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: ticket-worker
+          image: {{ include "support.image" (dict "root" . "repository" .Values.ticketWorker.imageRepository) | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          env:
+            - name: DOTNET_ENVIRONMENT
+              value: {{ .Values.config.environment | quote }}
+            - name: DOTNET_gcServer
+              value: "1"
+            - name: DOTNET_GCDynamicAdaptationMode
+              value: {{ .Values.global.gcDynamicAdaptationMode | quote }}
+            - name: DOTNET_GCHeapHardLimitPercent
+              value: {{ include "support.gcHeapHardLimitPercentHex" . | quote }}
+            - name: Observability__ShutdownTimeoutSeconds
+              value: {{ .Values.global.shutdownTimeoutSeconds | quote }}
+            {{- if .Values.observability.otlpEndpoint }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ .Values.observability.otlpEndpoint | quote }}
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: "grpc"
+            {{- end }}
+            - name: SupportPostgres__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.dbRuntimeSecretName }}
+                  key: {{ .Values.secrets.dbConnectionStringKey }}
+            - name: SupportRedis__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.redisSecretName }}
+                  key: {{ .Values.secrets.redisConnectionStringKey }}
+            - name: SupportRedis__BoardChannel
+              value: {{ .Values.config.redisBoardChannel | quote }}
+            - name: RabbitMq__Address
+              value: {{ .Values.config.rabbitMqAddress | quote }}
+            - name: RabbitMq__Username
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.rabbitMqSecretName }}
+                  key: {{ .Values.secrets.rabbitMqUsernameKey }}
+            - name: RabbitMq__Password
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.rabbitMqSecretName }}
+                  key: {{ .Values.secrets.rabbitMqPasswordKey }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", {{ .Values.global.preStopSleepSeconds | quote }}]
+          resources:
+            {{- toYaml .Values.ticketWorker.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}

@@ -179,6 +179,34 @@ public sealed class InventoryStep6OpsAndObservabilityTests
 
         var helmMigrator = File.ReadAllText(Path.Combine(dir, "helm", "inventory", "templates", "job-migrator.yaml"));
         Assert.Contains("argocd.argoproj.io/hook: PreSync", helmMigrator, StringComparison.Ordinal);
+
+        string[] expectedHelmTemplates =
+        [
+            "_helpers.tpl",
+            "deployment-api.yaml",
+            "deployment-outbox-worker.yaml",
+            "deployment-readmodel-worker.yaml",
+            "deployment-saga-worker.yaml",
+            "service-api.yaml",
+            "ingress.yaml",
+            "hpa.yaml",
+            "pdb.yaml",
+            "networkpolicy.yaml",
+            "job-migrator.yaml"
+        ];
+
+        foreach (var template in expectedHelmTemplates)
+        {
+            var templatePath = Path.Combine(dir, "helm", "inventory", "templates", template);
+            Assert.True(File.Exists(templatePath), $"Missing Inventory Helm template: {template}");
+        }
+
+        var helmValues = File.ReadAllText(Path.Combine(dir, "helm", "inventory", "values.yaml"));
+        Assert.Contains("runAsNonRoot: true", helmValues, StringComparison.Ordinal);
+        Assert.Contains("readOnlyRootFilesystem: true", helmValues, StringComparison.Ordinal);
+        Assert.Contains("allowPrivilegeEscalation: false", helmValues, StringComparison.Ordinal);
+        Assert.Contains("/api/v1/inventory", helmValues, StringComparison.Ordinal);
+        Assert.DoesNotContain("/metrics", File.ReadAllText(Path.Combine(dir, "helm", "inventory", "templates", "ingress.yaml")), StringComparison.Ordinal);
     }
 
     private static string LocateInventoryServiceDirectory()

@@ -1,0 +1,100 @@
+{{- if .Values.voiceWorker.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "support.fullname" . }}-voice-worker
+  labels:
+    {{- include "support.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "support.fullname" . }}-voice-worker
+    app.kubernetes.io/component: worker
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  {{- if not .Values.voiceWorker.autoscaling.enabled }}
+  replicas: {{ .Values.voiceWorker.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "support.fullname" . }}-voice-worker
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        {{- include "support.labels" . | nindent 8 }}
+        app.kubernetes.io/name: {{ include "support.fullname" . }}-voice-worker
+        app.kubernetes.io/component: worker
+    spec:
+      terminationGracePeriodSeconds: {{ .Values.voiceWorker.terminationGracePeriodSeconds }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: voice-worker
+          image: {{ include "support.image" (dict "root" . "repository" .Values.voiceWorker.imageRepository) | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          env:
+            - name: DOTNET_ENVIRONMENT
+              value: {{ .Values.config.environment | quote }}
+            - name: DOTNET_gcServer
+              value: "1"
+            - name: DOTNET_GCDynamicAdaptationMode
+              value: {{ .Values.global.gcDynamicAdaptationMode | quote }}
+            - name: DOTNET_GCHeapHardLimitPercent
+              value: {{ include "support.gcHeapHardLimitPercentHex" . | quote }}
+            - name: Observability__ShutdownTimeoutSeconds
+              value: {{ .Values.global.shutdownTimeoutSeconds | quote }}
+            {{- if .Values.observability.otlpEndpoint }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ .Values.observability.otlpEndpoint | quote }}
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: "grpc"
+            {{- end }}
+            - name: SupportPostgres__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.dbRuntimeSecretName }}
+                  key: {{ .Values.secrets.dbConnectionStringKey }}
+            - name: SupportRedis__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.redisSecretName }}
+                  key: {{ .Values.secrets.redisConnectionStringKey }}
+            - name: SupportRedis__VoiceStreamKey
+              value: {{ .Values.config.redisVoiceStreamKey | quote }}
+            - name: SupportAudio__Endpoint
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.audioSecretName }}
+                  key: {{ .Values.secrets.audioEndpointKey }}
+            - name: SupportAudio__AccessKey
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.audioSecretName }}
+                  key: {{ .Values.secrets.audioAccessKeyKey }}
+            - name: SupportAudio__SecretKey
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.audioSecretName }}
+                  key: {{ .Values.secrets.audioSecretKeyKey }}
+            - name: SupportAudio__BucketName
+              value: {{ .Values.config.audioBucketName | quote }}
+            - name: SupportAudio__WhisperBaseAddress
+              value: {{ .Values.config.whisperBaseAddress | quote }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", {{ .Values.global.preStopSleepSeconds | quote }}]
+          resources:
+            {{- toYaml .Values.voiceWorker.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}

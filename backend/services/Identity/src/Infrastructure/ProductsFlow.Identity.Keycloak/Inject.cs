@@ -3,12 +3,14 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using ProductsFlow.Identity.Application.Abstractions;
+using ProductsFlow.Kernel.Platform.Resilience;
 
 namespace ProductsFlow.Identity.Keycloak;
 
 /// <summary>
 /// Модульная регистрация клиента Keycloak Admin REST API для отзыва, реактивации и сверки профилей.
-/// При небезопасной или неполной конфигурации переходит в режим fail-closed (<see cref="KeycloakRevocationFailure.AccessDenied"/>).
+/// Поддерживает hot-reload секретов через <see cref="IOptionsMonitor{TOptions}"/> и защиту Circuit Breaker;
+/// при небезопасной или неполной конфигурации переходит в режим fail-closed (<see cref="KeycloakRevocationFailure.AccessDenied"/>).
 /// </summary>
 public static class Inject
 {
@@ -49,6 +51,8 @@ public static class Inject
         ArgumentNullException.ThrowIfNull(configure);
 
         services.AddOptions<KeycloakRevocationOptions>().Configure(configure);
+
+        var keycloakCircuitBreaker = new ProductsFlowCircuitBreaker("identity-keycloak-admin");
         services.AddHttpClient(HttpClientName, client =>
             {
                 client.Timeout = TimeSpan.FromSeconds(5);
@@ -60,22 +64,16 @@ public static class Inject
                 UseCookies = false,
                 PooledConnectionLifetime = TimeSpan.FromMinutes(2)
             })
+            .AddHttpMessageHandler(() => new ProductsFlowHttpResilienceHandler(
+                keycloakCircuitBreaker,
+                new ProductsFlowHttpResilienceOptions { MaxRetries = 1, RetryOnlyIdempotentMethods = true }))
             .RemoveAllLoggers();
 
-        services.TryAddSingleton<IKeycloakAccountRevoker>(provider =>
-        {
-            var options = provider.GetRequiredService<IOptionsMonitor<KeycloakRevocationOptions>>().CurrentValue;
-            if (!IsRealmAuthority(options.Authority)
-                || string.IsNullOrWhiteSpace(options.RevocationClientId)
-                || string.IsNullOrWhiteSpace(options.RevocationClientSecret))
-            {
-                return new UnconfiguredRevoker();
-            }
-
-            return new KeycloakAccountRevoker(
-                provider.GetRequiredService<IHttpClientFactory>().CreateClient(HttpClientName),
-                options);
-        });
+        // Регистрируем KeycloakAccountRevoker с IHttpClientFactory + IOptionsMonitor<KeycloakRevocationOptions>,
+        // чтобы ротация RevocationClientSecret / Authority применялась в реальном времени без рестарта подов.
+        services.TryAddSingleton<IKeycloakAccountRevoker>(provider => new KeycloakAccountRevoker(
+            provider.GetRequiredService<IHttpClientFactory>(),
+            provider.GetRequiredService<IOptionsMonitor<KeycloakRevocationOptions>>()));
         services.TryAddSingleton<IKeycloakAccountActivator>(provider =>
             (IKeycloakAccountActivator)provider.GetRequiredService<IKeycloakAccountRevoker>());
         services.TryAddSingleton<IKeycloakAccountInspector>(provider =>
@@ -106,22 +104,5 @@ public static class Inject
 
         var name = authority.AbsolutePath.AsSpan(realm + "/realms/".Length);
         return !name.IsEmpty && !name.Contains('/') && !name.Contains('%');
-    }
-
-    private sealed class UnconfiguredRevoker : IKeycloakAccountRevoker, IKeycloakAccountActivator,
-        IKeycloakAccountInspector
-    {
-        public Task<KeycloakRevocationFailure?> RevokeAsync(string issuer, Guid subject, Guid userId,
-            CancellationToken cancellationToken) =>
-            Task.FromResult<KeycloakRevocationFailure?>(KeycloakRevocationFailure.AccessDenied);
-
-        public Task<KeycloakRevocationFailure?> EnableAsync(string issuer, Guid subject, Guid userId,
-            CancellationToken cancellationToken) =>
-            Task.FromResult<KeycloakRevocationFailure?>(KeycloakRevocationFailure.AccessDenied);
-
-        public Task<(KeycloakProfileInspection? Profile, KeycloakRevocationFailure? Failure)> InspectAsync(
-            string issuer, Guid subject, Guid userId, CancellationToken cancellationToken) =>
-            Task.FromResult<(KeycloakProfileInspection?, KeycloakRevocationFailure?)>((null,
-                KeycloakRevocationFailure.AccessDenied));
     }
 }

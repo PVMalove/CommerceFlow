@@ -19,7 +19,10 @@ services.AddSupportAudio(settings);
 services.AddSupportRuntime(settings, runWorkers: false);
 
 builder.WebHost.ConfigureKestrel(options =>
-    options.Limits.MaxRequestBodySize = SupportAudioUpload.MaxBytes + 1024);
+{
+    options.AddServerHeader = false;
+    options.Limits.MaxRequestBodySize = SupportAudioUpload.MaxBytes + 1024;
+});
 
 var identityUri = new Uri(Required("Identity:BaseAddress"));
 if (!Uri.TryCreate(Required("Support:PublicOrigin"), UriKind.Absolute, out var origin) ||

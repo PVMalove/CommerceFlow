@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using ProductsFlow.Kernel.Platform.Resilience;
 
 namespace ProductsFlow.Support.IdentityClient;
 
@@ -51,7 +52,17 @@ public static class Inject
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
-        services.AddHttpClient("SupportIdentity");
+        var identityCircuitBreaker = new ProductsFlowCircuitBreaker("support-identity-client");
+        services.AddHttpClient("SupportIdentity")
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                UseCookies = false,
+                PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+            })
+            .AddHttpMessageHandler(() => new ProductsFlowHttpResilienceHandler(
+                identityCircuitBreaker,
+                new ProductsFlowHttpResilienceOptions { MaxRetries = 2, RetryOnlyIdempotentMethods = true }));
         return services;
     }
 }

@@ -37,19 +37,52 @@ internal sealed class ApplySupportUserDeletion
             return;
         }
 
+        const int TicketBatchSize = 100;
         this.database.DeletedUsers.Add(new DeletedSupportUser { Id = userId });
         var match = JsonSerializer.Serialize(new { Messages = new[] { new { AuthorId = userId } } });
-        var rows = await this.database.Tickets
-            .Where(row => row.AuthorId == userId || EF.Functions.JsonContains(row.State, match))
-            .OrderBy(row => row.Id).ToListAsync(cancellationToken);
 
-        var events = new List<IDomainEvent>();
-        foreach (var row in rows)
+        var anyTicketsAnonymized = false;
+        Guid? lastTicketId = null;
+        while (true)
         {
-            var ticket = row.Restore();
-            ticket.AnonymizeDeletedUser(userId, this.clock.GetUtcNow());
-            row.Update(ticket);
-            events.AddRange(ticket.PullEvents());
+            var batchQuery = this.database.Tickets
+                .Where(row => row.AuthorId == userId || EF.Functions.JsonContains(row.State, match));
+            if (lastTicketId is { } cursor)
+            {
+                batchQuery = batchQuery.Where(row => row.Id.CompareTo(cursor) > 0);
+            }
+
+            var batch = await batchQuery
+                .OrderBy(row => row.Id)
+                .Take(TicketBatchSize)
+                .ToListAsync(cancellationToken);
+
+            if (batch.Count == 0)
+            {
+                break;
+            }
+
+            var batchEvents = new List<IDomainEvent>(batch.Count);
+            foreach (var row in batch)
+            {
+                var ticket = row.Restore();
+                ticket.AnonymizeDeletedUser(userId, this.clock.GetUtcNow());
+                row.Update(ticket);
+                batchEvents.AddRange(ticket.PullEvents());
+            }
+
+            await this.database.SaveChangesAsync(cancellationToken);
+            if (batchEvents.Count > 0)
+            {
+                await this.outbox.AppendAsync(batchEvents, Activity.Current?.Id, cancellationToken);
+            }
+
+            anyTicketsAnonymized = true;
+            lastTicketId = batch[^1].Id;
+            if (batch.Count < TicketBatchSize)
+            {
+                break;
+            }
         }
 
         var intakes = this.database.Intakes.Where(row => row.AuthorId == userId);
@@ -68,13 +101,12 @@ internal sealed class ApplySupportUserDeletion
         await intakes.ExecuteDeleteAsync(cancellationToken);
         await this.database.TelegramGrants.Where(row => row.AuthorId == userId).ExecuteDeleteAsync(cancellationToken);
         await this.database.Notifications.Where(row => row.AuthorId == userId).ExecuteDeleteAsync(cancellationToken);
-        if (rows.Count > 0)
+        if (anyTicketsAnonymized)
         {
             await this.queue.BoardChangedAsync(cancellationToken);
         }
 
         await this.database.SaveChangesAsync(cancellationToken);
-        await this.outbox.AppendAsync(events, Activity.Current?.Id, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
 }

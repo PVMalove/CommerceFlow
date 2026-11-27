@@ -1,0 +1,22 @@
+{{- if .Values.api.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "inventory.fullname" . }}-service
+  labels:
+    {{- include "inventory.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "inventory.fullname" . }}-api
+    app.kubernetes.io/component: api
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  type: {{ .Values.api.service.type }}
+  selector:
+    app.kubernetes.io/name: {{ include "inventory.fullname" . }}-api
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+    - name: http
+      port: {{ .Values.api.service.httpPort }}
+      targetPort: http
+      protocol: TCP
+{{- end }}

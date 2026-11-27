@@ -1,7 +1,10 @@
+# Базовые значения для всех окружений (переопределяются в values-dev.yaml / values-prod.yaml)
 global:
   imageRegistry: ghcr.io/pvmalove/productsflow
   imageTag: latest
   imagePullPolicy: IfNotPresent
+  imagePullSecrets: []
+  # Десятичный процент лимита кучи .NET (шаблон преобразует в hex для DOTNET_GCHeapHardLimitPercent: 75 -> 0x4B)
   gcHeapHardLimitPercent: 75
   gcDynamicAdaptationMode: "1"
   terminationGracePeriodSeconds: 30
@@ -13,35 +16,138 @@ secrets:
   dbMigratorSecretName: inventory-db-migrator-secret
   mongoRuntimeSecretName: inventory-mongo-runtime-secret
   mongoMigratorSecretName: inventory-mongo-migrator-secret
+  dbConnectionStringKey: connection-string
   rabbitMqSecretName: inventory-rabbitmq-secret
+  rabbitMqUsernameKey: username
+  rabbitMqPasswordKey: password
 
 config:
   environment: Production
+  allowLoopbackHttp: false
+  keycloakAuthority: https://auth.productsflow.local/realms/productsflow
+  keycloakInventoryAudience: inventory-api
   kafkaBootstrapServers: kafka:9092
   rabbitMqAddress: amqp://rabbitmq:5672/
   mongoDatabaseName: productsflow_inventory_read
+
+observability:
+  otlpEndpoint: ""
+  prometheusEnabled: true
+
+pdb:
+  enabled: true
+  minAvailable: 1
+
+networkPolicy:
+  enabled: false
+  egressPorts: [5432, 27017, 9092, 9093, 5672, 4317, 443]
+
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
 
 api:
   enabled: true
   replicaCount: 2
   imageRepository: inventory-api
+  ports:
+    http: 8080
+  service:
+    type: ClusterIP
+    httpPort: 8000
+  probes:
+    livenessPath: /health/live
+    readinessPath: /health/ready
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+ingress:
+  enabled: true
+  className: nginx
+  annotations: {}
+  hosts:
+    - host: api.productsflow.local
+      paths:
+        - path: /api/v1/inventory
+          pathType: Prefix
+  tls: []
 
 migrator:
   enabled: true
   imageRepository: inventory-migrator
-  args: ["--migrate", "--bootstrap-readmodel"]
+  args:
+    - "--migrate"
+    - "--bootstrap-readmodel"
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 600
+  resources:
+    requests:
+      cpu: 100m
+      memory: 192Mi
+    limits:
+      cpu: 500m
+      memory: 384Mi
 
 sagaWorker:
   enabled: true
   replicaCount: 2
   imageRepository: inventory-saga-worker
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
 
 outboxWorker:
   enabled: true
   replicaCount: 2
   imageRepository: inventory-outbox-worker
+  resources:
+    requests:
+      cpu: 100m
+      memory: 192Mi
+    limits:
+      cpu: 400m
+      memory: 384Mi
 
 readModelWorker:
   enabled: true
   replicaCount: 2
   imageRepository: inventory-readmodel-worker
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+  resources:
+    requests:
+      cpu: 100m
+      memory: 192Mi
+    limits:
+      cpu: 400m
+      memory: 384Mi

@@ -70,15 +70,6 @@ public interface ISupportVoiceJobProcessor
     Task ProcessAsync(Guid intakeId, CancellationToken cancellationToken = default);
 }
 
-internal sealed class NoOpSupportVoiceJobProcessor : ISupportVoiceJobProcessor
-{
-    public Task<IReadOnlyList<Guid>> ReadDueAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult<IReadOnlyList<Guid>>([]);
-
-    public Task ProcessAsync(Guid intakeId, CancellationToken cancellationToken = default) =>
-        Task.CompletedTask;
-}
-
 /// <summary>
 /// OpenTelemetry-метрики хоста <c>ProductsFlow.Support.Host.VoiceWorker</c>.
 /// </summary>
@@ -135,6 +126,9 @@ internal static partial class SupportVoiceWorkerLog
 
     [LoggerMessage(EventId = 7612, Level = LogLevel.Warning, Message = "Support VoiceWorker cycle failed; retrying on next tick")]
     internal static partial void CycleFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 7613, Level = LogLevel.Warning, Message = "Support VoiceWorker transient transcription failure for intake {IntakeId} (attempt {Attempt})")]
+    internal static partial void TranscriptionTransientFailure(ILogger logger, Exception exception, Guid intakeId, int attempt);
 }
 
 /// <summary>
@@ -267,7 +261,7 @@ public static class Inject
         services.AddSupportPostgresPersistence(configuration);
         services.AddSupportAudioStorage(configuration);
         services.AddSupportRedisRealtime(configuration);
-        services.TryAddScoped<ISupportVoiceJobProcessor, NoOpSupportVoiceJobProcessor>();
+        services.TryAddScoped<ISupportVoiceJobProcessor, PostgresSupportVoiceJobProcessor>();
         services.TryAddSingleton<SupportVoiceWorkerMetrics>();
         services.TryAddSingleton<SupportVoiceTranscriptionService>();
         services.AddHostedService(sp => sp.GetRequiredService<SupportVoiceTranscriptionService>());

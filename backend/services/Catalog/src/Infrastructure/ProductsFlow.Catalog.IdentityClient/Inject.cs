@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using ProductsFlow.Catalog.Application.Abstractions;
+using ProductsFlow.Kernel.Platform.Resilience;
 
 namespace ProductsFlow.Catalog.IdentityClient;
 
@@ -46,6 +47,8 @@ public static class Inject
             optionsBuilder.Configure(configureOptions);
         }
 
+        var identityCircuitBreaker = new ProductsFlowCircuitBreaker("catalog-identity");
+
         return services.AddHttpClient<IIdentityGateway, HttpIdentityGateway>((serviceProvider, client) =>
             {
                 var options = serviceProvider
@@ -70,6 +73,9 @@ public static class Inject
                     UseCookies = false
                 };
             })
+            .AddHttpMessageHandler(() => new ProductsFlowHttpResilienceHandler(
+                identityCircuitBreaker,
+                new ProductsFlowHttpResilienceOptions { MaxRetries = 2, RetryOnlyIdempotentMethods = true }))
             .RedactLoggedHeaders(RedactedHeaders);
     }
 
@@ -143,6 +149,7 @@ public static class Inject
                 "The Identity profile endpoint requires HTTPS in Keycloak mode.")
             .ValidateOnStart();
 
+        var exchangeCircuitBreaker = new ProductsFlowCircuitBreaker("catalog-keycloak-exchange");
         services.AddHttpClient<KeycloakIdentityTokenExchange>(client =>
         {
             client.Timeout = TimeSpan.FromSeconds(3);
@@ -153,7 +160,11 @@ public static class Inject
             AllowAutoRedirect = false,
             UseCookies = false,
             PooledConnectionLifetime = TimeSpan.FromMinutes(2)
-        }).RedactLoggedHeaders(RedactedHeaders);
+        })
+        .AddHttpMessageHandler(() => new ProductsFlowHttpResilienceHandler(
+            exchangeCircuitBreaker,
+            new ProductsFlowHttpResilienceOptions { MaxRetries = 0 }))
+        .RedactLoggedHeaders(RedactedHeaders);
 
         return services;
     }

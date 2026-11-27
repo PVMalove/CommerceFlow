@@ -96,7 +96,8 @@ public static class Inject
             {
                 metrics
                     .AddRuntimeInstrumentation()
-                    .AddHttpClientInstrumentation();
+                    .AddHttpClientInstrumentation()
+                    .AddMeter("ProductsFlow.Http.Resilience");
 
                 if (meterNames is not null)
                 {
@@ -122,6 +123,19 @@ public static class Inject
                     });
                 }
             });
+
+        if (options.UseJsonConsoleLogging)
+        {
+            services.AddLogging(logging =>
+            {
+                logging.AddJsonConsole(console =>
+                {
+                    console.IncludeScopes = true;
+                    console.TimestampFormat = "yyyy-MM-ddTHH:mm:ss.fffZ";
+                    console.UseUtcTimestamp = true;
+                });
+            });
+        }
 
         if (otlpEndpoint is not null)
         {

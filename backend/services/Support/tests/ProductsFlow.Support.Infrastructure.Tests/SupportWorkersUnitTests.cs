@@ -1,8 +1,16 @@
+using System.Net.WebSockets;
 using System.Text;
+using CSharpFunctionalExtensions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using ProductsFlow.Kernel.Domain.Errors;
 using ProductsFlow.Kernel.Platform.Outbox;
+using ProductsFlow.Security.Identity.Abstractions;
+using ProductsFlow.Support.Api.Http;
+using ProductsFlow.Support.Application.Identity;
+using ProductsFlow.Support.Application.Realtime;
+using ProductsFlow.Support.Application.Tickets;
 using ProductsFlow.Support.Host.Migrator;
 using ProductsFlow.Support.Host.TelegramWorker;
 using ProductsFlow.Support.Host.TicketWorker;
@@ -175,6 +183,121 @@ public sealed class SupportWorkersUnitTests
         Assert.True(allFlags.RunPostgresMigrations);
         Assert.True(allFlags.PrepareAudioBucket);
         Assert.True(allFlags.ImportPythonHistory);
+    }
+
+    /// <summary>
+    /// Проверяет защиту <see cref="SupportRealtime"/> от WebSocket-шторма в Identity/Keycloak:
+    /// на burst из 10 событий <c>board.changed</c> выполняется 0 сетевых вызовов <see cref="ISupportIdentity.ResolveAsync"/>
+    /// (только локальная проверка JWT), ревалидация профиля срабатывает после интервала 60–70 секунд,
+    /// а при истечении JWT сокет закрывается немедленно.
+    /// </summary>
+    [Fact]
+    public async Task SupportRealtimeVerifiesJwtLocallyOnBurstAndRevalidatesProfilePeriodically()
+    {
+        var clock = new FixedTimeProvider(BaseUtc);
+        var identity = new CountingSupportIdentity();
+        var verifier = new ToggleAccessTokenVerifier { IsValid = true };
+        var signals = new FakeBoardSignals();
+        var realtime = new SupportRealtime(signals, identity, verifier, clock);
+        using var socket = new RecordingWebSocket();
+        var subscription = new ScriptedBoardSubscription(12, frame =>
+        {
+            if (frame == 11)
+            {
+                // Смещаем часы за предел 60s + 10s jitter для проверки периодической ревалидации профиля.
+                clock.Advance(TimeSpan.FromSeconds(75));
+            }
+            else if (frame == 12)
+            {
+                // Имитируем истёкший JWT: локальная проверка должна мгновенно закрыть сокет.
+                verifier.IsValid = false;
+            }
+        });
+
+        await realtime.SendFramesAsync(socket, subscription, "valid-jwt", CancellationToken.None);
+
+        Assert.Equal(11, socket.SentFrames.Count);
+        Assert.Equal(12, verifier.Calls);
+        Assert.Equal(1, identity.Calls);
+        Assert.Equal(WebSocketCloseStatus.PolicyViolation, socket.ClosedStatus);
+    }
+
+    private sealed class CountingSupportIdentity : ISupportIdentity
+    {
+        public int Calls { get; private set; }
+
+        public Task<SupportActor?> ResolveAsync(string? token, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromResult<SupportActor?>(new SupportActor(Guid.NewGuid(), IsOperator: true));
+        }
+    }
+
+    private sealed class ToggleAccessTokenVerifier : IAccessTokenVerifier
+    {
+        public bool IsValid { get; set; }
+        public int Calls { get; private set; }
+
+        public Task<Result<Guid, DomainError>> VerifyAsync(string token, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return Task.FromResult(IsValid
+                ? Result.Success<Guid, DomainError>(Guid.NewGuid())
+                : Result.Failure<Guid, DomainError>(DomainError.Unauthorized("expired", "Token expired")));
+        }
+    }
+
+    private sealed class FakeBoardSignals : ISupportBoardSignals
+    {
+        public Task<ISupportBoardSubscription?> SubscribeAsync() => Task.FromResult<ISupportBoardSubscription?>(null);
+    }
+
+    private sealed class ScriptedBoardSubscription(int maxFrames, Action<int> onBeforeFrame) : ISupportBoardSubscription
+    {
+        private int count;
+
+        public ValueTask<bool> ReadAsync(CancellationToken cancellationToken)
+        {
+            count++;
+            if (count > maxFrames)
+            {
+                throw new OperationCanceledException();
+            }
+
+            onBeforeFrame(count);
+            return ValueTask.FromResult(true);
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class RecordingWebSocket : WebSocket
+    {
+        public List<string> SentFrames { get; } = [];
+        public WebSocketCloseStatus? ClosedStatus { get; private set; }
+        public override WebSocketCloseStatus? CloseStatus => ClosedStatus;
+        public override string? CloseStatusDescription => null;
+        public override WebSocketState State => ClosedStatus.HasValue ? WebSocketState.CloseSent : WebSocketState.Open;
+        public override string? SubProtocol => null;
+        public override void Abort() { }
+        public override Task CloseAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken)
+        {
+            ClosedStatus = closeStatus;
+            return Task.CompletedTask;
+        }
+        public override Task CloseOutputAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken)
+        {
+            ClosedStatus = closeStatus;
+            return Task.CompletedTask;
+        }
+        public override void Dispose() { }
+        public override Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+        public override Task SendAsync(ArraySegment<byte> buffer, WebSocketMessageType messageType, bool endOfMessage, CancellationToken cancellationToken)
+        {
+            SentFrames.Add(Encoding.UTF8.GetString(buffer.Array!, buffer.Offset, buffer.Count));
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider

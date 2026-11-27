@@ -36,12 +36,16 @@ public static class Inject
         services.TryAddSingleton<IdentityKeycloakLinkService>();
         services.TryAddSingleton<IdentityKeycloakReconciliationService>();
         services.TryAddSingleton<PostgresIdentityProfileReader>();
+        services.TryAddSingleton<CachedIdentityProfileReader>(provider => new CachedIdentityProfileReader(
+            provider.GetRequiredService<PostgresIdentityProfileReader>(),
+            provider.GetRequiredService<TimeProvider>()));
 
         services.TryAddSingleton<IIdentityDeactivationStore, PostgresIdentityDeactivationStore>();
         services.TryAddSingleton<IIdentityReactivationStore, PostgresIdentityReactivationStore>();
         services.TryAddSingleton<IIdentityKeycloakLinkStore, PostgresIdentityKeycloakLinkStore>();
         services.TryAddSingleton<IIdentityKeycloakReconciliationStore, PostgresIdentityKeycloakReconciliationStore>();
-        services.TryAddSingleton<IIdentityProfileReader>(provider => provider.GetRequiredService<PostgresIdentityProfileReader>());
+        services.TryAddSingleton<IIdentityProfileReader>(provider => provider.GetRequiredService<CachedIdentityProfileReader>());
+        services.TryAddSingleton<IIdentityProfileCacheInvalidator>(provider => provider.GetRequiredService<CachedIdentityProfileReader>());
 
         services.TryAddSingleton<IdentitySloMetricsSampler>();
         services.AddHostedService(provider => provider.GetRequiredService<IdentitySloMetricsSampler>());

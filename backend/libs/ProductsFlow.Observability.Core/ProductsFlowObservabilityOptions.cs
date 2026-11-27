@@ -63,4 +63,14 @@ public sealed class ProductsFlowObservabilityOptions
         get;
         set;
     } = 15_000;
+
+    /// <summary>
+    /// Включает структурированный вывод логов в формате JSON в <c>stdout</c> для всех контейнеров Kubernetes
+    /// (работает даже при отключённом OTLP-коллекторе). По умолчанию <c>true</c>.
+    /// </summary>
+    public bool UseJsonConsoleLogging
+    {
+        get;
+        set;
+    } = true;
 }

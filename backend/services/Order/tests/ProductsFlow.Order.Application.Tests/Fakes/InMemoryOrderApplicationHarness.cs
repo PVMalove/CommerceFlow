@@ -74,6 +74,18 @@ internal sealed class InMemoryOrderApplicationHarness
         private set;
     }
 
+    public int ActiveTransactions
+    {
+        get;
+        private set;
+    }
+
+    public int MaxActiveTransactionsDuringQuote
+    {
+        get;
+        private set;
+    }
+
     public bool FailCatalog
     {
         get;
@@ -94,12 +106,14 @@ internal sealed class InMemoryOrderApplicationHarness
     public Task<ICheckoutUnitOfWork> BeginAsync(CancellationToken cancellationToken = default)
     {
         BeginCalls++;
+        ActiveTransactions++;
         return Task.FromResult<ICheckoutUnitOfWork>(new InMemoryUnitOfWork(this));
     }
 
     Task<ICheckoutTransaction> ICheckoutTransactionFactory.BeginAsync(CancellationToken cancellationToken)
     {
         BeginCalls++;
+        ActiveTransactions++;
         return Task.FromResult<ICheckoutTransaction>(new InMemoryUnitOfWork(this));
     }
 
@@ -110,6 +124,11 @@ internal sealed class InMemoryOrderApplicationHarness
         CancellationToken cancellationToken = default)
     {
         QuoteCalls++;
+        if (ActiveTransactions > MaxActiveTransactionsDuringQuote)
+        {
+            MaxActiveTransactionsDuringQuote = ActiveTransactions;
+        }
+
         if (FailCatalog)
         {
             return Task.FromResult(Result.Failure<long, DomainError>(CheckoutErrors.CatalogUnavailable()));
@@ -134,6 +153,7 @@ internal sealed class InMemoryOrderApplicationHarness
         private readonly List<string> stagedOutbox = [];
         private readonly List<OrderDomainEvent> stagedEvents = [];
         private bool committed;
+        private bool disposed;
 
         public ICartRepository Carts => new CartRepo(owner, stagedCarts);
         public IOrderRepository Orders => new OrderRepo(owner, stagedOrders, stagedEvents);
@@ -185,6 +205,12 @@ internal sealed class InMemoryOrderApplicationHarness
 
         public ValueTask DisposeAsync()
         {
+            if (!disposed)
+            {
+                disposed = true;
+                owner.ActiveTransactions--;
+            }
+
             if (!committed)
             {
                 stagedCarts.Clear();

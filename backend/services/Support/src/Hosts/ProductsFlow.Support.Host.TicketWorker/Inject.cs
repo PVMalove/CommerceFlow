@@ -9,6 +9,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using ProductsFlow.Kernel.Platform.Outbox;
+using ProductsFlow.Messaging.RabbitMq;
 using ProductsFlow.Observability.Core;
 using ProductsFlow.Support.Application;
 using ProductsFlow.Support.Persistence.Postgres;
@@ -154,6 +155,15 @@ internal static partial class SupportTicketWorkerLog
 
     [LoggerMessage(EventId = 7603, Level = LogLevel.Information, Message = "Support TicketWorker outbox relay running in idle mode (no outbox transport wired)")]
     internal static partial void OutboxTransportNotConfigured(ILogger logger);
+
+    [LoggerMessage(EventId = 7604, Level = LogLevel.Warning, Message = "Support TicketWorker RabbitMQ outbox transport publish failed")]
+    internal static partial void OutboxTransportFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 7605, Level = LogLevel.Warning, Message = "Support TicketWorker ready intake cycle failed; retrying in {DelaySeconds}s")]
+    internal static partial void IntakeCycleFailed(ILogger logger, Exception exception, int delaySeconds);
+
+    [LoggerMessage(EventId = 7606, Level = LogLevel.Warning, Message = "Support TicketWorker failed to publish Redis board.changed signal")]
+    internal static partial void BoardPublishFailed(ILogger logger, Exception exception);
 }
 
 /// <summary>
@@ -290,12 +300,20 @@ public static class Inject
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
+        services.AddOptions<SupportTicketRabbitMqOptions>()
+            .Bind(configuration.GetSection(SupportTicketRabbitMqOptions.SectionName));
+
         services.AddSupportApplication();
         services.AddSupportPostgresPersistence(configuration);
         services.AddSupportRedisRealtime(configuration);
+        services.AddRabbitMqOutboxTransport();
+        services.TryAddSingleton<IOutboxTransactionFactory, SupportPostgresOutboxTransactionFactory>();
+        services.TryAddSingleton<IOutboxTransport, SupportRabbitMqOutboxTransport>();
         services.TryAddSingleton<SupportTicketWorkerMetrics>();
         services.TryAddSingleton<SupportTicketOutboxRelayService>();
+        services.TryAddSingleton<SupportReadyIntakeProcessorService>();
         services.AddHostedService(sp => sp.GetRequiredService<SupportTicketOutboxRelayService>());
+        services.AddHostedService(sp => sp.GetRequiredService<SupportReadyIntakeProcessorService>());
 
         services.AddProductsFlowObservability(
             configuration,

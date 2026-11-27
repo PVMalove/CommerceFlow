@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using ProductsFlow.Kernel.Platform.Resilience;
 
 namespace ProductsFlow.Support.Telegram;
 
@@ -67,16 +68,22 @@ public static class Inject
             ?? configuration["Telegram:BaseAddress"]
             ?? "https://api.telegram.org/";
 
+        var telegramCircuitBreaker = new ProductsFlowCircuitBreaker("support-telegram");
+
         services.AddHttpClient<ISupportTelegramBotClient, HttpSupportTelegramBotClient>(client =>
         {
             client.BaseAddress = new Uri(baseAddress);
             client.Timeout = TimeSpan.FromSeconds(35);
             client.MaxResponseContentBufferSize = 1024 * 1024;
-        }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
-            UseCookies = false
-        });
+            UseCookies = false,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+        })
+        .AddHttpMessageHandler(() => new ProductsFlowHttpResilienceHandler(
+            telegramCircuitBreaker,
+            new ProductsFlowHttpResilienceOptions { MaxRetries = 0 }));
 
         return services;
     }

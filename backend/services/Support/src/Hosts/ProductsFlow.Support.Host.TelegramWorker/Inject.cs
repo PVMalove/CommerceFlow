@@ -63,18 +63,6 @@ public interface ISupportTelegramNotificationDispatcher
     Task<int> DispatchPendingAsync(CancellationToken cancellationToken = default);
 }
 
-internal sealed class NoOpSupportTelegramUpdateHandler : ISupportTelegramUpdateHandler
-{
-    public Task HandleUpdateAsync(TelegramBotUpdate update, CancellationToken cancellationToken = default) =>
-        Task.CompletedTask;
-}
-
-internal sealed class NoOpSupportTelegramNotificationDispatcher : ISupportTelegramNotificationDispatcher
-{
-    public Task<int> DispatchPendingAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult(0);
-}
-
 /// <summary>
 /// OpenTelemetry-метрики хоста <c>ProductsFlow.Support.Host.TelegramWorker</c>.
 /// </summary>
@@ -139,6 +127,12 @@ internal static partial class SupportTelegramWorkerLog
 
     [LoggerMessage(EventId = 7623, Level = LogLevel.Warning, Message = "Support Telegram notification dispatch failed; retrying on next tick")]
     internal static partial void NotificationDispatchFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 7624, Level = LogLevel.Warning, Message = "Support Telegram reply delivery failed for chat {ChatId}")]
+    internal static partial void ReplyDeliveryFailed(ILogger logger, Exception exception, long chatId);
+
+    [LoggerMessage(EventId = 7625, Level = LogLevel.Warning, Message = "Support Telegram notification transient failure for intake {IntakeId} (attempt {Attempt})")]
+    internal static partial void NotificationTransientFailure(ILogger logger, Exception exception, Guid intakeId, int attempt);
 }
 
 /// <summary>
@@ -304,8 +298,8 @@ public static class Inject
         services.AddSupportApplication();
         services.AddSupportPostgresPersistence(configuration);
         services.AddSupportTelegramClient(configuration);
-        services.TryAddScoped<ISupportTelegramUpdateHandler, NoOpSupportTelegramUpdateHandler>();
-        services.TryAddScoped<ISupportTelegramNotificationDispatcher, NoOpSupportTelegramNotificationDispatcher>();
+        services.TryAddScoped<ISupportTelegramUpdateHandler, PostgresSupportTelegramUpdateHandler>();
+        services.TryAddScoped<ISupportTelegramNotificationDispatcher, PostgresSupportTelegramNotificationDispatcher>();
         services.TryAddSingleton<SupportTelegramWorkerMetrics>();
         services.TryAddSingleton<SupportTelegramPollingService>();
         services.TryAddSingleton<SupportTelegramNotificationService>();

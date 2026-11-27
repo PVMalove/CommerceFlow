@@ -21,6 +21,7 @@ COPY libs/ProductsFlow.Kernel.Platform/ProductsFlow.Kernel.Platform.csproj libs/
 COPY libs/ProductsFlow.Messaging.Kafka/ProductsFlow.Messaging.Kafka.csproj libs/ProductsFlow.Messaging.Kafka/
 COPY libs/ProductsFlow.Persistence.Postgres/ProductsFlow.Persistence.Postgres.csproj libs/ProductsFlow.Persistence.Postgres/
 COPY libs/ProductsFlow.Order.Contracts/ProductsFlow.Order.Contracts.csproj libs/ProductsFlow.Order.Contracts/
+COPY services/Catalog/src/Core/ProductsFlow.Catalog.Contracts/ProductsFlow.Catalog.Contracts.csproj services/Catalog/src/Core/ProductsFlow.Catalog.Contracts/
 COPY libs/ProductsFlow.Security.Identity/ProductsFlow.Security.Identity.csproj libs/ProductsFlow.Security.Identity/
 COPY libs/ProductsFlow.Observability.Core/ProductsFlow.Observability.Core.csproj libs/ProductsFlow.Observability.Core/
 COPY libs/ProductsFlow.Observability/ProductsFlow.Observability.csproj libs/ProductsFlow.Observability/

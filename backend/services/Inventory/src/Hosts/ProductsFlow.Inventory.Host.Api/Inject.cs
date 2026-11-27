@@ -15,6 +15,7 @@ using ProductsFlow.Inventory.Messaging.Kafka;
 using ProductsFlow.Inventory.Persistence.Postgres;
 using ProductsFlow.Inventory.ReadModel.MongoDb;
 using ProductsFlow.Observability;
+using ProductsFlow.Observability.Hardening;
 using ProductsFlow.Observability.Middleware;
 using ProductsFlow.Security.Identity;
 
@@ -131,6 +132,7 @@ public static class Inject
         services.TryAddSingleton<IInventoryActorResolver, AccessTokenInventoryActorResolver>();
 
         services.AddInventoryApiTransport();
+        services.AddProductsFlowWebHardening(configuration);
 
         services.AddProductsFlowWebObservability(
             configuration,
@@ -196,6 +198,7 @@ public static class Inject
 
         app.UseMiddleware<RequestContextMiddleware>();
         app.UseMiddleware<InventoryExceptionMiddleware>();
+        app.UseProductsFlowWebHardening();
         app.UseRouting();
         app.UseAuthentication();
         app.UseAuthorization();

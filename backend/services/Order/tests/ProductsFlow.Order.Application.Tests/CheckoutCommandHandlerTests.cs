@@ -87,6 +87,7 @@ public sealed class CheckoutCommandHandlerTests
         Assert.Equal(2500L, created.Value.TotalAmountKopecks);
         Assert.Single(harness.EnqueuedSagas);
         Assert.Equal(1, harness.QuoteCalls);
+        Assert.Equal(0, harness.MaxActiveTransactionsDuringQuote);
         Assert.True(harness.CartsByUser[userId].HasLockedLines);
 
         // Идемпотентный повтор возвращает тот же заказ без повторного вызова Catalog.

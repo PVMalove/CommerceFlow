@@ -1,0 +1,174 @@
+{{- if .Values.api.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "support.fullname" . }}-api
+  labels:
+    {{- include "support.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "support.fullname" . }}-api
+    app.kubernetes.io/component: api
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  {{- if not .Values.api.autoscaling.enabled }}
+  replicas: {{ .Values.api.replicaCount }}
+  {{- end }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "support.fullname" . }}-api
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        {{- include "support.labels" . | nindent 8 }}
+        app.kubernetes.io/name: {{ include "support.fullname" . }}-api
+        app.kubernetes.io/component: api
+      {{- if .Values.observability.prometheusEnabled }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ .Values.api.ports.http | quote }}
+        prometheus.io/path: "/metrics"
+      {{- end }}
+    spec:
+      terminationGracePeriodSeconds: {{ .Values.global.terminationGracePeriodSeconds }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ include "support.fullname" . }}-api
+              app.kubernetes.io/instance: {{ .Release.Name }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: api
+          image: {{ include "support.image" (dict "root" . "repository" .Values.api.imageRepository) | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.api.ports.http }}
+          env:
+            - name: ASPNETCORE_ENVIRONMENT
+              value: {{ .Values.config.environment | quote }}
+            - name: DOTNET_gcServer
+              value: "1"
+            - name: DOTNET_GCDynamicAdaptationMode
+              value: {{ .Values.global.gcDynamicAdaptationMode | quote }}
+            - name: DOTNET_GCHeapHardLimitPercent
+              value: {{ include "support.gcHeapHardLimitPercentHex" . | quote }}
+            - name: Observability__ShutdownTimeoutSeconds
+              value: {{ .Values.global.shutdownTimeoutSeconds | quote }}
+            - name: Observability__PrometheusEnabled
+              value: {{ .Values.observability.prometheusEnabled | quote }}
+            {{- if .Values.observability.otlpEndpoint }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ .Values.observability.otlpEndpoint | quote }}
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: "grpc"
+            {{- end }}
+            - name: Support__PublicOrigin
+              value: {{ .Values.config.publicOrigin | quote }}
+            - name: Identity__BaseAddress
+              value: {{ .Values.config.identityBaseAddress | quote }}
+            - name: Keycloak__Authority
+              value: {{ .Values.config.keycloakAuthority | quote }}
+            - name: Keycloak__SupportAudience
+              value: {{ .Values.config.keycloakSupportAudience | quote }}
+            - name: Keycloak__IdentityAudience
+              value: {{ .Values.config.keycloakIdentityAudience | quote }}
+            - name: Keycloak__ProfileAudience
+              value: {{ .Values.config.keycloakProfileAudience | quote }}
+            - name: Keycloak__ProfileScope
+              value: {{ .Values.config.keycloakProfileScope | quote }}
+            - name: Keycloak__SupportClientSecret
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.keycloakSecretName }}
+                  key: {{ .Values.secrets.keycloakClientSecretKey }}
+            - name: SupportPostgres__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.dbRuntimeSecretName }}
+                  key: {{ .Values.secrets.dbConnectionStringKey }}
+            - name: RabbitMq__Address
+              value: {{ .Values.config.rabbitMqAddress | quote }}
+            - name: RabbitMq__Username
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.rabbitMqSecretName }}
+                  key: {{ .Values.secrets.rabbitMqUsernameKey }}
+            - name: RabbitMq__Password
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.rabbitMqSecretName }}
+                  key: {{ .Values.secrets.rabbitMqPasswordKey }}
+            - name: Redis__Connection
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.redisSecretName }}
+                  key: {{ .Values.secrets.redisConnectionStringKey }}
+            - name: SupportRedis__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.redisSecretName }}
+                  key: {{ .Values.secrets.redisConnectionStringKey }}
+            - name: Audio__Endpoint
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.audioSecretName }}
+                  key: {{ .Values.secrets.audioEndpointKey }}
+            - name: Audio__AccessKey
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.audioSecretName }}
+                  key: {{ .Values.secrets.audioAccessKeyKey }}
+            - name: Audio__SecretKey
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.audioSecretName }}
+                  key: {{ .Values.secrets.audioSecretKeyKey }}
+            - name: SupportAudio__BucketName
+              value: {{ .Values.config.audioBucketName | quote }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", {{ .Values.global.preStopSleepSeconds | quote }}]
+          startupProbe:
+            httpGet:
+              path: {{ .Values.api.probes.livenessPath }}
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.api.probes.livenessPath }}
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.api.probes.readinessPath }}
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.api.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}

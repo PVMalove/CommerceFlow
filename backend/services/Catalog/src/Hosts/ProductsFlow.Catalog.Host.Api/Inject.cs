@@ -17,6 +17,7 @@ using ProductsFlow.Catalog.ReadModel.Postgres;
 using ProductsFlow.Catalog.Search;
 using ProductsFlow.Catalog.Storage;
 using ProductsFlow.Observability;
+using ProductsFlow.Observability.Hardening;
 using ProductsFlow.Observability.Middleware;
 using ProductsFlow.Security.Identity;
 using ProductsFlow.Security.Identity.Configuration;
@@ -77,6 +78,7 @@ public static class Inject
         }
 
         services.AddCatalogApiTransport();
+        services.AddProductsFlowWebHardening(configuration);
 
         services.AddProductsFlowWebObservability(
             configuration,
@@ -161,6 +163,7 @@ public static class Inject
 
         app.UseMiddleware<RequestContextMiddleware>();
         app.UseMiddleware<CatalogExceptionMiddleware>();
+        app.UseProductsFlowWebHardening();
         app.UseRouting();
         app.UseAuthentication();
         app.UseAuthorization();

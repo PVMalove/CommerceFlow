@@ -87,6 +87,10 @@ spec:
                   key: {{ .Values.secrets.dbConnectionStringKey }}
             - name: OrderCatalogClient__BaseAddress
               value: {{ .Values.config.catalogBaseAddress | quote }}
+            {{- if .Values.config.catalogGrpcAddress }}
+            - name: OrderCatalogClient__GrpcAddress
+              value: {{ .Values.config.catalogGrpcAddress | quote }}
+            {{- end }}
             - name: OrderKafka__BootstrapServers
               value: {{ .Values.config.kafkaBootstrapServers | quote }}
             - name: OrderKafka__ClientId

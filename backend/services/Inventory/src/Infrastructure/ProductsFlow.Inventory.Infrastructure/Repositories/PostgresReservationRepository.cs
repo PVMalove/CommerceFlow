@@ -92,12 +92,36 @@ public sealed class PostgresReservationRepository : IReservationRepository
             .ForUpdate(LockBehavior.SkipLocked)
             .ToListAsync(ct);
 
-        var reservations = new List<Reservation>(rows.Count);
+        if (rows.Count == 0)
+        {
+            return Array.Empty<Reservation>();
+        }
 
+        // Один батчевый запрос строк для всех захваченных резервов вместо N+1 обращений к БД под FOR UPDATE.
+        var orderIds = rows.Select(row => row.OrderId).ToArray();
+        var allStoredLines = await this.context.ReservationLines
+            .AsNoTracking()
+            .Where(line => orderIds.Contains(line.ReservationId))
+            .OrderBy(line => line.Id)
+            .ToListAsync(ct);
+
+        var linesByReservation = new Dictionary<Guid, List<ReservationLineRow>>(rows.Count);
+        foreach (var storedLine in allStoredLines)
+        {
+            if (!linesByReservation.TryGetValue(storedLine.ReservationId, out var bucket))
+            {
+                bucket = [];
+                linesByReservation[storedLine.ReservationId] = bucket;
+            }
+
+            bucket.Add(storedLine);
+        }
+
+        var reservations = new List<Reservation>(rows.Count);
         foreach (var row in rows)
         {
-            var reservation = await RestoreAsync(row, ct);
-            reservations.Add(reservation);
+            linesByReservation.TryGetValue(row.OrderId, out var rowLines);
+            reservations.Add(Reconstitute(row, rowLines ?? []));
         }
 
         return reservations;
@@ -173,6 +197,11 @@ public sealed class PostgresReservationRepository : IReservationRepository
             .OrderBy(line => line.Id)
             .ToListAsync(cancellationToken);
 
+        return Reconstitute(row, storedLines);
+    }
+
+    private Reservation Reconstitute(ReservationRow row, IReadOnlyList<ReservationLineRow> storedLines)
+    {
         var lines = new List<ReservationLine>(storedLines.Count);
 
         foreach (var storedLine in storedLines)

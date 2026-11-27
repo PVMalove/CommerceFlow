@@ -3,22 +3,34 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: {{ include "support.fullname" . }}-migrator-{{ .Release.Revision }}
+  labels:
+    {{- include "support.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "support.fullname" . }}-migrator
+    app.kubernetes.io/component: migrator
   annotations:
     argocd.argoproj.io/hook: PreSync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
 spec:
-  backoffLimit: 3
-  ttlSecondsAfterFinished: 600
+  backoffLimit: {{ .Values.migrator.backoffLimit }}
+  ttlSecondsAfterFinished: {{ .Values.migrator.ttlSecondsAfterFinished }}
   template:
+    metadata:
+      labels:
+        {{- include "support.labels" . | nindent 8 }}
+        app.kubernetes.io/name: {{ include "support.fullname" . }}-migrator
+        app.kubernetes.io/component: migrator
     spec:
       restartPolicy: OnFailure
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       securityContext:
-        runAsNonRoot: true
-        seccompProfile:
-          type: RuntimeDefault
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:
         - name: migrator
-          image: "{{ .Values.global.imageRegistry }}/{{ .Values.migrator.imageRepository }}:{{ .Values.global.imageTag }}"
+          image: {{ include "support.image" (dict "root" . "repository" .Values.migrator.imageRepository) | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
           args:
             {{- toYaml .Values.migrator.args | nindent 12 }}
           env:
@@ -30,17 +42,32 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.secrets.dbMigratorSecretName }}
-                  key: connection-string
+                  key: {{ .Values.secrets.dbConnectionStringKey }}
             - name: SupportAudio__Endpoint
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.secrets.audioSecretName }}
-                  key: endpoint
+                  key: {{ .Values.secrets.audioEndpointKey }}
+            - name: SupportAudio__AccessKey
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.audioSecretName }}
+                  key: {{ .Values.secrets.audioAccessKeyKey }}
+            - name: SupportAudio__SecretKey
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.audioSecretName }}
+                  key: {{ .Values.secrets.audioSecretKeyKey }}
             - name: SupportAudio__BucketName
               value: {{ .Values.config.audioBucketName | quote }}
+          resources:
+            {{- toYaml .Values.migrator.resources | nindent 12 }}
           securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
 {{- end }}

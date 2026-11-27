@@ -2,38 +2,76 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.Extensions.Options;
 using ProductsFlow.Identity.Application.Abstractions;
 
 namespace ProductsFlow.Identity.Keycloak;
 
-/// <summary>Применяет disable, logout, удаление offline-сессий, включение и сверку профиля через Admin REST API одного realm.</summary>
-public sealed class KeycloakAccountRevoker(HttpClient client, KeycloakRevocationOptions options)
+/// <summary>
+/// Применяет disable, logout, удаление offline-сессий, включение и сверку профиля через Admin REST API одного realm.
+/// Поддерживает динамическую ротацию <see cref="KeycloakRevocationOptions"/> через <see cref="IOptionsMonitor{TOptions}"/>.
+/// </summary>
+public sealed class KeycloakAccountRevoker
     : IKeycloakAccountRevoker, IKeycloakAccountActivator, IKeycloakAccountInspector, IDisposable
 {
-    private readonly string adminRealm = AdminRealm(options.Authority);
     private static readonly JsonDocumentOptions JsonOptions = new() { MaxDepth = 16 };
     private static readonly JsonSerializerOptions SessionListOptions = new() { MaxDepth = 16 };
+
+    private readonly IHttpClientFactory? clientFactory;
+    private readonly HttpClient? directClient;
+    private readonly IOptionsMonitor<KeycloakRevocationOptions>? optionsMonitor;
+    private readonly KeycloakRevocationOptions? fixedOptions;
+
+    /// <summary>
+    /// Создаёт экземпляр с поддержкой hot-reload параметров и пула <see cref="IHttpClientFactory"/>.
+    /// </summary>
+    /// <param name="clientFactory">Фабрика HTTP-клиентов с настроенным Circuit Breaker и <see cref="SocketsHttpHandler"/>.</param>
+    /// <param name="optionsMonitor">Динамический монитор параметров Keycloak.</param>
+    public KeycloakAccountRevoker(
+        IHttpClientFactory clientFactory,
+        IOptionsMonitor<KeycloakRevocationOptions> optionsMonitor)
+    {
+        this.clientFactory = clientFactory ?? throw new ArgumentNullException(nameof(clientFactory));
+        this.optionsMonitor = optionsMonitor ?? throw new ArgumentNullException(nameof(optionsMonitor));
+    }
+
+    /// <summary>
+    /// Создаёт экземпляр поверх переданного <see cref="HttpClient"/> и фиксированных параметров (для прямых тестов).
+    /// </summary>
+    /// <param name="client">HTTP-клиент Keycloak.</param>
+    /// <param name="options">Фиксированные параметры realm и клиента отзыва.</param>
+    public KeycloakAccountRevoker(HttpClient client, KeycloakRevocationOptions options)
+    {
+        this.directClient = client ?? throw new ArgumentNullException(nameof(client));
+        this.fixedOptions = options ?? throw new ArgumentNullException(nameof(options));
+    }
 
     /// <inheritdoc />
     public async Task<KeycloakRevocationFailure?> RevokeAsync(string issuer, Guid subject, Guid userId,
         CancellationToken cancellationToken)
     {
-        if (!string.Equals(issuer, options.Authority, StringComparison.Ordinal) || subject == Guid.Empty)
+        if (!TryGetConfiguredOptions(out var currentOptions, out var adminRealm))
+        {
+            return KeycloakRevocationFailure.AccessDenied;
+        }
+
+        if (!string.Equals(issuer, currentOptions.Authority, StringComparison.Ordinal) || subject == Guid.Empty)
         {
             return KeycloakRevocationFailure.BindingMismatch;
         }
 
         try
         {
-            var (token, tokenFailure) = await AcquireAdminTokenAsync(issuer, cancellationToken);
+            var httpClient = GetClient();
+            var (token, tokenFailure) = await AcquireAdminTokenAsync(httpClient, currentOptions, issuer, cancellationToken);
             if (tokenFailure is { } error)
             {
                 return error;
             }
 
-            var userUri = $"{this.adminRealm}/users/{subject:D}";
+            var userUri = $"{adminRealm}/users/{subject:D}";
             var (enabled, profileFailure) =
-                await VerifyProfileAsync(userUri, subject, userId, token!, cancellationToken);
+                await VerifyProfileAsync(httpClient, userUri, subject, userId, token!, cancellationToken);
             if (profileFailure is { } mismatch)
             {
                 return mismatch;
@@ -41,7 +79,7 @@ public sealed class KeycloakAccountRevoker(HttpClient client, KeycloakRevocation
 
             if (enabled)
             {
-                using var disabled = await SendAsync(HttpMethod.Put, userUri, token!,
+                using var disabled = await SendAsync(httpClient, HttpMethod.Put, userUri, token!,
                     JsonContent.Create(new { enabled = false }), cancellationToken);
                 if (disabled.StatusCode != HttpStatusCode.NoContent)
                 {
@@ -50,13 +88,13 @@ public sealed class KeycloakAccountRevoker(HttpClient client, KeycloakRevocation
             }
 
             // Disable first so a new login cannot create a session between the two steps.
-            using var logout = await SendAsync(HttpMethod.Post, userUri + "/logout", token!, null, cancellationToken);
+            using var logout = await SendAsync(httpClient, HttpMethod.Post, userUri + "/logout", token!, null, cancellationToken);
             if (logout.StatusCode != HttpStatusCode.NoContent)
             {
                 return Failure(logout.StatusCode);
             }
 
-            return await RevokeOfflineSessionsAsync(userUri, subject, token!, cancellationToken);
+            return await RevokeOfflineSessionsAsync(httpClient, adminRealm, userUri, subject, token!, cancellationToken);
         }
         catch (Exception exception) when (exception is HttpRequestException or IOException or JsonException)
         {
@@ -68,22 +106,28 @@ public sealed class KeycloakAccountRevoker(HttpClient client, KeycloakRevocation
     public async Task<KeycloakRevocationFailure?> EnableAsync(string issuer, Guid subject, Guid userId,
         CancellationToken cancellationToken)
     {
-        if (!string.Equals(issuer, options.Authority, StringComparison.Ordinal) || subject == Guid.Empty)
+        if (!TryGetConfiguredOptions(out var currentOptions, out var adminRealm))
+        {
+            return KeycloakRevocationFailure.AccessDenied;
+        }
+
+        if (!string.Equals(issuer, currentOptions.Authority, StringComparison.Ordinal) || subject == Guid.Empty)
         {
             return KeycloakRevocationFailure.BindingMismatch;
         }
 
         try
         {
-            var (token, tokenFailure) = await AcquireAdminTokenAsync(issuer, cancellationToken);
+            var httpClient = GetClient();
+            var (token, tokenFailure) = await AcquireAdminTokenAsync(httpClient, currentOptions, issuer, cancellationToken);
             if (tokenFailure is { } error)
             {
                 return error;
             }
 
-            var userUri = $"{this.adminRealm}/users/{subject:D}";
+            var userUri = $"{adminRealm}/users/{subject:D}";
             var (enabled, profileFailure) =
-                await VerifyProfileAsync(userUri, subject, userId, token!, cancellationToken);
+                await VerifyProfileAsync(httpClient, userUri, subject, userId, token!, cancellationToken);
             if (profileFailure is { } mismatch)
             {
                 return mismatch;
@@ -91,7 +135,7 @@ public sealed class KeycloakAccountRevoker(HttpClient client, KeycloakRevocation
 
             if (!enabled)
             {
-                using var activated = await SendAsync(HttpMethod.Put, userUri, token!,
+                using var activated = await SendAsync(httpClient, HttpMethod.Put, userUri, token!,
                     JsonContent.Create(new { enabled = true }), cancellationToken);
                 if (activated.StatusCode != HttpStatusCode.NoContent)
                 {
@@ -111,22 +155,28 @@ public sealed class KeycloakAccountRevoker(HttpClient client, KeycloakRevocation
     public async Task<(KeycloakProfileInspection? Profile, KeycloakRevocationFailure? Failure)> InspectAsync(
         string issuer, Guid subject, Guid userId, CancellationToken cancellationToken)
     {
-        if (!string.Equals(issuer, options.Authority, StringComparison.Ordinal) || subject == Guid.Empty)
+        if (!TryGetConfiguredOptions(out var currentOptions, out var adminRealm))
+        {
+            return (null, KeycloakRevocationFailure.AccessDenied);
+        }
+
+        if (!string.Equals(issuer, currentOptions.Authority, StringComparison.Ordinal) || subject == Guid.Empty)
         {
             return (null, KeycloakRevocationFailure.BindingMismatch);
         }
 
         try
         {
-            var (token, tokenFailure) = await AcquireAdminTokenAsync(issuer, cancellationToken);
+            var httpClient = GetClient();
+            var (token, tokenFailure) = await AcquireAdminTokenAsync(httpClient, currentOptions, issuer, cancellationToken);
             if (tokenFailure is { } error)
             {
                 return (null, error);
             }
 
-            var userUri = $"{this.adminRealm}/users/{subject:D}";
+            var userUri = $"{adminRealm}/users/{subject:D}";
             var (enabled, profileFailure) =
-                await VerifyProfileAsync(userUri, subject, userId, token!, cancellationToken);
+                await VerifyProfileAsync(httpClient, userUri, subject, userId, token!, cancellationToken);
             return profileFailure is { } mismatch
                 ? (null, mismatch)
                 : (new KeycloakProfileInspection(enabled), null);
@@ -137,18 +187,41 @@ public sealed class KeycloakAccountRevoker(HttpClient client, KeycloakRevocation
         }
     }
 
-    private async Task<(string? Token, KeycloakRevocationFailure? Failure)> AcquireAdminTokenAsync(string issuer,
+    private bool TryGetConfiguredOptions(out KeycloakRevocationOptions currentOptions, out string adminRealm)
+    {
+        currentOptions = this.optionsMonitor?.CurrentValue ?? this.fixedOptions!;
+        if (!Inject.IsRealmAuthority(currentOptions.Authority)
+            || string.IsNullOrWhiteSpace(currentOptions.RevocationClientId)
+            || string.IsNullOrWhiteSpace(currentOptions.RevocationClientSecret))
+        {
+            adminRealm = string.Empty;
+            return false;
+        }
+
+        adminRealm = AdminRealm(currentOptions.Authority);
+        return true;
+    }
+
+    private HttpClient GetClient() =>
+        this.clientFactory is not null
+            ? this.clientFactory.CreateClient(Inject.HttpClientName)
+            : this.directClient!;
+
+    private static async Task<(string? Token, KeycloakRevocationFailure? Failure)> AcquireAdminTokenAsync(
+        HttpClient httpClient,
+        KeycloakRevocationOptions currentOptions,
+        string issuer,
         CancellationToken cancellationToken)
     {
         using var credentials = new FormUrlEncodedContent(
         [
             new("grant_type", "client_credentials"),
-            new("client_id", options.RevocationClientId),
-            new("client_secret", options.RevocationClientSecret),
+            new("client_id", currentOptions.RevocationClientId),
+            new("client_secret", currentOptions.RevocationClientSecret),
             new("scope", "kc-admin-api")
         ]);
         using var grant =
-            await client.PostAsync(issuer + "/protocol/openid-connect/token", credentials, cancellationToken);
+            await httpClient.PostAsync(issuer + "/protocol/openid-connect/token", credentials, cancellationToken);
         if (grant.StatusCode != HttpStatusCode.OK)
         {
             return (null, Failure(grant.StatusCode));
@@ -159,10 +232,12 @@ public sealed class KeycloakAccountRevoker(HttpClient client, KeycloakRevocation
         return token is null ? (null, KeycloakRevocationFailure.Unavailable) : (token, null);
     }
 
-    private async Task<(bool Enabled, KeycloakRevocationFailure? Failure)> VerifyProfileAsync(string userUri,
+    private static async Task<(bool Enabled, KeycloakRevocationFailure? Failure)> VerifyProfileAsync(
+        HttpClient httpClient,
+        string userUri,
         Guid subject, Guid userId, string token, CancellationToken cancellationToken)
     {
-        using var profile = await SendAsync(HttpMethod.Get, userUri, token, null, cancellationToken);
+        using var profile = await SendAsync(httpClient, HttpMethod.Get, userUri, token, null, cancellationToken);
         if (profile.StatusCode != HttpStatusCode.OK)
         {
             return (false, profile.StatusCode == HttpStatusCode.NotFound
@@ -176,10 +251,13 @@ public sealed class KeycloakAccountRevoker(HttpClient client, KeycloakRevocation
             : (false, KeycloakRevocationFailure.BindingMismatch);
     }
 
-    private async Task<KeycloakRevocationFailure?> RevokeOfflineSessionsAsync(string userUri,
+    private static async Task<KeycloakRevocationFailure?> RevokeOfflineSessionsAsync(
+        HttpClient httpClient,
+        string adminRealm,
+        string userUri,
         Guid subject, string token, CancellationToken cancellationToken)
     {
-        using var grants = await SendAsync(HttpMethod.Get, userUri + "/consents", token, null, cancellationToken);
+        using var grants = await SendAsync(httpClient, HttpMethod.Get, userUri + "/consents", token, null, cancellationToken);
         if (grants.StatusCode != HttpStatusCode.OK)
         {
             return Failure(grants.StatusCode);
@@ -190,7 +268,7 @@ public sealed class KeycloakAccountRevoker(HttpClient client, KeycloakRevocation
         var removed = new HashSet<string>(StringComparer.Ordinal);
         foreach (var clientId in clients)
         {
-            using var listed = await SendAsync(HttpMethod.Get, $"{userUri}/offline-sessions/{clientId:D}", token,
+            using var listed = await SendAsync(httpClient, HttpMethod.Get, $"{userUri}/offline-sessions/{clientId:D}", token,
                 null, cancellationToken, HttpCompletionOption.ResponseHeadersRead);
             if (listed.StatusCode != HttpStatusCode.OK)
             {
@@ -207,8 +285,8 @@ public sealed class KeycloakAccountRevoker(HttpClient client, KeycloakRevocation
                     continue;
                 }
 
-                using var deleted = await SendAsync(HttpMethod.Delete,
-                    $"{this.adminRealm}/sessions/{session}?isOffline=true",
+                using var deleted = await SendAsync(httpClient, HttpMethod.Delete,
+                    $"{adminRealm}/sessions/{session}?isOffline=true",
                     token, null, cancellationToken);
                 if (deleted.StatusCode is not (HttpStatusCode.NoContent or HttpStatusCode.NotFound))
                 {
@@ -323,12 +401,12 @@ public sealed class KeycloakAccountRevoker(HttpClient client, KeycloakRevocation
             ? token
             : null;
 
-    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string uri, string token, HttpContent? content,
+    private static async Task<HttpResponseMessage> SendAsync(HttpClient httpClient, HttpMethod method, string uri, string token, HttpContent? content,
         CancellationToken cancellationToken, HttpCompletionOption completion = HttpCompletionOption.ResponseContentRead)
     {
         using var request = new HttpRequestMessage(method, uri) { Content = content };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        return await client.SendAsync(request, completion, cancellationToken);
+        return await httpClient.SendAsync(request, completion, cancellationToken);
     }
 
     private static async Task<JsonDocument>
@@ -343,7 +421,7 @@ public sealed class KeycloakAccountRevoker(HttpClient client, KeycloakRevocation
     }
 
     /// <inheritdoc />
-    public void Dispose() => client.Dispose();
+    public void Dispose() => this.directClient?.Dispose();
 
     private static KeycloakRevocationFailure Failure(HttpStatusCode status) =>
         status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden

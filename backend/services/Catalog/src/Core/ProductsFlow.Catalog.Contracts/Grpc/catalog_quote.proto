@@ -8,6 +8,20 @@ package productsflow.catalog.v1;
 service CatalogQuoteService {
   // Возвращает авторитетную цену в копейках и описание активного товара для оформления заказа.
   rpc GetCheckoutQuote (GetCheckoutQuoteRequest) returns (GetCheckoutQuoteReply);
+  // Возвращает авторитетные цены для пакета позиций корзины за один сетевой HTTP/2 roundtrip.
+  rpc GetCheckoutQuotesBatch (GetCheckoutQuotesBatchRequest) returns (GetCheckoutQuotesBatchReply);
+}
+
+// Пакетный запрос котировок позиций корзины на этапе checkout.
+message GetCheckoutQuotesBatchRequest {
+  // Список позиций корзины (от 1 до 100 уникальных товаров).
+  repeated GetCheckoutQuoteRequest items = 1;
+}
+
+// Пакетный ответ авторитетных котировок для оформления заказа.
+message GetCheckoutQuotesBatchReply {
+  // Авторитетные котировки в порядке позиций запроса.
+  repeated GetCheckoutQuoteReply quotes = 1;
 }
 
 // Запрос котировки товара на этапе checkout.

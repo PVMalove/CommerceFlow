@@ -50,6 +50,52 @@ public sealed class CatalogQuoteGrpcService(
         };
     }
 
+    /// <inheritdoc />
+    public override async Task<GetCheckoutQuotesBatchReply> GetCheckoutQuotesBatch(
+        GetCheckoutQuotesBatchRequest request,
+        ServerCallContext context)
+    {
+        if (request.Items.Count is 0 or > 100)
+        {
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "invalid_batch_size"));
+        }
+
+        var actor = actors.Required(context.GetHttpContext());
+        var seenProducts = new HashSet<Guid>(request.Items.Count);
+        var reply = new GetCheckoutQuotesBatchReply();
+
+        foreach (var item in request.Items)
+        {
+            if (!Guid.TryParse(item.ProductId, out var productId)
+                || productId == Guid.Empty
+                || !seenProducts.Add(productId))
+            {
+                throw new RpcException(new Status(StatusCode.InvalidArgument, "invalid_product_id"));
+            }
+
+            var result = await handler.Handle(
+                new GetCheckoutQuoteQuery(productId, item.Quantity, actor),
+                context.CancellationToken);
+
+            if (result.IsFailure)
+            {
+                throw ToRpcException(result.Error);
+            }
+
+            var quote = result.Value;
+            reply.Quotes.Add(new GetCheckoutQuoteReply
+            {
+                ProductId = quote.ProductId.ToString("D"),
+                Description = quote.Description,
+                UnitPriceKopecks = quote.UnitPriceKopecks,
+                Quantity = quote.Quantity,
+                DiscountAmount = quote.DiscountAmount
+            });
+        }
+
+        return reply;
+    }
+
     internal static RpcException ToRpcException(DomainError error)
     {
         if (string.Equals(error.Code, "IDENTITY_UNAVAILABLE", StringComparison.Ordinal))

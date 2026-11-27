@@ -168,9 +168,23 @@ public sealed class SupportArchitectureTests
 
         ValidateHostGraph(services => services.AddSupportHostApi(configuration));
         ValidateHostGraph(services => services.AddSupportMigrator(configuration));
-        ValidateHostGraph(services => services.AddSupportTicketWorker(configuration));
-        ValidateHostGraph(services => services.AddSupportVoiceWorker(configuration));
-        ValidateHostGraph(services => services.AddSupportTelegramWorker(configuration));
+        ValidateHostGraph(services => services.AddSupportTicketWorker(configuration), provider =>
+        {
+            Assert.IsType<SupportPostgresOutboxTransactionFactory>(provider.GetRequiredService<ProductsFlow.Kernel.Platform.Outbox.IOutboxTransactionFactory>());
+            Assert.IsType<SupportRabbitMqOutboxTransport>(provider.GetRequiredService<ProductsFlow.Kernel.Platform.Outbox.IOutboxTransport>());
+            Assert.NotNull(provider.GetRequiredService<SupportReadyIntakeProcessorService>());
+        });
+        ValidateHostGraph(services => services.AddSupportVoiceWorker(configuration), provider =>
+        {
+            using var scope = provider.CreateScope();
+            Assert.IsType<PostgresSupportVoiceJobProcessor>(scope.ServiceProvider.GetRequiredService<ISupportVoiceJobProcessor>());
+        });
+        ValidateHostGraph(services => services.AddSupportTelegramWorker(configuration), provider =>
+        {
+            using var scope = provider.CreateScope();
+            Assert.IsType<PostgresSupportTelegramUpdateHandler>(scope.ServiceProvider.GetRequiredService<ISupportTelegramUpdateHandler>());
+            Assert.IsType<PostgresSupportTelegramNotificationDispatcher>(scope.ServiceProvider.GetRequiredService<ISupportTelegramNotificationDispatcher>());
+        });
     }
 
     /// <summary>
@@ -265,7 +279,7 @@ public sealed class SupportArchitectureTests
         Assert.Equal(16, provider.GetServices<IEndpoint>().Count());
     }
 
-    private static void ValidateHostGraph(Action<IServiceCollection> configure)
+    private static void ValidateHostGraph(Action<IServiceCollection> configure, Action<ServiceProvider>? assert = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -276,6 +290,7 @@ public sealed class SupportArchitectureTests
             ValidateOnBuild = true,
             ValidateScopes = true
         });
+        assert?.Invoke(provider);
     }
 
     private static string[] GetReferencedAssemblyNames(Assembly assembly) =>

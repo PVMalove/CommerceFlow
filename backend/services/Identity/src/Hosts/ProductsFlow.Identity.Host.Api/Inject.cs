@@ -11,6 +11,7 @@ using ProductsFlow.Identity.Infrastructure;
 using ProductsFlow.Identity.Infrastructure.Observability;
 using ProductsFlow.Identity.Persistence.Postgres;
 using ProductsFlow.Observability;
+using ProductsFlow.Observability.Hardening;
 using ProductsFlow.Observability.Middleware;
 using ProductsFlow.Security.Identity;
 
@@ -65,6 +66,7 @@ public static class Inject
         services.AddKeycloakTokenVerification(authority, audience, effectiveAllowLoopback);
 
         services.AddIdentityApiTransport(audience, profile, profileParties);
+        services.AddProductsFlowWebHardening(configuration);
 
         services.AddProductsFlowWebObservability(
             configuration,
@@ -144,6 +146,7 @@ public static class Inject
 
         app.UseMiddleware<RequestContextMiddleware>();
         app.UseExceptionHandler();
+        app.UseProductsFlowWebHardening();
         app.UseRouting();
         app.UseAuthentication();
         app.UseAuthorization();

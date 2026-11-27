@@ -1,0 +1,73 @@
+{{- if .Values.pdb.enabled }}
+{{- if .Values.api.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "inventory.fullname" . }}-api-pdb
+  labels:
+    {{- include "inventory.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "inventory.fullname" . }}-api
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  minAvailable: {{ .Values.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "inventory.fullname" . }}-api
+      app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
+{{- if .Values.sagaWorker.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "inventory.fullname" . }}-saga-worker-pdb
+  labels:
+    {{- include "inventory.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "inventory.fullname" . }}-saga-worker
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  minAvailable: {{ .Values.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "inventory.fullname" . }}-saga-worker
+      app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
+{{- if .Values.outboxWorker.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "inventory.fullname" . }}-outbox-worker-pdb
+  labels:
+    {{- include "inventory.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "inventory.fullname" . }}-outbox-worker
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  minAvailable: {{ .Values.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "inventory.fullname" . }}-outbox-worker
+      app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
+{{- if .Values.readModelWorker.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "inventory.fullname" . }}-readmodel-worker-pdb
+  labels:
+    {{- include "inventory.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "inventory.fullname" . }}-readmodel-worker
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  minAvailable: {{ .Values.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "inventory.fullname" . }}-readmodel-worker
+      app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
+{{- end }}

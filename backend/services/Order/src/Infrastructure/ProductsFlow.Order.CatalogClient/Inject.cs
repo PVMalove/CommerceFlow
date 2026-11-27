@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using ProductsFlow.Kernel.Platform.Resilience;
 using ProductsFlow.Order.Application.Abstractions;
 
 namespace ProductsFlow.Order.CatalogClient;
@@ -39,7 +40,8 @@ public static class Inject
             .Bind(configuration.GetSection(sectionName))
             .ValidateDataAnnotations()
             .Validate(
-                options => IsValidCatalogAddress(options.BaseAddress),
+                options => IsValidCatalogAddress(options.BaseAddress)
+                           && (options.GrpcAddress is null || IsValidCatalogAddress(options.GrpcAddress)),
                 "Catalog requires an absolute HTTP(S) address without credentials, query or fragment.")
             .ValidateOnStart();
 
@@ -48,7 +50,11 @@ public static class Inject
             optionsBuilder.Configure(configureOptions);
         }
 
-        return services.AddHttpClient<ICheckoutQuoteProvider, HttpCheckoutQuoteProvider>((serviceProvider, client) =>
+        services.AddSingleton<GrpcCheckoutQuoteProvider>();
+
+        var catalogCircuitBreaker = new ProductsFlowCircuitBreaker("order-catalog");
+
+        var builder = services.AddHttpClient<HttpCheckoutQuoteProvider>((serviceProvider, client) =>
             {
                 var options = serviceProvider
                     .GetRequiredService<IOptionsMonitor<OrderCatalogClientOptions>>()
@@ -72,7 +78,22 @@ public static class Inject
                     UseCookies = false
                 };
             })
+            .AddHttpMessageHandler(() => new ProductsFlowHttpResilienceHandler(
+                catalogCircuitBreaker,
+                new ProductsFlowHttpResilienceOptions { MaxRetries = 2, RetryOnlyIdempotentMethods = true }))
             .RedactLoggedHeaders(redactedHeaders);
+
+        services.AddTransient<ICheckoutQuoteProvider>(serviceProvider =>
+        {
+            var options = serviceProvider
+                .GetRequiredService<IOptionsMonitor<OrderCatalogClientOptions>>()
+                .CurrentValue;
+            return options.GrpcAddress is not null
+                ? serviceProvider.GetRequiredService<GrpcCheckoutQuoteProvider>()
+                : serviceProvider.GetRequiredService<HttpCheckoutQuoteProvider>();
+        });
+
+        return builder;
     }
 
     /// <summary>

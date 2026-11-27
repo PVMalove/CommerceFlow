@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using ProductsFlow.Catalog.Application.Abstractions;
 using ProductsFlow.Catalog.Application.Pagination;
+using ProductsFlow.Kernel.Platform.Resilience;
 using StackExchange.Redis;
 
 namespace ProductsFlow.Catalog.Search;
@@ -49,6 +50,8 @@ public static class Inject
             optionsBuilder.Configure(configureOptions);
         }
 
+        var openSearchCircuitBreaker = new ProductsFlowCircuitBreaker("catalog-opensearch");
+
         services.AddHttpClient<OpenSearchProductSearch>((provider, client) =>
             {
                 var options = provider.GetRequiredService<IOptionsMonitor<CatalogSearchOptions>>().CurrentValue;
@@ -61,7 +64,10 @@ public static class Inject
                 PooledConnectionLifetime = TimeSpan.FromMinutes(2),
                 AllowAutoRedirect = false,
                 UseCookies = false
-            });
+            })
+            .AddHttpMessageHandler(() => new ProductsFlowHttpResilienceHandler(
+                openSearchCircuitBreaker,
+                new ProductsFlowHttpResilienceOptions { MaxRetries = 2, RetryOnlyIdempotentMethods = true }));
 
         services.AddTransient<IProductSearchReader>(provider => provider.GetRequiredService<OpenSearchProductSearch>());
         services.AddTransient<IProductSearchIndexer>(provider =>

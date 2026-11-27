@@ -23,6 +23,26 @@ public sealed class OrderCatalogClientOptions
     }
 
     /// <summary>
+    /// Опциональный HTTP/2 gRPC-адрес <c>CatalogQuoteService</c> (например, <c>http://catalog-service:8081</c>).
+    /// При указании используется пакетный HTTP/2 gRPC-клиент вместо REST HTTP/1.1.
+    /// </summary>
+    public Uri? GrpcAddress
+    {
+        get;
+        set;
+    }
+
+    /// <summary>
+    /// Максимальный параллелизм при пакетном REST-запросе котировок (когда <see cref="GrpcAddress"/> не задан).
+    /// </summary>
+    [Range(1, 32)]
+    public int MaxBatchConcurrency
+    {
+        get;
+        set;
+    } = 8;
+
+    /// <summary>
     /// Общий таймаут ожидания заголовков и тела ответа Catalog в секундах.
     /// </summary>
     [Range(1, 60)]

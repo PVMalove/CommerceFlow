@@ -6,6 +6,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using ProductsFlow.Kernel.Platform.Outbox;
+using ProductsFlow.Kernel.Platform.Resilience;
 using ProductsFlow.Messaging.RabbitMq;
 using ProductsFlow.Persistence.Postgres.Outbox;
 using ProductsFlow.Security.Identity;
@@ -314,20 +315,31 @@ public static class SupportInfrastructure
                     "Keycloak token exchange requires the realm, Support client credentials and a separate profile audience.")
                 .ValidateOnStart();
 
+            var exchangeCircuitBreaker = new ProductsFlowCircuitBreaker("support-keycloak-exchange");
             services.AddHttpClient<SupportKeycloakTokenExchange>(client =>
             {
                 client.Timeout = TimeSpan.FromSeconds(3);
                 client.MaxResponseContentBufferSize = 64 * 1024;
                 client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
-            }).ConfigurePrimaryHttpMessageHandler(NoRedirectsSockets).RemoveAllLoggers();
+            }).ConfigurePrimaryHttpMessageHandler(NoRedirectsSockets)
+            .AddHttpMessageHandler(() => new ProductsFlowHttpResilienceHandler(
+                exchangeCircuitBreaker,
+                new ProductsFlowHttpResilienceOptions { MaxRetries = 0 }))
+            .RemoveAllLoggers();
         }
 
+        services.AddSingleton<SupportIdentityResolutionCache>();
+        var identityCircuitBreaker = new ProductsFlowCircuitBreaker("support-identity");
         services.AddHttpClient<ISupportIdentity, SupportIdentityGateway>(client =>
         {
             client.BaseAddress = identityUri;
             client.Timeout = TimeSpan.FromSeconds(5);
             client.MaxResponseContentBufferSize = 64 * 1024;
-        }).ConfigurePrimaryHttpMessageHandler(NoRedirectsSockets).RemoveAllLoggers();
+        }).ConfigurePrimaryHttpMessageHandler(NoRedirectsSockets)
+        .AddHttpMessageHandler(() => new ProductsFlowHttpResilienceHandler(
+            identityCircuitBreaker,
+            new ProductsFlowHttpResilienceOptions { MaxRetries = 2, RetryOnlyIdempotentMethods = true }))
+        .RemoveAllLoggers();
     }
 
     private static string ReadSetting(IConfiguration settings, string name)

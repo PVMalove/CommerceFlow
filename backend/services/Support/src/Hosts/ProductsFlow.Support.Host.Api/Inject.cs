@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using ProductsFlow.Observability;
+using ProductsFlow.Observability.Hardening;
 using ProductsFlow.Observability.Middleware;
 using ProductsFlow.Support.Application;
 using ProductsFlow.Support.Application.Decorators;
@@ -112,6 +113,7 @@ public static class Inject
         services.AddSupportRedisRealtime(configuration);
         services.AddSupportIdentityClient(configuration);
         services.AddSupportApiTransport();
+        services.AddProductsFlowWebHardening(configuration);
 
         services.AddProductsFlowWebObservability(
             configuration,
@@ -164,6 +166,7 @@ public static class Inject
 
         app.UseMiddleware<RequestContextMiddleware>();
         app.UseMiddleware<SupportExceptionMiddleware>();
+        app.UseProductsFlowWebHardening();
         app.UseRouting();
 
         if (mapApplicationEndpoints)

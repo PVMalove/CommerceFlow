@@ -3,22 +3,34 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: {{ include "inventory.fullname" . }}-migrator-{{ .Release.Revision }}
+  labels:
+    {{- include "inventory.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "inventory.fullname" . }}-migrator
+    app.kubernetes.io/component: migrator
   annotations:
     argocd.argoproj.io/hook: PreSync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
 spec:
-  backoffLimit: 3
-  ttlSecondsAfterFinished: 600
+  backoffLimit: {{ .Values.migrator.backoffLimit }}
+  ttlSecondsAfterFinished: {{ .Values.migrator.ttlSecondsAfterFinished }}
   template:
+    metadata:
+      labels:
+        {{- include "inventory.labels" . | nindent 8 }}
+        app.kubernetes.io/name: {{ include "inventory.fullname" . }}-migrator
+        app.kubernetes.io/component: migrator
     spec:
       restartPolicy: OnFailure
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       securityContext:
-        runAsNonRoot: true
-        seccompProfile:
-          type: RuntimeDefault
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:
         - name: migrator
-          image: "{{ .Values.global.imageRegistry }}/{{ .Values.migrator.imageRepository }}:{{ .Values.global.imageTag }}"
+          image: {{ include "inventory.image" (dict "root" . "repository" .Values.migrator.imageRepository) | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
           args:
             {{- toYaml .Values.migrator.args | nindent 12 }}
           env:
@@ -30,15 +42,16 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.secrets.dbMigratorSecretName }}
-                  key: connection-string
+                  key: {{ .Values.secrets.dbConnectionStringKey }}
             - name: InventoryMongo__ConnectionString
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.secrets.mongoMigratorSecretName }}
-                  key: connection-string
+                  key: {{ .Values.secrets.dbConnectionStringKey }}
+            - name: InventoryMongo__DatabaseName
+              value: {{ .Values.config.mongoDatabaseName | quote }}
+          resources:
+            {{- toYaml .Values.migrator.resources | nindent 12 }}
           securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
 {{- end }}

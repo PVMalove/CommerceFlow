@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using ProductsFlow.Observability;
+using ProductsFlow.Observability.Hardening;
 using ProductsFlow.Observability.Middleware;
 using ProductsFlow.Order.Application;
 using ProductsFlow.Order.Application.Abstractions;
@@ -91,6 +92,7 @@ public static class Inject
         }
 
         services.AddOrderApiTransport();
+        services.AddProductsFlowWebHardening(configuration);
 
         services.AddProductsFlowWebObservability(
             configuration,
@@ -163,6 +165,7 @@ public static class Inject
 
         app.UseMiddleware<RequestContextMiddleware>();
         app.UseMiddleware<OrderExceptionMiddleware>();
+        app.UseProductsFlowWebHardening();
         app.UseRouting();
         app.UseAuthentication();
         app.UseAuthorization();
