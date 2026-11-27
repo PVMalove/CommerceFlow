@@ -1,0 +1,46 @@
+{{- if .Values.migrator.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "support.fullname" . }}-migrator-{{ .Release.Revision }}
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrator
+          image: "{{ .Values.global.imageRegistry }}/{{ .Values.migrator.imageRepository }}:{{ .Values.global.imageTag }}"
+          args:
+            {{- toYaml .Values.migrator.args | nindent 12 }}
+          env:
+            - name: DOTNET_gcServer
+              value: "0"
+            - name: DOTNET_GCHeapHardLimitPercent
+              value: {{ include "support.gcHeapHardLimitPercentHex" . | quote }}
+            - name: SupportPostgres__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.dbMigratorSecretName }}
+                  key: connection-string
+            - name: SupportAudio__Endpoint
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.audioSecretName }}
+                  key: endpoint
+            - name: SupportAudio__BucketName
+              value: {{ .Values.config.audioBucketName | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+{{- end }}

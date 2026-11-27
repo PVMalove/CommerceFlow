@@ -230,12 +230,13 @@ public sealed class PaymentAuthorization
     }
 
     /// <summary>
-    /// Сверяет неизвестное списание с PSP; отсутствие списания возвращает авторизацию в доступное для повторной попытки состояние.
+    /// Применяет ответ PSP к попытке списания, ожидающей сверки.
+    /// Подтверждённое отсутствие списания разрешает новую попытку, а неопределённый ответ оставляет текущую попытку в ожидании.
     /// </summary>
-    /// <param name="key">Ключ идемпотентности операции.</param>
-    /// <param name="outcome">Подтверждённый результат операции PSP.</param>
-    /// <returns>Успех либо доменная ошибка; при отказе состояние агрегата не изменяется.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">Передан неизвестный результат сверки PSP.</exception>
+    /// <param name="key">Ключ идемпотентности исходной попытки списания.</param>
+    /// <param name="outcome">Ответ PSP на запрос сверки, в том числе <see cref="PspCaptureLookupOutcome.Unknown"/>.</param>
+    /// <returns>Успех обработки ответа либо доменная ошибка. Итог списания отражает <see cref="Status"/>.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">Для ожидающей попытки передано недопустимое значение <paramref name="outcome"/>.</exception>
     public UnitResult<DomainError> ReconcileCapture(string key, PspCaptureLookupOutcome outcome)
     {
         if (string.IsNullOrWhiteSpace(key))
@@ -257,6 +258,7 @@ public sealed class PaymentAuthorization
         {
             PspCaptureLookupOutcome.Captured => PaymentAuthorizationStatus.Captured,
             PspCaptureLookupOutcome.NotFound => PaymentAuthorizationStatus.Authorized,
+            PspCaptureLookupOutcome.Unknown => PaymentAuthorizationStatus.CaptureUnknown,
             _ => throw new ArgumentOutOfRangeException(nameof(outcome))
         };
         return UnitResult.Success<DomainError>();

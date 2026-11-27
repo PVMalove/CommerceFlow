@@ -6,12 +6,17 @@ namespace ProductsFlow.Payment.Domain.ValueObjects;
 public enum PspCaptureLookupOutcome
 {
     /// <summary>
-    /// Списание подтверждено.
+    /// Провайдер подтвердил списание.
     /// </summary>
     Captured,
 
     /// <summary>
-    /// Запрошенная запись или операция не найдена.
+    /// Провайдер подтвердил отсутствие списания по этому ключу. После этого можно начать новую попытку.
     /// </summary>
-    NotFound
+    NotFound,
+    
+    /// <summary>
+    /// Провайдер пока не может подтвердить ни списание, ни его отсутствие. Нужна следующая сверка.
+    /// </summary>
+    Unknown
 }

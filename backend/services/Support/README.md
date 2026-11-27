@@ -35,15 +35,14 @@ docker compose -p productsflow-support up -d --build
 
 В Compose API и worker запускаются как самостоятельные .NET-процессы из одного образа. API сохраняет поддержку `Support__Mode=all` для локального запуска одним процессом. Конфигурация обоих процессов приведена в `compose.yml`.
 
-## Структура .NET
+## Структура .NET (3 зоны, 5 хостов Bulkhead)
 
-| Проект | Ответственность |
-| --- | --- |
-| `Domain` | `Ticket`, правила переходов, переписки и модерации, доменные события |
-| `Application` | Прикладные сценарии истории, переписки и модерации, модели ответа и порты |
-| `Infrastructure` | PostgreSQL, EF-конфигурации и миграции, импорт, inbox/outbox, MinIO, Redis и адаптеры Identity-событий, Telegram и Whisper |
-| `Api` | HTTP и WebSocket, проверка доступа, конверты и регистрация зависимостей |
-| `Worker` | Самостоятельный запуск фоновых обработчиков |
+| Зона | Проекты | Ответственность |
+| --- | --- | --- |
+| `src/Core/` | `ProductsFlow.Support.Domain`, `ProductsFlow.Support.Application` | Чистый домен `Ticket` (без `UtcNow`, с `TicketId`/`TicketMessageId`/`TicketSubject`/`TicketMessageBody` и ленивым буфером событий) и CQRS-слой на `Scrutor` (`Logging -> Metrics -> Validation -> Handler`) с 11 `Singleton`-валидаторами `FluentValidation` |
+| `src/Infrastructure/` | `Persistence.Postgres`, `Storage.Audio`, `Realtime.Redis`, `Telegram`, `IdentityClient`, переходный `Infrastructure` | Пять узких адаптеров для PostgreSQL (`SearchPath = support,public`), MinIO/S3 + Python Whisper, Redis Streams/PubSub, Telegram Bot API (с защитой от path traversal) и Identity JWT/Token Exchange |
+| `src/Hosts/` | `Host.Api`, `Host.Migrator`, `Host.TicketWorker`, `Host.VoiceWorker`, `Host.TelegramWorker` | Пять изолированных образов: HTTP/WebSocket API (16 REPR `IEndpoint`, `/health/live`, `/health/ready`), PreSync CLI мигратор (Workstation GC), масштабируемые `TicketWorker` и `VoiceWorker`, а также одноэкземплярный `TelegramWorker` (`replicas: 1`, `Recreate`) |
+| `tests/` | `Domain.Tests`, `Application.Tests`, `Infrastructure.Tests` | Unit-тесты домена, CQRS-конвейера, адаптеров, воркеров, архитектурные стражи и проверка Ops-манифестов (`Dockerfile`, `k8s/`, `helm/`, `ci/Jenkinsfile`) |
 
 ## История, переписка и приватность
 
@@ -58,8 +57,9 @@ Worker подписывается на `user.deleted.v1` в обменнике `
 Миграции добавляют схему для истории и приватности поверх существующих карточек .NET. Для импорта задайте `ConnectionStrings__Support` для назначения и `ConnectionStrings__LegacySupport` для исходной PostgreSQL со схемой Python Support (`public.tickets` и `public.ticket_messages`). Команды выполняются из корня репозитория:
 
 ```bash
-dotnet run --project backend/services/Support/src/ProductsFlow.Support.Api -- --migrate
-dotnet run --project backend/services/Support/src/ProductsFlow.Support.Api -- --import-python-history
+dotnet run --project backend/services/Support/src/Hosts/ProductsFlow.Support.Host.Migrator -- --migrate
+dotnet run --project backend/services/Support/src/Hosts/ProductsFlow.Support.Host.Migrator -- --prepare-audio
+dotnet run --project backend/services/Support/src/Hosts/ProductsFlow.Support.Host.Migrator -- --import-python-history
 ```
 
 Импорт читает согласованный снимок исходной базы в режиме только чтения. Он сохраняет ID, даты, статусы и признаки модерации. Уже перенесённые обращения остаются как есть при повторном запуске, чтобы импорт не затёр новую переписку. При переключении прекратите запись в Python Support перед импортом, чтобы выбрать окончательный снимок. Проверяйте команду на копии данных перед переключением рабочего сервиса.

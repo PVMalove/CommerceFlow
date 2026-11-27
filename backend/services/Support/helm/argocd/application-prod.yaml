@@ -1,0 +1,24 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: productsflow-support-prod
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/PVMalove/ProductsFlow.git
+    targetRevision: main
+    path: backend/services/Support/helm/support
+    helm:
+      releaseName: support
+      valueFiles:
+        - values.yaml
+        - values-prod.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: productsflow-prod
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=true

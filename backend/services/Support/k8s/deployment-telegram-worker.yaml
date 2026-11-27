@@ -1,0 +1,64 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: support-telegram-worker
+  labels:
+    app.kubernetes.io/name: support-telegram-worker
+    app.kubernetes.io/part-of: productsflow-support
+spec:
+  # Строго 1 реплика + Recreate: два параллельных поллера вызывают Telegram 409 Conflict на getUpdates
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: support-telegram-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: support-telegram-worker
+        app.kubernetes.io/part-of: productsflow-support
+    spec:
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: support-telegram-worker
+          image: ghcr.io/pvmalove/productsflow/support-telegram-worker:latest
+          env:
+            - name: DOTNET_gcServer
+              value: "1"
+            - name: DOTNET_GCDynamicAdaptationMode
+              value: "1"
+            - name: DOTNET_GCHeapHardLimitPercent
+              value: "0x4B"
+            - name: SupportPostgres__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: support-db-runtime-secret
+                  key: connection-string
+            - name: SupportTelegram__BotToken
+              valueFrom:
+                secretKeyRef:
+                  name: support-telegram-secret
+                  key: bot-token
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

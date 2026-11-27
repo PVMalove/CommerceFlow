@@ -1,0 +1,53 @@
+global:
+  imageRegistry: ghcr.io/pvmalove/productsflow
+  imageTag: latest
+  imagePullPolicy: IfNotPresent
+  gcHeapHardLimitPercent: 75
+  gcDynamicAdaptationMode: "1"
+  terminationGracePeriodSeconds: 30
+  preStopSleepSeconds: 5
+  shutdownTimeoutSeconds: "20"
+
+secrets:
+  dbRuntimeSecretName: support-db-runtime-secret
+  dbMigratorSecretName: support-db-migrator-secret
+  rabbitMqSecretName: support-rabbitmq-secret
+  redisSecretName: support-redis-secret
+  audioSecretName: support-audio-secret
+  telegramSecretName: support-telegram-secret
+
+config:
+  environment: Production
+  rabbitMqAddress: amqp://rabbitmq:5672/
+  redisBoardChannel: support:board:events
+  redisVoiceStreamKey: support:voice:jobs
+  audioBucketName: support-audio
+  whisperBaseAddress: http://support-whisper:8090
+  identityBaseAddress: https://identity.productsflow.local
+
+api:
+  enabled: true
+  replicaCount: 2
+  imageRepository: support-api
+
+migrator:
+  enabled: true
+  imageRepository: support-migrator
+  args: ["--migrate", "--prepare-audio"]
+
+ticketWorker:
+  enabled: true
+  replicaCount: 2
+  imageRepository: support-ticket-worker
+
+voiceWorker:
+  enabled: true
+  replicaCount: 2
+  imageRepository: support-voice-worker
+
+telegramWorker:
+  enabled: true
+  # Обязательно ровно 1 реплика со стратегией Recreate, чтобы исключить 409 getUpdates в Telegram Bot API
+  replicaCount: 1
+  strategy: Recreate
+  imageRepository: support-telegram-worker
