@@ -1,0 +1,101 @@
+syntax = "proto3";
+
+package productsflow.catalog.v1;
+
+import "money.proto";
+
+option csharp_namespace = "ProductsFlow.Catalog.Contracts.Grpc";
+
+// Чтение витрины с публичной видимостью. Сервисный клиент предъявляет
+// транспортные credentials. Токен покупателя для этих методов не требуется.
+service CatalogReadService {
+  rpc ListProductCards(ListProductCardsRequest) returns (ListProductCardsResponse);
+  rpc GetProductCard(GetProductCardRequest) returns (ProductCard);
+  rpc SearchProducts(SearchProductsRequest) returns (SearchProductsResponse);
+
+  // Дополнительный вызов BFF при включённом обогащении корзины.
+  rpc BatchGetCartProducts(BatchGetCartProductsRequest) returns (BatchGetCartProductsResponse);
+}
+
+enum CatalogSort {
+  CATALOG_SORT_UNSPECIFIED = 0; // По умолчанию NEWEST.
+  CATALOG_SORT_NEWEST = 1;
+  CATALOG_SORT_PRICE_ASC = 2;
+  CATALOG_SORT_PRICE_DESC = 3;
+  CATALOG_SORT_POPULAR = 4;
+}
+
+enum SearchSort {
+  SEARCH_SORT_UNSPECIFIED = 0; // По умолчанию RELEVANCE.
+  SEARCH_SORT_RELEVANCE = 1;
+  SEARCH_SORT_NEWEST = 2;
+  SEARCH_SORT_PRICE_ASC = 3;
+  SEARCH_SORT_PRICE_DESC = 4;
+}
+
+message ListProductCardsRequest {
+  optional string category = 1;
+  optional int64 min_price_minor = 2;
+  optional int64 max_price_minor = 3;
+  bool only_in_stock = 4;
+  CatalogSort sort = 5;
+  optional uint32 limit = 6; // 1–50. При отсутствии применяется 20.
+  optional string after = 7;
+}
+
+message GetProductCardRequest {
+  string product_id = 1; // UUID.
+}
+
+message SearchProductsRequest {
+  string query = 1; // 1–128 символов после обрезки крайних пробелов.
+  optional string category = 2;
+  optional int64 min_price_minor = 3;
+  optional int64 max_price_minor = 4;
+  SearchSort sort = 5;
+  optional uint32 limit = 6; // 1–50. При отсутствии применяется 20.
+  optional string after = 7;
+}
+
+message ProductSummary {
+  string product_id = 1;
+  string name = 2;
+  string category = 3;
+  productsflow.common.v1.Money price = 4;
+  optional string image_url = 5;
+}
+
+message CatalogItem {
+  ProductSummary product = 1;
+  bool in_stock = 2; // Значение проекции для отображения.
+}
+
+message ProductCard {
+  CatalogItem item = 1;
+  string description = 2;
+}
+
+message ListProductCardsResponse {
+  repeated CatalogItem items = 1;
+  optional string next_cursor = 2; // Отсутствует на последней странице.
+}
+
+message SearchProductsResponse {
+  repeated ProductSummary items = 1;
+  optional string next_cursor = 2;
+}
+
+message BatchGetCartProductsRequest {
+  repeated string product_ids = 1; // От 1 до 100 различных UUID.
+}
+
+message CartProductSummary {
+  string product_id = 1;
+  string name = 2;
+  optional string image_url = 3;
+}
+
+message BatchGetCartProductsResponse {
+  // Отсутствующие и скрытые товары пропускаются. Сопоставление по product_id.
+  repeated CartProductSummary items = 1;
+}

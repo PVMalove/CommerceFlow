@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package productsflow.identity.v1;
+
+option csharp_namespace = "ProductsFlow.Identity.Contracts.Grpc";
+
+service IdentityProfileService {
+  // Субъект берётся из делегированного access token для identity-profile.
+  rpc GetCurrentUserProfile(GetCurrentUserProfileRequest) returns (UserProfile);
+}
+
+message GetCurrentUserProfileRequest {}
+
+message UserProfile {
+  string user_id = 1; // UUID доменного профиля (pf_user_id).
+  string role = 2;
+  bool is_active = 3;
+}
