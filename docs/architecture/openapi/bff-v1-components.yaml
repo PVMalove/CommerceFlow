@@ -1,0 +1,1146 @@
+components:
+  schemas:
+    Money:
+      type: object
+      required:
+      - amount_minor
+      - currency
+      properties:
+        amount_minor:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        currency:
+          type: string
+          const: RUB
+    SearchItem:
+      type: object
+      required:
+      - product_id
+      - name
+      - category
+      - price
+      - image_url
+      properties:
+        product_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        category:
+          type: string
+        price:
+          $ref: '#/components/schemas/Money'
+        image_url:
+          type:
+          - string
+          - 'null'
+          format: uri
+    CatalogItem:
+      allOf:
+      - $ref: '#/components/schemas/SearchItem'
+      - type: object
+        required:
+        - in_stock
+        properties:
+          in_stock:
+            type: boolean
+            description: Наличие по проекции Catalog.
+    ProductDetails:
+      allOf:
+      - $ref: '#/components/schemas/CatalogItem'
+      - type: object
+        required:
+        - description
+        properties:
+          description:
+            type: string
+    Profile:
+      type: object
+      required:
+      - user_id
+      - role
+      - is_active
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        role:
+          type: string
+        is_active:
+          type: boolean
+    CartProduct:
+      type: object
+      required:
+      - name
+      - image_url
+      properties:
+        name:
+          type: string
+        image_url:
+          type:
+          - string
+          - 'null'
+          format: uri
+    CartLine:
+      type: object
+      required:
+      - line_id
+      - product_id
+      - quantity
+      - locked
+      - unavailable_reason
+      properties:
+        line_id:
+          type: string
+          format: uuid
+        product_id:
+          type: string
+          format: uuid
+        quantity:
+          type: integer
+          minimum: 1
+        locked:
+          type: boolean
+        unavailable_reason:
+          type:
+          - string
+          - 'null'
+    CartReadLine:
+      allOf:
+      - $ref: '#/components/schemas/CartLine'
+      - type: object
+        required: []
+        properties:
+          product:
+            oneOf:
+            - $ref: '#/components/schemas/CartProduct'
+            - type: 'null'
+            description: Поле добавляется только при включённом обогащении.
+    Cart:
+      type: object
+      required:
+      - cart_id
+      - has_locked_lines
+      - lines
+      properties:
+        cart_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        has_locked_lines:
+          type: boolean
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/CartLine'
+    CartRead:
+      type: object
+      required:
+      - cart_id
+      - has_locked_lines
+      - lines
+      properties:
+        cart_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        has_locked_lines:
+          type: boolean
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/CartReadLine'
+    CartReadMeta:
+      type: object
+      required: []
+      properties:
+        product_details_status:
+          type: string
+          const: unavailable
+          description: Пакетный запрос в Catalog завершился ошибкой.
+    OrderLine:
+      type: object
+      required:
+      - line_id
+      - product_id
+      - quantity
+      - unit_price
+      properties:
+        line_id:
+          type: string
+          format: uuid
+        product_id:
+          type: string
+          format: uuid
+        quantity:
+          type: integer
+          minimum: 1
+        unit_price:
+          $ref: '#/components/schemas/Money'
+    OrderStatus:
+      type: string
+      description: 'Значения v1: pending, completed, cancelled, expired и failed. Клиент поддерживает резервное
+        отображение неизвестных статусов.'
+      examples:
+      - pending
+      - completed
+      - cancelled
+      - expired
+      - failed
+    Order:
+      type: object
+      required:
+      - order_id
+      - status
+      - created_at
+      - total
+      - failure_code
+      - lines
+      properties:
+        order_id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        created_at:
+          type: string
+          format: date-time
+        total:
+          $ref: '#/components/schemas/Money'
+        failure_code:
+          type:
+          - string
+          - 'null'
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderLine'
+    AddCartLineRequest:
+      type: object
+      required:
+      - product_id
+      - quantity
+      properties:
+        product_id:
+          type: string
+          format: uuid
+        quantity:
+          type: integer
+          minimum: 1
+    UpdateCartLineRequest:
+      type: object
+      required:
+      - quantity
+      properties:
+        quantity:
+          type: integer
+          minimum: 1
+    CheckoutRequest:
+      type: object
+      required:
+      - payment_method_token
+      properties:
+        payment_method_token:
+          type: string
+          minLength: 1
+          writeOnly: true
+          description: Непрозрачный токен метода оплаты от PSP.
+    PageMeta:
+      type: object
+      required:
+      - next_cursor
+      properties:
+        next_cursor:
+          type:
+          - string
+          - 'null'
+    ErrorDetail:
+      type: object
+      required:
+      - field
+      - code
+      - message
+      properties:
+        field:
+          type: string
+        code:
+          type: string
+        message:
+          type: string
+    ErrorResponse:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          - message
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            details:
+              type: array
+              items:
+                $ref: '#/components/schemas/ErrorDetail'
+    ProductDetailsResponse:
+      type: object
+      required:
+      - data
+      - meta
+      properties:
+        data:
+          $ref: '#/components/schemas/ProductDetails'
+        meta:
+          type: object
+    ProfileResponse:
+      type: object
+      required:
+      - data
+      - meta
+      properties:
+        data:
+          $ref: '#/components/schemas/Profile'
+        meta:
+          type: object
+    CartResponse:
+      type: object
+      required:
+      - data
+      - meta
+      properties:
+        data:
+          $ref: '#/components/schemas/Cart'
+        meta:
+          type: object
+    CartReadResponse:
+      type: object
+      required:
+      - data
+      - meta
+      properties:
+        data:
+          $ref: '#/components/schemas/CartRead'
+        meta:
+          $ref: '#/components/schemas/CartReadMeta'
+    OrderResponse:
+      type: object
+      required:
+      - data
+      - meta
+      properties:
+        data:
+          $ref: '#/components/schemas/Order'
+        meta:
+          type: object
+    CatalogItemPage:
+      type: object
+      required:
+      - data
+      - meta
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/CatalogItem'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+    SearchItemPage:
+      type: object
+      required:
+      - data
+      - meta
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/SearchItem'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+  headers:
+    RequestId:
+      description: Идентификатор запроса для диагностики.
+      required: true
+      schema:
+        type: string
+      example: e657271e3da347fcac24ef9ad6aac3e4
+    NoStore:
+      description: Персональный ответ или ответ маршрута аутентификации.
+      required: true
+      schema:
+        type: string
+        const: no-store
+      example: no-store
+    RetryAfter:
+      description: Рекомендуемая пауза перед повтором в секундах.
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+      example: 15
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      description: Размер страницы.
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 50
+        default: 20
+      example: 20
+    Category:
+      name: category
+      in: query
+      description: Категория товара.
+      required: false
+      schema:
+        type: string
+      example: coffee
+    MinPrice:
+      name: min_price_minor
+      in: query
+      description: Минимальная цена в копейках.
+      required: false
+      schema:
+        type: integer
+        minimum: 0
+        maximum: 9007199254740991
+      example: 100000
+    MaxPrice:
+      name: max_price_minor
+      in: query
+      description: Максимальная цена в копейках.
+      required: false
+      schema:
+        type: integer
+        minimum: 0
+        maximum: 9007199254740991
+      example: 200000
+    After:
+      name: after
+      in: query
+      description: Непрозрачный курсор из meta.next_cursor.
+      required: false
+      schema:
+        type: string
+        minLength: 1
+      example: eyJwYWdlIjoyfQ.example
+    InStock:
+      name: only_in_stock
+      in: query
+      description: Только товары в наличии по проекции.
+      required: false
+      schema:
+        type: boolean
+        default: false
+      example: true
+    CatalogSort:
+      name: sort
+      in: query
+      description: Сортировка витрины.
+      required: false
+      schema:
+        type: string
+        enum:
+        - newest
+        - price_asc
+        - price_desc
+        - popular
+        default: newest
+      example: price_asc
+    SearchSort:
+      name: sort
+      in: query
+      description: Сортировка поиска.
+      required: false
+      schema:
+        type: string
+        enum:
+        - relevance
+        - newest
+        - price_asc
+        - price_desc
+        default: relevance
+      example: relevance
+    SearchQuery:
+      name: q
+      in: query
+      description: Поисковый запрос. Длина проверяется после обрезки крайних пробелов.
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+      example: кофе
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: UUID одной логической попытки checkout.
+      schema:
+        type: string
+        format: uuid
+      example: 9766f1bf-4bc3-4c25-a988-e75c013105a2
+    ProductId:
+      name: product_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+      example: 67998f9a-edef-43a5-90f7-e1343cb62633
+    LineId:
+      name: line_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+      example: 9105d600-15b2-4fa1-ae6c-262e92619734
+    OrderId:
+      name: order_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+      example: 143db123-bfff-4198-a0b2-fcebbd5dd0ff
+  responses:
+    InvalidInput:
+      description: Некорректный ввод.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            invalid_request:
+              $ref: '#/components/examples/InvalidInput_invalid_request'
+    InvalidCheckout:
+      description: Запрос checkout отклонён.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            invalid_checkout_request:
+              $ref: '#/components/examples/InvalidCheckout_invalid_checkout_request'
+            empty_cart:
+              $ref: '#/components/examples/InvalidCheckout_empty_cart'
+            invalid_checkout_quote:
+              $ref: '#/components/examples/InvalidCheckout_invalid_checkout_quote'
+    InvalidPage:
+      description: Некорректные параметры страницы или поиска.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            invalid_cursor:
+              $ref: '#/components/examples/InvalidPage_invalid_cursor'
+            invalid_request:
+              $ref: '#/components/examples/InvalidPage_invalid_request'
+    Unauthorized:
+      description: Нужна аутентификация.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            unauthorized:
+              $ref: '#/components/examples/Unauthorized_unauthorized'
+    Forbidden:
+      description: Действие запрещено.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            forbidden:
+              $ref: '#/components/examples/Forbidden_forbidden'
+    NotFound:
+      description: Ресурс отсутствует или скрыт политикой видимости.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            not_found:
+              $ref: '#/components/examples/NotFound_not_found'
+    LockedCart:
+      description: Корзина заблокирована оформлением заказа.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            cart_locked:
+              $ref: '#/components/examples/LockedCart_cart_locked'
+    CheckoutConflict:
+      description: Конфликт состояния заказа или ключа checkout.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            cart_locked:
+              $ref: '#/components/examples/CheckoutConflict_cart_locked'
+            idempotency_key_conflict:
+              $ref: '#/components/examples/CheckoutConflict_idempotency_key_conflict'
+    CancelConflict:
+      description: Заказ в состоянии, в котором отмена недоступна.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            order_not_cancellable:
+              $ref: '#/components/examples/CancelConflict_order_not_cancellable'
+    UnsupportedMediaType:
+      description: Тело запроса требует Content-Type application/json.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            unsupported_media_type:
+              $ref: '#/components/examples/UnsupportedMediaType_unsupported_media_type'
+    InvalidBody:
+      description: Тело не соответствует транспортной схеме.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            invalid_body:
+              $ref: '#/components/examples/InvalidBody_invalid_body'
+    InvalidCheckoutBody:
+      description: Тело checkout не соответствует транспортной схеме.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            invalid_body:
+              $ref: '#/components/examples/InvalidCheckoutBody_invalid_body'
+    RateLimited:
+      description: Исчерпана квота клиента.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            rate_limited:
+              $ref: '#/components/examples/RateLimited_rate_limited'
+    BadGateway:
+      description: Зависимость вернула некорректный ответ.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            invalid_upstream_response:
+              $ref: '#/components/examples/BadGateway_invalid_upstream_response'
+    Unavailable:
+      description: Зависимость недоступна или исчерпана ёмкость.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            service_unavailable:
+              $ref: '#/components/examples/Unavailable_service_unavailable'
+            overloaded:
+              $ref: '#/components/examples/Unavailable_overloaded'
+    Timeout:
+      description: Истёк дедлайн запроса.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            deadline_exceeded:
+              $ref: '#/components/examples/Timeout_deadline_exceeded'
+    CheckoutTimeout:
+      description: Истёк дедлайн. Если запрос был отправлен, результат может быть неизвестен. Повторите с теми же
+        ключом и телом.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            deadline_exceeded:
+              $ref: '#/components/examples/CheckoutTimeout_deadline_exceeded'
+    InvalidInputNoStore:
+      description: Некорректный ввод.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            invalid_request:
+              $ref: '#/components/examples/InvalidInput_invalid_request'
+    InvalidCheckoutNoStore:
+      description: Запрос checkout отклонён.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            invalid_checkout_request:
+              $ref: '#/components/examples/InvalidCheckout_invalid_checkout_request'
+            empty_cart:
+              $ref: '#/components/examples/InvalidCheckout_empty_cart'
+            invalid_checkout_quote:
+              $ref: '#/components/examples/InvalidCheckout_invalid_checkout_quote'
+    InvalidPageNoStore:
+      description: Некорректные параметры страницы или поиска.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            invalid_cursor:
+              $ref: '#/components/examples/InvalidPage_invalid_cursor'
+            invalid_request:
+              $ref: '#/components/examples/InvalidPage_invalid_request'
+    UnauthorizedNoStore:
+      description: Нужна аутентификация.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            unauthorized:
+              $ref: '#/components/examples/Unauthorized_unauthorized'
+    ForbiddenNoStore:
+      description: Действие запрещено.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            forbidden:
+              $ref: '#/components/examples/Forbidden_forbidden'
+    NotFoundNoStore:
+      description: Ресурс отсутствует или скрыт политикой видимости.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            not_found:
+              $ref: '#/components/examples/NotFound_not_found'
+    LockedCartNoStore:
+      description: Корзина заблокирована оформлением заказа.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            cart_locked:
+              $ref: '#/components/examples/LockedCart_cart_locked'
+    CheckoutConflictNoStore:
+      description: Конфликт состояния заказа или ключа checkout.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            cart_locked:
+              $ref: '#/components/examples/CheckoutConflict_cart_locked'
+            idempotency_key_conflict:
+              $ref: '#/components/examples/CheckoutConflict_idempotency_key_conflict'
+    CancelConflictNoStore:
+      description: Заказ в состоянии, в котором отмена недоступна.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            order_not_cancellable:
+              $ref: '#/components/examples/CancelConflict_order_not_cancellable'
+    UnsupportedMediaTypeNoStore:
+      description: Тело запроса требует Content-Type application/json.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            unsupported_media_type:
+              $ref: '#/components/examples/UnsupportedMediaType_unsupported_media_type'
+    InvalidBodyNoStore:
+      description: Тело не соответствует транспортной схеме.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            invalid_body:
+              $ref: '#/components/examples/InvalidBody_invalid_body'
+    InvalidCheckoutBodyNoStore:
+      description: Тело checkout не соответствует транспортной схеме.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            invalid_body:
+              $ref: '#/components/examples/InvalidCheckoutBody_invalid_body'
+    RateLimitedNoStore:
+      description: Исчерпана квота клиента.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            rate_limited:
+              $ref: '#/components/examples/RateLimited_rate_limited'
+    BadGatewayNoStore:
+      description: Зависимость вернула некорректный ответ.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            invalid_upstream_response:
+              $ref: '#/components/examples/BadGateway_invalid_upstream_response'
+    UnavailableNoStore:
+      description: Зависимость недоступна или исчерпана ёмкость.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            service_unavailable:
+              $ref: '#/components/examples/Unavailable_service_unavailable'
+            overloaded:
+              $ref: '#/components/examples/Unavailable_overloaded'
+    TimeoutNoStore:
+      description: Истёк дедлайн запроса.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            deadline_exceeded:
+              $ref: '#/components/examples/Timeout_deadline_exceeded'
+    CheckoutTimeoutNoStore:
+      description: Истёк дедлайн. Если запрос был отправлен, результат может быть неизвестен. Повторите с теми же
+        ключом и телом.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            deadline_exceeded:
+              $ref: '#/components/examples/CheckoutTimeout_deadline_exceeded'
+    BearerUnauthorized:
+      description: Нужна аутентификация.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        WWW-Authenticate:
+          description: Bearer challenge.
+          required: true
+          schema:
+            type: string
+          example: Bearer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            unauthorized:
+              $ref: '#/components/examples/Unauthorized_unauthorized'
+    WebWriteForbidden:
+      description: Действие запрещено.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            forbidden:
+              $ref: '#/components/examples/Forbidden_forbidden'
+            csrf_failed:
+              value:
+                error:
+                  code: csrf_failed
+                  message: Обновите сессию и повторите действие.
+  examples:
+    InvalidInput_invalid_request:
+      value:
+        error:
+          code: invalid_request
+          message: Проверьте параметры запроса.
+    InvalidCheckout_invalid_checkout_request:
+      value:
+        error:
+          code: invalid_checkout_request
+          message: Проверьте ключ оформления и входные данные.
+    InvalidCheckout_empty_cart:
+      value:
+        error:
+          code: empty_cart
+          message: Добавьте товары перед оформлением.
+    InvalidCheckout_invalid_checkout_quote:
+      value:
+        error:
+          code: invalid_checkout_quote
+          message: Не удалось подтвердить цену заказа.
+    InvalidPage_invalid_cursor:
+      value:
+        error:
+          code: invalid_cursor
+          message: Начните с первой страницы.
+    InvalidPage_invalid_request:
+      value:
+        error:
+          code: invalid_request
+          message: Минимальная цена превышает максимальную.
+          details:
+          - field: min_price_minor
+            code: invalid_range
+            message: Проверьте диапазон цен.
+    Unauthorized_unauthorized:
+      value:
+        error:
+          code: unauthorized
+          message: Войдите снова.
+    Forbidden_forbidden:
+      value:
+        error:
+          code: forbidden
+          message: Доступ запрещён.
+    NotFound_not_found:
+      value:
+        error:
+          code: not_found
+          message: Ресурс не найден.
+    LockedCart_cart_locked:
+      value:
+        error:
+          code: cart_locked
+          message: Корзина заблокирована.
+    CheckoutConflict_cart_locked:
+      value:
+        error:
+          code: cart_locked
+          message: Корзина заблокирована.
+    CheckoutConflict_idempotency_key_conflict:
+      value:
+        error:
+          code: idempotency_key_conflict
+          message: Ключ уже использован для другой попытки.
+    CancelConflict_order_not_cancellable:
+      value:
+        error:
+          code: order_not_cancellable
+          message: Отмена заказа недоступна.
+    UnsupportedMediaType_unsupported_media_type:
+      value:
+        error:
+          code: unsupported_media_type
+          message: Используйте application/json.
+    InvalidBody_invalid_body:
+      value:
+        error:
+          code: invalid_body
+          message: Проверьте JSON.
+          details:
+          - field: quantity
+            code: invalid_type
+            message: Ожидается целое число.
+    InvalidCheckoutBody_invalid_body:
+      value:
+        error:
+          code: invalid_body
+          message: Проверьте JSON.
+          details:
+          - field: payment_method_token
+            code: required
+            message: Требуется токен оплаты.
+    RateLimited_rate_limited:
+      value:
+        error:
+          code: rate_limited
+          message: Повторите запрос позже.
+    BadGateway_invalid_upstream_response:
+      value:
+        error:
+          code: invalid_upstream_response
+          message: Ответ сервиса временно недоступен.
+    Unavailable_service_unavailable:
+      value:
+        error:
+          code: service_unavailable
+          message: Сервис временно недоступен.
+    Unavailable_overloaded:
+      value:
+        error:
+          code: overloaded
+          message: Сервис перегружен.
+    Timeout_deadline_exceeded:
+      value:
+        error:
+          code: deadline_exceeded
+          message: Время ожидания истекло.
+    CheckoutTimeout_deadline_exceeded:
+      value:
+        error:
+          code: deadline_exceeded
+          message: Повторите оформление с прежним ключом.
