@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>System Design и Pitch проекта — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="interview-system-design">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">15 · System Design</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Глава 15 · Архитектурная секция и самопрезентация</div>
+          <h1>System Design, Elevator Pitch проекта и честные Trade-offs</h1>
+          <p class="hero-lead">
+            Как за 60 секунд или 3 минуты убедительно рассказать про <strong>ProductsFlow</strong> на собеседовании,
+            как отвечать на вопрос «а какие минусы у вашей архитектуры?», 4 полных разбора System Design кейсов
+            с математикой (Capacity Estimation, закон Литтла) и чеклист 45-минутной секции.
+          </p>
+          <div class="toc">
+            <a href="#pitch">Elevator Pitch (60с / 3м / 10м)</a>
+            <a href="#tradeoffs">Матрица Trade-offs</a>
+            <a href="#cases">4 System Design кейса</a>
+            <a href="#numbers">Шпаргалка чисел &amp; Little's Law</a>
+            <a href="#sd-checklist">Чеклист 45-мин интервью</a>
+          </div>
+        </section>
+
+        <h2 id="pitch">1. Как презентовать ProductsFlow на собеседовании (Elevator Pitch)</h2>
+        <p>
+          Вопрос <em>«Расскажите про самый сложный проект, которым вы гордитесь»</em> задают на 9 из 10 собеседований.
+          Главное правило: начинайте с <strong>бизнес-контекста и масштаба</strong>, затем называйте <strong>конкретные инженерные проблемы и решения</strong>,
+          и завершайте <strong>измеримым результатом</strong>. Выберите формат под тайминг интервью:
+        </p>
+
+        <div class="tabs">
+          <div class="tab-list">
+            <button type="button" class="tab-btn active">60 секунд (Скрининг / HR / Знакомство)</button>
+            <button type="button" class="tab-btn">3 минуты (Техническое интервью)</button>
+            <button type="button" class="tab-btn">10 минут (Architecture Deep-Dive)</button>
+          </div>
+          <div class="tab-panel active">
+            <div class="card">
+              <span class="pill pill-green">Скрипт на 60 секунд</span>
+              <p style="margin-top:10px;">
+                «Мой флагманский пет/учебный проект продакшен-уровня — <strong>ProductsFlow</strong>, высоконагруженная e-commerce микросервисная платформа на <strong>.NET 10 LTS</strong> (95 проектов в солюшене, 6 готовых сервисов и 11 общих платформенных библиотек).
+              </p>
+              <p>
+                Снаружи трафик Web SPA и iOS принимает выделенный <strong>Storefront API (BFF)</strong> с разными контурами безопасности: для Web — <code>HttpOnly __Host-</code> сессии в Redis с шифрованием AES-256-GCM и CSRF, для iOS — Bearer JWT. Внутри сервисы общаются по <strong>gRPC поверх HTTP/2</strong> с Keycloak Token Exchange V2 для изоляции аудиторий, а асинхронно — через <strong>Transactional Outbox/Inbox</strong> поверх Kafka и RabbitMQ.
+              </p>
+              <p style="margin-bottom:0;">
+                Отдельно я провёл полный highload-рефакторинг P0–P4: убрал сетевые вызовы из транзакций БД (3-фазный Checkout), перевёл витрину на курсорную пагинацию, разделил Primary/Read-Replica, внедрил 5% Retry Budget, кросс-под инвалидацию кэша через PostgreSQL <code>LISTEN/NOTIFY</code>, lock-free очистку очередей и покрыл всё 461 быстрым тестом + Testcontainers на PostgreSQL 18 и Redis 8.2.»
+              </p>
+            </div>
+          </div>
+          <div class="tab-panel">
+            <div class="card">
+              <span class="pill pill-blue">Структура на 3 минуты (4 блока по 45 секунд)</span>
+              <ol style="margin-top:10px;">
+                <li><strong>Домены и границы (45с):</strong> <code>Storefront</code> (единый периметр), <code>Catalog</code> (Event Sourcing MS SQL → PostgreSQL Read-Model + OpenSearch + MinIO), <code>Order</code> (корзина, 3-фазный Checkout v2, MassTransit Saga), <code>Inventory</code> (резерв/аллокация стока), <code>Identity</code> (профиль, RBAC, деактивация), <code>Support</code> (тикеты, Whisper voice, Telegram Webhook Queue). Каждый сервис разбит на изолированные Bulkhead-хосты (API, Workers, Migrator).</li>
+                <li><strong>Надёжность и данные (45с):</strong> никаких Dual-Write — только Transactional Outbox/Inbox с <code>FOR UPDATE SKIP LOCKED</code> / <code>UPDLOCK, READPAST</code>. В Checkout защитились от двойных кликов и смены цены: <code>cart_version</code> + <code>Idempotency-Key</code> + HMAC-SHA256 отпечаток + 7-дневный replay и 90-дневный recovery через компактизацию.</li>
+                <li><strong>Безопасность и Highload (45с):</strong> изоляция каналов (если упал Redis, Web отдаёт 503, публичный каталог работает fail-open с Single-Flight, а iOS вообще не замечает сбоя), Token Exchange V2 (<code>productsflow-bff → order-api → catalog-checkout</code>), <code>google.rpc.Status</code> с белым списком кодов (всё неизвестное → <code>502</code>), proxy-aware <code>ForwardedHeaders</code> строго до Rate Limiter, <code>Server GC + DATAS + 0x4B</code>.</li>
+                <li><strong>Эксплуатация и качество (45с):</strong> OpenTelemetry (RED/USE), Grafana + <code>PrometheusRule</code> SLO, Helm-чарты (HPA, PDB, <code>topologySpreadConstraints</code>, <code>NetworkPolicy</code>, PreSync Migrator), ArgoCD, нагрузочные гейты <code>k6</code> и 461 тест включая Architecture Guardrails.</li>
+              </ol>
+            </div>
+          </div>
+          <div class="tab-panel">
+            <div class="card">
+              <span class="pill pill-purple">План для 10-минутного Deep-Dive с доской</span>
+              <p style="margin-top:10px;">Если интервьюер говорит <em>«Давай порисуем ваш проект на доске»</em>, веди рассказ строго по пути одного критичного бизнес-запроса — <strong>оформление заказа (Checkout)</strong>:</p>
+              <ol>
+                <li>Нарисуй <strong>Web / iOS → Ingress → Storefront</strong> (покажи разницу cookie/CSRF vs Bearer JWT и куда идёт Rate Limiter).</li>
+                <li>Покажи <strong>Token Exchange V2</strong> в Keycloak (с Single-Flight кэшем по SHA-256) и gRPC вызов <code>Order :8081</code>.</li>
+                <li>Раскрой <strong>3-фазный Checkout внутри Order</strong>: (1) короткая транзакция чтения корзины → (2) gRPC в Catalog за ценами вне транзакции БД → (3) короткая транзакция создания заказа + <code>idempotency_keys</code> + Outbox с проверкой <code>cart_version</code>.</li>
+                <li>Покажи <strong>Outbox Relay (SKIP LOCKED) → Kafka → MassTransit Order Saga</strong> (Reserve → Authorize → Allocate [Pivot] → Capture + компенсации при отказе).</li>
+                <li>Сам первым переходи к <strong>Failure Modes</strong>: «Что будет, если упадёт Redis? Что если Catalog тормозит (Circuit Breaker + 5% Retry Budget)? Что если клиент нажал "Оплатить" дважды?» — это сразу показывает уровень Senior/Staff.</li>
+              </ol>
+            </div>
+          </div>
+        </div>
+
+        <h2 id="tradeoffs">2. Матрица архитектурных Trade-offs («А какие минусы у ваших решений?»)</h2>
+        <p>
+          Джуниор рассказывает только плюсы паттернов. Мидл знает реализацию. <strong>Senior и Staff всегда называют цену решения и условия, при которых выбрали бы иначе.</strong> Запомни эту таблицу перед собеседованием:
+        </p>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Решение в ProductsFlow</th>
+                <th>Зачем выбрали (Плюсы)</th>
+                <th>Цена решения (Минусы)</th>
+                <th>Когда выбрали бы альтернативу</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Event Sourcing в <code>Catalog</code></strong> (MS SQL → PG + OpenSearch)</td>
+                <td>Полный аудит истории цен/карточек, независимые быстрые Read-модели, пересборка проекций.</td>
+                <td>Eventual consistency, сложность эволюции схем событий (upcasting), нужна стратегия снапшотов.</td>
+                <td>Для простого CRUD без истории и без разных Read-проекций (как <code>Order</code> или <code>Identity</code>) — обычная реляционная модель проще и дешевле.</td>
+              </tr>
+              <tr>
+                <td><strong>CQRS без MediatR (Scrutor)</strong></td>
+                <td>Статическая типизация, быстрый <code>ValidateOnBuild</code>, меньше аллокаций, без стороннего «магического» диспетчера.</td>
+                <td>Больше явных зависимостей в конструкторах контроллеров/endpoint-групп; нужно самим писать декораторы.</td>
+                <td>Если команде нужны <code>INotification</code> in-process pub/sub из коробки и единый тонкий контроллер поверх десятков команд.</td>
+              </tr>
+              <tr>
+                <td><strong>Выделенный <code>Storefront</code> (BFF)</strong></td>
+                <td>Разные auth-модели Web/iOS, защита токенов от XSS, агрегация (обогащение корзины), белый список gRPC→HTTP ошибок.</td>
+                <td>Лишний сетевой хоп (+2–5 мс), ещё один сервис для деплоя и поддержки контрактов.</td>
+                <td>Если есть только один простой SPA-клиент и 1–2 сервиса — достаточно API Gateway (Envoy/YARP) или монолитного API.</td>
+              </tr>
+              <tr>
+                <td><strong>Kafka + RabbitMQ (2 брокера)</strong></td>
+                <td>Kafka — replay, партиционированный порядок и throughput для заказов; RabbitMQ — гибкий роутинг, DLQ и task queues.</td>
+                <td>Двойная операционная нагрузка (мониторинг, обновления, алерты, знания команды на 2 кластера).</td>
+                <td>В стартапе или команде &lt;10 человек лучше стандартизироваться на одном брокере (чаще Kafka или RabbitMQ + Streams).</td>
+              </tr>
+              <tr>
+                <td><strong>PG <code>LISTEN/NOTIFY</code> для кэша Identity</strong></td>
+                <td>Ноль новой инфраструктуры, транзакционная привязка (уведомление только после COMMIT), микросекундный L1-кэш.</td>
+                <td>Payload ≤ 8 КБ, нет персистентности при разрыве соединения (обязателен fallback TTL + flush on reconnect).</td>
+                <td>При сотнях подов и тысячах инвалидаций/сек — лучше Redis Pub/Sub / Streams или отказ от L1 в пользу Redis L2.</td>
+              </tr>
+              <tr>
+                <td><strong>Bulkhead-хосты (20+ контейнеров)</strong></td>
+                <td>Независимый HPA/GC/ThreadPool: тяжёлый VoiceWorker или ProjectionWorker никогда не положит API.</td>
+                <td>Сложнее локальный запуск, больше Helm-манифестов, чуть выше базовый расход RAM на рантайм каждого пода.</td>
+                <td>На ранней стадии проекта — <strong>Модульный монолит</strong> (один деплой с чёткими границами модулей) с последующим распилом по метрикам.</td>
+              </tr>
+              <tr>
+                <td><strong>Polling Outbox (<code>SKIP LOCKED</code>) vs Debezium CDC</strong></td>
+                <td>Простота эксплуатации, нет Kafka Connect и рисков распухания WAL replication slot.</td>
+                <td>Добавляет периодические polling-запросы к БД и лаг ~50–200 мс.</td>
+                <td>При &gt;10–20k событий/сек на одну БД или строгом требовании лага &lt;10 мс — переходим на Debezium CDC.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2 id="cases">3. Четыре полных System Design кейса (по образцу FAANG / BigTech)</h2>
+        <p>
+          На System Design интервью нельзя сразу рисовать микросервисы. Всегда иди по 5 шагам:
+          <strong>(1) Требования (FR / NFR) → (2) Цифры (Back-of-the-Envelope) → (3) High-Level схема → (4) Deep Dive узких мест → (5) Failure Modes &amp; Observability</strong>.
+        </p>
+
+        <!-- CASE 1 -->
+        <div class="card">
+          <span class="pill pill-purple">Кейс 1 · E-commerce Highload</span>
+          <h3 style="margin-top:6px;">Спроектировать Checkout &amp; Inventory Reserve без overselling и двойных списаний (Flash Sale)</h3>
+          <p><strong>1. Требования:</strong> 500 Checkout RPS в пике (10× Flash Sale), P99 &lt; 300 мс для создания заказа, строго без overselling (нельзя продать 101-й товар при остатке 100), защита от двойного клика и изменения цены на лету.</p>
+          <p><strong>2. Расчёт цифр:</strong></p>
+          <ul>
+            <li><strong>RPS записи:</strong> 500 checkout/сек → ~43 млн/сутки (в реале пик 1 час = 1.8 млн заказов).</li>
+            <li><strong>Хранилище <code>idempotency_keys</code>:</strong> 1 строка ≈ 400 Б (с HMAC) → за 7 дней ~10–15 млн строк ≈ 5 ГБ; после 7-дневной компактизации (~120 Б) на 90 дней уходит &lt; 15 ГБ вместо сотен ГБ.</li>
+            <li><strong>Пул БД Order (Little's Law):</strong> если держать вызов Catalog (150 мс) внутри транзакции: <code>500 RPS × 0.15с = 75</code> активных соединений только на checkout! В 3-фазной схеме транзакция идёт 4 мс: <code>500 × 0.004 = 2</code> активных соединения!</li>
+          </ul>
+
+          <div class="diagram-card" style="margin:12px 0;">
+            <div class="diagram-title"><span>Схема 10.1 — 3-фазный Checkout + Сага резервирования без удержания БД-соединений</span><span class="pill pill-purple">System Design</span></div>
+            <svg class="diagram-svg" viewBox="0 0 880 250" role="img" aria-label="Схема Checkout System Design">
+              <rect class="svg-box-cyan" x="15" y="25" width="130" height="60" />
+              <text x="80" y="50" text-anchor="middle" font-size="12.5" font-weight="700">Client + Storefront</text>
+              <text class="svg-muted" x="80" y="68" text-anchor="middle" font-size="10.5">Idempotency-Key</text>
+
+              <rect class="svg-box-accent" x="180" y="15" width="175" height="80" />
+              <text x="267" y="38" text-anchor="middle" font-size="12.5" font-weight="700">Phase 1 (PG 2ms)</text>
+              <text class="svg-muted" x="267" y="56" text-anchor="middle" font-size="10.5">Check IdempotencyKey</text>
+              <text class="svg-muted" x="267" y="72" text-anchor="middle" font-size="10.5">Read Cart + cart_version</text>
+
+              <rect class="svg-box-amber" x="390" y="15" width="175" height="80" />
+              <text x="477" y="38" text-anchor="middle" font-size="12.5" font-weight="700">Phase 2 (No DB Tx!)</text>
+              <text class="svg-muted" x="477" y="56" text-anchor="middle" font-size="10.5">gRPC Catalog Prices</text>
+              <text class="svg-muted" x="477" y="72" text-anchor="middle" font-size="10.5">Token Exchange V2</text>
+
+              <rect class="svg-box-green" x="600" y="15" width="265" height="80" />
+              <text x="732" y="38" text-anchor="middle" font-size="12.5" font-weight="700">Phase 3 (PG Tx 3ms · Atomic)</text>
+              <text class="svg-muted" x="732" y="56" text-anchor="middle" font-size="10.5">Verify cart_version + price match</text>
+              <text class="svg-muted" x="732" y="72" text-anchor="middle" font-size="10.5">INSERT Order + Idempotency + Outbox</text>
+
+              <rect class="svg-box-purple" x="180" y="150" width="210" height="72" />
+              <text x="285" y="176" text-anchor="middle" font-size="12.5" font-weight="700">Outbox Relay → Kafka</text>
+              <text class="svg-muted" x="285" y="195" text-anchor="middle" font-size="10.5">SKIP LOCKED · key = order_id</text>
+              <text class="svg-muted" x="285" y="211" text-anchor="middle" font-size="10.5">traceparent preserved</text>
+
+              <rect class="svg-box-purple" x="440" y="150" width="425" height="72" />
+              <text x="652" y="175" text-anchor="middle" font-size="12.5" font-weight="700">Order Saga (MassTransit) + Inventory Atomic Reserve</text>
+              <text class="svg-muted" x="652" y="194" text-anchor="middle" font-size="10.5">UPDATE stock SET available = available - @q WHERE sku=@s AND available &gt;= @q</text>
+              <text class="svg-muted" x="652" y="210" text-anchor="middle" font-size="10.5">Reserve → Authorize → Allocate [Pivot] → Capture (else Compensate)</text>
+
+              <path class="svg-line-accent" d="M 145 55 L 180 55" />
+              <path class="svg-line-accent" d="M 355 55 L 390 55" />
+              <path class="svg-line-accent" d="M 565 55 L 600 55" />
+              <path class="svg-line-green" d="M 732 95 L 732 122 L 285 122 L 285 150" />
+              <path class="svg-line-green" d="M 390 186 L 440 186" />
+            </svg>
+          </div>
+
+          <p><strong>3. Deep Dive &amp; Failure Modes:</strong></p>
+          <ul>
+            <li><strong>Защита от Overselling:</strong> атомарный условный апдейт в PostgreSQL <code>UPDATE stock SET available = available - @qty WHERE sku = @sku AND available &gt;= @qty</code> (никакого read-modify-write в коде!) + TTL резерва (если оплата не прошла за 15 мин, сага возвращает сток).</li>
+            <li><strong>Горячий SKU (10 000 человек покупают 1 iPhone):</strong> при экстремальной конкуренции на одной строке добавляем Redis Lua-скрипт pre-decrement (или шард-бакеты стока в БД) перед сагой, чтобы отсечь 99% лишних запросов до PostgreSQL.</li>
+            <li><strong>Повторный клик / обрыв сети:</strong> клиент ретраит с тем же <code>Idempotency-Key</code> (или вызывает <code>GET /checkout-result</code>), получая сохранённый <code>order_id</code> без дубликата.</li>
+          </ul>
+        </div>
+
+        <!-- CASE 2 -->
+        <div class="card">
+          <span class="pill pill-blue">Кейс 2 · Read-Heavy Highload</span>
+          <h3 style="margin-top:6px;">Спроектировать каталог и поиск товаров на 10 000 RPS с P99 &lt; 80 мс</h3>
+          <p><strong>1. Требования:</strong> соотношение Read:Write = 500:1 (10 000 RPS чтений, 20 обновлений/сек), фильтрация/полнотекстовый поиск, стабильная пагинация без дублей, деградация без 500-х при падении Redis или OpenSearch.</p>
+          <p><strong>2. Расчёт цифр:</strong> 10 000 RPS × 8 КБ JSON ответа ≈ 80 МБ/с исходящего трафика. Если 80% запросов получают <code>304 Not Modified</code> (ETag) или попадают в L2 Redis (хит &lt; 1 мс), на PostgreSQL Read-Model доходит лишь ~500–1000 RPS — это спокойно держит 1 инстанс PostgreSQL.</p>
+          <p><strong>3. Архитектура решения (как в ProductsFlow):</strong></p>
+          <ul>
+            <li><strong>CQRS + Polyglot Persistence:</strong> Write-модель (Event Sourcing в MS SQL) асинхронно проецируется воркером в денормализованную витрину <strong>PostgreSQL Read-Model (Dapper)</strong> и индекс <strong>OpenSearch</strong>, а картинки отдаются из <strong>MinIO/S3 + CDN</strong>.</li>
+            <li><strong>Keyset-пагинация:</strong> курсор <code>(sort_key, product_id)</code> вместо <code>OFFSET</code> — одинаковые 3 мс и на 1-й, и на 500-й странице.</li>
+            <li><strong>Кэш без Cache Stampede:</strong> в <code>Storefront</code> — Redis кэш + HTTP <code>ETag</code>/<code>304</code> + <strong>Single-Flight</strong> внутри пода (при протухании ключа в апстрим уходит ровно 1 запрос, остальные ждут его <code>Task</code>) + <strong>TTL Jitter</strong> + <strong>Fail-Open</strong> при падении Redis.</li>
+          </ul>
+        </div>
+
+        <!-- CASE 3 -->
+        <div class="card">
+          <span class="pill pill-cyan">Кейс 3 · Security &amp; Edge Architecture</span>
+          <h3 style="margin-top:6px;">Спроектировать публичный периметр (BFF) для Web и Mobile в Zero-Trust микросервисах</h3>
+          <p><strong>1. Требования:</strong> Web SPA не должен видеть OAuth-токены; iOS хранит токены в Keychain и должен работать автономно от Redis; внутренние сервисы не доверяют широким токенам (защита от Confused Deputy); внутренние ошибки не утекают наружу.</p>
+          <p><strong>2. Ключевые механизмы:</strong></p>
+          <ul>
+            <li><strong>Два контура в <code>Storefront</code>:</strong> <code>/api/web/v1</code> (PKCE S256 → AES-256-GCM сессия в Redis → cookie <code>__Host-pf_session</code> + <code>Origin</code> + <code>X-CSRF-Token</code>) и <code>/api/ios/v1</code> (локальная проверка JWT по JWKS + строгая проверка <code>azp</code>, Redis не нужен).</li>
+            <li><strong>Token Exchange V2 (RFC 8693):</strong> обмен аудитории на каждом хопе (<code>productsflow-bff → order-api → catalog-checkout</code>) с Single-Flight кэшем по SHA-256.</li>
+            <li><strong>Изоляция отказов (Blast Radius):</strong> падение Redis кладёт только Web-сессии (503), но <code>/health/ready</code> отдаёт <code>200 degraded</code> — iOS и публичный каталог продолжают работать! При деградации Catalog-обогащения корзины возвращается частичный ответ (graceful degradation).</li>
+            <li><strong>Периметр ошибок и нагрузки:</strong> <code>ForwardedHeaders</code> (строго с <code>KnownNetworks</code>) → <code>RateLimiter</code> → <code>BffConcurrencyLimiter</code> → <code>BffRetryBudget (5%)</code> → белый список <code>google.rpc.Status</code> (неизвестное → <code>502</code>).</li>
+          </ul>
+        </div>
+
+        <!-- CASE 4 -->
+        <div class="card">
+          <span class="pill pill-green">Кейс 4 · Async Ingestion &amp; Workers</span>
+          <h3 style="margin-top:6px;">Спроектировать отказоустойчивый приём Webhook-ов и фоновых задач с горизонтальным масштабированием</h3>
+          <p><strong>1. Проблема:</strong> Внешний провайдер (Telegram / Stripe / доставка) присылает всплески по 2 000 вебхуков/сек и требует ответ &lt; 2 сек; обработка одного события (например, транскрибация голоса в Whisper или генерация PDF) занимает 3–10 сек.</p>
+          <p><strong>2. Архитектура решения:</strong></p>
+          <ul>
+            <li><strong>Ingestion API:</strong> проверка секрета заголовка → Rate Limit (<code>webhook</code> policy) → идемпотентный <code>INSERT ... ON CONFLICT (update_id) DO NOTHING</code> в очередь PostgreSQL (или публикация в Kafka) → мгновенный <code>200 OK</code> (~5 мс).</li>
+            <li><strong>Workers (Bulkhead):</strong> 2..N реплик <code>TelegramWorker</code> / <code>VoiceWorker</code> забирают пачки через <code>FOR UPDATE SKIP LOCKED</code>, применяют экспоненциальный backoff с jitter, после N неудач переводят в DLQ-статус с алертом.</li>
+            <li><strong>Защита диска и БД:</strong> lock-free батчевый retention pruner удаляет обработанные строки старше N дней, а частичный индекс <code>WHERE processed_at IS NULL</code> не даёт очередям замедляться.</li>
+          </ul>
+        </div>
+
+        <h2 id="numbers">4. Шпаргалка чисел «Back-of-the-Envelope» и формулы для интервью</h2>
+        <div class="grid-2">
+          <div class="card">
+            <h4>Типичные латентности (запомни порядок величин)</h4>
+            <div class="table-wrap" style="margin:8px 0 0;">
+              <table>
+                <thead><tr><th>Операция</th><th>Время</th></tr></thead>
+                <tbody>
+                  <tr><td>L1 кэш памяти (<code>IMemoryCache</code>)</td><td><strong>~0.001 мс</strong> (1 мкс)</td></tr>
+                  <tr><td>Redis GET (в одном дата-центре)</td><td><strong>0.5 – 2 мс</strong></td></tr>
+                  <tr><td>PostgreSQL индексный SELECT</td><td><strong>1 – 5 мс</strong></td></tr>
+                  <tr><td>Внутренний gRPC h2c вызов</td><td><strong>2 – 10 мс</strong></td></tr>
+                  <tr><td>Kafka / RabbitMQ publish (ack=all)</td><td><strong>3 – 15 мс</strong></td></tr>
+                  <tr><td>Keycloak Token Exchange (без кэша)</td><td><strong>25 – 80 мс</strong></td></tr>
+                  <tr><td>HTTP запрос между регионами / платёжка</td><td><strong>80 – 400 мс</strong></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <h4>4 главные формулы System Design</h4>
+            <ul>
+              <li><strong>Перевод DAU в RPS:</strong> 1 млн запросов/сутки ≈ <strong>12 RPS</strong> в среднем (<code>86 400 ≈ 10^5</code> сек), в пике (×3–5) ≈ <strong>40–60 RPS</strong>.</li>
+              <li><strong>Закон Литтла (размер пула / параллелизм):</strong><br><code>Concurrency = RPS × Latency(sec)</code><br><span class="muted">Пример: 1000 RPS × 0.02 сек = 20 одновременных запросов.</span></li>
+              <li><strong>Хранилище в год:</strong> <code>100 RPS × 1 КБ × 3×10^7 сек ≈ 3 ТБ/год</code> (с репликацией ×3 = 9 ТБ).</li>
+              <li><strong>SLO «девятки» (допустимый простой в год):</strong>
+                <ul>
+                  <li><code>99.9%</code> (3 девятки) → <strong>8.76 часов/год</strong> (~43 мин/мес)</li>
+                  <li><code>99.95%</code> → <strong>4.38 часов/год</strong> (~21 мин/мес)</li>
+                  <li><code>99.99%</code> (4 девятки) → <strong>52 минуты/год</strong> (~4.3 мин/мес)</li>
+                </ul>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <h2 id="sd-checklist">5. Интерактивный чеклист 45-минутного System Design интервью</h2>
+        <p class="muted">Отмечай пункты во время тренировочных прогонов (сохраняется в браузере):</p>
+
+        <label class="checklist-item" data-check-id="sd-1">
+          <input type="checkbox" />
+          <div><strong>0–5 мин · Уточнил требования (FR / NFR):</strong> какие главные сценарии, Read/Write ratio, требования к консистентности (strong vs eventual), целевой P99 и доступность.</div>
+        </label>
+        <label class="checklist-item" data-check-id="sd-2">
+          <input type="checkbox" />
+          <div><strong>5–10 мин · Посчитал масштаб (Back-of-the-Envelope):</strong> RPS средний/пиковый, объём хранения за 1–3 года, трафик, размер пула БД по закону Литтла.</div>
+        </label>
+        <label class="checklist-item" data-check-id="sd-3">
+          <input type="checkbox" />
+          <div><strong>10–15 мин · Определил API-контракты и модель данных:</strong> REST/gRPC эндпоинты, ключи идемпотентности, выбор СУБД (SQL/NoSQL/Search) и главные индексы.</div>
+        </label>
+        <label class="checklist-item" data-check-id="sd-4">
+          <input type="checkbox" />
+          <div><strong>15–25 мин · Нарисовал High-Level архитектуру:</strong> клиенты → CDN/Ingress → BFF/API → домены → БД/Кэш/Брокер → воркеры; проследил путь 1 записи и 1 чтения.</div>
+        </label>
+        <label class="checklist-item" data-check-id="sd-5">
+          <input type="checkbox" />
+          <div><strong>25–38 мин · Deep Dive в 2–3 узких места:</strong> конкурентные записи (locks/optimistic/saga), Dual-Write (Outbox/Inbox), Cache Stampede (Single-Flight), шардирование или Read-Replicas.</div>
+        </label>
+        <label class="checklist-item" data-check-id="sd-6">
+          <input type="checkbox" />
+          <div><strong>38–45 мин · Failure Modes, Безопасность и Observability:</strong> что будет при отказе Redis/БД/брокера, Retry Budget + Circuit Breaker, RED/USE метрики, алерты и Zero-Downtime деплой.</div>
+        </label>
+
+        <div class="chapter-footer">
+          <a class="btn" href="interview-qa.html">← Глава 14: Банк вопросов (48 Q&amp;A)</a>
+          <a class="btn btn-primary" href="interview-livecoding.html">Глава 16: Code Review, Инциденты и Экзамен →</a>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

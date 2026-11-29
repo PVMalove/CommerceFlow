@@ -3,26 +3,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Outbox, Inbox, Саги, Kafka и RabbitMQ — ProductsFlow Academy</title>
+  <meta name="color-scheme" content="dark light" />
+  <title>Outbox, Inbox, Саги, Kafka и RabbitMQ — ProductsFlow</title>
   <link rel="stylesheet" href="assets/styles.css" />
 </head>
 <body data-page="messaging-sagas">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:10px;">
-      <button type="button" class="btn menu-toggle" id="menuToggle">☰ Меню</button>
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
       <a class="brand" href="index.html">
         <span class="brand-logo">PF</span>
-        <span>ProductsFlow Academy</span>
-        <span class="brand-sub">Глава 4</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">13 · Messaging</span>
       </a>
     </div>
     <div class="topbar-actions">
       <div class="search-box">
-        <span class="search-icon">⌕</span>
-        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по темам (Ctrl+K)..." autocomplete="off" />
-        <div class="search-results" id="searchResults"></div>
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
       </div>
-      <button type="button" class="btn" id="themeToggle">◐ Тема</button>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
     </div>
   </header>
 
@@ -31,12 +30,12 @@
       <nav id="sidebarNav"></nav>
     </aside>
 
-    <main class="main">
+    <main class="main" id="main-content">
       <div class="content">
         <section class="hero">
-          <div class="hero-eyebrow">Глава 4 · Надёжная доставка и распределённые транзакции</div>
+          <div class="hero-eyebrow">Глава 08 · Надёжная доставка и распределённые транзакции</div>
           <h1>Transactional Outbox, Inbox, Саги, Kafka, RabbitMQ и Webhook Queue</h1>
-          <p class="muted">
+          <p class="hero-lead">
             Как гарантировать доставку событий без 2PC (двухфазного коммита), безопасно оркестрировать оформление заказа
             между Order, Inventory и Payment и масштабировать Telegram-бота на несколько реплик без конфликта long-polling.
           </p>
@@ -48,20 +47,61 @@
           </div>
         </section>
 
-        <h2 id="outbox">1. Проблема Dual-Write и Transactional Outbox + Idempotent Inbox</h2>
+        <h2 id="outbox">1. Теория Dual-Write, семантики доставки и Transactional Outbox / Inbox</h2>
         <p>
-          <strong>Теория:</strong> если сервис сохранил заказ в PostgreSQL, а следующей строкой вызвал <code>kafka.Produce(OrderCreated)</code>,
-          любой сбой между этими двумя шагами (перезапуск пода, сетевой обрыв брокера) оставит систему в рассинхронизированном состоянии:
-          заказ в БД есть, но склад о нём никогда не узнает.
+          В распределённой системе между двумя независимыми хранилищами (например, PostgreSQL и Apache Kafka) <strong>не существует</strong>
+          дешёвой и надёжной распределённой транзакции. Протокол двухфазного коммита (<strong>2PC / XA</strong>) является блокирующим
+          (при падении координатора участники держат блокировки до восстановления), снижает пропускную способность в разы и вообще не поддерживается
+          большинством современных брокеров и облачных API.
         </p>
-        <p>
-          <strong>Решение в ProductsFlow:</strong>
-        </p>
+
+        <div class="theory-box">
+          <h4>Почему оба наивных варианта Dual-Write гарантированно ломают консистентность</h4>
+          <ul>
+            <li><strong>Вариант А — сначала <code>COMMIT</code> в БД, потом <code>kafka.Produce()</code>:</strong> если под получил <code>OOMKill</code>, <code>SIGTERM</code> или моргнула сеть между этими двумя строками, заказ зафиксирован в БД, но событие <code>OrderCreated</code> навсегда потеряно — склад и оплата о нём никогда не узнают.</li>
+            <li><strong>Вариант Б — сначала <code>kafka.Produce()</code>, потом <code>COMMIT</code> в БД:</strong> если <code>COMMIT</code> упал из-за дедлока, нарушения <code>UNIQUE</code> или обрыва БД, в Kafka уже ушло «фантомное» событие о заказе, которого не существует!</li>
+          </ul>
+          <h4>Три семантики доставки (и теорема о двух генералах)</h4>
+          <p>
+            По <em>Two Generals Problem</em> в ненадёжной сети отправитель не может одновременно знать, что сообщение доставлено и что подтверждение дошло обратно.
+            Поэтому любой транспорт даёт либо <strong>At-Most-Once</strong> (возможна потеря), либо <strong>At-Least-Once</strong> (возможны дубли).
+            Настоящего магического «Exactly-Once по сети» не существует — в продакшене строят <strong>Effectively-Once = At-Least-Once доставка + Идемпотентный потребитель (Inbox)</strong>.
+          </p>
+        </div>
+
+        <p><strong>Как это реализовано в ProductsFlow:</strong></p>
         <ul>
-          <li><strong>Transactional Outbox:</strong> бизнес-данные и запись в таблицу <code>outbox_messages</code> сохраняются <strong>в одной локальной ACID-транзакции БД</strong>.</li>
-          <li><strong>Lock-free Poller (<code>OutboxWorker</code>):</strong> забирает пачку неопубликованных записей с помощью <code>FOR UPDATE SKIP LOCKED</code> (PostgreSQL) или <code>WITH (UPDLOCK, READPAST)</code> (MS SQL Server), благодаря чему несколько реплик воркера работают параллельно без взаимных блокировок.</li>
-          <li><strong>At-least-once + Idempotent Inbox:</strong> так как Outbox гарантирует доставку <em>как минимум один раз</em> (возможны дубли при сбое после отправки в брокер до <code>UPDATE published_at</code>), каждый потребитель проверяет <code>inbox_messages</code> / <code>processed_messages</code> в той же транзакции, что и бизнес-эффект.</li>
+          <li><strong>Transactional Outbox:</strong> бизнес-изменения и вставка строки в <code>outbox_messages</code> (включая W3C <code>trace_parent</code> для сквозного OpenTelemetry) выполняются <strong>в одной локальной ACID-транзакции БД</strong> — либо зафиксировано всё, либо ничего.</li>
+          <li><strong>Lock-free Poller (<code>OutboxWorker</code>):</strong> забирает пачку неопубликованных записей через <code>FOR UPDATE SKIP LOCKED</code> (PostgreSQL) или <code>WITH (UPDLOCK, READPAST)</code> (MS SQL Server). База данных пропускает строки, уже захваченные другой репликой воркера — N реплик масштабируются линейно без очередей блокировок и дедлоков.</li>
+          <li><strong>Idempotent Inbox (дедупликация на приёме):</strong> каждый consumer в <em>той же</em> ACID-транзакции, где применяет бизнес-эффект, делает <code>INSERT INTO inbox_messages (message_id) VALUES (@id) ON CONFLICT DO NOTHING</code>. Если вставлено 0 строк — дубль безопасно пропускается, а offset/ACK подтверждается.</li>
         </ul>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Подход реализации Outbox</th>
+                <th>Как работает</th>
+                <th>Плюсы</th>
+                <th>Минусы / Когда не подходит</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Polling + <code>SKIP LOCKED</code></strong><br><span class="pill pill-green">Выбор ProductsFlow</span></td>
+                <td>Выделенный <code>OutboxWorker</code> периодически читает батчи по частичному индексу <code>WHERE published_at IS NULL</code>.</td>
+                <td>Простота эксплуатации, работает одинаково в PostgreSQL и MS SQL, нет Kafka Connect и рисков WAL slot bloat, легко держит тысячи msg/s.</td>
+                <td>Задержка публикации ~50–200 мс (polling interval), добавляет фоновые запросы к БД.</td>
+              </tr>
+              <tr>
+                <td><strong>Log Tailing / CDC (Debezium)</strong></td>
+                <td>Читает физический журнал транзакций (WAL / Transaction Log) и транслирует вставки в Outbox прямо в Kafka.</td>
+                <td>Лаг &lt; 10 мс, нулевые SELECT-запросы к таблицам БД, держит десятки тысяч msg/s.</td>
+                <td>Требует кластера Kafka Connect, мониторинга replication slots (при падении Debezium WAL забивает диск PostgreSQL!).</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
 
         <div class="diagram-card">
           <div class="diagram-title">
@@ -107,12 +147,59 @@
           </svg>
         </div>
 
-        <h2 id="saga">2. Распределённая сага оформления заказа (<code>OrderSagaStateMachine</code>)</h2>
+        <h2 id="saga">2. Теория распределённых саг и <code>OrderSagaStateMachine</code></h2>
         <p>
-          При оформлении заказа нужно согласовать три независимых сервиса с разными БД: <strong>Order</strong>, <strong>Inventory</strong>
-          и <strong>Payment</strong>. В ProductsFlow используется <strong>оркестрационная сага на MassTransit</strong>
-          с персистентным состоянием в схеме <code>order_saga</code>, сохраняемыми таймаутами (<code>OrderSagaTimeoutWorker</code>)
-          и защитой от поздних/дублированных ответов (<code>CompensationVersion</code>).
+          Паттерн <strong>Saga</strong> (предложен Эктором Гарсиа-Молиной в 1987 г.) заменяет одну длинную распределённую ACID-транзакцию
+          последовательностью <strong>локальных ACID-транзакций</strong> в разных сервисах. Если шаг <code>T_k</code> завершается ошибкой,
+          сага выполняет <strong>компенсирующие транзакции</strong> <code>C_{k-1} ... C_1</code>, семантически отменяющие предыдущие шаги
+          (например, вместо физического <code>ROLLBACK</code> списания — операция <code>VoidPayment</code> и <code>ReleaseReservation</code>).
+        </p>
+
+        <div class="theory-box">
+          <h4>Три класса шагов саги и проблема отсутствия изоляции (ACD без I)</h4>
+          <ol>
+            <li><strong>Compensatable transactions (до точки невозврата):</strong> шаги, которые можно безопасно откатить компенсацией (<code>ReserveStock</code> → <code>ReleaseReservation</code>, <code>AuthorizePayment</code> → <code>VoidPayment</code>).</li>
+            <li><strong>Pivot transaction (Точка невозврата):</strong> критический шаг, исход которого определяет судьбу всей саги. В ProductsFlow это переход после <code>AllocateStock</code> в <code>AwaitingCapture</code> — если она прошла, сага обязана дойти до конца.</li>
+            <li><strong>Retriable transactions (после точки невозврата):</strong> шаги, которые <em>обязаны</em> завершиться успехом (повторяются с экспоненциальным backoff и идемпотентным ключом до успеха; отмена покупателем уже запрещена).</li>
+          </ol>
+          <p>
+            <strong>Главная опасность саг — отсутствие Isolation (I из ACID):</strong> пока заказ проходит 4 шага, другие запросы видят промежуточное состояние!
+            Чтобы покупатель не изменил или не удалил строки корзины во время выполнения саги, ProductsFlow применяет <strong>Semantic Lock</strong> —
+            поле <code>LockedByOrderId</code> на строках корзины (промежуточная блокировка на уровне бизнес-домена), а для защиты от запоздалых сетевых ответов —
+            монотонный счётчик <code>CompensationVersion</code> и персистентный планировщик таймаутов <code>OrderSagaTimeoutWorker</code>.
+          </p>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Стиль саги</th>
+                <th>Механика</th>
+                <th>Когда лучше</th>
+                <th>Ограничения</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Choreography (Хореография)</strong></td>
+                <td>Каждый сервис слушает чужие события и публикует свои; центрального координатора нет.</td>
+                <td>Простые цепочки из 2–3 шагов без сложных компенсаций и таймаутов.</td>
+                <td>При 4+ шагах превращается в «распределённое спагетти», трудно понять текущий статус заказа и риск циклических зависимостей.</td>
+              </tr>
+              <tr>
+                <td><strong>Orchestration (Оркестрация)</strong><br><span class="pill pill-green">Выбор ProductsFlow</span></td>
+                <td>Выделенный конечный автомат (<code>MassTransit State Machine</code> в схеме <code>order_saga</code>) хранит состояние и шлёт команды.</td>
+                <td>Сложный Checkout с 4+ шагами, точкой невозврата, таймаутами, компенсациями и понятной наблюдаемостью.</td>
+                <td>Нужно следить, чтобы оркестратор не превратился в «божественный сервис» с бизнес-логикой других доменов (он только координирует!).</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>
+          При оформлении заказа согласуются три независимых сервиса с разными БД: <strong>Order</strong>, <strong>Inventory</strong>
+          и <strong>Payment</strong>:
         </p>
 
         <div class="diagram-card">
@@ -177,39 +264,90 @@
           </svg>
         </div>
 
-        <h2 id="brokers">3. Почему в проекте используются и RabbitMQ, и Apache Kafka</h2>
+        <h2 id="brokers">3. Внутреннее устройство: Apache Kafka vs RabbitMQ</h2>
+        <p>
+          На собеседованиях часто спрашивают, чем <strong>брокер очередей (RabbitMQ)</strong> фундаментально отличается от
+          <strong>распределённого журнала событий (Apache Kafka)</strong>. Разница — на уровне архитектуры хранения и модели потребления:
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Характеристика</th>
+                <th>RabbitMQ 4.1 (AMQP Smart Broker)</th>
+                <th>Apache Kafka (Distributed Commit Log)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Модель хранения</strong></td>
+                <td>Очередь в памяти/на диске; после <code>ACK</code> сообщение <strong>удаляется</strong>.</td>
+                <td>Неизменяемый append-only лог сегментов на диске (zero-copy <code>sendfile</code>); хранится по retention (часы/дни/бесконечно).</td>
+              </tr>
+              <tr>
+                <td><strong>Модель доставки</strong></td>
+                <td><strong>Push</strong> (брокер пушит с ограничением <code>prefetch_count</code>); гибкая маршрутизация через Direct/Topic/Headers Exchanges.</td>
+                <td><strong>Pull</strong> (consumer сам тянет батчами с нужного <code>offset</code>); несколько независимых Consumer Group читают один топик в своём темпе.</td>
+              </tr>
+              <tr>
+                <td><strong>Гарантия порядка и параллелизм</strong></td>
+                <td>FIFO в одной очереди, но при N конкурирующих consumer-ах порядок теряется (если не использовать Single Active Consumer / sharded queues).</td>
+                <td>Строгий порядок <strong>внутри одной партиции</strong> по <code>partition key</code> (<code>order_id</code>). Максимум активных consumer-ов в группе = числу партиций.</td>
+              </tr>
+              <tr>
+                <td><strong>Poison Pill &amp; Replay</strong></td>
+                <td>Per-message <code>NACK</code> → Dead-Letter Exchange (DLX) + отложенные retry-очереди по TTL. Повторно проиграть удалённые сообщения нельзя.</td>
+                <td>Нельзя пропустить 1 сообщение «в середине» без коммита — ядовитое сообщение уводится в <strong>DLT</strong> (Dead Letter Topic). Полный <strong>replay</strong> с любого offset.</td>
+              </tr>
+              <tr>
+                <td><strong>Надёжность записи</strong></td>
+                <td><strong>Publisher Confirms</strong> + Quorum Queues (Raft) + <code>delivery_mode=2</code> (persistent).</td>
+                <td><code>acks=all</code> + <code>min.insync.replicas=2</code> + <code>enable.idempotence=true</code> (защита от сетевых дублей продюсера).</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
         <div class="grid-2">
           <div class="card">
-            <span class="pill pill-amber">RabbitMQ 4.1 (Catalog, Identity, Support)</span>
+            <span class="pill">RabbitMQ 4.1 в ProductsFlow (Catalog, Identity, Support)</span>
             <ul>
               <li>Гибкая маршрутизация по topic/direct exchanges, per-message retry-лестница и Dead-Letter Queue (DLQ).</li>
               <li><strong>Publisher Confirms</strong>: <code>OutboxWorker</code> помечает строку <code>published_at</code> только после подтверждения записи брокером.</li>
-              <li>Отлично подходит для команд деактивации, барьерного подтверждения владельцев и фоновых задач (Whisper, проекции).</li>
+              <li>Подходит для команд деактивации, барьерного подтверждения владельцев и фоновых задач (Whisper, проекции ReadModel/Search).</li>
             </ul>
           </div>
           <div class="card">
-            <span class="pill pill-green">Apache Kafka (Order ↔ Inventory)</span>
+            <span class="pill">Apache Kafka в ProductsFlow (Order ↔ Inventory)</span>
             <ul>
               <li>Высокая пропускная способность и строгое партиционирование по <code>order_id</code> (гарантия порядка событий одного заказа).</li>
-              <li><strong>Idempotent Producer</strong> (`EnableIdempotence = true`), ручной commit offset после сохранения в БД, DLQ при poison messages.</li>
-              <li>Повторное проигрывание лога событий (replay) для построения новых read-проекций и аналитики.</li>
+              <li><strong>Idempotent Producer</strong> (<code>EnableIdempotence = true</code>), ручной commit offset строго после транзакции в БД, DLQ при poison messages, <code>CooperativeStickyAssignor</code> при rebalance.</li>
+              <li>Повторное проигрывание лога событий (replay) для восстановления проекций и аналитики.</li>
             </ul>
           </div>
         </div>
 
-        <h2 id="webhook">4. Кейс из Highload P2.2: Telegram Webhook Queue вместо Long-Polling</h2>
-        <p>
-          <strong>Проблема:</strong> Telegram Bot API запрещает двум подам одновременно вызывать <code>getUpdates</code> (long-polling)
-          с одним токеном бота — возвращается ошибка <code>409 Conflict</code>. Из-за этого <code>Support.Host.TelegramWorker</code>
-          был зажат на <strong>1 реплике</strong> со стратегией <code>Recreate</code> (даунтайм при каждом деплое!).
-        </p>
-        <p>
-          <strong>Решение в ProductsFlow:</strong>
-        </p>
+        <h2 id="webhook">4. Кейс из Highload P2.2: Паттерн Webhook Ingestion Queue вместо Long-Polling</h2>
+        <div class="theory-box">
+          <h4>Почему синхронная обработка внешних вебхуков и long-polling не масштабируются</h4>
+          <p>
+            <strong>1) Ограничение long-polling:</strong> Telegram Bot API запрещает двум инстансам одновременно вызывать <code>getUpdates</code>
+            с одним токеном бота (возвращает <code>409 Conflict</code>). Это намертво прибивало <code>Support.Host.TelegramWorker</code> к <strong>1 реплике</strong>
+            со стратегией деплоя <code>Recreate</code> (гарантированный простой при каждом релизе).
+          </p>
+          <p>
+            <strong>2) Опасность синхронного Webhook:</strong> если выполнять бизнес-логику (запись в MinIO, запуск Whisper, вызов Identity) прямо внутри HTTP-обработчика вебхука,
+            при всплеске или задержке &gt; 5 секунд Telegram засчитает таймаут и начнёт агрессивно ретраить все события, создавая дубли и лавину трафика.
+          </p>
+          <p>
+            <strong>3) Криптографическая защита от Timing Attacks:</strong> сравнение секрета вебхука обычным <code>==</code> останавливается на первом несовпавшем байте —
+            по статистике наносекунд атакующий может посимвольно подобрать токен. Поэтому в ProductsFlow сравнение идёт строго через <code>CryptographicOperations.FixedTimeEquals</code> (константное время).
+          </p>
+        </div>
+        <p><strong>Архитектура Webhook Queue в ProductsFlow:</strong></p>
         <ol>
-          <li><code>Support.Host.Api</code> принимает <code>POST /api/v1/support/telegram/webhook</code>, проверяет заголовок <code>X-Telegram-Bot-Api-Secret-Token</code> за константное время (<code>FixedTimeEquals</code>) и атомарно записывает <code>update_id</code> в таблицу <code>support.telegram_webhook_updates</code> (<code>ON CONFLICT DO NOTHING</code> → дедупликация повторов Telegram).</li>
-          <li><strong>2+ реплики</strong> <code>Support.Host.TelegramWorker</code> забирают обновления конкурентно через <code>FOR UPDATE SKIP LOCKED</code>, поддерживают <code>RollingUpdate</code>, HPA и PDB без единого конфликта!</li>
-          <li>Локальная разработка при этом сохраняет удобный режим <code>DeliveryMode = Polling</code> без публичного HTTPS.</li>
+          <li><code>Support.Host.Api</code> принимает <code>POST /api/v1/support/telegram/webhook</code> (под отдельной политикой Rate Limiting <code>webhook</code>), проверяет <code>X-Telegram-Bot-Api-Secret-Token</code> через <code>FixedTimeEquals</code> и за ~3 мс вставляет сырой JSON в таблицу <code>support.telegram_webhook_updates</code> с <code>ON CONFLICT (update_id) DO NOTHING</code>, мгновенно отдавая <code>200 OK</code>.</li>
+          <li><strong>2+ реплики</strong> <code>Support.Host.TelegramWorker</code> конкурентно забирают пачки через <code>FOR UPDATE SKIP LOCKED</code>, применяют экспоненциальный backoff с джиттером и поддерживают <code>RollingUpdate</code>, HPA и PDB без единого конфликта.</li>
+          <li>Локальная разработка сохраняет удобный режим <code>DeliveryMode = Polling</code> без публичного HTTPS.</li>
         </ol>
 
         <div class="code-block">
@@ -231,9 +369,16 @@ LIMIT @batchSize
 FOR UPDATE SKIP LOCKED;</code></pre>
         </div>
 
+        <div class="topic-sources">
+          <span class="topic-sources-label">Код в репозитории:</span>
+          <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresEventOutbox.cs" target="_blank" rel="noopener">PostgresEventOutbox.cs</a>
+          <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.Kafka/Producers/ConfluentKafkaProducer.cs" target="_blank" rel="noopener">ConfluentKafkaProducer.cs</a>
+          <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.RabbitMq/Outbox/RabbitMqOutboxTransport.cs" target="_blank" rel="noopener">RabbitMqOutboxTransport.cs</a>
+        </div>
+
         <div class="chapter-footer">
-          <a class="btn" href="ddd-cqrs-es.html">← Глава 3: DDD, CQRS и Event Sourcing</a>
-          <a class="btn btn-primary" href="storefront-auth.html">Глава 5: Storefront, gRPC и Keycloak →</a>
+          <a class="btn" href="ddd-cqrs-es.html">← Глава 12: DDD, CQRS и Event Sourcing</a>
+          <a class="btn btn-primary" href="kafka-deep-dive.html">Глава 14: Apache Kafka (Commit Log, Партиции, ISR, DLT) →</a>
         </div>
       </div>
     </main>

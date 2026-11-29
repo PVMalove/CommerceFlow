@@ -3,26 +3,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Тестирование, Testcontainers и Практикум — ProductsFlow Academy</title>
+  <meta name="color-scheme" content="dark light" />
+  <title>Тестирование, Testcontainers и Практикум — ProductsFlow</title>
   <link rel="stylesheet" href="assets/styles.css" />
 </head>
 <body data-page="testing-practice">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:10px;">
-      <button type="button" class="btn menu-toggle" id="menuToggle">☰ Меню</button>
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
       <a class="brand" href="index.html">
         <span class="brand-logo">PF</span>
-        <span>ProductsFlow Academy</span>
-        <span class="brand-sub">Глава 8 · Практикум</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">13 · Тестирование</span>
       </a>
     </div>
     <div class="topbar-actions">
       <div class="search-box">
-        <span class="search-icon">⌕</span>
-        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по темам (Ctrl+K)..." autocomplete="off" />
-        <div class="search-results" id="searchResults"></div>
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
       </div>
-      <button type="button" class="btn" id="themeToggle">◐ Тема</button>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
     </div>
   </header>
 
@@ -31,29 +30,136 @@
       <nav id="sidebarNav"></nav>
     </aside>
 
-    <main class="main">
+    <main class="main" id="main-content">
       <div class="content">
         <section class="hero">
-          <div class="hero-eyebrow">Глава 8 · Проверка качества и закрепление</div>
-          <h1>Пирамида тестирования, Architecture Guardrails, Testcontainers и Квиз</h1>
-          <p class="muted">
-            Как устроены 461 быстрый тест без Docker, настоящие интеграционные тесты с Testcontainers (PostgreSQL 18,
-            MS SQL 2022, RabbitMQ 4.1, Redis 8.2), лабораторные задания и интерактивный квиз из 10 вопросов по всему проекту.
+          <div class="hero-eyebrow">Глава 13 · Проверка качества, Guardrails и Testcontainers</div>
+          <h1>Пирамида и Трофей тестирования, Architecture Guardrails, Testcontainers и Квиз</h1>
+          <p class="hero-lead">
+            Инженерная стратегия тестирования распределённых .NET-микросервисов: Testing Pyramid vs Testing Trophy,
+            Sociable vs Solitary Unit Tests, Contract Testing, Architecture Guardrails, разоблачение EF Core InMemory,
+            Testcontainers (DinD/DooD, Ryuk, Respawn), Mutation Testing, искоренение flaky-тестов и квиз из 10 вопросов.
           </p>
           <div class="toc">
-            <a href="#pyramid">Пирамида тестирования</a>
-            <a href="#testcontainers">Testcontainers на практике</a>
+            <a href="#pyramid">Пирамида и теория тестирования</a>
+            <a href="#testcontainers">Testcontainers и Respawn</a>
             <a href="#labs">Практические лабораторные</a>
             <a href="#quiz">Интерактивный квиз (10 вопросов)</a>
           </div>
         </section>
 
-        <h2 id="pyramid">1. Пирамида тестирования в ProductsFlow</h2>
+        <!-- ==================== SECTION 1 ==================== -->
+        <h2 id="pyramid">1. Теория тестирования: Pyramid vs Trophy, Sociable Tests, Guardrails и почему EF InMemory лжёт</h2>
+
+        <div class="theory-box">
+          <h4>Testing Pyramid против Testing Trophy для современных микросервисов</h4>
+          <p>
+            Классическая <strong>Пирамида тестирования (Mike Cohn)</strong> предполагает 70–80% изолированных юнит-тестов,
+            15–20% интеграционных и 5% E2E. Для алгоритмических библиотек это работает идеально, но в микросервисной архитектуре
+            основной класс продакшен-инцидентов живёт <em>на стыках</em>: SQL-запросы и миграции, сериализация JSON/Protobuf,
+            middleware авторизации/CSRF/Rate Limiter, конфигурация DI и сетевые таймауты.
+            Модель <strong>Testing Trophy / Testing Diamond</strong> смещает центр тяжести ROI на три опоры:
+            (1) строгий статический анализ в основании (<code>-warnaserror</code>, NRT, Roslyn-анализаторы),
+            (2) плотный слой <strong>Sociable Unit-тестов</strong> + <strong>In-Process интеграции и Architecture Guardrails</strong>,
+            и (3) точечные <strong>Testcontainers</strong> на настоящих движках БД и брокеров вместо хрупких UI E2E-прогонов.
+          </p>
+
+          <h4>Sociable vs Solitary Unit Tests (почему чрезмерные моки ломают рефакторинг)</h4>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Критерий</th><th>Solitary (изолированные на моках)</th><th>Sociable (общительные, реальные коллабораторы)</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Граница подмены</strong></td>
+                  <td>Мокаются все зависимости класса (мапперы, валидаторы, сервисы, репозитории).</td>
+                  <td>Реальные доменные агрегаты, Value Objects, валидаторы и политики; подменяются <em>только</em> внешние I/O-границы (HTTP, gRPC, БД, время через <code>TimeProvider</code>).</td>
+                </tr>
+                <tr>
+                  <td><strong>Устойчивость к рефакторингу</strong></td>
+                  <td><strong>Хрупкие (brittle):</strong> перенос логики в соседний класс ломает <code>mock.Verify(...)</code> даже при неизменном поведении API.</td>
+                  <td><strong>Устойчивые:</strong> проверяют наблюдаемый контракт (вход → выход / доменное событие), не привязываясь к внутреннему вызову методов.</td>
+                </tr>
+                <tr>
+                  <td><strong>Обнаружение реальных багов</strong></td>
+                  <td>Низкое — проверяют лишь то, что код вызывает моки так, как автор сам написал в тесте.</td>
+                  <td>Высокое — ловят рассогласование инвариантов между объектами и ошибки сериализации/контрактов.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h4>Почему EF Core InMemory — опасный антипаттерн для продакшен-бэкенда</h4>
+          <p>
+            Официальная документация Microsoft прямо не рекомендует использовать <code>Microsoft.EntityFrameworkCore.InMemory</code> для тестирования запросов.
+            Этот провайдер имитирует коллекции в памяти процесса и систематически <strong>лжёт</strong> о поведении реального СУБД-движка:
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Механизм СУБД (PostgreSQL / MS SQL)</th><th>Поведение EF Core InMemory</th><th>Последствие на продакшене</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>DDL-миграции и типы колонок</strong></td>
+                  <td>Миграции не исполняются вообще; <code>varchar(50)</code> не обрезает и не падает при 200 символах.</td>
+                  <td>Тесты зелёные, на проде <code>22001: value too long</code> или падение скрипта миграции.</td>
+                </tr>
+                <tr>
+                  <td><strong><code>UNIQUE</code>, <code>FOREIGN KEY</code>, <code>CHECK</code>, частичные индексы</strong></td>
+                  <td>Игнорируются полностью — можно вставить два одинаковых <code>Idempotency-Key</code> или битый FK.</td>
+                  <td>Нарушение инвариантов идемпотентности и дубли заказов под гонкой.</td>
+                </tr>
+                <tr>
+                  <td><strong>Транзакции, MVCC и блокировки (<code>FOR UPDATE SKIP LOCKED</code>)</strong></td>
+                  <td>Транзакции — пустышка (no-op); raw SQL и <code>ON CONFLICT DO NOTHING</code> вообще не работают.</td>
+                  <td>Невозможно проверить дедлоки, гонки воркеров Outbox и откат при исключении.</td>
+                </tr>
+                <tr>
+                  <td><strong>LINQ-to-SQL трансляция и Collation</strong></td>
+                  <td>Исполняет любой C#-метод в памяти как LINQ-to-Objects; сравнение строк отличается от <code>citext</code> / локали БД.</td>
+                  <td><code>InvalidOperationException: LINQ expression could not be translated</code> в рантайме.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h4>Contract Testing и Architecture Guardrails (Fitness Functions)</h4>
+          <ul>
+            <li><strong>Contract Testing (контрактное тестирование):</strong> в распределённой системе из 6 сервисов интеграция всех сервисов разом в E2E слишком дорога и нестабильна. Контрактные тесты фиксируют схему взаимодействия между потребителем (<code>Storefront</code>) и провайдером (<code>Order</code> / <code>Catalog</code> / <code>Identity</code>): совместимость <code>.proto</code>-контрактов (отсутствие переиспользования field numbers и ломающих изменений типов), белый список кодов ошибок <code>BffGrpcErrorTranslator</code> (<code>(domain, reason) → HTTP status</code>) и JSON-формат ответов (<code>ProblemDetails</code> / error envelope).</li>
+            <li><strong>Architecture Guardrails (эволюционные Fitness Functions):</strong> автоматические тесты по рефлексии сборок и статическому анализу репозитория, которые за 1–2 секунды без Docker защищают архитектурные инварианты, невозможные для ручного контроля в решении на 95 проектов:
+              (a) направленность зависимостей Clean Architecture (<code>Domain</code> не ссылается на <code>Infrastructure</code> или EF Core),
+              (b) построение DI-контейнера всех 20+ хостов с <code>ValidateScopes = true</code> и <code>ValidateOnBuild = true</code> (ловит пропущенные регистрации и Captive Dependencies — <code>Scoped</code> внутри <code>Singleton</code> — до выкатки!),
+              (c) порядок middleware (<code>UseForwardedHeaders</code> строго до <code>UseRateLimiter</code>),
+              (d) контракты инфраструктуры: наличие <code>DOTNET_GCHeapHardLimitPercent=0x4B</code> в каждом <code>Dockerfile</code> и <code>topologySpreadConstraints</code> в каждом Helm-деплойменте.</li>
+          </ul>
+
+          <h4>Mutation Testing (почему 90% Line Coverage обманчиво) и устранение Flaky-тестов</h4>
+          <p>
+            Метрика <strong>Code Coverage</strong> показывает лишь то, что строчка <em>выполнялась</em> во время теста, но не гарантирует, что тест проверяет её результат
+            (тест вообще без <code>Assert</code> способен дать 100% coverage!).
+            <strong>Mutation Testing</strong> (например, <code>Stryker.NET</code>) вносит в продакшен-код автоматические дефекты-мутанты
+            (меняет <code>&gt;</code> на <code>&gt;=</code>, <code>&amp;&amp;</code> на <code>||</code>, удаляет вызов метода или инвертирует условие <code>if</code>) и перезапускает тесты.
+            Если тесты остались зелёными — мутант «выжил» (тесты слабые). Целевой <strong>Mutation Score ≥ 80%</strong> на критичном домене
+            (криптография <code>BffSessionCipher</code>, математика <code>BffRetryBudget</code>, машина состояний <code>ProductsFlowCircuitBreaker</code>) доказывает реальную силу проверок.
+          </p>
+          <div class="callout warn">
+            <div class="callout-title">Четыре корневых причины Flaky-тестов и инженерные лекарства</div>
+            <ul style="margin-bottom:0;">
+              <li><strong>Зависимость от системных часов (<code>DateTime.UtcNow</code>) и <code>Task.Delay</code>:</strong> тест падает в полночь, в високосный год или под тормозящим CI. <em>Лечение:</em> инжекция <strong><code>TimeProvider</code> (.NET 8–10)</strong> + <code>FakeTimeProvider</code> (мгновенная перемотка времени на 7/90 дней без единого <code>Thread.Sleep</code>).</li>
+              <li><strong>Общее мутабельное состояние (Shared State):</strong> параллельные тесты пишут в одну строку БД, один ключ Redis или статическое поле. <em>Лечение:</em> уникальные префиксы ключей/GUID, изоляция БД через Respawn или отдельные схемы/базы.</li>
+              <li><strong>Жёстко зашитые TCP-порты:</strong> два теста одновременно пытаются занять <code>:5432</code> или <code>:8080</code>. <em>Лечение:</em> эфемерные порты (<code>:0</code> в Kestrel и случайный проброс портов в Testcontainers).</li>
+              <li><strong>Недетерминированное ожидание асинхронных воркеров:</strong> <code>await Task.Delay(500); Assert...</code>. <em>Лечение:</em> поллинг условия с экспоненциальным шагом и жёстким верхним таймаутом (<code>WaitUntilAsync</code>) либо явные сигналы синхронизации (<code>TaskCompletionSource</code>).</li>
+            </ul>
+          </div>
+        </div>
+
         <div class="grid-3">
           <div class="card">
             <span class="pill pill-green">Уровень 1 · Unit &amp; Domain</span>
             <h4>~180 тестов · &lt; 0.3 сек</h4>
-            <p class="muted">Чистая доменная логика агрегатов, Value Objects, HMAC-отпечатки, <code>BffRetryBudget</code>, <code>BffSessionCipher</code>, <code>GrpcRichStatus</code>.</p>
+            <p class="muted">Чистая доменная логика агрегатов, Value Objects, HMAC-отпечатки, <code>BffRetryBudget</code>, <code>BffSessionCipher</code>, <code>GrpcRichStatus</code> с <code>TimeProvider</code>.</p>
           </div>
           <div class="card">
             <span class="pill pill-blue">Уровень 2 · Guardrails &amp; In-Process</span>
@@ -67,11 +173,64 @@
           </div>
         </div>
 
-        <h2 id="testcontainers">2. Интеграционные тесты с Testcontainers</h2>
+        <details class="reveal-box">
+          <summary><strong>Собеседование (Senior/Staff):</strong> Разработчик предлагает заменить PostgreSQL Testcontainers на SQLite In-Memory, чтобы тесты шли в 3 раза быстрее. Какие аргументы против?</summary>
+          <div class="reveal-body">
+            <p><strong>Ловушка:</strong> согласиться ради скорости, приняв SQLite за «почти настоящий SQL».</p>
+            <p><strong>Сильный ответ:</strong> SQLite лучше EF InMemory (проверяет FK и базовый SQL), но принципиально несовместим с продакшен-диалектом PostgreSQL 18: в нём нет <code>FOR UPDATE SKIP LOCKED</code>, <code>LISTEN/NOTIFY</code>, <code>pg_advisory_xact_lock</code>, <code>jsonb</code>-операторов, <code>uuid</code>/<code>timestamptz</code> семантики, частичных индексов PostgreSQL и конкурентной MVCC-блокировки строк (SQLite блокирует файл БД целиком на запись). Правильный путь к скорости — <strong>не менять СУБД на подделку</strong>, а поднимать один общий PostgreSQL Testcontainer на класс/коллекцию (<code>IAsyncLifetime</code> + <code>ICollectionFixture</code>) и сбрасывать таблицы за 15–25 мс между тестами через <strong>Respawn</strong>.</p>
+          </div>
+        </details>
+
+        <!-- ==================== SECTION 2 ==================== -->
+        <h2 id="testcontainers">2. Интеграционные тесты с Testcontainers, DinD/DooD и стратегии сброса БД (Respawn)</h2>
+
+        <div class="theory-box">
+          <h4>Как Testcontainers работает под капотом (Ryuk, эфемерные порты, DinD vs DooD)</h4>
+          <ul>
+            <li><strong>Эфемерные порты и динамические строки подключения:</strong> Testcontainers публикует порты контейнера на случайные свободные порты хоста (<code>0:5432 → 51482</code>), поэтому параллельные сборки в CI никогда не конфликтуют за <code>localhost:5432</code>.</li>
+            <li><strong>Sidecar-контейнер Ryuk (Reaper):</strong> при старте тестового раннера Testcontainers автоматически поднимает лёгкий контейнер <code>ryuk</code> и держит с ним открытый TCP-сокет. Даже если процесс <code>dotnet test</code> упадёт по <code>SIGKILL</code> или <code>OutOfMemoryException</code>, Ryuk обнаружит обрыв сокета и гарантированно удалит все поднятые контейнеры, сети и тома, не засоряя CI-агент.</li>
+            <li><strong>CI-топология: Docker-in-Docker (DinD) vs Docker-out-of-Docker (DooD):</strong> при <strong>DooD</strong> в контейнер CI-агента пробрасывается сокет хоста (<code>/var/run/docker.sock</code>) — быстрее (общий кэш слоёв образов на хосте), но даёт агенту фактически root-доступ к хосту и требует осторожности с volume bind-mounts (пути разрешаются относительно хоста!). При <strong>DinD</strong> поднимается изолированный демон <code>docker:dind</code> как sidecar в том же Pod — выше безопасность, но свой холодный кэш образов.</li>
+          </ul>
+
+          <h4>Сравнение стратегий изоляции состояния БД в интеграционных тестах</h4>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Стратегия сброса БД</th><th>Скорость на тест</th><th>Изоляция и точность</th><th>Главный подвох</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Контейнер на каждый тест</strong></td>
+                  <td>2–5 секунд (медленно)</td>
+                  <td>Абсолютная (100%).</td>
+                  <td>100 тестов = 6–8 минут; неприемлемо для быстрого CI feedback loop.</td>
+                </tr>
+                <tr>
+                  <td><strong>Откат внешней транзакции (TransactionScope / Rollback)</strong></td>
+                  <td>&lt; 5 мс</td>
+                  <td><strong>Ломается</strong> на реалистичных сервисах.</td>
+                  <td>Не работает, если тестируемый API сам открывает и коммитит транзакции (<code>BeginTransactionAsync</code>), использует 2 соединения (Primary + ReadOnly) или <code>LISTEN/NOTIFY</code> (который срабатывает только после <code>COMMIT</code>!).</td>
+                </tr>
+                <tr>
+                  <td><strong>Общий контейнер + <code>Respawn</code></strong></td>
+                  <td><strong>15–30 мс</strong></td>
+                  <td>Высокая: реальные <code>COMMIT</code>, реальные транзакции и пулы.</td>
+                  <td><code>Respawn</code> строит граф внешних ключей (FK) схемы 1 раз при старте и удаляет строки в правильном топологическом порядке (исключая таблицу миграций). Требует последовательного запуска тестов, делящих одну БД.</td>
+                </tr>
+                <tr>
+                  <td><strong>Общий контейнер + Template DB (<code>CREATE DATABASE ... TEMPLATE</code>)</strong></td>
+                  <td>40–80 мс</td>
+                  <td><strong>100% параллельность</strong> + реальные коммиты.</td>
+                  <td>Миграции применяются 1 раз на эталонную базу, затем каждый параллельный тест клонирует её на уровне файловой системы PostgreSQL.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
         <p>
-          Моки EF Core не проверяют реальные SQL-миграции, частичные индексы, блокировки <code>FOR UPDATE SKIP LOCKED</code>
-          и шифрование в реальном Redis. Поэтому критичные пути покрыты тестами на настоящих контейнерах через общую фабрику
-          <code>ProductsFlow.TestSupport.Containers.TestInfrastructure</code>:
+          Критичные пути ProductsFlow покрыты тестами на настоящих контейнерах тех же мажорных версий, что в продакшене (<strong>PostgreSQL 18</strong>, <strong>MS SQL 2022</strong>, <strong>RabbitMQ 4.1</strong>, <strong>Redis 8.2</strong>),
+          через общую фабрику <code>ProductsFlow.TestSupport.Containers.TestInfrastructure</code>:
         </p>
 
         <div class="tabs">
@@ -121,12 +280,21 @@ Assert.Equal(1, factoryCalls);</code></pre>
           </div>
         </div>
 
+        <details class="reveal-box">
+          <summary><strong>Собеседование (Staff-уровень):</strong> Почему в интеграционном тесте миграций <code>OrderBffMigrationIntegrationTests</code> метод <code>runner.MigrateAsync()</code> вызывается <em>дважды подряд</em>?</summary>
+          <div class="reveal-body">
+            <p><strong>Ловушка:</strong> считать второй вызов «лишним дублированием».</p>
+            <p><strong>Сильный ответ:</strong> в Kubernetes <code>PreSync Job</code> может быть перезапущен при сетевом обрыве, таймауте или повторной синхронизации ArgoCD. Двойной запуск проверяет <strong>строгую идемпотентность мигратора</strong>: все DDL-скрипты и таблица истории миграций корректно распознают уже применённые шаги, не падают с <code>42P07: relation already exists</code>, и корректно освобождают транзакционную блокировку <code>pg_advisory_xact_lock</code> после первого прогона.</p>
+          </div>
+        </details>
+
+        <!-- ==================== SECTION 3 ==================== -->
         <h2 id="labs">3. Практические задания для самостоятельной работы</h2>
         <div class="grid-2">
           <div class="card">
             <span class="pill pill-blue">Лабораторная 1</span>
-            <h4>Проверить все тесты локально</h4>
-            <p class="muted">Запусти полную сборку со строгими правилами документации и прогони тесты <code>Storefront</code> и <code>Order</code>:</p>
+            <h4>Проверить все тесты и Guardrails локально</h4>
+            <p class="muted">Запусти полную сборку со строгими правилами документации (<code>-warnaserror</code>) и прогони тесты <code>Storefront</code> и <code>Order</code>:</p>
             <div class="code-block" style="margin-bottom:0;">
               <div class="code-header"><span>bash</span><button type="button" class="copy-btn">Копировать</button></div>
               <pre><code>cd backend
@@ -137,18 +305,23 @@ dotnet test services/Order/tests/ProductsFlow.Order.Application.Tests</code></pr
           </div>
           <div class="card">
             <span class="pill pill-purple">Лабораторная 2</span>
-            <h4>Добавить новый gRPC-метод и маршрут</h4>
+            <h4>Добавить новый gRPC-метод, R/W-маршрут и контрактные тесты</h4>
             <p class="muted">
-              Попробуй самостоятельно спроектировать маршрут <code>GET /orders</code> (история заказов покупателя с курсорной пагинацией):
+              Спроектируй маршрут <code>GET /orders</code> (история заказов покупателя с курсорной пагинацией):
               1) опиши RPC в <code>order_customer.proto</code>, 2) реализуй ReadOnly-запрос в <code>Order</code> через <code>OrderReadOnlyDataSource</code>,
-              3) подключи оба префикса <code>/api/web/v1/orders</code> и <code>/api/ios/v1/orders</code> в <code>Storefront</code> и покрой тестами.
+              3) подключи оба префикса <code>/api/web/v1/orders</code> и <code>/api/ios/v1/orders</code> в <code>Storefront</code>,
+              4) покрой sociable in-process тестами (Kestrel) и проверкой <code>BffGrpcErrorTranslator</code>.
             </p>
           </div>
         </div>
 
+        <!-- ==================== SECTION 4 ==================== -->
         <h2 id="quiz">4. Интерактивный квиз по архитектуре ProductsFlow (10 вопросов)</h2>
         <p class="muted">Проверь, насколько глубоко ты усвоил теорию и реальные инженерные решения проекта. Выбери ответ — сразу появится разбор.</p>
-        <div class="callout" id="quizScore" style="font-weight:700;">Результат: ответь на вопросы ниже (0 из 10)</div>
+        <div class="quiz-header-row">
+          <div class="callout tabular" id="quizScore" style="font-weight:640;margin:0;flex:1;">Результат: ответьте на вопросы ниже (0 из 10)</div>
+          <button type="button" class="btn" id="quizReset">Сбросить квиз</button>
+        </div>
 
         <div class="quiz-q">
           <strong>1. Почему в <code>CheckoutCommandHandler</code> запрос цен в <code>Catalog</code> выполняется строго между двумя короткими транзакциями БД?</strong>
@@ -237,7 +410,7 @@ dotnet test services/Order/tests/ProductsFlow.Order.Application.Tests</code></pr
             <button type="button" class="quiz-opt" data-correct="true">Ограничивает управляемую кучу .NET 75% (<code>0x4B</code> в hex) от лимита памяти cgroup, оставляя 25% под нативную память и защиту от OOMKill.</button>
             <button type="button" class="quiz-opt" data-correct="false">Задаёт максимальный размер HTTP-запроса 4B.</button>
           </div>
-          <div class="quiz-explain"><strong>Верно:</strong> в .NET переменные <code>DOTNET_GCHeapHardLimitPercent</code> задаются в шестнадцатеричном формате (`0x4B` = 75%). В паре с DATAS (`DOTNET_GCDynamicAdaptationMode=1`) это защищает поды от OOMKill.</div>
+          <div class="quiz-explain"><strong>Верно:</strong> в .NET переменные <code>DOTNET_GCHeapHardLimitPercent</code> задаются в шестнадцатеричном формате (<code>0x4B</code> = 75%). В паре с DATAS (<code>DOTNET_GCDynamicAdaptationMode=1</code>) это защищает поды от OOMKill.</div>
         </div>
 
         <div class="quiz-q">
@@ -250,9 +423,16 @@ dotnet test services/Order/tests/ProductsFlow.Order.Application.Tests</code></pr
           <div class="quiz-explain"><strong>Верно:</strong> локальный in-memory кэш даёт микросекундную задержку на чтениях, а <code>LISTEN/NOTIFY</code> обеспечивает практически мгновенную кросс-под инвалидацию прав и статуса пользователя.</div>
         </div>
 
+        <div class="topic-sources">
+          <span class="topic-sources-label">Код в репозитории:</span>
+          <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.TestSupport/Containers/TestInfrastructure.cs" target="_blank" rel="noopener">TestInfrastructure.cs</a>
+          <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderBffMigrationIntegrationTests.cs" target="_blank" rel="noopener">OrderBffMigrationIntegrationTests.cs</a>
+          <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/StorefrontRedisIntegrationTests.cs" target="_blank" rel="noopener">StorefrontRedisIntegrationTests.cs</a>
+        </div>
+
         <div class="chapter-footer">
-          <a class="btn" href="observability-devops.html">← Глава 7: Observability, Docker, Helm и CI</a>
-          <a class="btn btn-primary" href="index.html">Вернуться на главную ↺</a>
+          <a class="btn" href="cicd-k8s-gitops.html">← Глава 12: Docker, K8s, Helm, ArgoCD, CI/CD</a>
+          <a class="btn btn-primary" href="interview-qa.html">Глава 14: Банк вопросов к собеседованию (48 Q&amp;A) →</a>
         </div>
       </div>
     </main>

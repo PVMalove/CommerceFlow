@@ -3,26 +3,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>DDD, CQRS без MediatR, Event Sourcing — ProductsFlow Academy</title>
+  <meta name="color-scheme" content="dark light" />
+  <title>DDD, CQRS без MediatR, Event Sourcing — ProductsFlow</title>
   <link rel="stylesheet" href="assets/styles.css" />
 </head>
 <body data-page="ddd-cqrs-es">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:10px;">
-      <button type="button" class="btn menu-toggle" id="menuToggle">☰ Меню</button>
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
       <a class="brand" href="index.html">
         <span class="brand-logo">PF</span>
-        <span>ProductsFlow Academy</span>
-        <span class="brand-sub">Глава 3</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">07 · DDD &amp; CQRS</span>
       </a>
     </div>
     <div class="topbar-actions">
       <div class="search-box">
-        <span class="search-icon">⌕</span>
-        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по темам (Ctrl+K)..." autocomplete="off" />
-        <div class="search-results" id="searchResults"></div>
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
       </div>
-      <button type="button" class="btn" id="themeToggle">◐ Тема</button>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
     </div>
   </header>
 
@@ -31,12 +30,12 @@
       <nav id="sidebarNav"></nav>
     </aside>
 
-    <main class="main">
+    <main class="main" id="main-content">
       <div class="content">
         <section class="hero">
-          <div class="hero-eyebrow">Глава 3 · Доменная модель, CQRS и данные</div>
+          <div class="hero-eyebrow">Глава 07 · Доменная модель, CQRS и данные</div>
           <h1>DDD, CQRS без MediatR, Event Sourcing и Polyglot Persistence</h1>
-          <p class="muted">
+          <p class="hero-lead">
             Как выражать бизнес-инварианты без исключений на доменном потоке, строить нулевой по аллокациям пайплайн декораторов
             через <code>Scrutor</code>, разделять запись и чтение в <code>Catalog</code> и оформлять заказ в 3 фазы без удержания транзакций БД.
           </p>
@@ -49,18 +48,46 @@
           </div>
         </section>
 
-        <h2 id="ddd">1. DDD: Агрегаты, Value Objects и <code>Result&lt;T, DomainError&gt;</code></h2>
+        <h2 id="ddd">1. DDD: Агрегаты, Value Objects и Railway-Oriented <code>Result&lt;T, DomainError&gt;</code></h2>
         <p>
-          <strong>Теория:</strong> в Domain-Driven Design <em>Агрегат</em> (Aggregate Root) — это граница консистентности.
-          Внешний код не имеет права менять свойства агрегата напрямую через <code>set</code>; любое изменение проходит через
-          метод поведения (<code>cart.AddLine(...)</code>, <code>order.Cancel(...)</code>), который проверяет инварианты.
+          В <strong>Domain-Driven Design (DDD)</strong> цель тактического моделирования — сделать невалидное состояние системы
+          <strong>непредставимым на уровне типов</strong> (<em>Make illegal states unrepresentable</em>) и локализовать все бизнес-инварианты
+          внутри чётких транзакционных границ. Вместо «анемичной модели» (классы-мешки с публичными <code>get; set;</code> и логикой,
+          размазанной по 20 сервисам) бизнес-правила живут в самих доменных типах.
         </p>
-        <p>
-          <strong>Почему не <code>throw new BusinessException()</code>?</strong> В .NET создание исключения захватывает
-          <code>StackTrace</code>, что дорого по CPU и памяти под высоким RPS (например, при массовых ошибках валидации или конфликтах корзины).
-          Поэтому все ожидаемые доменные отказы в ProductsFlow возвращаются как значения <code>Result&lt;T, DomainError&gt;</code>
-          (<code>CSharpFunctionalExtensions</code>) через именованные фабрики ошибок (<code>CartErrors.LineLocked()</code>, <code>CheckoutErrors.CartVersionConflict()</code>).
-        </p>
+
+        <div class="grid-2">
+          <div class="theory-box" style="margin:0;">
+            <h4>Entity vs Value Object (борьба с Primitive Obsession)</h4>
+            <ul>
+              <li><strong>Entity (Сущность)</strong> определяется своей <em>идентичностью</em> (<code>OrderId</code>, <code>ProductId</code>), а не текущими полями. Две корзины с одинаковым набором товаров — это разные сущности.</li>
+              <li><strong>Value Object (Объект-значение)</strong> не имеет ID, полностью <strong>иммутабелен</strong>, сравнивается по значению (<code>readonly record struct</code>) и валидируется в момент создания (<code>Money</code>, <code>LineQuantity</code>, <code>Sku</code>, <code>CartId</code>). Невозможно случайно передать <code>ProductId</code> вместо <code>OrderId</code> — компилятор сразу остановит сборку.</li>
+            </ul>
+          </div>
+          <div class="theory-box" style="margin:0;">
+            <h4>4 правила проектирования Агрегатов (Vaughn Vernon)</h4>
+            <ol>
+              <li><strong>Защищай истинные инварианты внутри границы:</strong> всё, что обязано измениться атомарно в 1 ACID-транзакции (например, строки корзины и её <code>cart_version</code>), входит в один агрегат.</li>
+              <li><strong>Проектируй маленькие агрегаты:</strong> гигантский <code>Customer</code> со всеми заказами загружает мегабайты и вызывает постоянные конфликты блокировок.</li>
+              <li><strong>Ссылайся на другие агрегаты только по ID:</strong> никакой навигации <code>order.Customer.Profile.Tickets</code> — это тянет чужой граф и ломает границы сервисов.</li>
+              <li><strong>Вне границы агрегата — Eventual Consistency:</strong> обновление другого агрегата (например, резерв стока в <code>Inventory</code>) идёт через доменное событие и Transactional Outbox.</li>
+            </ol>
+          </div>
+        </div>
+
+        <div class="theory-box">
+          <h4>Railway-Oriented Programming: почему <code>Result&lt;T, DomainError&gt;</code>, а не <code>throw new BusinessException()</code></h4>
+          <p>
+            В .NET выбрасывание исключения (<code>throw</code>) запускает раскрутку стека (stack unwinding) в CLR и сборку <code>StackTrace</code> —
+            это стоит <strong>10–50 микросекунд CPU и килобайты аллокаций</strong> против <strong>~2–5 наносекунд</strong> для возврата структуры <code>Result&lt;T, DomainError&gt;</code>.
+            Под нагрузкой 404/409/422 (товар закончился, протухла версия корзины, ошибка валидации формы) — это штатный бизнес-поток, а не сбой инфраструктуры.
+          </p>
+          <ul>
+            <li><strong>Явный контракт:</strong> сигнатура <code>Task&lt;Result&lt;OrderView, DomainError&gt;&gt;</code> принуждает вызывающий код обработать ветку ошибки; забыть про неё невозможно.</li>
+            <li><strong>Детерминированный маппинг на границе:</strong> <code>DomainError</code> содержит машиночитаемый <code>Code</code>, <code>Category</code> (<code>Validation</code>, <code>NotFound</code>, <code>Conflict</code>, <code>Forbidden</code>) и <code>Field</code> — это напрямую транслируется в HTTP ProblemDetails и в gRPC <code>google.rpc.Status</code> (<code>ErrorInfo</code> + <code>BadRequest</code>).</li>
+            <li><strong>Исключения остаются для реальных аварий:</strong> обрыв сокета БД, <code>OperationCanceledException</code>, <code>OutOfMemoryException</code>, баги инвариантов.</li>
+          </ul>
+        </div>
 
         <div class="code-block">
           <div class="code-header">
@@ -96,11 +123,25 @@
 
         <h2 id="cqrs">2. CQRS без MediatR: 3-слойный конвейер декораторов Scrutor</h2>
         <p>
-          Вместо <code>MediatR</code> (который добавляет лишний слой динамической диспетчеризации и закрывает стек вызовов)
-          ProductsFlow использует прямые интерфейсы <code>ICommandHandler&lt;TCommand, TResponse&gt;</code> и
-          <code>IQueryHandler&lt;TQuery, TResponse&gt;</code> в <code>ProductsFlow.Kernel.Platform</code>, обёрнутые
-          статически при старте контейнера через <strong>Scrutor</strong>.
+          <strong>Теория (от CQS к архитектурному CQRS):</strong> Бертран Мейер сформулировал принцип <em>Command-Query Separation</em> на уровне методов
+          (метод либо меняет состояние, либо возвращает данные). Грег Янг развил это до архитектурного <strong>CQRS (Command Query Responsibility Segregation)</strong>:
+          модель записи (<strong>Commands</strong>) оптимизирована под проверку инвариантов, транзакции и консистентность, а модель чтения (<strong>Queries</strong>) —
+          под скорость, денормализацию, плоские DTO, <code>AsNoTracking()</code> / Dapper и Read-Replicas.
         </p>
+        <div class="theory-box">
+          <h4>Почему Scrutor + прямые интерфейсы лучше MediatR в highload-проекте</h4>
+          <ul>
+            <li><strong>Статический граф вместо runtime-диспетчера:</strong> в <code>MediatR</code> endpoint зависит от <code>IMediator</code> и шлёт команду через <code>Send(object)</code> — IDE не показывает прямую реализацию, <code>ValidateOnBuild</code> не ловит пропавший handler, а на каждый вызов создаётся обёртка диспетчера. Прямой инжект <code>ICommandHandler&lt;TCommand, TResponse&gt;</code> полностью прозрачен и проверяется при старте.</li>
+            <li><strong>Паттерн Decorator в 3 слоя:</strong> библиотека <code>Scrutor</code> при старте DI-контейнера статически заворачивает каждый обработчик в матрёшку <code>Logging → Metrics → Validation → Handler</code>.</li>
+            <li><strong>Zero-Allocation детали:</strong>
+              <ul>
+                <li><code>LoggingDecorator</code> использует source-generated <code>[LoggerMessage]</code> (нет боксинга параметров и парсинга шаблона строки в рантайме).</li>
+                <li><code>MetricsDecorator</code> пишет гистограмму длительности (<code>Histogram&lt;double&gt;</code>) и счётчик успехов/ошибок напрямую в <code>System.Diagnostics.Metrics.Meter</code> (OpenTelemetry).</li>
+                <li><code>ValidationDecorator</code> инжектит <code>IValidator&lt;T&gt;</code> (FluentValidation), зарегистрированные как <strong>Singleton</strong> — лямбда-выражения правил валидации компилируются ровно 1 раз за жизнь процесса, а не на каждый HTTP-запрос.</li>
+              </ul>
+            </li>
+          </ul>
+        </div>
 
         <div class="diagram-card">
           <div class="diagram-title">
@@ -165,10 +206,22 @@ private static void DecorateCommand&lt;TCommand, TResponse&gt;(IServiceCollectio
 
         <h2 id="es">3. Event Sourcing и Polyglot Persistence (эталон — <code>Catalog</code>)</h2>
         <p>
-          <strong>Теория:</strong> нагрузка на чтение витрины (каталог + поиск) в e-commerce превышает нагрузку на запись
-          (создание/редактирование товара продавцом) в <strong>50–200 раз</strong>. Хранить и сложные бизнес-аудиты, и
-          полнотекстовый поиск, и быстрые фильтры витрины в одной реляционной таблице — путь к блокировкам и деградации.
+          <strong>Теория:</strong> в e-commerce нагрузка на чтение витрины (каталог, фильтры, поиск) превышает нагрузку на запись
+          (создание/изменение карточки продавцом) в <strong>50–200 раз</strong>. Классический CRUD перезаписывает текущее состояние строки через <code>UPDATE</code> —
+          при этом навсегда теряется история «почему и кем изменилась цена», а одна и та же нормализованная схема БД вынуждена одновременно обслуживать и транзакции записи, и тяжёлый полнотекстовый поиск.
         </p>
+
+        <div class="theory-box">
+          <h4>Механика Event Sourcing: от append-only потока к нескольким Read-проекциям</h4>
+          <ol>
+            <li><strong>Источник истины — неизменяемый журнал событий (Event Store):</strong> вместо <code>UPDATE products SET price = 1500</code> в поток агрегата дописывается факт <code>ProductPriceChanged(ProductId, OldPrice: 1200, NewPrice: 1500, Version: 4)</code>. Текущее состояние агрегата восстанавливается проигрыванием (<em>rehydration</em>) его событий: <code>State = events.Aggregate(Empty, Apply)</code>.</li>
+            <li><strong>Оптимистичная конкурентность без долгих блокировок:</strong> таблица событий имеет уникальный индекс <code>UNIQUE (stream_id, version)</code>. Если два продавца одновременно редактируют товар версии 3, оба пытаются вставить версию 4 — первый побеждает, второй мгновенно получает конфликт уникальности (<code>ConcurrencyConflict</code>).</li>
+            <li><strong>Snapshots (Снапшоты):</strong> если у популярного товара накопилось 5 000 событий, проигрывать их с версии 1 на каждую команду дорого. Каждые N событий (например, 100) сохраняется снимок состояния — тогда rehydration читает последний снапшот + хвост из 1–99 событий.</li>
+            <li><strong>Асинхронные проекции (Polyglot Persistence):</strong> в той же ACID-транзакции записи событий кладётся строка в Outbox → <code>OutboxWorker</code> публикует её в RabbitMQ → независимые воркеры обновляют специализированные хранилища: <strong>PostgreSQL Read-Model</strong> (денормализованные плоские таблицы для мгновенных Dapper-запросов витрины) и <strong>OpenSearch</strong> (инвертированный индекс для полнотекстового поиска, морфологии и фасетов).</li>
+            <li><strong>Главный вызов в продакшене — эволюция схем (Upcasting) и Eventual Consistency:</strong> события в журнале живут годами, поэтому старые события никогда не мутируют; при изменении схемы пишут <em>upcaster</em> (преобразователь v1 → v2 при чтении). А на UI учитывают задержку проекции (~50–300 мс) между записью в MS SQL и обновлением PostgreSQL/OpenSearch.</li>
+          </ol>
+        </div>
+
         <p>
           В <code>Catalog</code> реализована полная <strong>Polyglot CQRS + Event Sourcing</strong> архитектура:
         </p>
@@ -218,31 +271,91 @@ private static void DecorateCommand&lt;TCommand, TResponse&gt;(IServiceCollectio
           </svg>
         </div>
 
-        <h2 id="checkout-3phase">4. Практика Highload: 3-фазный Checkout вне транзакции БД</h2>
+        <h2 id="checkout-3phase">4. Практика Highload: 3-фазный Checkout вне транзакции БД и закон Литтла</h2>
         <p>
-          <strong>Классическая ошибка под нагрузкой:</strong> открыть транзакцию PostgreSQL с <code>SELECT ... FOR UPDATE</code> на корзине,
-          затем сделать сетевой gRPC/HTTP запрос цен в <code>Catalog</code> (50–300 мс), и только потом сделать <code>COMMIT</code>.
-          При 300 RPS и пуле 100 соединений БД такая транзакция мгновенно исчерпает пул соединений и положит весь сервис заказов!
+          <strong>Почему наивная транзакция убивает продакшен (математика по закону Литтла):</strong>
+          представим популярную ошибку — разработчик открывает транзакцию PostgreSQL, берёт <code>SELECT ... FOR UPDATE</code> на корзине,
+          делает сетевой gRPC/HTTP запрос актуальных цен в <code>Catalog</code> и только затем делает <code>COMMIT</code>.
         </p>
+        <div class="formula">
+          Закон Литтла: L = λ × W   (число занятых соединений БД = RPS × время удержания транзакции)<br />
+          • Наивный подход (сеть внутри TX = 200 мс) при 400 RPS:  L = 400 × 0.20 = 80 соединений (при всплеске Catalog до 1с → 400 → Pool Exhausted!)<br />
+          • 3-фазный подход (две TX по 2+3 = 5 мс) при 400 RPS:    L = 400 × 0.005 = 2 соединения БД! (запас прочности ×40)
+        </div>
+        <div class="theory-box">
+          <h4>Дополнительный вред долгих транзакций в PostgreSQL MVCC</h4>
+          <p>
+            Помимо исчерпания пула <code>MaxPoolSize</code>, любая открытая транзакция в состоянии <code>idle in transaction</code> (ждущая ответа от другого микросервиса)
+            удерживает глобальный горизонт видимости <code>xmin</code> в PostgreSQL. Пока она открыта, <code>autovacuum</code> физически <strong>не имеет права удалять мёртвые версии строк (dead tuples)</strong> во всех обновляемых таблицах — это запускает лавинообразный <strong>table bloat</strong> и деградацию индексов.
+          </p>
+        </div>
         <p>
-          В <code>CheckoutCommandHandler.cs</code> (<code>Order.Application</code>) реализован <strong>3-фазный паттерн</strong>:
+          В <code>CheckoutCommandHandler.cs</code> (<code>Order.Application</code>) реализован <strong>3-фазный паттерн</strong> с оптимистичной защитой от гонок:
         </p>
         <ol>
-          <li><strong>Фаза 1 (короткое чтение БД, ~2 мс):</strong> проверяем ключ идемпотентности (fast-replay до чтения корзины!), читаем снимок корзины и <code>cart_version</code>, <strong>закрываем транзакцию и возвращаем соединение в пул</strong>.</li>
-          <li><strong>Фаза 2 (сетевой I/O строго ВНЕ транзакции):</strong> пакетным gRPC-вызовом <code>GetCheckoutQuotesBatchAsync</code> получаем авторитетные цены всех товаров корзины за 1 roundtrip и сверяем <code>expected_total</code>.</li>
-          <li><strong>Фаза 3 (короткая write-транзакция без сети, ~3 мс):</strong> берём <code>FOR UPDATE</code> на корзине, перепроверяем <code>cart_version</code> и идемпотентность, сохраняем <code>Order</code>, <code>IdempotencyKeyRecord</code>, блокируем корзину и ставим <code>StartOrderSaga</code> в outbox — всё атомарно!</li>
+          <li><strong>Фаза 1 (короткое чтение БД, ~2 мс):</strong> проверяем ключ идемпотентности (fast-replay — если такой <code>(user_id, Idempotency-Key)</code> уже обработан с тем же HMAC, мгновенно возвращаем сохранённый заказ без похода в Catalog!), читаем снимок корзины и её непрозрачную версию <code>cart_version</code>, <strong>закрываем транзакцию и возвращаем соединение в пул</strong>.</li>
+          <li><strong>Фаза 2 (сетевой I/O строго ВНЕ транзакции):</strong> одним пакетным gRPC-вызовом <code>GetCheckoutQuotesBatchAsync</code> (через Token Exchange V2 <code>order-api → catalog-checkout</code>) получаем авторитетные цены и статусы всех SKU корзины за 1 roundtrip и сверяем <code>expected_total</code> (защита от внезапного подорожания).</li>
+          <li><strong>Фаза 3 (короткая write-транзакция без единого сетевого вызова, ~3 мс):</strong> берём <code>FOR UPDATE</code> на корзине, перепроверяем, что <code>cart_version</code> не изменилась за время Фазы 2 (если пользователь успел поменять корзину в другой вкладке — возвращаем <code>409 cart_version_conflict</code>), проверяем уникальность <code>(user_id, key_uuid)</code>, атомарно сохраняем <code>Order</code>, <code>IdempotencyKeyRecord</code>, блокируем строки корзины и кладём <code>StartOrderSaga</code> в <code>outbox_messages</code>.</li>
         </ol>
 
-        <h2 id="cursor">5. Keyset (курсорная) пагинация вместо <code>OFFSET</code></h2>
+        <h2 id="cursor">5. B-Tree индексы и Keyset (курсорная) пагинация вместо <code>OFFSET</code></h2>
         <p>
-          SQL-запрос <code>OFFSET 100000 LIMIT 20</code> заставляет PostgreSQL прочитать и выбросить 100 000 строк (сложность <strong>O(N)</strong>)
-          и страдает от дублей/пропусков при вставке новых товаров.
+          Почему <code>OFFSET / LIMIT</code> ломается на больших каталогах? Посмотрим на физическое выполнение запроса в PostgreSQL:
         </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Критерий</th>
+                <th><code>OFFSET 100000 LIMIT 20</code></th>
+                <th>Keyset / Seek Method (<code>WHERE (created_at, id) &lt; ($1, $2) LIMIT 20</code>)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Алгоритмическая сложность</strong></td>
+                <td><code>O(OFFSET + LIMIT)</code> — движок обязан прочитать, отфильтровать и выбросить 100 000 строк перед тем, как вернуть 20.</td>
+                <td><code>O(log N + LIMIT)</code> — мгновенный спуск по B-Tree индексу до точной точки курсора и чтение ровно 20 соседних листьев.</td>
+              </tr>
+              <tr>
+                <td><strong>Стабильность при новых записях</strong></td>
+                <td><strong>Дубли и пропуски:</strong> если продавец добавил 2 новых товара, пока покупатель листал страницу 1 → 2, два товара с 1-й страницы повторно появятся на 2-й.</td>
+                <td><strong>Абсолютная стабильность:</strong> курсор привязан к конкретной границе значений <code>(created_at, id)</code>, вставка новых записей выше курсора не сдвигает выдачу.</td>
+              </tr>
+              <tr>
+                <td><strong>Обязательный tie-breaker</strong></td>
+                <td>Часто забывают, и при одинаковом <code>created_at</code> порядок строк недетерминирован.</td>
+                <td>Вторая колонка <code>id</code> (уникальный PK) гарантирует строгий полный порядок (total ordering), индекс <code>(created_at DESC, id DESC)</code>.</td>
+              </tr>
+              <tr>
+                <td><strong>Ограничение (Trade-off)</strong></td>
+                <td>Умеет прыгать сразу на «страницу 47» (удобно для небольших админок до 5–10 тыс. строк).</td>
+                <td>Только последовательная навигация (вперёд/назад, infinite scroll) — для публичной витрины e-commerce именно это и нужно.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="code-block">
+          <div class="code-header"><span>SQL — сравнение планов PostgreSQL и обязательный составной B-Tree индекс</span><button type="button" class="copy-btn">Копировать</button></div>
+          <pre><code>-- Составной индекс под Keyset-сортировку (порядок DESC совпадает с ORDER BY):
+CREATE INDEX CONCURRENTLY idx_catalog_products_created_id
+    ON catalog_read.products (created_at DESC, product_id DESC)
+    WHERE is_active = TRUE;
+
+-- PostgreSQL использует кортежное сравнение (row-value comparison) напрямую по B-Tree:
+-- Читает ровно 21 строку (20 + 1 для флага has_next) за ~1.5 мс на ЛЮБОЙ глубине!
+SELECT product_id, title, price_minor, currency, created_at
+FROM catalog_read.products
+WHERE is_active = TRUE
+  AND (created_at, product_id) &lt; (@cursor_created_at, @cursor_product_id)
+ORDER BY created_at DESC, product_id DESC
+LIMIT 21;</code></pre>
+        </div>
+
         <p>
-          В ProductsFlow (<code>ProductsFlow.Kernel.Platform/Pagination/Cursor.cs</code> и <code>CatalogReadGrpcService</code>) используется
-          <strong>непрозрачный курсор</strong> (подписанный/закодированный кортеж <code>(sort_value, product_id)</code>) с предикатом
-          <code>WHERE (created_at, id) &lt; (@cursorDate, @cursorId)</code> — стабильное время <strong>O(log N)</strong> по B-Tree индексу
-          даже на 10 000-й странице.
+          В ProductsFlow (<code>ProductsFlow.Kernel.Platform/Pagination/Cursor.cs</code> и <code>CatalogReadGrpcService</code>) кортеж
+          <code>(sort_value, product_id)</code> кодируется в непрозрачный <code>base64url</code> курсор, чтобы клиенты не завязывались на внутреннюю структуру БД и не подделывали SQL-фильтры.
         </p>
 
         <div class="callout tip">
@@ -252,9 +365,16 @@ private static void DecorateCommand&lt;TCommand, TResponse&gt;(IServiceCollectio
           внешним сетевым вызовом и короткой атомарной фазой записи.
         </div>
 
+        <div class="topic-sources">
+          <span class="topic-sources-label">Код в репозитории:</span>
+          <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Domain/Abstractions/EventSourcedAggregate.cs" target="_blank" rel="noopener">EventSourcedAggregate.cs</a>
+          <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs" target="_blank" rel="noopener">CheckoutCommandHandler.cs</a>
+          <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Pagination/Cursor.cs" target="_blank" rel="noopener">Cursor.cs</a>
+        </div>
+
         <div class="chapter-footer">
-          <a class="btn" href="architecture.html">← Глава 2: Архитектура и Bulkhead</a>
-          <a class="btn btn-primary" href="messaging-sagas.html">Глава 4: Outbox, Inbox, Саги и брокеры →</a>
+          <a class="btn" href="architecture.html">← Глава 06: Чистая архитектура и Bulkhead</a>
+          <a class="btn btn-primary" href="messaging-sagas.html">Глава 08: Outbox, Inbox, Саги и брокеры →</a>
         </div>
       </div>
     </main>

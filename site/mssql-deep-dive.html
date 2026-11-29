@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>MS SQL Server: Блокировки, READPAST и Event Store — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="mssql-deep-dive">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">07 · MS SQL Server</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Глава 07 · Хранилище записи Catalog (Write Event Store &amp; Outbox)</div>
+          <h1>MS SQL Server 2022: кластерные индексы, RCSI, Lock Escalation, <code>READPAST</code> и Event Store</h1>
+          <p class="hero-lead">
+            6 подробных тем по MS SQL Server в сравнении с PostgreSQL: архитектура страниц и кластерного индекса,
+            Pessimistic Read Committed vs RCSI, хинты <code>UPDLOCK, ROWLOCK, READPAST</code> против Lock Escalation,
+            хранилище событий <code>SqlServerEventStore</code>, обработка кодов ошибок (2601/2627/1205) и lock-free pruning.
+          </p>
+          <div class="toc">
+            <a href="#t7-1">7.1 Кластерный индекс vs Heap (отличие от PG)</a>
+            <a href="#t7-2">7.2 Блокировки, RCSI и Snapshot Isolation</a>
+            <a href="#t7-3">7.3 UPDLOCK, ROWLOCK, READPAST и Lock Escalation</a>
+            <a href="#t7-4">7.4 SqlServerEventStore и оптимистичная версия</a>
+            <a href="#t7-5">7.5 Коды ошибок 2601/2627/1205 и Deadlocks</a>
+            <a href="#t7-6">7.6 Lock-free Retention Pruning (DELETE TOP)</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 7.1 ==================== -->
+        <section class="topic" id="t7-1">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 7.1</span>
+            <h2>Кластерный индекс (Clustered Index) vs Heap — главное отличие MS SQL от PostgreSQL</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Чем физическое хранение таблиц в MS SQL Server отличается от PostgreSQL? Почему случайный <code>Guid.NewGuid()</code> в Clustered Primary Key убивает производительность MS SQL?
+          </div>
+
+          <div class="theory-box">
+            <h4>Страницы 8 КБ, экстенты 64 КБ, Clustered B-Tree, Page Splits и операторы плана выполнения</h4>
+            <p>
+              Базовая единица ввода-вывода в MS SQL Server — <strong>страница 8 КБ (8 192 байта)</strong>, объединённая в <strong>экстенты по 8 страниц (64 КБ)</strong>.
+              Первые 96 байт страницы занимает <code>Page Header</code> (ID страницы, LSN последнего изменения, указатели на предыдущую/следующую страницу в цепочке),
+              остальные 8 060 байт — строки данных, а с конца страницы растёт 2-байтовый массив слотов (<code>Row Offset Array</code>), задающий логический порядок строк внутри страницы.
+              Картами свободного пространства управляют служебные страницы <code>GAM</code>, <code>SGAM</code>, <code>PFS</code> и <code>IAM</code>.
+            </p>
+            <ul>
+              <li><strong>Clustered Index (Index-Organized Table) vs Heap:</strong> если у таблицы есть Clustered Index (по умолчанию MS SQL создаёт его на <code>PRIMARY KEY</code>), <em>сама таблица</em> физически хранится в листовых страницах этого B-Tree, отсортированных по ключу кластеризации. Таблица без кластерного индекса — это <strong>Heap</strong>: при росте строки после <code>UPDATE</code> она переезжает на другую страницу, оставляя <em>Forwarding Pointer</em> (каждое чтение превращается в 2 I/O).</li>
+              <li><strong>Логическая ссылка в Non-Clustered индексах:</strong> в PostgreSQL каждый вторичный индекс хранит 6-байтовый физический <code>ctid</code>. В MS SQL каждый некластерный индекс хранит <strong>значение ключа кластеризации</strong> (+ 4-байтовый <code>uniquifier</code>, если ключ не уникален). Чем шире Clustered Key (например, <code>NVARCHAR(100)</code> вместо 8-байтового <code>BIGINT</code>), тем сильнее раздуваются <em>все</em> некластерные индексы таблицы и тем меньше строк помещается в <code>Buffer Pool</code>.</li>
+              <li><strong>Катастрофа случайного <code>Guid.NewGuid()</code> (UUID v4) и Page Splits:</strong> при вставке случайного GUID строка попадает в середину уже заполненной 8 КБ страницы. MS SQL вынужден выполнить <strong>50/50 Page Split</strong>: выделить новую страницу, скопировать половину строк, обновить двусвязные указатели листьев и записать весь перенос в Transaction Log (в 5–15× больше лога, чем обычная вставка!). В итоге средняя заполненность страниц падает до 50–65% (внутренняя фрагментация), а чтение диапазонов превращается в случайный I/O. Правильный ключ — <strong>NUSE</strong>: Narrow (узкий), Unique, Static, Ever-increasing (<code>BIGINT IDENTITY</code> или последовательный <code>Guid.CreateVersion7()</code> в .NET 9/10).</li>
+              <li><strong>Ключевые операторы Execution Plan:</strong> <code>Index Seek</code> (O(log N) спуск по B-Tree) vs <code>Clustered Index Scan</code> (O(N) полное чтение таблицы). Если некластерному индексу не хватает колонок из <code>SELECT</code>, MS SQL делает <strong><code>Key Lookup</code></strong> (поиск по кластерному ключу на каждую найденную строку) — лечится покрывающим индексом <code>INCLUDE (...)</code>. При джойнах планировщик выбирает <code>Nested Loops</code> (малая внешняя выборка + индекс во внутренней), <code>Merge Join</code> (оба входа отсортированы) или <code>Hash Match</code> (большие несортированные наборы; при нехватке Memory Grant вызывает <strong>Spill to tempdb</strong>).</li>
+            </ul>
+
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr><th>Параметр архитектуры</th><th>PostgreSQL 18</th><th>MS SQL Server 2022</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong>Физическая организация таблицы</strong></td><td>Всегда неупорядоченный Heap</td><td>Clustered B-Tree (по умолчанию на PK) или Heap</td></tr>
+                  <tr><td><strong>Ссылка из вторичного индекса</strong></td><td>Физический <code>ctid</code> (6 байт)</td><td>Ключ кластеризации (8 байт для <code>BIGINT</code>, 16 для <code>GUID</code>)</td></tr>
+                  <tr><td><strong>Влияние UUID v4 на PK</strong></td><td>Фрагментация B-Tree индекса PK; сам Heap append-only</td><td>Page Splits самой таблицы + фрагментация данных + раздувание всех NC-индексов</td></tr>
+                  <tr><td><strong>Обновление неключевой колонки</strong></td><td>Новая версия кортежа (HOT при наличии места)</td><td>In-place update в странице (при RCSI старая версия уходит в <code>tempdb</code>/PVS)</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr><th>Оператор Execution Plan</th><th>Сложность и память</th><th>Когда норма, а когда красный флаг</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong><code>Index Seek</code></strong></td><td>O(log N + K), минимум I/O</td><td>Норма для OLTP; следите за разницей <code>Seek Predicates</code> vs <code>Residual Predicate</code>.</td></tr>
+                  <tr><td><strong><code>Key Lookup</code> / <code>RID Lookup</code></strong></td><td>1 случайный B-Tree Seek на каждую строку</td><td>Опасен при сотнях/тысячах строк → добавьте колонки в <code>INCLUDE (...)</code> некластерного индекса.</td></tr>
+                  <tr><td><strong><code>Nested Loops Join</code></strong></td><td>O(N × log M), O(1) RAM</td><td>Идеален при малом внешнем входе (1–500 строк) и индексе на внутреннем; катастрофа при ошибке кардинальности.</td></tr>
+                  <tr><td><strong><code>Merge Join</code></strong></td><td>O(N + M), O(1) RAM</td><td>Лучший выбор для больших уже отсортированных наборов (по кластерному/некластерному индексу).</td></tr>
+                  <tr><td><strong><code>Hash Match Join</code></strong></td><td>O(N + M), большой Memory Grant</td><td>Для больших несортированных таблиц; при нехватке Memory Grant уходит в <strong>Spill to tempdb</strong> (резкий рост P99).</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="callout warn">
+            <div class="callout-title">Production Failure Mode: Parameter Sniffing в MS SQL Server</div>
+            При первой компиляции параметризованного запроса (или хранимой процедуры) оптимизатор строит план на основе <em>первых</em> переданных значений параметров и кэширует его в Plan Cache. Если первый запрос пришёл по редкому продавцу (5 товаров → <code>Index Seek + Key Lookup + Nested Loops</code>), а второй — по гигантскому продавцу (500 000 товаров), тот же план выполнит 500 000 случайных Key Lookup и положит CPU. Диагностика: <code>sys.dm_exec_query_stats</code> / Query Store; лечение: покрывающий индекс, <code>OPTION (RECOMPILE)</code> для аналитики или SQL Server 2022 Parameter Sensitive Plan (PSP) Optimization.
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: если у сущности бизнес-ключ <code>Guid</code>, как совместить внешний UUID и быстрый Clustered Index в MS SQL?</summary>
+            <div class="reveal-body">
+              <p>
+                Есть два проверенных паттерна: (1) суррогатный кластерный ключ <code>BIGINT IDENTITY</code> (как <code>global_position</code> в <code>stored_events</code> и <code>id</code> в <code>outbox_messages</code> в ProductsFlow) + отдельный <code>UNIQUE NONCLUSTERED INDEX</code> на бизнес-<code>Guid</code>; либо (2) генерация монотонного по времени <strong>UUID v7</strong> (<code>Guid.CreateVersion7()</code> в .NET 9/10) с учётом порядка байтов MS SQL <code>uniqueidentifier</code> (MS SQL сортирует <code>uniqueidentifier</code> по последним 6 байтам <code>Data4</code>, поэтому стандартный RFC 9562 UUID v7 в SQL Server без перестановки байтов или <code>NEWSEQUENTIALID()</code> всё равно даст фрагментацию — это классический Staff-подвох!).
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.SqlServer/EntityFramework/Configurations/SqlServerStoredEventRowConfiguration.cs" target="_blank" rel="noopener">SqlServerStoredEventRowConfiguration.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.SqlServer/EntityFramework/Configurations/SqlServerEventOutboxRowConfiguration.cs" target="_blank" rel="noopener">SqlServerEventOutboxRowConfiguration.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 7.2 ==================== -->
+        <section class="topic" id="t7-2">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 7.2</span>
+            <h2>Pessimistic <code>Read Committed</code> в MS SQL vs <code>RCSI</code> (Read Committed Snapshot Isolation)</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Почему в MS SQL Server «из коробки» читатели блокируют писателей (в отличие от PostgreSQL) и как включение <code>READ_COMMITTED_SNAPSHOT ON</code> меняет поведение?
+          </div>
+
+          <div class="theory-box">
+            <h4>S-блокировки, скрытые аномалии сканирования, <code>tempdb</code> Version Store и ADR (PVS)</h4>
+            <p>
+              В классическом MS SQL Server по умолчанию работает <strong>Pessimistic Read Committed</strong>: движок не хранит старых версий строк, а управляет видимостью через блокировки.
+              При чтении строки <code>SELECT</code> кратковременно захватывает Shared-блокировку (<code>S</code>) и отпускает её сразу после перехода к следующей строке, а <code>UPDATE/DELETE</code> удерживает Exclusive-блокировку (<code>X</code>) до самого <code>COMMIT/ROLLBACK</code>.
+              Поскольку <code>S</code> и <code>X</code> несовместимы, любой пишущий поток блокирует читателей — и наоборот, долгий <code>SELECT</code> блокирует писателей.
+              Более того, из-за мгновенного освобождения <code>S</code>-замков при сканировании индекса возможна аномалия <strong>Double Read / Skip Read</strong>: если параллельная транзакция обновила ключ сортировки строки и перенесла её вперёд по B-Tree, один <code>SELECT</code> может прочитать одну и ту же строку <em>дважды</em> или вообще пропустить её!
+            </p>
+            <ul>
+              <li><strong>Включение <code>RCSI</code> (<code>ALTER DATABASE ... SET READ_COMMITTED_SNAPSHOT ON</code>):</strong> переводит уровень <code>Read Committed</code> на оптимистичное версионирование строк (MVCC). Перед модификацией строки MS SQL копирует её предыдущий образ в <strong>Version Store внутри <code>tempdb</code></strong>, а к самой строке в странице добавляет <strong>14-байтовый указатель</strong> (6 байт Transaction Sequence Number + 8 байт ссылка на страницу версии в <code>tempdb</code>). Читатели больше не берут <code>S</code>-блокировки и видят консистентный снимок на начало каждого оператора SQL — точно как в PostgreSQL!</li>
+              <li><strong><code>RCSI</code> vs <code>SNAPSHOT ISOLATION</code> (<code>ALLOW_SNAPSHOT_ISOLATION ON</code>):</strong> <code>RCSI</code> делает снимок на каждый <em>оператор</em> (возможен Non-Repeatable Read и Lost Update, но не нужно менять код транзакций). <code>SNAPSHOT</code> делает снимок на всю <em>транзакцию</em> и при конфликте записи бросает ошибку <strong><code>3960</code></strong> (Snapshot isolation transaction aborted due to update conflict) — аналог PostgreSQL <code>Repeatable Read</code> (<code>40001</code>).</li>
+              <li><strong>Цена RCSI и SQL Server 2019+ ADR:</strong> 14-байтовый хвост добавляется к обновляемым строкам (может спровоцировать Page Split на плотно забитых страницах), а долгие открытые транзакции не дают фоновому потоку очищать <code>tempdb</code> Version Store, вызывая его переполнение. В MS SQL 2019/2022 можно включить <strong>Accelerated Database Recovery (ADR)</strong> — тогда версии хранятся в локальном <strong>Persistent Version Store (PVS)</strong> внутри самой БД, а откат даже гигантских транзакций выполняется мгновенно (O(1)).</li>
+            </ul>
+
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr><th>Режим изоляции MS SQL</th><th>Читатели блокируют писателей?</th><th>Снимок</th><th>Конфликт записи</th><th>Накладные расходы</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong>Read Committed (default)</strong></td><td><strong>Да</strong> (S vs X locks)</td><td>Нет</td><td>Ожидание <code>LCK_M_S / LCK_M_X</code></td><td>Память Lock Manager; частые дедлоки на S→X.</td></tr>
+                  <tr><td><strong>RCSI</strong> (database option)</td><td><strong>Нет</strong> (читает версии)</td><td>На каждый SQL-оператор</td><td>Ожидание X-замка при записи той же строки</td><td><code>tempdb</code> I/O и RAM + 14 байт к изменяемым строкам.</td></tr>
+                  <tr><td><strong>Snapshot Isolation</strong></td><td><strong>Нет</strong> (читает версии)</td><td>На всю транзакцию</td><td>Ошибка <code>3960</code> при конфликте <code>UPDATE</code></td><td><code>tempdb</code> + обязательный retry в приложении (как PG <code>40001</code>).</td></tr>
+                  <tr><td><strong>Serializable</strong></td><td><strong>Да</strong> (Key-Range locks)</td><td>Нет</td><td>Ожидание / частые дедлоки <code>1205</code></td><td>Блокирует диапазоны ключей; низкий throughput.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: можно ли в MS SQL использовать <code>WITH (NOLOCK)</code> вместо включения RCSI для ускорения отчётов?</summary>
+            <div class="reveal-body">
+              <p>
+                <strong>Категорически нет для бизнес-логики и финансов.</strong> <code>NOLOCK</code> (синоним <code>READ UNCOMMITTED</code>) читает <strong>незакоммиченные данные (Dirty Read)</strong>, которые через миллисекунду могут быть откачены.
+                Ещё хуже — при чтении в порядке распределения страниц (Allocation Order Scan) во время Page Split запрос с <code>NOLOCK</code> может пропустить уже закоммиченную строку, прочитать одну строку дважды или упасть с ошибкой <strong><code>601: Could not continue scan with NOLOCK due to data movement</code></strong>. Правильное инженерное решение — включить <code>RCSI</code>.
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.SqlServer/EntityFramework/SqlServerAtomic.cs" target="_blank" rel="noopener">SqlServerAtomic.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.SqlServer/EntityFramework/SqlServerStorageContext.cs" target="_blank" rel="noopener">SqlServerStorageContext.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 7.3 ==================== -->
+        <section class="topic" id="t7-3">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 7.3</span>
+            <h2>Хинты <code>WITH (UPDLOCK, ROWLOCK, READPAST)</code> и защита от Lock Escalation</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Какой аналог PostgreSQL <code>FOR UPDATE SKIP LOCKED</code> используется в MS SQL Server? Что такое Lock Escalation при 5 000 блокировок и зачем нужен хинт <code>ROWLOCK</code>?
+          </div>
+
+          <div class="theory-box">
+            <h4>Иерархия блокировок Lock Manager, Intent Locks и предотвращение Table Lock Escalation</h4>
+            <p>
+              В MS SQL Server все блокировки хранятся в оперативной памяти компонента <strong>Lock Manager</strong> (~96 байт на одну структуру блокировки) в строгой иерархии гранулярности:
+              <code>RID / KEY</code> (строка/ключ индекса) → <code>PAGE</code> (страница 8 КБ) → <code>HOBT</code> (партиция) → <code>TABLE</code> → <code>DATABASE</code>.
+              Чтобы движку не приходилось сканировать миллион строковых замков перед взятием блокировки всей таблицы, используются <strong>намеревающие блокировки (Intent Locks)</strong>:
+              прежде чем взять <code>X</code> на строке, транзакция берёт <code>IX</code> (Intent Exclusive) на таблице и странице.
+            </p>
+
+            <div class="table-wrap" style="margin:12px 0;">
+              <table>
+                <thead>
+                  <tr><th>Запрашиваемая \ Удерживаемая</th><th><code>IS</code></th><th><code>IX</code></th><th><code>S</code></th><th><code>U</code></th><th><code>X</code></th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong><code>IS</code> (Intent Shared)</strong></td><td>Да</td><td>Да</td><td>Да</td><td>Да</td><td>Нет</td></tr>
+                  <tr><td><strong><code>IX</code> (Intent Exclusive)</strong></td><td>Да</td><td>Да</td><td>Нет</td><td>Нет</td><td>Нет</td></tr>
+                  <tr><td><strong><code>S</code> (Shared)</strong></td><td>Да</td><td>Нет</td><td>Да</td><td>Да</td><td>Нет</td></tr>
+                  <tr><td><strong><code>U</code> (Update / <code>UPDLOCK</code>)</strong></td><td>Да</td><td>Нет</td><td>Да</td><td><strong>Нет</strong></td><td>Нет</td></tr>
+                  <tr><td><strong><code>X</code> (Exclusive)</strong></td><td>Нет</td><td>Нет</td><td>Нет</td><td>Нет</td><td>Нет</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <ul>
+              <li><strong><code>UPDLOCK</code> против Conversion Deadlock:</strong> если два воркера читают строку с <code>S</code>-блокировкой и затем оба пытаются повысить её до <code>X</code> для <code>UPDATE</code>, возникает мгновенный <em>conversion deadlock</em> (оба держат <code>S</code> и ждут освобождения <code>S</code> друг друга). Хинт <code>UPDLOCK</code> сразу берёт <code>U</code>-блокировку: она совместима с обычными читателями (<code>S</code>), но <strong>несовместима с другим <code>U</code></strong> — второй воркер не может захватить ту же строку.</li>
+              <li><strong><code>READPAST</code> (аналог <code>SKIP LOCKED</code>):</strong> пропускает заблокированные на уровне строки/ключа записи (работает на <code>Read Committed</code> и <code>Repeatable Read</code>). Если же на таблице или странице висит блокировка уровня <code>PAGE</code> или <code>TABLE</code>, <code>READPAST</code> <em>не может</em> её перешагнуть — воркер встаёт в ожидание!</li>
+              <li><strong>Lock Escalation (порог ~5 000 блокировок или &gt; 40% памяти Lock Manager):</strong> когда один оператор накапливает ≥ 5 000 строковых/страничных блокировок на одном объекте, MS SQL пытается заменить их на <strong>одну блокировку всей таблицы (<code>X</code> / <code>S</code> Table Lock)</strong> — промежуточной эскалации до <code>PAGE</code> не существует! В результате все остальные реплики <code>Catalog.OutboxWorker</code> и HTTP API встают колом.</li>
+              <li><strong>Защита в ProductsFlow:</strong> строгий лимит батча <code>TOP (@batchSize)</code> (≤ 1 000, существенно ниже порога 5 000) + хинт <code>ROWLOCK</code> (подсказывает стартовать с гранулярности ключа, а не страницы) + правильный индекс по фильтру (чтобы не сканировать лишние строки, иначе блокировки возьмутся на тысячи неподходящих строк до фильтрации!).</li>
+            </ul>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: гарантирует ли хинт <code>WITH (ROWLOCK)</code>, что Lock Escalation точно не произойдёт?</summary>
+            <div class="reveal-body">
+              <p>
+                <strong>Нет!</strong> Это одно из самых частых заблуждений. Хинт <code>ROWLOCK</code> лишь задаёт <em>начальную гранулярность</em> блокировки (брать <code>KEY/RID</code> вместо <code>PAGE</code>), но <strong>не отключает Lock Escalation</strong> при превышении 5 000 блокировок!
+                Чтобы реально предотвратить эскалацию, нужно: (1) держать размер батча <code>&lt; 2 000–3 000</code> строк и иметь покрывающий/фильтрующий индекс, чтобы оператор не блокировал миллион лишних строк во время скана; (2) при необходимости для горячих таблиц-очередей можно явно отключить эскалацию на уровне DDL: <code>ALTER TABLE dbo.outbox_messages SET (LOCK_ESCALATION = DISABLE)</code> (контролируя память Lock Manager).
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.SqlServer/Outbox/SqlServerOutboxTransaction.cs" target="_blank" rel="noopener">SqlServerOutboxTransaction.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.SqlServer/Outbox/SqlServerOutboxRetentionPruner.cs" target="_blank" rel="noopener">SqlServerOutboxRetentionPruner.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 7.4 ==================== -->
+        <section class="topic" id="t7-4">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 7.4</span>
+            <h2>Реализация Event Store в MS SQL Server (<code>SqlServerEventStore</code>)</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Как реализовать надёжный Event Store поверх реляционной MS SQL без EventStoreDB, и как атомарно записать события + Outbox?
+          </div>
+
+          <div class="theory-box">
+            <h4>3-табличный ACID Event Store, оптимистичная конкурентность и нюансы <code>BIGINT IDENTITY</code></h4>
+            <p>
+              На Write-стороне сервиса <code>Catalog</code> реализация <code>SqlServerEventStore</code> заменяет специализированную EventStoreDB тремя реляционными таблицами, обновляемыми внутри <strong>единой локальной ACID-транзакции</strong> (без 2PC и без Dual-Write):
+            </p>
+            <ol>
+              <li><strong><code>event_streams (stream_id, version, updated_at)</code>:</strong> таблица заголовков агрегатов. Позволяет за O(log N) проверить текущую версию потока (<code>expectedVersion</code>) и захватить строковую блокировку на конкретном товаре, не мешая параллельным записям других товаров.</li>
+              <li><strong><code>stored_events (global_position BIGINT IDENTITY, stream_id, stream_version, event_type, payload, created_at)</code>:</strong> append-only журнал доменных событий. Кластерный ключ — монотонный <code>global_position</code> (ноль Page Splits при вставке в правый край B-Tree!), а ограничение <strong><code>UNIQUE NONCLUSTERED (stream_id, stream_version)</code></strong> служит железобетонным барьером оптимистичной конкурентности: две параллельные команды на один <code>ProductId</code> с одинаковой <code>expectedVersion = 4</code> физически не смогут записать две версии <code>5</code>.</li>
+              <li><strong><code>outbox_messages</code>:</strong> в ту же транзакцию кладутся интеграционные события для публикации в RabbitMQ → <code>Catalog.ReadModelWorker</code> (проекция в PostgreSQL) и <code>Catalog.SearchWorker</code> (индексация в OpenSearch).</li>
+            </ol>
+            <div class="formula">
+              Инвариант записи: BEGIN TX → Verify/Update event_streams (version = expected + N) → INSERT stored_events → INSERT outbox_messages → COMMIT<br />
+              Сложность чтения агрегата: Index Seek по (stream_id, stream_version) — O(log N + K), где K = число событий агрегата
+            </div>
+            <p>
+              <strong>Важный нюанс MS SQL <code>IDENTITY</code> (пропуски и видимость коммитов):</strong> значение <code>BIGINT IDENTITY</code> генерируется вне транзакции — при откате транзакции (<code>ROLLBACK</code>) или рестарте сервера (кэш 1 000 значений при <code>IDENTITY_CACHE = ON</code>) в <code>global_position</code> образуются «дыры».
+              Более того, транзакция с <code>global_position = 102</code> может закоммититься на 2 мс <em>раньше</em>, чем транзакция с <code>global_position = 101</code>!
+              Если проекция просто поллит <code>WHERE global_position &gt; @lastSeen</code>, она увидит <code>102</code>, передвинет курсор на <code>102</code> и <strong>навсегда пропустит событие <code>101</code></strong>!
+              Именно поэтому в ProductsFlow проекции питаются через <strong>Transactional Outbox</strong> (с <code>UPDLOCK, READPAST</code> и пометкой <code>published_at</code>), а не через наивный polling по <code>global_position &gt; cursor</code>.
+            </p>
+            <div class="callout tip" style="margin:12px 0 0;">
+              <div class="callout-title">Масштабирование длинных потоков событий (Snapshotting)</div>
+              Для товарного агрегата <code>Catalog</code> типичная длина потока — 5–50 событий (гидратация за 1–2 мс по индексу <code>(stream_id, stream_version)</code>). Если в другом домене поток вырастает до тысяч событий (например, складской баланс за год), добавляют таблицу снапшотов <code>event_snapshots (stream_id, version, state_json)</code> каждые N = 100–200 событий и читают только хвост <code>WHERE stream_version &gt; @snapshotVersion</code>.
+            </div>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: как решить проблему «разрыва коммитов» (<code>102</code> виден раньше <code>101</code>), если вы всё же строите проекцию напрямую по <code>stored_events</code>?</summary>
+            <div class="reveal-body">
+              <p>
+                Есть три промышленных способа: (1) использовать отдельную таблицу <code>outbox_messages</code> с <code>UPDLOCK, READPAST</code> и явным флагом доставки (выбор ProductsFlow — нулевой риск пропуска событий);
+                (2) при чтении по <code>global_position</code> сдвигать верхнюю границу сканирования ниже минимальной незакоммиченной транзакции (через <code>MIN_ACTIVE_ROWVERSION()</code> и колонку <code>rowversion/timestamp</code> — чтение только <code>WHERE rv &lt; MIN_ACTIVE_ROWVERSION()</code>);
+                (3) использовать Change Data Capture (Debezium SQL Server Connector), который читает упорядоченный поток прямо из Transaction Log по LSN коммита.
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.SqlServer/EventSourcing/SqlServerEventStore.cs" target="_blank" rel="noopener">SqlServerEventStore.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.SqlServer/Outbox/SqlServerTransactionalEventOutbox.cs" target="_blank" rel="noopener">SqlServerTransactionalEventOutbox.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 7.5 ==================== -->
+        <section class="topic" id="t7-5">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 7.5</span>
+            <h2>Коды ошибок MS SQL Server (2601, 2627, 1205) и идемпотентные вставки</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Как в .NET отличить нарушение уникальности (идемпотентный дубль или конфликт версии) от обрыва БД в MS SQL Server?
+          </div>
+
+          <div class="theory-box">
+            <h4>Классификация <code>SqlException.Number</code>: доменные конфликты vs транзиентные сбои</h4>
+            <p>
+              В .NET-приложении, работающем через EF Core и <code>Microsoft.Data.SqlClient</code>, ошибка СУБД часто обёрнута в <code>DbUpdateException</code> → <code>InnerException as SqlException</code>.
+              Слепой retry на любое <code>SqlException</code> превращает детерминированный бизнес-конфликт в бесполезную нагрузку на БД, а отсутствие retry на <code>1205</code> роняет пользовательские запросы на ровном месте.
+              В <code>SqlServerErrorHelper</code> коды строго разведены по семантике:
+            </p>
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr><th><code>SqlException.Number</code></th><th>Причина в MS SQL Server</th><th>Транзиентная?</th><th>Реакция приложения в ProductsFlow</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong><code>2627</code></strong></td><td>Нарушение <code>PRIMARY KEY</code> или <code>UNIQUE CONSTRAINT</code></td><td>Нет</td><td>В <code>command_inbox</code> — штатный idempotent skip дубля; в доменной сущности — <code>Conflict</code> (HTTP 409).</td></tr>
+                  <tr><td><strong><code>2601</code></strong></td><td>Нарушение <code>UNIQUE INDEX</code> (напр. <code>(stream_id, stream_version)</code>)</td><td>Нет</td><td>В Event Store — <code>ConcurrencyConflict</code> (клиент/обработчик перечитывает агрегат и повторяет команду).</td></tr>
+                  <tr><td><strong><code>1205</code></strong></td><td>Транзакция выбрана жертвой <strong>Deadlock</strong></td><td><strong>Да</strong></td><td>Короткий retry всей транзакции целиком (2–3 попытки с random jitter 20–100 мс).</td></tr>
+                  <tr><td><strong><code>1222</code> / <code>-2</code></strong></td><td>Lock Request Timeout (<code>LOCK_TIMEOUT</code>) / Client Command Timeout</td><td>Условно да</td><td>Осторожный retry только для идемпотентных операций (проверить риск повторного списания!).</td></tr>
+                  <tr><td><strong><code>3960</code></strong></td><td>Конфликт обновления в <code>SNAPSHOT ISOLATION</code></td><td><strong>Да</strong></td><td>Повтор транзакции с перечитыванием актуального состояния.</td></tr>
+                  <tr><td><strong><code>4060 / 10928 / 40197 / 40501 / 40613</code></strong></td><td>Failover, перегрузка ресурсных лимитов, временная недоступность БД</td><td><strong>Да</strong></td><td>Retry с exponential backoff + Circuit Breaker (<code>SqlServerRetryingExecutionStrategy</code>).</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p style="margin-top:12px;">
+              <strong>Диагностика дедлоков в продакшене:</strong> MS SQL выбирает жертву дедлока по минимальной стоимости отката (объём записанного Transaction Log), если не переопределён <code>SET DEADLOCK_PRIORITY LOW/HIGH</code> (фоновым воркерам и pruner-ам полезно ставить <code>LOW</code>, чтобы при коллизии с API-запросом всегда уступал фон).
+              Полный XML-граф дедлока (какие запросы, индексы и типы блокировок замкнули цикл) автоматически сохраняется во встроенной Extended Events сессии <code>system_health</code> (событие <code>xml_deadlock_report</code>).
+            </p>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: почему <code>SqlServerRetryingExecutionStrategy</code> в EF Core падает с исключением, если вы открыли ручную транзакцию <code>BeginTransactionAsync()</code>?</summary>
+            <div class="reveal-body">
+              <p>
+                Если в <code>DbContext</code> включён автоматический retry (<code>EnableRetryOnFailure()</code>), EF Core не знает, какие команды вы уже успели выполнить внутри ручной транзакции до сбоя — повтор одного <code>SaveChangesAsync</code> нарушит атомарность.
+                Поэтому EF Core требует оборачивать всю пользовательскую транзакцию в делегат <code>var strategy = db.Database.CreateExecutionStrategy(); await strategy.ExecuteAsync(async () =&gt; { await using var tx = await db.Database.BeginTransactionAsync(); ... });</code> — именно этот паттерн инкапсулирован в <code>SqlServerAtomic</code>.
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.SqlServer/EntityFramework/SqlServerErrorHelper.cs" target="_blank" rel="noopener">SqlServerErrorHelper.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.SqlServer/EntityFramework/SqlServerInsert.cs" target="_blank" rel="noopener">SqlServerInsert.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 7.6 ==================== -->
+        <section class="topic" id="t7-6">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 7.6</span>
+            <h2>Lock-free батчевая очистка Outbox в MS SQL (<code>DELETE TOP (@batchSize)</code>)</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Как удалить миллионы обработанных записей в MS SQL Server без переполнения Transaction Log (<code>.ldf</code>) и без блокировки таблицы?
+          </div>
+
+          <div class="theory-box">
+            <h4>Анатомия Transaction Log (<code>.ldf</code>), VLF, Recovery Models и батчевый Pruning</h4>
+            <p>
+              Один наивный запрос <code>DELETE FROM dbo.outbox_messages WHERE published_at &lt; @olderThan</code> на 5 млн строк гарантированно устроит инцидент сразу по трём причинам:
+              (1) на 5 000-й строке сработает <strong>Lock Escalation</strong> до <code>X</code> Table Lock, остановив запись всех новых товаров в <code>Catalog</code> на несколько минут;
+              (2) MS SQL обязан залогировать удаление <em>каждой</em> строки и всех её индексных записей в файл Transaction Log (<code>.ldf</code>) — пока открыта одна гигантская транзакция, лог <strong>нельзя усечь (truncate)</strong>, и диск заполняется на 100% (ошибка <code>9002: The transaction log for database is full</code>);
+              (3) в случае отмены откат транзакции займёт больше времени, чем само удаление.
+            </p>
+            <ul>
+              <li><strong>Виртуальные файлы лога (VLF) и Recovery Model:</strong> файл <code>.ldf</code> внутренне состоит из цепочки VLF (Virtual Log Files). В модели <code>SIMPLE</code> пространство переиспользуется после каждого <code>CHECKPOINT</code> (только для завершённых транзакций); в продакшен-модели <strong><code>FULL</code></strong> (нужна для Point-in-Time Recovery и Always On AG) VLF освобождаются только после <strong>Transaction Log Backup</strong>. Батчевое удаление по 1 000 строк с паузами позволяет <code>CHECKPOINT</code> и регулярным log backup-ам (каждые 5–15 мин) удерживать <code>.ldf</code> стабильного размера.</li>
+              <li><strong>Нативный <code>DELETE TOP (@batchSize)</code> с <code>ROWLOCK, READPAST</code>:</strong> в отличие от PostgreSQL (где для лимитированного удаления нужен <code>WITH victims AS (...) DELETE USING</code>), T-SQL поддерживает <code>DELETE TOP (@batchSize)</code> напрямую. При наличии отфильтрованного/составного индекса по <code>published_at</code> MS SQL мгновенно находит 1 000 устаревших записей, пропускает занятые (<code>READPAST</code>), удаляет их за 2–5 мс и коммитит короткую транзакцию.</li>
+              <li><strong>Альтернатива для архивных таблиц (100+ млн строк):</strong> при сверхвысоких объёмах вместо построчного <code>DELETE</code> применяют <strong>Table Partitioning + <code>SWITCH</code> / <code>TRUNCATE TABLE ... WITH (PARTITIONS (...))</code></strong> — удаление целой дневной партиции выполняется за 1 мс как изменение метаданных без построчного логирования.</li>
+            </ul>
+
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr><th>Recovery Model MS SQL</th><th>Когда усекается Transaction Log (<code>.ldf</code>)</th><th>Point-in-Time Recovery</th><th>Применение</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong><code>SIMPLE</code></strong></td><td>Автоматически на каждом <code>CHECKPOINT</code> (для завершённых TX)</td><td>Нет (только до последнего Full/Diff бэкапа)</td><td>Dev/Test, временные витрины, воспроизводимые БД.</td></tr>
+                  <tr><td><strong><code>FULL</code></strong></td><td>Только после <strong>Transaction Log Backup</strong> (<code>BACKUP LOG</code>)</td><td><strong>Да</strong> (до конкретной секунды / LSN)</td><td>Боевые OLTP-базы, Always On Availability Groups.</td></tr>
+                  <tr><td><strong><code>BULK_LOGGED</code></strong></td><td>После <code>BACKUP LOG</code> (минимальное логирование bulk-операций)</td><td>Ограничен (нельзя внутри интервала с bulk-опом)</td><td>Временное переключение на время массового <code>REBUILD</code> / заливки.</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="formula" style="margin-top:12px;">
+              Контроль здоровья .ldf: sys.dm_db_log_info — число VLF &lt; 1 000 (при 10 000+ мелких VLF старт БД и crash recovery тормозят в десятки раз!)<br />
+              Причина блокировки усечения лога: SELECT name, log_reuse_wait_desc FROM sys.databases  (ACTIVE_TRANSACTION / LOG_BACKUP / AVAILABILITY_REPLICA)
+            </div>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/libs/ProductsFlow.Persistence.SqlServer/Outbox/SqlServerOutboxRetentionPruner.cs">backend/libs/ProductsFlow.Persistence.SqlServer/Outbox/SqlServerOutboxRetentionPruner.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>// В отличие от PostgreSQL (где нужен CTE + DELETE USING), в MS SQL поддерживается
+// нативный DELETE TOP (@batchSize) прямо с хинтами ROWLOCK, READPAST:
+DELETE TOP (@batchSize)
+FROM dbo.outbox_messages WITH (ROWLOCK, READPAST)
+WHERE published_at IS NOT NULL
+  AND published_at &lt; @olderThan;</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: после удаления 10 млн строк из таблицы почему <code>SELECT</code> всё ещё читает столько же страниц, и нужен ли <code>DBCC SHRINKDATABASE</code>?</summary>
+            <div class="reveal-body">
+              <p>
+                Удалённые строки помечаются как <em>ghost records</em> и асинхронно вычищаются фоновым процессом <strong>Ghost Cleanup</strong>, а освободившиеся страницы остаются зарезервированными за таблицей (пустые или полупустые страницы B-Tree) для будущих вставок.
+                Запускать <code>DBCC SHRINKDATABASE</code> в продакшене — <strong>жёсткий антипаттерн</strong>: shrink перемещает страницы с конца файла в начало, разрушая логический порядок всех кластерных индексов (фрагментация улетает к 99%), после чего база всё равно заново вырастет. Правильное обслуживание — регулярный <code>ALTER INDEX ... REORGANIZE</code> (онлайн, сжимает полупустые листья) или <code>REBUILD WITH (ONLINE = ON)</code> при фрагментации &gt; 30%.
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.SqlServer/Outbox/SqlServerOutboxRetentionPruner.cs" target="_blank" rel="noopener">SqlServerOutboxRetentionPruner.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.SqlServer/Inject.cs" target="_blank" rel="noopener">Persistence.SqlServer/Inject.cs</a>
+          </div>
+        </section>
+
+        <div class="chapter-footer">
+          <a class="btn" href="databases-sql.html">← Глава 06: PostgreSQL 18, SQL, EF Core и Dapper</a>
+          <a class="btn btn-primary" href="mongodb-deep-dive.html">Глава 08: MongoDB (BSON, Индексы, Watermark Read-Model) →</a>
+        </div>
+      </div>
+    </main>
+  </div>
+  <script src="assets/app.js"></script>
+</body>
+</html>

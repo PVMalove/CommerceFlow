@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Симулятор 45-минутного собеседования — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="interview-simulator">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">Симулятор 45 мин</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Тренировка в боевых условиях · Таймер + Случайный билет + Самооценка</div>
+          <h1>Интерактивный симулятор технического собеседования</h1>
+          <p class="hero-lead">
+            Реальный технический скрининг длится 45–60 минут: 5 теоретических вопросов с подвохами, 1 задача на Code Review,
+            1 разбор продакшен-инцидента и 1 кейс System Design. Выберите целевой грейд, запустите таймер, проговорите ответы вслух
+            и только потом сверьтесь с чекпоинтами Senior/Staff.
+          </p>
+        </section>
+
+        <section class="sim-panel" id="simRoot">
+          <div class="sim-controls-row">
+            <div class="sim-control-group">
+              <span class="sim-label">Целевой грейд</span>
+              <div class="filter-group" id="simLevelGroup">
+                <button type="button" class="filter-btn" data-sim-level="middle">Middle+</button>
+                <button type="button" class="filter-btn active" data-sim-level="senior">Senior</button>
+                <button type="button" class="filter-btn" data-sim-level="staff">Staff</button>
+              </div>
+            </div>
+
+            <div class="sim-control-group">
+              <span class="sim-label">Таймер</span>
+              <div class="filter-group" id="simDurationGroup">
+                <button type="button" class="filter-btn" data-sim-min="30">30 мин</button>
+                <button type="button" class="filter-btn active" data-sim-min="45">45 мин</button>
+                <button type="button" class="filter-btn" data-sim-min="60">60 мин</button>
+              </div>
+            </div>
+
+            <div class="sim-timer-box">
+              <div class="sim-timer-display tabular" id="simTimerDisplay">45:00</div>
+              <div class="sim-timer-actions">
+                <button type="button" class="btn btn-primary" id="simStartBtn">Старт</button>
+                <button type="button" class="btn" id="simPauseBtn">Пауза</button>
+                <button type="button" class="btn" id="simResetBtn">Сброс</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="sim-toolbar">
+            <button type="button" class="btn btn-primary" id="simGenerateBtn">Собрать новый случайный билет</button>
+            <button type="button" class="btn" id="simSaveResultBtn">Зафиксировать результат попытки</button>
+            <div class="sim-score-pill tabular" id="simScorePill">Уверенных ответов: 0 / 8 (0%)</div>
+          </div>
+
+          <div class="progress-bar-track" style="margin-top:12px;">
+            <div class="progress-bar-fill" id="simProgressFill" style="width:0%"></div>
+          </div>
+          <div id="simVerdict" class="sim-verdict">Нажмите «Старт» и отвечайте на каждый пункт вслух за 3–5 минут, не заглядывая в подсказку.</div>
+        </section>
+
+        <section id="simTicketContainer" aria-live="polite"></section>
+
+        <section class="topic" style="margin-top: var(--space-8);">
+          <div class="topic-head">
+            <span class="topic-badge">История попыток</span>
+            <h2>Журнал тренировок (сохраняется в браузере)</h2>
+          </div>
+          <p>Фиксируйте каждую пройденную сессию, чтобы видеть рост процента уверенных ответов и остаток времени.</p>
+          <div id="simHistoryList" class="sim-history-list"></div>
+        </section>
+
+        <div class="callout info">
+          <strong>Как выжать максимум из симулятора</strong>
+          <p>
+            1) Отвечайте строго <strong>вслух</strong> — мозг часто создаёт иллюзию знания при молчаливом чтении.<br/>
+            2) На каждый теоретический вопрос тратьте не более 3 минут: <em>определение → как работает под капотом → реальный пример из ProductsFlow → trade-off</em>.<br/>
+            3) Если пункт провален — откройте прикреплённую ссылку на главу, разберите тему и прогоните новый билет завтра.
+          </p>
+        </div>
+
+        <div class="chapter-footer"></div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

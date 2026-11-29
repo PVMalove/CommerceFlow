@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Redis 8.2: Event Loop, Eviction, AOF/RDB и Single-Flight — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="redis-deep-dive">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">09 · Redis 8.2</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Глава 09 · In-Memory хранилище сессий, кэша и realtime</div>
+          <h1>Redis 8.2: однопоточный Event Loop, структуры данных, Eviction, RDB/AOF, Cluster и Fail-Open</h1>
+          <p class="hero-lead">
+            6 подробных тем по Redis в highload .NET: почему Redis быстрый при одном потоке исполнения команд,
+            почему <code>KEYS *</code> убивает прод, выбор политики вытеснения для сессий vs кэша, персистентность RDB vs AOF,
+            Sentinel vs Cluster, Singleton <code>IConnectionMultiplexer</code> и изоляция отказа Redis в <code>Storefront</code>.
+          </p>
+          <div class="toc">
+            <a href="#t9-1">9.1 Event Loop, структуры данных и запрет KEYS *</a>
+            <a href="#t9-2">9.2 TTL и Eviction Policies (noeviction vs LRU)</a>
+            <a href="#t9-3">9.3 Персистентность (RDB vs AOF) и fork COW</a>
+            <a href="#t9-4">9.4 HA: Replication, Sentinel и Redis Cluster</a>
+            <a href="#t9-5">9.5 StackExchange.Redis Multiplexer и AES-GCM</a>
+            <a href="#t9-6">9.6 Single-Flight, Fail-Open и изоляция Web/iOS</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 9.1 ==================== -->
+        <section class="topic" id="t9-1">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 9.1</span>
+            <h2>Однопоточный Event Loop Redis, структуры данных и почему <code>KEYS *</code> замораживает весь продакшен</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Почему Redis держит 100 000+ RPS на одном ядре, какие структуры данных в нём есть, и чем команда <code>KEYS *</code> опасна в проде?
+          </div>
+
+          <div class="theory-box">
+            <h4><code>epoll</code> Event Loop, <code>io-threads</code> и внутренние кодировки (SDS, listpack, incremental rehash)</h4>
+            <p>
+              Ядро Redis построено на неблокирующем I/O мультиплексоре <strong><code>aeEventLoop</code></strong> поверх <code>epoll</code> (Linux) / <code>kqueue</code> (BSD).
+              Один поток одновременно обслуживает десятки тысяч TCP-сокетов, не тратя CPU на мьютексы, атомарные барьеры памяти (cache-line bouncing) и переключения контекста ОС —
+              поскольку данные живут целиком в RAM, типичная команда <code>GET/SET</code> выполняется за <strong>5–15 микросекунд</strong> (узкое место — сетевой стек и парсинг протокола RESP, а не вычисления).
+              В Redis 6–8 опция <code>io-threads</code> распараллеливает чтение/запись сокетов и парсинг RESP на пул I/O-потоков, но <strong>непосредственное исполнение команд по-прежнему однопоточное</strong> — каждая команда и каждый <strong>Lua-скрипт</strong> гарантированно атомарны!
+            </p>
+            <div class="table-wrap" style="margin:12px 0;">
+              <table>
+                <thead>
+                  <tr><th>Тип данных Redis</th><th>Внутренние кодировки (Encoding)</th><th>Сложность ключевых операций</th><th>Типовые кейсы</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong>String</strong></td><td><code>int</code> (64-bit), <code>embstr</code> (≤ 44 байт в 1 аллокации с <code>redisObject</code>), <code>raw</code> (<strong>SDS</strong> — Simple Dynamic String с O(1) <code>len</code> и binary-safety)</td><td><code>GET/SET/INCR</code>: O(1)</td><td>Кэш витрины, шифрованные сессии <code>bff:web:session:v1:{id}</code>, rate limit counters.</td></tr>
+                  <tr><td><strong>Hash</strong></td><td><code>listpack</code> (компактный линейный массив, заменивший <code>ziplist</code> — без каскадных обновлений O(N²)) → <code>hashtable</code></td><td><code>HGET/HSET</code>: O(1); <code>HGETALL</code>: <strong>O(N)</strong></td><td>Структурированные объекты, сессионные поля.</td></tr>
+                  <tr><td><strong>List</strong></td><td><code>quicklist</code> (двусвязный список узлов <code>listpack</code> — баланс RAM и скорости)</td><td><code>LPUSH/RPOP</code>: O(1); <code>LRANGE</code>: O(S+N)</td><td>Лёгкие очереди, ограниченные буферы (<code>LTRIM</code>).</td></tr>
+                  <tr><td><strong>Sorted Set (ZSET)</strong></td><td><code>listpack</code> (малые) → <strong>SkipList + HashTable</strong></td><td><code>ZADD/ZREM</code>: O(log N); <code>ZSCORE</code>: O(1); <code>ZRANGEBYSCORE</code>: O(log N + M)</td><td>Лидерборды, скользящее окно Rate Limiter, отложенные таймеры.</td></tr>
+                  <tr><td><strong>Stream</strong></td><td><strong>Radix Tree (Rax)</strong> + <code>listpack</code> (экономия памяти на общих префиксах полей)</td><td><code>XADD</code>: O(1); <code>XREADGROUP</code>: O(M)</td><td>Append-only лог событий с Consumer Groups и ACK.</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <ul>
+              <li><strong>Инкрементальное рехэширование (Progressive Rehashing):</strong> когда основная хэш-таблица <code>dict</code> переполняется, Redis <em>не</em> замораживает сервер на копирование 10 млн ключей — он выделяет вторую таблицу <code>ht[1]</code> и переносит по одному бакету на каждую входящую команду + фоновыми шагами по 1 мс.</li>
+              <li><strong>Убийцы продакшена — O(N) команды и Big Keys:</strong> вызов <code>KEYS *</code>, <code>HGETALL</code>/<code>SMEMBERS</code> на 500 000 элементов или синхронного <code>DEL</code> на 100 МБ хэш полностью блокирует единственный поток исполнения на сотни миллисекунд: все микросервисы ловят <code>RedisTimeoutException</code>, срабатывает liveness probe и каскадный отказ. В проде вместо <code>KEYS</code> используют курсорный <strong><code>SCAN cursor COUNT 100</code></strong>, а вместо <code>DEL</code>/<code>FLUSHALL</code> — асинхронные <strong><code>UNLINK</code></strong> / <strong><code>FLUSHALL ASYNC</code></strong> (освобождение памяти в фоновом потоке <code>lazyfree</code>).</li>
+            </ul>
+
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr><th>Механизм пакетного выполнения</th><th>Сетевых RTT</th><th>Атомарность (изоляция)</th><th>Откат (Rollback) и ветвление логики</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong>Pipelining</strong> (<code>IBatch</code> / параллельные <code>async</code>)</td><td>1 RTT</td><td><strong>Нет</strong> (команды других клиентов перемешиваются)</td><td>Нет; идеально для массовых независимых <code>GET/SET</code>.</td></tr>
+                  <tr><td><strong><code>MULTI / EXEC</code></strong> (+ <code>WATCH</code> CAS)</td><td>1 RTT (с pipelining)</td><td><strong>Да</strong> (последовательное выполнение без перебивания)</td><td><strong>Нет отката</strong> при runtime-ошибке (напр. <code>INCR</code> строки); нет <code>if/else</code> по результатам.</td></tr>
+                  <tr><td><strong>Lua Script (<code>EVALSHA</code>)</strong> / Functions</td><td>1 RTT</td><td><strong>Да</strong> (строго атомарно в event loop)</td><td>Полная логика <code>if/else</code> (Rate Limiter, CAS-удаление lock); держать скрипт &lt; 1 мс!</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: какие две гарантии <code>SCAN</code> нарушает, о которых часто забывают на проде?</summary>
+            <div class="reveal-body">
+              <p>
+                <code>SCAN</code> обходит хэш-таблицу по битово-инвертированному курсору (reverse binary iteration), чтобы пережить инкрементальное рехэширование, но он <strong>не даёт снапшот-изоляции</strong>:
+                (1) один и тот же ключ может вернуться <strong>дважды</strong> (код обязан быть идемпотентным);
+                (2) ключи, вставленные или удалённые во время итерации, могут как попасть в выдачу, так и проскочить мимо;
+                (3) параметр <code>COUNT</code> — это <em>хинт числа проверяемых бакетов</em>, а не размер возвращаемого списка: при редком паттерне <code>MATCH</code> <code>SCAN</code> может вернуть <strong>пустой массив</strong> при ненулевом курсоре — цикл обязан идти до <code>cursor == 0</code>!
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffSessionStore.cs" target="_blank" rel="noopener">RedisBffSessionStore.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs" target="_blank" rel="noopener">RedisBffPublicCache.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 9.2 ==================== -->
+        <section class="topic" id="t9-2">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 9.2</span>
+            <h2>Как работает TTL в Redis и почему для сессий и кэша нужны разные политики Eviction</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Как Redis удаляет истёкшие ключи, чем <code>allkeys-lru</code> отличается от <code>volatile-lru</code> и <code>noeviction</code>, и что будет если положить Web-сессии и кэш каталога в один инстанс с <code>allkeys-lru</code>?
+          </div>
+
+          <div class="theory-box">
+            <h4>Двойной механизм TTL, приближённый LRU/LFU (<code>maxmemory-samples</code>) и фрагментация памяти</h4>
+            <p>
+              Redis не ставит системный таймер на каждый ключ с TTL — при 50 млн ключей это убило бы CPU. Вместо этого время истечения хранится в отдельном словаре <code>expires</code>, а очистка работает комбинированно:
+            </p>
+            <ol>
+              <li><strong>Lazy (пассивная) очистка:</strong> при каждом обращении к ключу (<code>GET</code>, <code>HGET</code> и т. д.) Redis проверяет <code>expires</code>; если срок истёк — немедленно удаляет ключ и возвращает <code>nil</code>.</li>
+              <li><strong>Active (активная) очистка:</strong> <code>hz</code> раз в секунду (по умолчанию <strong>10 Гц</strong>) Redis случайно семплирует <strong>20 ключей</strong> из словаря <code>expires</code>, удаляет протухшие, и если доля протухших превысила <strong>25%</strong> — мгновенно повторяет раунд (с ограничением не более 25% CPU event loop за тик, чтобы не ломать латентность).</li>
+            </ol>
+            <p>
+              <strong>Приближённый LRU / LFU без двусвязного списка:</strong> настоящий LRU требует +16 байт указателей <code>prev/next</code> на каждый ключ.
+              Redis экономит память: в 24-битном поле <code>lru</code> заголовка <code>redisObject</code> хранится либо 24-битная метка времени последнего доступа (LRU), либо пара <em>16-бит время затухания + 8-бит логарифмический счётчик Морриса</em> (LFU).
+              Когда занятая память достигает <code>maxmemory</code>, Redis семплирует <strong><code>maxmemory-samples</code></strong> (по умолчанию <strong>5</strong>, можно поднять до 10 для большей точности) случайных ключей и вытесняет худший из выборки.
+            </p>
+
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr><th><code>maxmemory-policy</code></th><th>Что вытесняется</th><th>Когда применять</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong><code>noeviction</code></strong> (default)</td><td>Ничего; все пишущие команды получают <code>OOM command not allowed</code></td><td><strong>Хранилище сессий, блокировок, очередей</strong> (недопустимо молча терять активные сессии!).</td></tr>
+                  <tr><td><strong><code>allkeys-lru</code></strong></td><td>Наименее недавно использованные среди <em>всех</em> ключей</td><td>Классический кэш с равномерным/временным распределением запросов.</td></tr>
+                  <tr><td><strong><code>allkeys-lfu</code></strong></td><td>Наименее <em>часто</em> использованные среди всех ключей (Redis 4+)</td><td>Кэш витрины с распределением Зипфа (80/20): один случайный скан не вытеснит горячие хиты!</td></tr>
+                  <tr><td><strong><code>volatile-lru</code> / <code>volatile-lfu</code></strong></td><td>Только среди ключей с выставленным TTL</td><td>Смешанный кластер (постоянные данные без TTL + кэш с TTL); при нехватке TTL-ключей ведёт себя как <code>noeviction</code>.</td></tr>
+                  <tr><td><strong><code>volatile-ttl</code></strong></td><td>Ключи с самым коротким оставшимся TTL</td><td>Кэш, где истекающие скоро записи наименее ценны.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="callout warn">
+            <div class="callout-title">Production Failure Mode: массовые разлогины и фрагментация jemalloc</div>
+            Если кэш публичного каталога и Web-сессии лежат в одном инстансе с <code>allkeys-lru</code> (или <code>volatile-lru</code>, поскольку у сессий тоже есть TTL!), всплеск трафика ботов по уникальным фильтрам каталога забьёт <code>maxmemory</code> и начнёт массово вытеснять <strong>активные сессии покупателей</strong> (внезапные 401 на чекауте!).
+            Второй скрытый враг — <strong>фрагментация памяти</strong>: если <code>INFO memory</code> показывает <code>mem_fragmentation_ratio &gt; 1.5</code> (RSS ОС намного больше <code>used_memory</code> из-за удаления ключей разного размера), включают <code>activedefrag yes</code>. Для сессий и кэша в продакшене выделяют раздельные инстансы (или строгий бюджет RAM с алертом на 75–80%).
+          </div>
+
+          <div class="formula">
+            Оценка RAM на 1 ключ String с TTL: key_bytes + value_bytes + ~80–110 байт метаданных (dictEntry + redisObject + SDS + expires entry)<br />
+            Бюджет контейнера (с персистентностью): Container_RAM_Limit ≥ 2.0 × maxmemory  (запас на fork() COW + output buffers реплик)
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: у всех ключей TTL = 5 минут, но Redis всё равно съел 95% <code>maxmemory</code> — как это возможно?</summary>
+            <div class="reveal-body">
+              <p>
+                Если приложение интенсивно <strong>пишет</strong> уникальные ключи с TTL, но почти никогда их не <strong>читает</strong> (например, токены подтверждения или одноразовые события), пассивный механизм TTL не срабатывает, а активный семплирует лишь 20 случайных ключей 10 раз в секунду — при миллионах ключей истёкшие записи могут лежать в RAM ещё минуты, пока доля протухших в выборке не превысит 25%!
+                Кроме того, при <code>noeviction</code> Redis учитывает в <code>used_memory</code> и client output buffers (например, медленный Pub/Sub подписчик или реплика). Диагностика: <code>INFO memory</code> + <code>INFO stats (expired_keys, evicted_keys)</code> + <code>MEMORY DOCTOR</code>.
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/BffRedisOptions.cs" target="_blank" rel="noopener">BffRedisOptions.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 9.3 ==================== -->
+        <section class="topic" id="t9-3">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 9.3</span>
+            <h2>Персистентность Redis: RDB vs AOF, <code>appendfsync</code> и риск OOM при <code>fork()</code> COW</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> В чём разница между RDB-снапшотами и AOF-журналом? Почему Redis может упасть по OOM при 60% занятой памяти во время сохранения RDB?
+          </div>
+
+          <div class="theory-box">
+            <h4>RDB, Multi-Part AOF, гибридный преамбул и физика <code>fork()</code> Copy-on-Write</h4>
+            <div class="table-wrap" style="margin:0 0 12px;">
+              <table>
+                <thead>
+                  <tr><th>Механизм</th><th>Как работает</th><th>Потеря данных при краше (RPO)</th><th>Скорость старта (RTO)</th><th>Дисковый I/O и CPU</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong>RDB (<code>BGSAVE</code>)</strong></td><td>Дочерний процесс <code>fork()</code> сбрасывает сжатый бинарный дамп памяти на диск по расписанию <code>save</code>.</td><td>Минуты (с последнего снапшота)</td><td><strong>Очень быстрый</strong> (загрузка бинарных структур)</td><td>Периодические пики при <code>fork()</code> + COW</td></tr>
+                  <tr><td><strong>AOF (<code>everysec</code>)</strong></td><td>Каждая команда записи дописывается в лог; фоновый поток вызывает <code>fsync()</code> раз в секунду.</td><td>Максимум <strong>1 секунда</strong> (оптимум в проде)</td><td>Медленнее (проигрывание команд; ускорено через <code>aof-use-rdb-preamble yes</code>)</td><td>Постоянная последовательная запись + периодический <code>BGREWRITEAOF</code></td></tr>
+                  <tr><td><strong>AOF (<code>always</code>)</strong></td><td>Синхронный <code>fsync()</code> на каждый цикл event loop перед ответом клиенту.</td><td>0 команд (максимальная прочность)</td><td>Средний</td><td>Обрушивает throughput записи в 10–50× (упирается в IOPS SSD)</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <ul>
+              <li><strong>Анатомия OOM при 60% RAM — <code>fork()</code> Copy-on-Write (COW):</strong> при запуске <code>BGSAVE</code>, <code>BGREWRITEAOF</code> или полной ресинхронизации реплики Redis вызывает системный вызов Linux <code>fork()</code>. Ядро ОС не копирует всю память сразу — родитель и потомок делят одни и те же 4 КБ физические страницы с флагом read-only. Но как только родительский Redis изменяет <em>любой 1 байт</em> на странице, ядро срабатывает по Page Fault и <strong>копирует всю 4 КБ страницу</strong>! Под интенсивной записью во время 30-секундного дампа копируется до 50–100% рабочего набора → реальное потребление RAM временно растёт до <strong>2×</strong> → OOMKiller (Exit 137)!</li>
+              <li><strong>Катастрофа Transparent Huge Pages (THP):</strong> если на хосте Linux включён THP (<code>always</code>), размер страницы ОС вырастает с 4 КБ до <strong>2 МБ</strong>! Изменение 1 байта в ключе во время <code>BGSAVE</code> вызывает копирование целых <strong>2 МБ</strong> (усиление памяти и latency в 512×!). В продакшене для Redis обязательно отключают THP (<code>never</code>) и включают <code>vm.overcommit_memory = 1</code> (чтобы <code>fork()</code> не падал с <code>ENOMEM</code> из-за консервативной проверки виртуальной памяти ядром).</li>
+              <li><strong>Скрытый стоп-мир на самом <code>fork()</code>:</strong> даже с COW системный вызов <code>fork()</code> обязан скопировать <strong>таблицу страниц (Page Table)</strong> процесса. Для инстанса Redis на 32 ГБ таблица страниц весит ~64 МБ, и само её копирование на медленной виртуалке замораживает event loop на <strong>200–800 мс</strong>! Поэтому в highload предпочитают несколько шардов по 8–16 ГБ вместо одного монолита на 64 ГБ.</li>
+            </ul>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: для чистого кэша (<code>RedisBffPublicCache</code>) нужно ли вообще включать RDB/AOF?</summary>
+            <div class="reveal-body">
+              <p>
+                <strong>Для чистого кэша — лучше полностью отключить (<code>save ""</code>, <code>appendonly no</code>)!</strong>
+                Персистентность кэша создаёт ложную безопасность: при рестарте через 5 минут протухший дамп всё равно бесполезен, а вот <code>fork()</code> COW в пик нагрузки будет регулярно провоцировать спайки P99 и OOM.
+                Персистентность (RDB + AOF <code>everysec</code> с <code>aof-use-rdb-preamble yes</code>) нужна для инстансов, хранящих состояние, потерю которого заметят пользователи (сессии, корзины, rate-limit квоты, streams) — с обязательным запасом RAM 2× от <code>maxmemory</code>.
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/StorefrontRedisIntegrationTests.cs" target="_blank" rel="noopener">StorefrontRedisIntegrationTests.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 9.4 ==================== -->
+        <section class="topic" id="t9-4">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 9.4</span>
+            <h2>Отказоустойчивость и масштабирование: Replication, Sentinel и Redis Cluster (16384 slots)</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Чем Redis Sentinel отличается от Redis Cluster? Как распределяются ключи по 16384 хэш-слотам и зачем нужны Hash Tags <code>{user:42}</code>?
+          </div>
+
+          <div class="theory-box">
+            <h4>Асинхронная репликация PSYNC2, Sentinel Split-Brain и математика 16 384 слотов Cluster</h4>
+            <p>
+              Репликация в Redis по умолчанию <strong>асинхронная</strong>: Primary отвечает клиенту <code>OK</code> и параллельно стримит команды в реплики через кольцевой буфер <strong><code>repl-backlog-size</code></strong>.
+              Если реплика ненадолго отвалилась и вернулась, пока её смещение ещё лежит в backlog, происходит быстрая частичная досинхронизация (<strong>PSYNC2</strong>); если буфер переполнился — запускается тяжёлый <strong>Full Resync</strong> (<code>fork()</code> + RDB по сети), который под пиковой нагрузкой может положить Primary.
+            </p>
+            <div class="formula">
+              Хэш-слот Redis Cluster: slot = CRC16(hash_key) mod 16384   (16384 = 2^14 → битовая карта в Gossip-пакете весит ровно 2 КБ, а не 8 КБ как при 65536)
+            </div>
+            <div class="table-wrap" style="margin:12px 0;">
+              <table>
+                <thead>
+                  <tr><th>Параметр</th><th>Redis Sentinel</th><th>Redis Cluster</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong>Назначение</strong></td><td>Высокая доступность (HA) 1 логической базы (1 Primary + N Replicas)</td><td>HA + горизонтальное шардирование RAM и CPU записи</td></tr>
+                  <tr><td><strong>Минимальная топология</strong></td><td>3 Sentinel-процесса + 1 Primary + 1..2 Replicas</td><td>3 Primary-шарда + 3 Replicas (6 нод)</td></tr>
+                  <tr><td><strong>Маршрутизация клиента</strong></td><td>Клиент спрашивает адрес Primary у Sentinel</td><td>Smart-клиент кэширует карту слотов; получает <code>MOVED</code> / <code>ASK</code> при миграции</td></tr>
+                  <tr><td><strong>Многоключевые операции (<code>MGET</code>, Lua)</strong></td><td>Работают для любых ключей без ограничений</td><td>Только если все ключи попадают в <strong>один слот</strong> (через <code>{hash_tag}</code>), иначе <code>CROSSSLOT</code></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <ul>
+              <li><strong>Hash Tags (<code>{...}</code>) и опасность перекоса:</strong> если в имени ключа есть подстрока в фигурных скобках (<code>bff:web:{sess-42}:data</code> и <code>bff:web:{sess-42}:csrf</code>), CRC16 вычисляется <em>только по содержимому первых непустых <code>{...}</code></em> — оба ключа гарантированно окажутся на одном шарде. Антипаттерн: поставить общий тег вроде <code>{catalog}:product:123</code> — тогда 100% каталога схлопнется в <strong>1 из 16 384 слотов</strong> и перегрузит один шард!</li>
+              <li><strong>Split-Brain в Sentinel / Cluster:</strong> при сетевом разрыве старый Primary в меньшинстве может продолжать принимать записи несколько секунд, пока Sentinel в большинстве уже выбрал новый Primary — после восстановления сети все эти записи будут <strong>молча потеряны</strong>. Смягчение риска: настроить <code>min-replicas-to-write 1</code> и <code>min-replicas-max-lag 10</code> (изолированный Primary перестанет принимать запись, когда потеряет связь с репликами).</li>
+            </ul>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: можно ли использовать команду <code>WAIT 1 500</code>, чтобы сделать Redis строго линейно-консистентным при failover?</summary>
+            <div class="reveal-body">
+              <p>
+                <strong>Нет!</strong> Команда <code>WAIT numreplicas timeout</code> блокирует клиента до подтверждения репликации на N реплик, но не даёт строгой распределённой гарантии (в отличие от Raft в etcd/Consul): если Primary упадёт <em>после</em> записи в свою память, но <em>до</em> репликации, или если при failover выберут другую отставшую реплику (при несогласованных таймаутах), возможны потеря или расхождение состояния. Для строгой консистентности денег и заказов в ProductsFlow источником истины служит PostgreSQL/MS SQL, а Redis — кэш и зашифрованные сессии.
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Inject.cs" target="_blank" rel="noopener">Storefront.Infrastructure/Inject.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 9.5 ==================== -->
+        <section class="topic" id="t9-5">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 9.5</span>
+            <h2><code>StackExchange.Redis</code>: почему <code>IConnectionMultiplexer</code> — Singleton, и шифрование AES-256-GCM</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Чем <code>StackExchange.Redis</code> отличается от Npgsql по модели соединений, зачем задавать <code>AbortOnConnectFail = false</code> и почему токены в Redis обязаны быть зашифрованы?
+          </div>
+
+          <div class="theory-box">
+            <h4>Мультиплексирование по 1 TCP-соединению, диагностика <code>RedisTimeoutException</code> и AEAD-шифрование сессий</h4>
+            <p>
+              В отличие от Npgsql (где 1 активная SQL-транзакция занимает 1 физическое соединение из пула), <code>StackExchange.Redis</code> использует <strong>мультиплексирование и конвейеризацию (pipelining)</strong> поверх одного долгоживущего TCP-соединения (plus 1 выделенное соединение под Pub/Sub).
+              Тысячи параллельных <code>await db.StringGetAsync(...)</code> записываются в исходящую очередь сокета подряд и разбираются по мере прихода ответов из Redis — поэтому <code>IConnectionMultiplexer</code> обязан быть <strong>Singleton</strong> (создание на каждый запрос убивает производительность и исчерпывает сокеты).
+            </p>
+            <ul>
+              <li><strong>Head-of-Line Blocking на больших значениях:</strong> поскольку все команды делят <em>один</em> TCP-сокет, передача одного 2 МБ JSON-блоба в Redis физически задерживает все маленькие 200-байтовые чтения сессий, стоящие за ним в трубе! Отсюда жёсткое правило: значения в Redis держать компактными (обычно &lt; 10–50 КБ; для больших кэшей — сжимать или использовать пул из 2–4 мультиплексоров).</li>
+              <li><strong>Чтение лога <code>RedisTimeoutException</code> (ловушка ThreadPool Starvation):</strong> в 80% случаев таймаут в <code>StackExchange.Redis</code> вызван <em>не</em> медленным Redis, а голоданием .NET ThreadPool (синхронные <code>.Result</code>/<code>.Wait()</code> в коде)! В тексте исключения смотрите поля <code>IOCP: (Busy=..., Free=..., Min=...)</code>, <code>WORKER: (Busy=..., Free=..., Min=...)</code> и очереди <code>qs</code> (отправлено, ждём ответ) vs <code>qu</code> (не успело даже уйти в сокет). Если <code>Busy &gt; Min</code> на <code>WORKER/IOCP</code> — ответ Redis давно пришёл в буфер ОС, но некому пробудить <code>Task</code>!</li>
+              <li><strong><code>AbortOnConnectFail = false</code> в Kubernetes:</strong> без этого флага конструктор <code>ConnectionMultiplexer.Connect()</code> бросит исключение при старте пода, если Redis перезагружается → CrashLoopBackOff. С <code>AbortOnConnectFail = false</code> под стартует штатно, iOS-клиенты и fail-open витрина работают, а мультиплексор автоматически восстановит TCP-соединение в фоне.</li>
+              <li><strong>Защита сессий <code>BffSessionCipher</code> (AES-256-GCM + AAD):</strong> Redis исторически часто работает без шифрования на диске, а его RDB-дампы и трафик внутри кластера могут утечь. В ProductsFlow токены Web-сессии шифруются аутентифицированным шифром <strong>AES-256-GCM</strong>: уникальный 96-битный CSPRNG <code>nonce</code> на каждую запись + 128-битный тег целостности + <strong>AAD (Additional Authenticated Data)</strong>, привязанный к ключу сессии <code>bff:web:session:v1:{id}</code>. Привязка AAD делает невозможной атаку <em>ciphertext swap</em> (злоумышленник с доступом к Redis не сможет скопировать зашифрованное значение чужой сессии админа в ключ своей сессии — расшифровка провалит проверку тега!).</li>
+            </ul>
+
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr><th>Симптом в логе <code>RedisTimeoutException</code></th><th>Истинная причина</th><th>Как чинить</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><code>WORKER: (Busy &gt; Min)</code> или <code>IOCP: (Busy &gt; Min)</code></td><td><strong>ThreadPool Starvation</strong> на клиенте .NET (синхронный <code>.Result</code> / <code>.Wait()</code>)</td><td>Убрать sync-over-async; проверить <code>dotnet-counters</code> (ThreadPool Queue Length).</td></tr>
+                  <tr><td><code>qu &gt; 0</code> (очередь на отправку), <code>qs = 0</code></td><td>Локальный CPU/GC-пауза или перегружен 1 TCP-сокет (HoL blocking)</td><td>Сжать/уменьшить Big Values (&gt; 100 КБ), убрать LOH-аллокации.</td></tr>
+                  <tr><td><code>qs &gt; 0</code> (ушло в сеть, нет ответа), <code>serverLoad ≈ 100%</code></td><td>Сервер Redis заблокирован O(N) командой или <code>fork()</code> COW</td><td>Проверить <code>SLOWLOG GET 20</code> и <code>LATENCY LATEST</code> на сервере Redis.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: почему повторное использование 96-битного <code>nonce</code> с одним ключом в AES-GCM — катастрофа?</summary>
+            <div class="reveal-body">
+              <p>
+                AES-GCM использует потоковый режим счётчика (CTR) + полиномиальный MAC (GHASH). Повторное использование одной и той же пары <code>(key, nonce)</code> для двух разных сообщений позволяет атакующему не только сделать XOR двух шифротекстов и восстановить открытый текст (<code>C1 ⊕ C2 = P1 ⊕ P2</code>), но и <strong>математически восстановить ключ аутентификации GHASH</strong> — после чего злоумышленник сможет подделывать произвольные валидные сессии! Поэтому в <code>BffSessionCipher</code> на каждое шифрование генерируется свежий криптостойкий <code>RandomNumberGenerator.Fill(nonce)</code>, а ключи поддерживают ротацию по префиксу версии <code>v1:</code>.
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/BffSessionCipher.cs" target="_blank" rel="noopener">BffSessionCipher.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/StorefrontRedisIntegrationTests.cs" target="_blank" rel="noopener">StorefrontRedisIntegrationTests.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 9.6 ==================== -->
+        <section class="topic" id="t9-6">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 9.6</span>
+            <h2>Single-Flight против Cache Stampede, Fail-Open и изоляция отказа Redis между Web и iOS</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Что происходит в <code>Storefront</code> при полном отключении Redis и как <code>RedisBffPublicCache</code> защищает <code>Catalog</code> от Cache Stampede?
+          </div>
+
+          <div class="theory-box">
+            <h4>Три классических аварии кэширования (Stampede, Penetration, Avalanche) и матрица деградации</h4>
+            <div class="table-wrap" style="margin:0 0 12px;">
+              <table>
+                <thead>
+                  <tr><th>Проблема кэша</th><th>Механизм аварии</th><th>Инженерная защита</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong>Cache Stampede (Thundering Herd)</strong></td><td>Истёк TTL горячего ключа (например, главная страница каталога) → 500 параллельных запросов видят cache miss и одновременно бьют в <code>Catalog</code>/БД.</td><td><strong>Single-Flight (Request Coalescing)</strong>: на один ключ в процессе уходит ровно 1 upstream-запрос, остальные 499 ждут его <code>Task&lt;T&gt;</code> (+ опционально вероятностное раннее обновление XFetch / stale-while-revalidate).</td></tr>
+                  <tr><td><strong>Cache Penetration</strong></td><td>Злоумышленник шлёт миллион запросов по несуществующим <code>productId</code> → кэш всегда пустой → 100% трафика пробивает БД.</td><td>Кэширование отрицательных ответов (short TTL 30–60 с для <code>404 Not Found</code>) + валидация формата ID / Bloom Filter.</td></tr>
+                  <tr><td><strong>Cache Avalanche</strong></td><td>У 10 000 ключей выставлен одинаковый TTL (ровно 5 минут после прогрева) → все ключи протухают в одну секунду → лавина на БД.</td><td><strong>TTL Jitter</strong>: к базовому TTL добавляется случайное смещение ±10–20%, размазывая истечение по времени.</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p>
+              <strong>Изоляция радиуса поражения (Blast Radius) в <code>Storefront</code> при полном падении Redis:</strong>
+            </p>
+            <ul>
+              <li><strong>Публичная витрина (<code>RedisBffPublicCache</code> — Fail-Open):</strong> любое <code>RedisException</code>, <code>TimeoutException</code> или битый <code>JsonException</code> перехватывается и трактуется как cache miss. Запрос прозрачно уходит в <code>Catalog</code> (под защитой Single-Flight и Retry Budget), покупатели продолжают видеть каталог без HTTP 500!</li>
+              <li><strong>Web-канал (Cookies + Redis Sessions — Fail-Closed для авторизации):</strong> Web BFF хранит OAuth-токены в Redis, поэтому авторизованные Web-действия безопасно деградируют (не пропуская невалидированный запрос), пока Redis не восстановится.</li>
+              <li><strong>iOS-канал (Stateless Bearer JWT — 100% автономность):</strong> мобильное приложение аутентифицируется напрямую по подписанным JWT/JWKS без обращения к Redis-сессиям — полное падение Redis <strong>никак не затрагивает iOS-пользователей</strong>!</li>
+            </ul>
+
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr><th>Канал / контур <code>Storefront</code></th><th>Зависимость от Redis</th><th>Политика при отказе Redis</th><th>Эффект для пользователя</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong>Публичный каталог / карточки</strong></td><td><code>RedisBffPublicCache</code> (кэш JSON)</td><td><strong>Fail-Open</strong> + Single-Flight к <code>Catalog</code></td><td>Работает штатно (слегка растёт latency на 10–25 мс).</td></tr>
+                  <tr><td><strong>Web BFF (авторизованные запросы)</strong></td><td><code>RedisBffSessionStore</code> (AES-GCM токены)</td><td><strong>Fail-Closed</strong> (без обхода проверки сессии)</td><td>Временная деградация Web-авторизации до восстановления Redis.</td></tr>
+                  <tr><td><strong>iOS / Mobile (Bearer JWT)</strong></td><td>Отсутствует (локальная проверка JWKS)</td><td><strong>Независим (Zero Blast Radius)</strong></td><td>100% полная работоспособность покупок и чекаута.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs">backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>// Fail-open чтение: любая инфраструктурная ошибка Redis (или битый JSON) перехватывается
+// и превращается в cache miss — публичный каталог продолжает работать без 500!
+catch (Exception ex) when (ex is RedisException or TimeoutException or JsonException)
+{
+    logger.LogWarning(ex, "Redis public cache read failed for key {CacheKey}; falling back to upstream.", cacheKey);
+    return (false, default);
+}</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: если 100 запросов слились в Single-Flight, а первый запрос (инициатор) клиент отменил через <code>CancellationToken</code> — что должно случиться с остальными 99?</summary>
+            <div class="reveal-body">
+              <p>
+                <strong>Классический баг наивного Single-Flight!</strong> Если пробросить <code>HttpContext.RequestAborted</code> первого клиента прямо в общий upstream-запрос, то закрытие вкладки одним пользователем отменит <code>Task</code> и уронит <strong>все 99 остальных клиентов</strong>!
+                Правильная реализация: общий upstream-запрос выполняется с собственным ограниченным таймаутом (отвязанным от <code>RequestAborted</code> первого клиента), а каждый ожидающий клиент применяет <code>.WaitAsync(callerCancellationToken)</code> к общему <code>Task</code> — тогда отмена первого клиента отсоединяет только его, а остальные 99 спокойно получают результат.
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs" target="_blank" rel="noopener">RedisBffPublicCache.cs</a>
+          </div>
+        </section>
+
+        <div class="chapter-footer">
+          <a class="btn" href="mongodb-deep-dive.html">← Глава 08: MongoDB</a>
+          <a class="btn btn-primary" href="nosql-search-storage.html">Глава 10: OpenSearch, MinIO S3 и выбор хранилища →</a>
+        </div>
+      </div>
+    </main>
+  </div>
+  <script src="assets/app.js"></script>
+</body>
+</html>

@@ -3,26 +3,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Observability, Docker, Helm, ArgoCD и CI — ProductsFlow Academy</title>
+  <meta name="color-scheme" content="dark light" />
+  <title>Observability, Docker, Helm, ArgoCD и CI — ProductsFlow</title>
   <link rel="stylesheet" href="assets/styles.css" />
 </head>
 <body data-page="observability-devops">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:10px;">
-      <button type="button" class="btn menu-toggle" id="menuToggle">☰ Меню</button>
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
       <a class="brand" href="index.html">
         <span class="brand-logo">PF</span>
-        <span>ProductsFlow Academy</span>
-        <span class="brand-sub">Глава 7</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">11 · Observability</span>
       </a>
     </div>
     <div class="topbar-actions">
       <div class="search-box">
-        <span class="search-icon">⌕</span>
-        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по темам (Ctrl+K)..." autocomplete="off" />
-        <div class="search-results" id="searchResults"></div>
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
       </div>
-      <button type="button" class="btn" id="themeToggle">◐ Тема</button>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
     </div>
   </header>
 
@@ -31,14 +30,15 @@
       <nav id="sidebarNav"></nav>
     </aside>
 
-    <main class="main">
+    <main class="main" id="main-content">
       <div class="content">
         <section class="hero">
-          <div class="hero-eyebrow">Глава 7 · Эксплуатация, наблюдаемость и GitOps</div>
+          <div class="hero-eyebrow">Глава 11 · Наблюдаемость, телеметрия и SLO</div>
           <h1>Observability (OpenTelemetry, Prometheus, Grafana), Docker, Helm, ArgoCD и Jenkins</h1>
-          <p class="muted">
-            Как доставлять изменения без даунтайма (Zero-Downtime), измерять здоровье системы по методам RED и USE,
-            разносить поды по зонам доступности и автоматически останавливать деградирующие релизы через k6 SLO-гейты.
+          <p class="hero-lead">
+            Инженерная теория наблюдаемости: 4 сигнала OpenTelemetry (Traces, Metrics, Logs, Exemplars), W3C Trace Context,
+            Head-based vs Tail-based Sampling, внутренняя механика Prometheus TSDB и Native Histograms, математика Tail Latency,
+            Multi-Window Multi-Burn-Rate SLO алерты и автоматический k6 SLO Gate.
           </p>
           <div class="toc">
             <a href="#otel">OpenTelemetry, RED/USE и PrometheusRule</a>
@@ -47,14 +47,210 @@
           </div>
         </section>
 
-        <h2 id="otel">1. Наблюдаемость: OpenTelemetry, RED vs USE и SLO-алерты</h2>
-        <p>
-          <strong>Теория:</strong> в высоконагруженных системах логи не отвечают на вопрос «почему выросла задержка у 1% пользователей».
-          Нужны три столпа Observability, склеенные общим <code>trace_id</code> (W3C <code>traceparent</code>):
-        </p>
+        <!-- ==================== SECTION 1 ==================== -->
+        <h2 id="otel">1. Наблюдаемость: OpenTelemetry, Prometheus TSDB, Tail Latency и Multi-Burn-Rate SLO</h2>
+
+        <div class="theory-box">
+          <h4>Четыре сигнала OpenTelemetry и сквозная корреляция (W3C <code>traceparent</code> + <code>tracestate</code>)</h4>
+          <p>
+            Классический мониторинг отвечает на вопрос «жив ли сервер», тогда как <strong>Observability</strong> позволяет
+            объяснить <em>неизвестные ранее</em> сбои распределённой системы без нового деплоя кода — за счёт корреляции четырёх сигналов:
+          </p>
+          <ul>
+            <li><strong>Metrics (Метрики — «ЧТО и насколько деградировало»):</strong> дешёвые агрегированные числовые временные ряды (Prometheus). Служат для алертов, дашбордов и расчёта SLO.</li>
+            <li><strong>Traces (Трейсы — «ГДЕ именно потеряны миллисекунды»):</strong> направленный ациклический граф спанов (<code>System.Diagnostics.Activity</code> в .NET), связывающий HTTP, gRPC, SQL и брокеры сообщений.</li>
+            <li><strong>Structured Logs (Логи — «ПОЧЕМУ конкретный запрос упал»):</strong> машиночитаемые JSON-события через source-generated <code>[LoggerMessage]</code> (zero-allocation без boxing-а аргументов) с автоматическим встраиванием <code>trace_id</code> и <code>span_id</code>.</li>
+            <li><strong>Exemplars (Экземпляры — мост от метрик к трейсам):</strong> метаданные, прикрепляемые к конкретному попаданию в бакет гистограммы Prometheus (например, <code>{trace_id="4bf92f..."} 0.842</code>). В Grafana достаточно нажать на точку пика P99 прямо на графике — и в 1 клик открывается именно тот медленный трейс в Tempo/Jaeger, который вызвал этот выброс.</li>
+          </ul>
+
+          <h4>Контекст трассировки: <code>traceparent</code>, <code>tracestate</code> и асинхронные границы</h4>
+          <div class="formula">
+            traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01<br />
+                         ^  ^                                ^                ^<br />
+                    version  trace-id (128-bit hex)     parent-id (64-bit)  trace-flags (01 = sampled)<br />
+            tracestate:  vendor=opaque_value,tenant_tier=gold   (вендорный/маршрутный контекст без ломания W3C)
+          </div>
+          <p>
+            В ProductsFlow <code>traceparent</code> проходит не только через синхронный HTTP/gRPC: при записи события в таблицу <strong>Outbox</strong>
+            активный контекст сохраняется в текстовой колонке БД → воркер кладёт его в заголовки Kafka/RabbitMQ → консьюмер восстанавливает родительский спан.
+            Тонкий архитектурный нюанс: для одиночной обработки сообщения используют прямую связь <code>ParentContext</code>,
+            а для <strong>батч-консьюмера</strong> (когда 1 спан обрабатывает сразу 50 сообщений из разных пользовательских запросов) используют <strong><code>ActivityLink</code></strong>,
+            чтобы не искажать дерево единого родителя. Внешний <code>Baggage</code> (произвольные key-value заголовки) нельзя без фильтрации пробрасывать внутрь с публичного периметра — это вектор DoS по размеру заголовков и утечки PII в метки.
+          </p>
+
+          <h4>Head-based Sampling против Tail-based Sampling</h4>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Критерий</th><th>Head-based Sampling</th><th>Tail-based Sampling</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Момент решения</strong></td>
+                  <td>На корневом сервисе (Ingress / Storefront) в момент начала запроса (<code>t = 0</code>), до того как известен исход.</td>
+                  <td>В OpenTelemetry Collector после завершения <em>всех</em> спанов трейса (обычно через буфер 10–30 секунд).</td>
+                </tr>
+                <tr>
+                  <td><strong>Захват аномалий</strong></td>
+                  <td>При 1% сэмплинге теряет 99% редких 500-ошибок и P99.9 выбросов.</td>
+                  <td>Сохраняет <strong>100% ошибок и медленных трейсов</strong> (например, <code>duration &gt; 500ms</code>) + 1–5% нормального трафика.</td>
+                </tr>
+                <tr>
+                  <td><strong>Инфраструктурная цена</strong></td>
+                  <td>Минимальная: отброшенные трейсы даже не покидают приложение.</td>
+                  <td>Высокая RAM у коллекторов и обязательный <strong>Trace-ID-aware Load Balancer</strong> (все спаны одного <code>trace_id</code> должны попасть на один экземпляр OTel Collector!).</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h4>Типы метрик Prometheus, PromQL и почему Native Histograms меняют правила игры</h4>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Тип метрики</th><th>Свойства и хранение</th><th>Правильные функции PromQL</th><th>Типичная ошибка на продакшене</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Counter</strong></td>
+                  <td>Монотонно растущий счётчик (сбрасывается в 0 при рестарте пода).</td>
+                  <td><code>rate(m[5m])</code> (RPS), <code>increase(m[1h])</code> — автоматически учитывают counter resets.</td>
+                  <td>Брать сырое значение без <code>rate()</code> или окно меньше <code>4 × scrape_interval</code> (пустые графики).</td>
+                </tr>
+                <tr>
+                  <td><strong>Gauge</strong></td>
+                  <td>Мгновенное значение, может расти и падать (CPU, RAM, длина очереди, активные коннекты).</td>
+                  <td><code>avg_over_time()</code>, <code>max_over_time()</code>, <code>delta()</code>.</td>
+                  <td>Применять <code>rate()</code> к Gauge (бессмысленный результат при падении значения).</td>
+                </tr>
+                <tr>
+                  <td><strong>Classic Histogram</strong></td>
+                  <td>Кумулятивные бакеты <code>_bucket{le="..."}</code> + <code>_sum</code> + <code>_count</code>. <strong>Агрегируется между подами!</strong></td>
+                  <td><code>histogram_quantile(0.99, sum by (le, route) (rate(m_bucket[5m])))</code>.</td>
+                  <td>Агрегировать уже вычисленные квантили (<code>avg(p99)</code>) или забыть <code>le</code> в <code>sum by (le)</code>; неверные границы бакетов искажают линейную интерполяцию.</td>
+                </tr>
+                <tr>
+                  <td><strong>Summary</strong></td>
+                  <td>Считает квантили (<code>φ=0.95, 0.99</code>) на стороне клиента в скользящем окне.</td>
+                  <td>Только для одного инстанса без агрегации.</td>
+                  <td><strong>Невозможно математически агрегировать</strong> квантили с 10 подов (среднее из P99 ≠ общий P99!). В микросервисах избегают.</td>
+                </tr>
+                <tr>
+                  <td><strong>Native (Exponential) Histogram</strong></td>
+                  <td>Один временной ряд с динамическими экспоненциальными бакетами без ручной настройки границ <code>le</code>.</td>
+                  <td><code>histogram_quantile(0.99, sum by (route) (rate(m[5m])))</code> — без <code>_bucket</code> и <code>le</code>.</td>
+                  <td>Снижает кардинальность TSDB в 10–15× по сравнению с classic buckets при существенно более высокой точности квантилей во всём диапазоне.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h4>Внутренности Prometheus TSDB и катастрофа High Cardinality</h4>
+          <p>
+            Prometheus хранит каждый уникальный набор пар <code>{metric_name, label1="v1", label2="v2", ...}</code> как отдельный временной ряд (<strong>active series</strong>).
+            Все активные ряды индексируются в памяти (Head Block) через <strong>инвертированный индекс (postings)</strong> — отображение каждого значения метки в список ID серий.
+            Если разработчик добавит в метку <code>user_id</code>, <code>order_id</code> или ненормализованный URL <code>/api/orders/7a9f...</code>,
+            число активных серий умножается на миллионы уникальных значений: инвертированный индекс и WAL мгновенно съедают десятки гигабайт RAM,
+            Prometheus уходит в <code>OOMKilled</code>, а все алерты кластера слепнут одновременно.
+            Ещё один скрытый источник кардинальности — <strong>series churn</strong> при частых редеплоях (метка <code>pod</code> создаёт новый набор рядов на каждый перезапуск).
+            Железное правило: в метках допустимы только значения с ограниченной областью (<code>http.route = /api/web/v1/orders/{id}</code>, <code>http.response.status_code</code>, <code>service</code>).
+          </p>
+        </div>
+
+        <div class="code-block">
+          <div class="code-header">
+            <span>PromQL — эталонные запросы RED, P99 и Multi-Burn-Rate (ProductsFlow)</span>
+            <button type="button" class="copy-btn">Копировать</button>
+          </div>
+          <pre><code># 1. Корректный P99 по маршрутам across all pods (обязательно sum by (le, ...))
+histogram_quantile(
+  0.99,
+  sum by (le, http_route) (
+    rate(http_server_request_duration_seconds_bucket{service="storefront-api"}[5m])
+  )
+)
+
+# 2. Доля 5xx ошибок (Error Ratio) за 5 минут
+sum(rate(http_server_request_duration_seconds_count{service="storefront-api",http_response_status_code=~"5.."}[5m]))
+/
+clamp_min(sum(rate(http_server_request_duration_seconds_count{service="storefront-api"}[5m])), 1e-9)
+
+# 3. Fast-Burn SLO Alert (SLO 99.9% =&gt; бюджет 0.001; burn rate 14.4x =&gt; error_rate &gt; 1.44% на 1h И 5m)
+(
+  job:http_5xx_ratio:rate1h{service="storefront-api"} &gt; (14.4 * 0.001)
+  and
+  job:http_5xx_ratio:rate5m{service="storefront-api"} &gt; (14.4 * 0.001)
+)</code></pre>
+        </div>
+
+        <div class="theory-box">
+          <h4>Математика Tail Latency Amplification (<code>1 − p<sup>N</sup></code>)</h4>
+          <p>
+            Среднее арифметическое (Avg) и даже медиана (P50) скрывают реальную боль клиентов, потому что распределение сетевых задержек имеет тяжёлый правый хвост (логнормальное / мультимодальное из-за GC, ретраев и промахов кэша).
+            Когда BFF или страница делает <code>N</code> подзапросов (или цепочку из <code>N</code> сервисов) и каждый имеет вероятность уложиться в целевую задержку <code>p</code>,
+            вероятность того, что пользователь поймает <em>хотя бы один</em> медленный вызов, растёт экспоненциально:
+          </p>
+          <div class="formula">
+            P(хотя бы 1 медленный подзапрос) = 1 − p^N
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Число подзапросов (N)</th><th>При P99 (p = 0.99)</th><th>При P95 (p = 0.95)</th><th>Инженерный вывод</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><code>N = 1</code></td><td>1.00% пользователей</td><td>5.00% пользователей</td><td>Одиночный вызов — хвост заметен редко.</td></tr>
+                <tr><td><code>N = 5</code></td><td>4.90% пользователей</td><td>22.62% пользователей</td><td>Почти четверть клиентов при P95 ловят тормоз.</td></tr>
+                <tr><td><code>N = 10</code> (типичный экран BFF)</td><td><strong>9.56% пользователей</strong></td><td><strong>40.13% пользователей</strong></td><td>Каждый 10-й клиент страдает от P99 одного сервиса!</td></tr>
+                <tr><td><code>N = 50</code> (fan-out без кэша)</td><td><strong>39.50% пользователей</strong></td><td><strong>92.31% пользователей</strong></td><td>P99 превращается почти в медиану пользовательского опыта.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h4>SLI / SLO / Error Budget и Multi-Window, Multi-Burn-Rate (MWMBR) алерты</h4>
+          <p>
+            <strong>SLI</strong> (Service Level Indicator) — измеримая доля хороших событий (<code>good_events / total_events</code>, например успешный checkout &lt; 700 мс).
+            <strong>SLO</strong> (Service Level Objective) — целевой порог за окно (например, <code>99.9%</code> за 30 дней).
+            <strong>Error Budget</strong> — допустимый остаток отказов (<code>1 − 0.999 = 0.1%</code> ≈ <strong>43.2 минуты</strong> полного простоя в месяц).
+            Наивные алерты вида <code>5xx &gt; 1% for 1m</code> рождают постоянный шум (alert fatigue) и будят дежурного из-за короткого всплеска, не угрожающего SLO.
+            Стандарт Google SRE — <strong>Multi-Window, Multi-Burn-Rate (MWMBR)</strong>: оценивается скорость сжигания бюджета <code>Burn Rate = Error_Ratio / (1 − SLO)</code>
+            одновременно на длинном окне (гарантирует значимость инцидента) и коротком окне 1/12 от длинного (гарантирует быстрый отбой алерта после починки!):
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Класс алерта</th><th>Burn Rate</th><th>Длинное / короткое окно</th><th>Сколько бюджета сгорит</th><th>Действие дежурного</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Critical Page (Fast Burn)</strong></td>
+                  <td><code>14.4×</code></td>
+                  <td><code>1h</code> AND <code>5m</code></td>
+                  <td>2% бюджета за 1 час (весь месяц сгорит за 50 ч)</td>
+                  <td>Немедленный PagerDuty / эскалация, откат релиза.</td>
+                </tr>
+                <tr>
+                  <td><strong>Critical Page (Medium Burn)</strong></td>
+                  <td><code>6×</code></td>
+                  <td><code>6h</code> AND <code>30m</code></td>
+                  <td>5% бюджета за 6 часов (весь месяц сгорит за 5 дней)</td>
+                  <td>Срочное вмешательство дежурного инженера.</td>
+                </tr>
+                <tr>
+                  <td><strong>Warning Ticket (Slow Burn)</strong></td>
+                  <td><code>1× – 3×</code></td>
+                  <td><code>3d</code> AND <code>6h</code> (или <code>24h / 2h</code>)</td>
+                  <td>10% бюджета за 3 дня</td>
+                  <td>Тикет в рабочий день без ночного пробуждения.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
         <div class="grid-2">
           <div class="card">
-            <span class="pill pill-blue">RED (для API и gRPC)</span>
+            <span class="pill">RED (для API и gRPC — взгляд клиента)</span>
             <ul>
               <li><strong>Rate:</strong> RPS по маршрутам (<code>http_server_request_duration_seconds_count</code>).</li>
               <li><strong>Errors:</strong> доля 5xx (SLO &lt; 0.5%) и 429 (Rate Limited).</li>
@@ -62,21 +258,67 @@
             </ul>
           </div>
           <div class="card">
-            <span class="pill pill-purple">USE (для ресурсов и воркеров)</span>
+            <span class="pill">USE (для ресурсов и воркеров — взгляд железа)</span>
             <ul>
               <li><strong>Utilization:</strong> загрузка CPU/памяти, <code>dotnet_gc_heap_size</code>.</li>
-              <li><strong>Saturation:</strong> очередь <code>dotnet_thread_pool_queue_length</code>, отказы Circuit Breaker.</li>
+              <li><strong>Saturation:</strong> очередь <code>dotnet_thread_pool_queue_length</code>, отказы Circuit Breaker, ожидание пула БД.</li>
               <li><strong>Errors:</strong> ошибки пулов БД, DLQ брокеров, число очищенных строк <code>outbox_retention_pruned_rows_total</code>.</li>
             </ul>
           </div>
         </div>
         <p>
           Все 6 сервисов (включая <code>storefront-api</code>) экспортируют OTLP gRPC телеметрию, публикуют внутренний <code>/metrics</code>
-          (недоступный из внешнего Ingress!), имеют собственные CRD <code>PrometheusRule</code> в Helm-чартах и объединены в
-          едином Grafana-дашборде <code>backend/observability/grafana/productsflow-highload-slo-dashboard.json</code>.
+          (закрытый от внешнего Ingress и доступный только namespace <code>monitoring</code>), имеют собственные CRD <code>PrometheusRule</code> в Helm-чартах
+          и объединены в едином Grafana-дашборде <code>backend/observability/grafana/productsflow-highload-slo-dashboard.json</code>.
         </p>
 
-        <h2 id="k8s">2. Production Docker, Kubernetes и GitOps (Helm + ArgoCD)</h2>
+        <details class="reveal-box">
+          <summary><strong>Собеседование (Staff-уровень):</strong> Почему в MWMBR-алерте проверяют сразу два окна (например, <code>1h AND 5m</code>), а не одно окно <code>1h</code>?</summary>
+          <div class="reveal-body">
+            <p><strong>Ловушка:</strong> ответить «чтобы снизить ложные срабатывания» — это верно только наполовину; главная причина — <strong>время сброса алерта (reset time)</strong>.</p>
+            <p><strong>Сильный ответ:</strong> если авария длилась 10 минут с 10% ошибок, а затем вы откатили релиз и ошибки упали до 0%, то однооконный алерт <code>rate[1h] &gt; 1.44%</code> продолжит гореть ещё <strong>50 минут после полного восстановления</strong>, пока старые 10 минут не выйдут из часового окна. Добавление короткого окна <code>AND rate[5m] &gt; 1.44%</code> гарантирует, что алерт погаснет в течение 5 минут после починки, при этом часовое окно всё так же защищает от коротких шумовых всплесков.</p>
+          </div>
+        </details>
+
+        <!-- ==================== SECTION 2 ==================== -->
+        <h2 id="k8s">2. Production Docker, Kubernetes Graceful Shutdown и GitOps (Helm + ArgoCD)</h2>
+
+        <div class="theory-box">
+          <h4>Анатомия гонки при Zero-Downtime деплое в Kubernetes и сохранность телеметрии</h4>
+          <p>
+            Когда Kubernetes останавливает под во время <code>RollingUpdate</code>, происходят <strong>два асинхронных события одновременно</strong>:
+            (1) <code>kubelet</code> сразу инициирует остановку контейнера, и
+            (2) Control Plane обновляет <code>EndpointSlice</code>, а <code>kube-proxy</code> и NGINX Ingress переписывают правила маршрутизации (1–4 секунды).
+            Если приложение мгновенно закрывает Kestrel при получении <code>SIGTERM</code>, долетающие запросы получают <strong><code>502 Bad Gateway</code> / <code>ECONNREFUSED</code></strong>.
+          </p>
+          <div class="formula">
+            Правильная последовательность остановки пода в ProductsFlow:<br />
+            t=0s: Pod переходит в Terminating → Endpoints начинают обновляться + запускается preStop hook (sleep 5)<br />
+            t=0..5s: Kestrel продолжает обслуживать долетающие запросы, пока Ingress/kube-proxy убирают IP пода из балансировки<br />
+            t=5s: kubelet шлёт SIGTERM → Kestrel закрывает приём новых соединений, дорабатывает активные и сбрасывает буфер OTel (ShutdownTimeout = 20s)<br />
+            t=30s: terminationGracePeriodSeconds (только после этого возможен принудительный SIGKILL)
+          </div>
+          <p>
+            <strong>Наблюдаемость при остановке пода:</strong> OpenTelemetry SDK буферизует спаны в памяти (<code>BatchActivityExportProcessor</code>, отправка каждые 5 с).
+            Если контейнер убит <code>SIGKILL</code> без корректного завершения <code>IHostApplicationLifetime</code>, последние спаны (часто содержащие причину падения!) теряются.
+            Запас <code>ShutdownTimeoutSeconds = 20</code> позволяет хосту не только завершить HTTP/gRPC-запросы, но и выполнить <code>ForceFlush()</code> в OTLP-коллектор.
+          </p>
+          <h4>Пробы здоровья (Probes) и Zero-Downtime миграции (Expand &amp; Contract)</h4>
+          <ul>
+            <li><strong><code>livenessProbe</code> (<code>/health/live</code>):</strong> проверяет <em>только</em>, что процесс не в deadlock. <strong>Никогда</strong> не включает PostgreSQL/Redis/Keycloak, иначе кратковременное моргание БД положит все поды кластера в CrashLoopBackOff storm.</li>
+            <li><strong><code>readinessProbe</code> (<code>/health/ready</code>):</strong> управляет трафиком в <code>EndpointSlice</code>. В <code>Storefront</code> при отказе Redis отдаёт <code>200 OK</code> (<code>degraded</code>), чтобы iOS и публичный каталог не отключались.</li>
+            <li><strong>Expand &amp; Contract миграции:</strong> во время <code>RollingUpdate</code> старая (v1) и новая (v2) версии работают с одной БД параллельно — новые колонки добавляются nullable/default, индексы создаются через <code>CREATE INDEX CONCURRENTLY</code> (без блокировки записей), а мигратор запускается как отдельный ArgoCD <strong>PreSync Job</strong> с <code>pg_advisory_xact_lock</code>.</li>
+          </ul>
+        </div>
+
+        <div class="callout warn">
+          <div class="callout-title">Цепочка отказа при проверке БД внутри <code>livenessProbe</code></div>
+          <p style="margin-bottom:0;">
+            Кратковременный failover PostgreSQL (8 секунд) → <code>/health/live</code> всех 20 подов отвечает 503 → <code>kubelet</code> синхронно убивает и перезапускает все 20 подов →
+            поды стартуют одновременно, прогревают JIT, пересоздают все пулы соединений и промахиваются мимо пустого L1-кэша →
+            новая БД захлёбывается от thundering herd соединений → <code>livenessProbe</code> снова падает → бесконечный <strong>CrashLoopBackOff storm</strong> на 15 минут вместо 8-секундной деградации.
+          </p>
+        </div>
 
         <div class="diagram-card">
           <div class="diagram-title">
@@ -144,18 +386,40 @@
                 <td><code>preStop: sleep 5</code> (даёт kube-proxy вывести под из endpoints) + <code>Observability__ShutdownTimeoutSeconds=20</code> + <code>terminationGracePeriodSeconds: 30</code>.</td>
               </tr>
               <tr>
-                <td><strong>Сетевая изоляция</strong></td>
-                <td><code>NetworkPolicy</code> разрешает внутренние gRPC-порты <code>:8081</code> (<code>kubernetes.io/h2c</code>) в <code>Catalog</code>, <code>Identity</code> и <code>Order</code> <em>только</em> для подов <code>app.kubernetes.io/part-of: productsflow</code>.</td>
+                <td><strong>Сетевая изоляция и <code>/metrics</code></strong></td>
+                <td><code>NetworkPolicy</code> разрешает внутренние gRPC-порты <code>:8081</code> (<code>kubernetes.io/h2c</code>) только для подов <code>app.kubernetes.io/part-of: productsflow</code>, а <code>/metrics</code> недоступен извне и скрейпится только из namespace <code>monitoring</code>.</td>
               </tr>
             </tbody>
           </table>
         </div>
 
-        <h2 id="ci">3. Jenkinsfile и нагрузочный SLO-гейт k6</h2>
+        <!-- ==================== SECTION 3 ==================== -->
+        <h2 id="ci">3. Jenkinsfile и теория нагрузочного тестирования (k6 SLO Gate)</h2>
+
+        <div class="theory-box">
+          <h4>5 типов нагрузочных тестов и феномен Coordinated Omission</h4>
+          <ul>
+            <li><strong>Smoke (1–5 VU):</strong> базовая проверка, что сценарий, авторизация и контракты работают без ошибок до прогона тяжёлой нагрузки.</li>
+            <li><strong>Load (целевой продакшен RPS):</strong> проверяет соблюдение SLO по P95/P99 и 5xx при реалистичном весовом миксе маршрутов.</li>
+            <li><strong>Stress (2×–5× от пика):</strong> находит точку перелома (breakpoint) и порядок деградации: что упрётся первым — пул БД, CPU пода, Rate Limiter или Circuit Breaker — и восстанавливается ли система после снятия пика.</li>
+            <li><strong>Soak / Endurance (часы при 70–80% нагрузки):</strong> ловит медленные утечки managed/native памяти, рост MVCC bloat в БД, накопление в LOH и исчерпание файловых дескрипторов.</li>
+            <li><strong>Spike (резкий скачок ×10 за секунды):</strong> проверяет скорость реакции HPA, Single-Flight кэш и защиту от Retry Storm.</li>
+          </ul>
+          <p>
+            <strong>Coordinated Omission (координированный пропуск замеров):</strong> в закрытой модели (<code>vus</code>) каждый виртуальный пользователь
+            ждёт ответа сервера, прежде чем отправить следующий запрос. Если сервер завис на 5 секунд (например, полная сборка Gen2 GC или блокировка таблицы),
+            генератор нагрузки вежливо «молчит» эти 5 секунд и регистрирует всего <em>1</em> медленный запрос вместо 500 запросов, которые реальные пользователи
+            продолжали бы присылать в очередь с темпом 100 RPS. В результате отчёт занижает P99 в десятки раз!
+            Для честной проверки фиксированного входного потока используют открытую модель <code>constant-arrival-rate</code> (k6 запускает итерации по расписанию независимо от задержек сервера).
+          </p>
+        </div>
+
         <p>
           В каждом сервисе есть декларативный <code>ci/Jenkinsfile</code> с едиными стадиями:
           <code>Restore &amp; Build (-warnaserror)</code> → <code>Unit &amp; Contract Tests</code> → <code>Helm Lint &amp; Template Check</code>
           → <code>Build Container Image</code> → <code>Load Test (k6 SLO gate)</code>.
+          Во время прогона k6 инженеры сопоставляют клиентские метрики k6 (<code>http_req_duration</code>) с серверными RED/USE панелями Grafana —
+          расхождение между P99 на стороне k6 и P99 внутри Kestrel немедленно указывает на проблему сетевого уровня (Ingress queue, TLS handshake, SNAT exhaustion или CPU throttling на ноде).
         </p>
 
         <div class="code-block">
@@ -178,9 +442,24 @@ export const options = {
 };</code></pre>
         </div>
 
+        <details class="reveal-box">
+          <summary><strong>Собеседование (Senior/Staff):</strong> В Grafana серверный P99 у Kestrel равен 35 мс, но клиенты и k6 видят P99 = 1 200 мс. Какие 4 причины могут объяснить такой разрыв?</summary>
+          <div class="reveal-body">
+            <p><strong>Ловушка:</strong> искать медленный SQL-запрос внутри приложения, когда Kestrel-метрика прямо говорит, что обработка внутри пода занимает 35 мс.</p>
+            <p><strong>Сильный ответ:</strong> время теряется <em>до</em> входа в middleware Kestrel или на сетевом пути: (1) <strong>ThreadPool Starvation</strong> — запрос долго лежит в сокетной очереди Kestrel, прежде чем поток начнёт его обрабатывать (проверяем <code>dotnet_thread_pool_queue_length</code>); (2) <strong>Linux CFS CPU Throttling</strong> в контейнере (слишком низкий <code>limits.cpu</code> замораживает процесс на остаток 100-мс квоты — проверяем <code>container_cpu_cfs_throttled_periods_total</code>); (3) <strong>очередь на NGINX Ingress / балансировщике</strong> или исчерпание keep-alive соединений (лишние TCP+TLS handshakes); (4) <strong>проблема генератора нагрузки</strong> (насыщенный CPU на машине k6).</p>
+          </div>
+        </details>
+
+        <div class="topic-sources">
+          <span class="topic-sources-label">Код в репозитории:</span>
+          <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/observability/grafana/productsflow-highload-slo-dashboard.json" target="_blank" rel="noopener">productsflow-highload-slo-dashboard.json</a>
+          <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Inject.cs" target="_blank" rel="noopener">Observability/Inject.cs</a>
+          <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Identity/helm/identity/templates/prometheusrule.yaml" target="_blank" rel="noopener">prometheusrule.yaml</a>
+        </div>
+
         <div class="chapter-footer">
-          <a class="btn" href="highload-p0-p4.html">← Глава 6: Highload P0–P4</a>
-          <a class="btn btn-primary" href="testing-practice.html">Глава 8: Тестирование и Практический квиз →</a>
+          <a class="btn" href="highload-p0-p4.html">← Глава 10: Highload P0–P4</a>
+          <a class="btn btn-primary" href="cicd-k8s-gitops.html">Глава 12: Docker, K8s, Helm, ArgoCD, Jenkins и k6 →</a>
         </div>
       </div>
     </main>

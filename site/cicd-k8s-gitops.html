@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Docker, Kubernetes, Helm, ArgoCD, Jenkins CI/CD и k6 — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="cicd-k8s-gitops">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">12 · CI/CD &amp; K8s</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Глава 12 · Доставка в продакшен (Containerization, Orchestration, GitOps &amp; CI/CD)</div>
+          <h1>Docker, Kubernetes, Helm, ArgoCD GitOps, Jenkins CI/CD и нагрузочные гейты k6</h1>
+          <p class="hero-lead">
+            6 глубоких тем от сборки минимального OCI-контейнера до автоматического GitOps-деплоя без простоя:
+            OCI layer caching и chiseled/non-root образы, пошаговый Pod Termination Sequence (API Server → Endpoints → preStop → SIGTERM → SIGKILL),
+            Startup/Liveness/Readiness probes, HPA/PDB/<code>topologySpreadConstraints</code>/<code>NetworkPolicy</code>,
+            Helm hooks и ArgoCD PreSync/Sync Waves, Jenkins CI/CD и открытая vs закрытая модель <code>k6</code>.
+          </p>
+          <div class="toc">
+            <a href="#t12-1">12.1 Multi-stage Dockerfile и Security</a>
+            <a href="#t12-2">12.2 Probes, preStop и Graceful Shutdown</a>
+            <a href="#t12-3">12.3 HPA, PDB, AZ Spread и NetworkPolicy</a>
+            <a href="#t12-4">12.4 Helm, ArgoCD и PreSync Migrator</a>
+            <a href="#t12-5">12.5 Jenkins CI/CD и GitHub Actions</a>
+            <a href="#t12-6">12.6 Нагрузочные SLO-гейты k6</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 12.1 ==================== -->
+        <section class="topic" id="t12-1">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 12.1</span>
+            <h2>Multi-stage <code>Dockerfile</code> для .NET 10: OCI кэширование слоёв, chiseled/non-root и Hardening</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Зачем в Dockerfile копировать <code>*.csproj</code> и <code>Directory.Packages.props</code> до <code>COPY src/</code>, чем отличаются <code>aspnet</code>, <code>runtime</code> и <code>chiseled</code> образы, и зачем нужен <code>USER $APP_UID</code> + <code>readOnlyRootFilesystem</code>?
+          </div>
+
+          <div class="theory-box">
+            <h4>Анатомия OCI-слоёв, BuildKit DAG и минимизация поверхности атаки</h4>
+            <ol>
+              <li><strong>OCI OverlayFS и кэш слоёв BuildKit:</strong> образ состоит из набора неизменяемых read-only слоёв (tarball-диффов с SHA-256 хешем). Как только изменяется один файл на шаге <code>COPY</code>, все последующие слои инвалидируются. Если сначала скопировать <code>global.json</code>, <code>Directory.Build.props</code>, <code>Directory.Packages.props</code> и все <code>.csproj</code> → выполнить <code>dotnet restore</code> (опционально с <code>--mount=type=cache,target=/root/.nuget/packages</code> в BuildKit) → и только затем скопировать <code>.cs</code> файлы, при 95% коммитов весь NuGet restore берётся из кэша за миллисекунды (сборка за 8–12 секунд вместо 2 минут).</li>
+              <li><strong>Один Dockerfile — N целевых образов (<code>--target</code>):</strong> в <code>services/Order/Dockerfile</code> общий этап <code>build</code> собирает 4 финальных образа: <code>api</code> (<code>aspnet:10.0</code> + <code>DOTNET_gcServer=1</code> + DATAS + <code>0x4B</code>), <code>saga-worker</code>, <code>outbox-worker</code> (<code>runtime:10.0</code> без ASP.NET Core — меньше RAM и CVE) и <code>migrator</code> (<code>runtime:10.0</code> + <code>DOTNET_gcServer=0</code> для минимального потребления памяти в короткоживущем K8s Job).</li>
+              <li><strong>Non-root, Chiseled (distroless) и Container Hardening:</strong> в .NET 8–10 встроен непривилегированный пользователь <code>USER $APP_UID</code> (UID 1654), поэтому процесс не работает под <code>root</code> и слушает непривилегированные порты <code>8080</code>/<code>8081</code> (&gt; 1024). В Kubernetes добавляются <code>runAsNonRoot: true</code>, <code>allowPrivilegeEscalation: false</code>, <code>readOnlyRootFilesystem: true</code> (при необходимости временные файлы пишутся в смонтированный <code>emptyDir</code> на <code>/tmp</code>), <code>capabilities.drop: ["ALL"]</code> и <code>seccompProfile: RuntimeDefault</code>.</li>
+            </ol>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Базовый образ .NET 10</th><th>Состав и размер</th><th>Безопасность и CVE</th><th>Компромиссы эксплуатации</th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><code>dotnet/sdk:10.0</code></td>
+                    <td>Компилятор Roslyn, MSBuild, NuGet, git (~850 МБ).</td>
+                    <td>Огромная поверхность атаки; <strong>запрещён в production runtime</strong>.</td>
+                    <td>Используется исключительно на stage <code>AS build</code>.</td>
+                  </tr>
+                  <tr>
+                    <td><code>dotnet/aspnet:10.0</code></td>
+                    <td>CLR + ASP.NET Core (Kestrel, HTTP/2, gRPC), Debian/Ubuntu + <code>sh</code> (~220 МБ).</td>
+                    <td>Средняя; есть базовые утилиты ОС и оболочка.</td>
+                    <td>Позволяет использовать <code>preStop: ["sh", "-c", "sleep 5"]</code> без доп. бинарников; удобен для HTTP/gRPC API.</td>
+                  </tr>
+                  <tr>
+                    <td><code>dotnet/runtime:10.0</code></td>
+                    <td>Только CLR без ASP.NET Core (~190 МБ).</td>
+                    <td>Меньше библиотек и зависимостей, чем в <code>aspnet</code>.</td>
+                    <td>Оптимален для фоновых воркеров (Outbox, Saga) и миграторов.</td>
+                  </tr>
+                  <tr>
+                    <td><code>dotnet/aspnet:10.0-noble-chiseled</code></td>
+                    <td>Только срезанные runtime-библиотеки + сертификаты CA, <strong>без shell, apt, curl, root</strong> (~105 МБ).</td>
+                    <td>Максимальный hardening (почти нулевое число ОС CVE, невозможен shell-exec при RCE).</td>
+                    <td>Нет <code>/bin/sh</code> → <code>preStop: sleep 5</code> не запустится (нужен HTTP preStop hook, встроенная задержка в коде или <code>chiseled-extra</code> для ICU/tzdata); отладка только через <code>kubectl debug</code> ephemeral container.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/services/Order/Dockerfile">backend/services/Order/Dockerfile</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+COPY global.json Directory.Build.props Directory.Packages.props ./
+# Копируем только .csproj -&gt; кэшируем dotnet restore отдельным слоем!
+RUN dotnet restore services/Order/src/Hosts/ProductsFlow.Order.Host.Api/ProductsFlow.Order.Host.Api.csproj
+COPY libs/ libs/
+COPY services/Order/src/ services/Order/src/
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS api
+WORKDIR /app
+COPY --from=publish-api /app/publish .
+ENV ASPNETCORE_HTTP_PORTS=8080
+ENV DOTNET_gcServer=1
+ENV DOTNET_GCDynamicAdaptationMode=1
+ENV DOTNET_GCHeapHardLimitPercent=0x4B
+USER $APP_UID
+ENTRYPOINT ["dotnet", "ProductsFlow.Order.Host.Api.dll"]</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary><strong>Собеседование (Senior/Staff):</strong> Почему в <code>Dockerfile</code> нужно писать exec-форму <code>ENTRYPOINT ["dotnet", "App.dll"]</code>, а не shell-форму <code>ENTRYPOINT dotnet App.dll</code>?</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> думать, что разница только в синтаксисе кавычек.</p>
+              <p><strong>Сильный ответ:</strong> в shell-форме Docker оборачивает команду в <code>/bin/sh -c "dotnet App.dll"</code>, поэтому процессом <strong>PID 1</strong> внутри контейнера становится <code>/bin/sh</code>, а <code>dotnet</code> — его дочерним процессом. Большинство реализаций <code>/bin/sh</code> <strong>не пересылают сигнал <code>SIGTERM</code></strong> дочернему процессу! В итоге <code>kubelet</code> шлёт <code>SIGTERM</code>, .NET ничего не получает, Kestrel не начинает graceful shutdown, и через 30 секунд Kubernetes принудительно убивает контейнер сигналом <code>SIGKILL (Exit 137)</code>, обрывая все активные транзакции. Exec-форма запускает <code>dotnet</code> напрямую как PID 1.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/Dockerfile" target="_blank" rel="noopener">Order/Dockerfile</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/Dockerfile" target="_blank" rel="noopener">Storefront/Dockerfile</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Identity/Dockerfile" target="_blank" rel="noopener">Identity/Dockerfile</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 12.2 ==================== -->
+        <section class="topic" id="t12-2">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 12.2</span>
+            <h2>Kubernetes Probes, пошаговый Pod Termination Sequence и Zero-Downtime Graceful Shutdown</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Опишите по шагам, что происходит в Kubernetes при удалении пода от API Server до <code>SIGKILL</code>, почему без <code>preStop</code> клиенты ловят <code>502 Bad Gateway</code>, и почему <code>livenessProbe</code> никогда не должна проверять БД или Redis?
+          </div>
+
+          <div class="theory-box">
+            <h4>Пошаговая хронология выключения пода (две параллельные асинхронные ветки)</h4>
+            <p>
+              Главная причина <code>502 Bad Gateway</code> / <code>ECONNREFUSED</code> при <code>RollingUpdate</code> (даже с <code>maxUnavailable: 0</code>) —
+              архитектурная распределённость Kubernetes: удаление пода из сети и остановка контейнера происходят <strong>параллельно и без взаимного ожидания</strong>:
+            </p>
+            <ol>
+              <li><strong>Шаг 1 (API Server, t = 0s):</strong> Deployment Controller удаляет старый Pod → API Server выставляет <code>metadata.deletionTimestamp</code> и переводит Pod в статус <code>Terminating</code>.</li>
+              <li><strong>Шаг 2А — Сетевая ветка (Control Plane → все ноды, t = 0..4s):</strong> <code>EndpointSlice</code> Controller помечает IP пода как неготовый (<code>ready: false</code>) и убирает его из списка бэкендов. Асинхронно <code>kube-proxy</code> на каждой ноде переписывает правила <code>iptables</code>/<code>IPVS</code>, а NGINX Ingress Controller обновляет upstream-пул. На большом кластере распространение занимает 1–4 секунды!</li>
+              <li><strong>Шаг 2Б — Узловая ветка (kubelet на ноде пода, t = 0s):</strong> <code>kubelet</code> <em>одновременно</em> запускает <code>lifecycle.preStop</code> hook (<code>["sh", "-c", "sleep 5"]</code>). <strong>Пока <code>preStop</code> не завершится, <code>SIGTERM</code> не отправляется</strong> — Kestrel продолжает принимать и успешно обслуживать те запросы, которые Ingress/kube-proxy ещё успели прислать в окно рассинхронизации.</li>
+              <li><strong>Шаг 3 (<code>SIGTERM</code>, t = 5s):</strong> <code>preStop</code> завершается → <code>kubelet</code> отправляет <code>SIGTERM</code> процессу PID 1 (<code>dotnet</code>). Kestrel прекращает приём новых TCP-соединений, выставляет <code>Connection: close</code> на keep-alive, дорабатывает все активные запросы (<code>Observability__ShutdownTimeoutSeconds=20</code>) и сбрасывает батчи OpenTelemetry.</li>
+              <li><strong>Шаг 4 (<code>SIGKILL</code> deadline, t = 30s):</strong> если процесс не вышел сам, по истечении <code>terminationGracePeriodSeconds: 30</code> (отсчитывается от <code>t = 0s</code>, то есть <em>включает</em> время <code>preStop</code>!) <code>kubelet</code> отправляет неуловимый <code>SIGKILL</code>. Обязательный инвариант: <code>preStop (5s) + ShutdownTimeout (20s) &lt; terminationGracePeriodSeconds (30s)</code>.</li>
+            </ol>
+
+            <h4>Сравнение трёх типов проб: Startup vs Liveness vs Readiness</h4>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Проба</th><th>Когда активна</th><th>Последствие провала</th><th>Что проверять / чего НИКОГДА не проверять</th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong><code>startupProbe</code></strong></td>
+                    <td>Только при старте контейнера (блокирует Liveness и Readiness до первого успеха).</td>
+                    <td>Перезапуск контейнера после <code>failureThreshold × periodSeconds</code>.</td>
+                    <td>Защищает медленно стартующие сервисы (прогрев JIT, загрузка ключей JWKS, кэшей) от преждевременного убийства Liveness-пробой.</td>
+                  </tr>
+                  <tr>
+                    <td><strong><code>livenessProbe</code></strong> (<code>/health/live</code>)</td>
+                    <td>Постоянно после прохождения Startup.</td>
+                    <td><strong><code>kubelet</code> убивает и перезапускает контейнер</strong> (рост RestartCount → CrashLoopBackOff).</td>
+                    <td>Проверять <em>только</em> жизнеспособность процесса (не в deadlock / thread starvation). <strong>НИКОГДА не проверять PostgreSQL, Redis, Kafka, Keycloak!</strong> Рестарт пода не чинит внешнюю БД, а лишь создаёт каскадный шторм перезапусков.</td>
+                  </tr>
+                  <tr>
+                    <td><strong><code>readinessProbe</code></strong> (<code>/health/ready</code>)</td>
+                    <td>Постоянно после прохождения Startup.</td>
+                    <td>IP пода убирается из <code>EndpointSlice</code> (трафик перестаёт идти, <strong>процесс остаётся жив</strong>).</td>
+                    <td>Проверяет готовность обслуживать критичный трафик (привычная связность с основной БД). В <code>Storefront</code> при отказе Redis отдаёт <code>200 OK (degraded)</code>, чтобы публичный каталог (fail-open) и iOS (Bearer JWT) не отключались!</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <details class="reveal-box">
+            <summary><strong>Собеседование (Senior/Staff):</strong> Вы настроили <code>preStop: sleep 25</code> и <code>ShutdownTimeoutSeconds=20</code>, но забыли изменить дефолтный <code>terminationGracePeriodSeconds: 30</code>. Что произойдёт?</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> считать, что <code>terminationGracePeriodSeconds</code> начинается <em>после</em> завершения <code>preStop</code>.</p>
+              <p><strong>Сильный ответ:</strong> таймер <code>terminationGracePeriodSeconds</code> стартует в момент <code>t = 0s</code>, одновременно с запуском <code>preStop</code>! Значит на <code>t = 25s</code> придёт <code>SIGTERM</code>, у Kestrel останется всего <code>30 − 25 = 5</code> секунд вместо 20, после чего на <code>t = 30s</code> контейнер будет жёстко убит <code>SIGKILL</code> (плюс 2-секундный grace extension в некоторых версиях K8s, если preStop сам превысил лимит). Всегда проверяйте неравенство <code>preStop + AppShutdownTimeout + safety_margin &lt;= terminationGracePeriodSeconds</code>.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Identity/helm/identity/templates/deployment-api.yaml" target="_blank" rel="noopener">identity/deployment-api.yaml</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Hosts/ProductsFlow.Order.Host.Api/Endpoints/Health/GetReadinessEndpoint.cs" target="_blank" rel="noopener">GetReadinessEndpoint.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 12.3 ==================== -->
+        <section class="topic" id="t12-3">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 12.3</span>
+            <h2>Высокая доступность в K8s: HPA, PDB, <code>topologySpreadConstraints</code> и Zero-Trust <code>NetworkPolicy</code></h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Зачем в HPA нужен <code>stabilizationWindowSeconds</code>, что случится при <code>kubectl drain</code> без PDB (или с неверным PDB), зачем нужен <code>ScheduleAnyway</code> в <code>topologySpreadConstraints</code> и какую ловушку скрывает default-deny <code>NetworkPolicy</code>?
+          </div>
+
+          <div class="theory-box">
+            <h4>Четыре столпа высокой доступности и сетевой изоляции в Kubernetes</h4>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Манифест</th><th>Механика работы</th><th>Критические параметры и подвохи</th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>HPA</strong> (HorizontalPodAutoscaler)</td>
+                    <td>Каждые 15 с пересчитывает: <code>desired = ceil[current × (metric / target)]</code> от <code>minReplicas: 2</code> до <code>maxReplicas: 10</code>.</td>
+                    <td><strong>Обязательны <code>resources.requests</code></strong> — без них HPA не вычислит процент утилизации. Настраивайте <code>behavior.scaleDown.stabilizationWindowSeconds: 300</code> (по умолчанию 5 мин), чтобы избежать <strong>flapping/thrashing</strong> (непрерывного поднятия и убийства подов с холодным JIT на пилообразном трафике). Избегайте слишком тесных <code>limits.cpu</code> — CFS-троттлинг режет P99.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>PDB</strong> (PodDisruptionBudget)</td>
+                    <td>Задаёт <code>minAvailable: 1</code> (или <code>maxUnavailable: 1</code>) для добровольных выселений (<code>kubectl drain</code>, апгрейд нод, Cluster Autoscaler).</td>
+                    <td><strong>Ловушка:</strong> если <code>replicas: 1</code> и <code>minAvailable: 1</code>, допустимых нарушений <code>0</code> — <code>kubectl drain</code> зависнет навсегда и заблокирует обновление кластера! Поэтому для критичных сервисов <code>minReplicas ≥ 2</code> + <code>minAvailable: 1</code>. (На аппаратный отказ ноды PDB не влияет.)</td>
+                  </tr>
+                  <tr>
+                    <td><strong><code>topologySpreadConstraints</code></strong></td>
+                    <td>Равномерно раскладывает поды по зонам доступности (<code>topologyKey: topology.kubernetes.io/zone</code>, <code>maxSkew: 1</code>).</td>
+                    <td><code>whenUnsatisfiable: ScheduleAnyway</code> — ключевой компромисс ProductsFlow: в multi-AZ продакшене планировщик разложит поды по разным дата-центрам (переживая падение целой AZ), а в однозонном dev/staging кластере поды не зависнут в <code>Pending</code> (в отличие от жёсткого <code>DoNotSchedule</code>).</td>
+                  </tr>
+                  <tr>
+                    <td><strong><code>NetworkPolicy</code> (Default-Deny → Allowlist)</strong></td>
+                    <td>По умолчанию в K8s сеть плоская (все поды видят все порты). Применение хотя бы одной политики с <code>policyTypes: [Ingress, Egress]</code> включает <strong>default-deny</strong> для всего, что не разрешено явно.</td>
+                    <td>HTTP <code>:8080</code> открыт для <code>ingress-nginx</code>, <code>monitoring</code> и сервисов платформы, а внутренний gRPC <code>:8081</code> — <strong>строго</strong> для <code>app.kubernetes.io/part-of: productsflow</code>. <strong>Классическая ловушка Egress default-deny:</strong> если забыть разрешить UDP/TCP порт <code>53</code> к <code>kube-system/CoreDNS</code>, у подов мгновенно сломается всё DNS-разрешение имён!</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p>
+              <strong>Классы QoS (Quality of Service) и порядок OOMKill на ноде:</strong>
+              поды с <code>requests == limits</code> по CPU и RAM получают класс <strong><code>Guaranteed</code></strong> (убиваются при нехватке памяти на ноде в самую последнюю очередь),
+              поды с <code>requests &lt; limits</code> — <strong><code>Burstable</code></strong>, без указания ресурсов — <strong><code>BestEffort</code></strong> (жертвуются первыми).
+              Для критичных API-сервисов рекомендуется задавать <code>requests.memory == limits.memory</code>, чтобы исключить непредсказуемое выселение из-за overcommit памяти на ноде.
+            </p>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/services/Identity/helm/identity/templates/networkpolicy.yaml">backend/services/Identity/helm/identity/templates/networkpolicy.yaml</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } }
+        - podSelector: { matchLabels: { app.kubernetes.io/part-of: productsflow } }
+      ports:
+        - protocol: TCP
+          port: {{ .Values.api.ports.http }}    # 8080
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/part-of: productsflow } }
+      ports:
+        - protocol: TCP
+          port: {{ .Values.api.ports.grpc }}    # 8081 — закрыт от внешнего Ingress!</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary><strong>Собеседование (Staff-уровень):</strong> Вы выкатили строгий <code>NetworkPolicy</code>, но curl из постороннего namespace всё ещё достучался до gRPC-порта <code>:8081</code>. В чём причина?</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> искать опечатку только в <code>matchLabels</code>, забывая про сетевой плагин (CNI) кластера.</p>
+              <p><strong>Сильный ответ:</strong> спецификация Kubernetes лишь хранит объекты <code>NetworkPolicy</code> в etcd; их фактическое исполнение (eBPF / iptables) целиком зависит от <strong>CNI-плагина</strong>. Простые CNI вроде <strong>Flannel</strong> полностью игнорируют <code>NetworkPolicy</code>! Для реального Zero-Trust необходим CNI с поддержкой политик (<strong>Cilium</strong>, <strong>Calico</strong> или AWS VPC CNI + Network Policy Agent). Вторая частая причина — в кластере действует другая <code>NetworkPolicy</code> с тем же <code>podSelector</code> (политики в K8s объединяются по логическому <strong>ИЛИ / additive</strong>, одна не может запретить то, что разрешила другая).</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Identity/helm/identity/templates/networkpolicy.yaml" target="_blank" rel="noopener">networkpolicy.yaml</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Identity/helm/identity/templates/hpa.yaml" target="_blank" rel="noopener">hpa.yaml</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Identity/helm/identity/templates/pdb.yaml" target="_blank" rel="noopener">pdb.yaml</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 12.4 ==================== -->
+        <section class="topic" id="t12-4">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 12.4</span>
+            <h2>Helm-чарты (<code>values-dev</code> / <code>values-prod</code>), ArgoCD GitOps, Sync Waves и Drift Reconciliation</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Чем GitOps (Pull-модель в ArgoCD) безопаснее Push-деплоя <code>kubectl apply</code> из Jenkins, как работают Helm hooks и ArgoCD PreSync/Sync Waves, и почему ArgoCD может начать «воевать» с HPA?
+          </div>
+
+          <div class="theory-box">
+            <h4>Push CI/CD против Pull GitOps (ArgoCD Reconciliation Loop)</h4>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Аспект</th><th>Классический Push (<code>kubectl/helm</code> из CI)</th><th>Pull GitOps (ArgoCD внутри кластера)</th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Периметр безопасности</strong></td>
+                    <td>CI-сервер хранит kubeconfig с широкими правами; компрометация CI = компрометация production кластера.</td>
+                    <td>Креденшалы кластера не покидают кластер; Jenkins лишь пушит образ в Registry и коммитит новый <code>imageTag</code> в Git.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Configuration Drift</strong></td>
+                    <td>CI запускается событийно и не знает, если кто-то вручную поправил ConfigMap через <code>kubectl edit</code>.</td>
+                    <td>Контроллер ArgoCD непрерывно сверяет live-состояние кластера с Git; при <code>selfHeal: true</code> ручной дрейф автоматически откатывается.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Аудит и откат</strong></td>
+                    <td>История деплоев размазана по логам сборок Jenkins.</td>
+                    <td>Git — единственный источник истины; откат релиза = стандартный <code>git revert</code> с полным аудитом автора и PR.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h4>Helm Hooks против ArgoCD Sync Phases &amp; Sync Waves</h4>
+            <ul>
+              <li><strong>Разделение <code>values.yaml</code> / <code>values-dev.yaml</code> / <code>values-prod.yaml</code>:</strong> единый параметризованный Helm-шаблон на все среды — в <code>dev</code> 1 реплика и мягкие лимиты, в <code>prod</code> 2+ реплики, HPA, PDB, <code>ReadOnlyConnectionString</code> и строгие <code>PrometheusRule</code>.</li>
+              <li><strong>Порядок исполнения в ArgoCD:</strong> синхронизация проходит фазы <code>PreSync</code> → <code>Sync</code> → <code>PostSync</code> (и <code>SyncFail</code> при ошибке). Внутри каждой фазы ресурсы применяются по возрастанию аннотации <code>argocd.argoproj.io/sync-wave</code> (целые числа, например <code>-1</code> → <code>0</code> → <code>1</code> → <code>2</code>), причём следующая волна <strong>не стартует</strong>, пока все ресурсы предыдущей не перейдут в статус <code>Healthy</code> (или <code>Succeeded</code> для Job). ArgoCD также автоматически транслирует стандартные Helm-хуки (<code>helm.sh/hook: pre-upgrade,pre-install</code>) в фазу <code>PreSync</code>.</li>
+              <li><strong>PreSync Migrator Job и Expand &amp; Contract:</strong> <code>Job *-migrator</code> помечен <code>argocd.argoproj.io/hook: PreSync</code> и <code>hook-delete-policy: BeforeHookCreation</code> (чтобы пересоздавать неизменяемый объект <code>Job</code> на каждом релизе) и берёт <code>pg_advisory_xact_lock</code>. Пока миграция не завершится кодом 0, <code>Deployment *-api</code> в волне <code>Sync</code> физически не обновится. Ключевое правило: схема после миграции <code>v(N)</code> обязана быть <strong>обратно совместимой</strong> с запущенными подами <code>v(N-1)</code> (чтобы переживать RollingUpdate и мгновенный <code>git revert</code> без потери данных!).</li>
+              <li><strong>Конфликт ArgoCD и HPA (<code>ignoreDifferences</code>):</strong> если в Git записано <code>replicas: 2</code>, а HPA днём увеличил поды до <code>8</code>, ArgoCD с <code>selfHeal: true</code> увидит «дрейф» и насильно сбросит поды обратно на <code>2</code>! Лечится либо полным отсутствием поля <code>spec.replicas</code> в Deployment при активном HPA, либо явным правилом <code>ignoreDifferences</code> для <code>/spec/replicas</code> в Application-манифесте ArgoCD.</li>
+            </ul>
+          </div>
+
+          <details class="reveal-box">
+            <summary><strong>Собеседование (Senior/Staff):</strong> Вы выкатили релиз <code>v2</code> с миграцией в <code>PreSync</code>, но после выкатки <code>Deployment</code> на волне <code>Sync</code> новые поды <code>v2</code> падают в <code>CrashLoopBackOff</code>. Как безопасно откатиться?</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> запускать <code>DOWN</code>-миграцию БД (<code>DROP COLUMN</code> / откат DDL) при откате приложения — в продакшене <code>DOWN</code>-скрипты почти всегда разрушают данные, записанные за время частичной выкатки, и сами часто падают.</p>
+              <p><strong>Сильный ответ:</strong> при дисциплине <strong>Expand &amp; Contract</strong> откат кода (<code>git revert</code> тега образа до <code>v1</code>) <strong>не требует отката схемы БД</strong>, потому что миграция <code>v2</code> была аддитивной (новые nullable-колонки, новые таблицы, индексы <code>CONCURRENTLY</code>) и полностью совместима с бинарником <code>v1</code>. Старые колонки удаляются (фаза Contract) только в следующем релизе <code>v3</code>, когда <code>v1</code> уже полностью выведен из эксплуатации.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/helm/catalog/values.yaml" target="_blank" rel="noopener">catalog/values.yaml</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/helm/catalog/values-prod.yaml" target="_blank" rel="noopener">catalog/values-prod.yaml</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Identity/helm/identity/templates/prometheusrule.yaml" target="_blank" rel="noopener">prometheusrule.yaml</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 12.5 ==================== -->
+        <section class="topic" id="t12-5">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 12.5</span>
+            <h2>CI/CD конвейеры: Jenkins Declarative Pipeline, Shift-Left Quality Gates и GitHub Actions</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Какие обязательные Quality Gates должны стоять в продакшен CI/CD пайплайне .NET-микросервиса, почему нельзя пересобирать образ отдельно для каждой среды, и зачем в Linux CI нужна переменная <code>DOTNET_HOSTBUILDER__RELOADCONFIGONCHANGE=false</code>?
+          </div>
+
+          <div class="theory-box">
+            <h4>Воронка качества (Shift-Left Quality Gates) и принцип Build Once, Deploy Many</h4>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Стадия CI/CD</th><th>Бюджет времени</th><th>Что ловит до продакшена</th><th>Политика гейта</th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>1. Restore &amp; Strict Build</strong></td>
+                    <td>~15–30 с</td>
+                    <td>Ошибки компиляции, предупреждения NRT, отсутствующая XML-документация (<code>CS1591</code>) за счёт <code>-warnaserror</code>.</td>
+                    <td>Блокирующий на каждом PR.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>2. Fast Unit + Guardrails + Helm Lint</strong></td>
+                    <td>~5–15 с</td>
+                    <td>Нарушения Clean Architecture, битый DI (<code>ValidateOnBuild</code>), сломанные Go-шаблоны Helm (<code>helm lint</code> / <code>helm template</code>), ошибки порядка middleware.</td>
+                    <td>Блокирующий на каждом PR (без Docker).</td>
+                  </tr>
+                  <tr>
+                    <td><strong>3. Testcontainers Integration</strong></td>
+                    <td>~1–3 мин</td>
+                    <td>Реальные SQL-миграции, <code>SKIP LOCKED</code>, шифрование в Redis 8.2, контракты RabbitMQ 4.1.</td>
+                    <td>Блокирующий на merge в <code>main</code>.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>4. Immutable OCI Build &amp; Push</strong></td>
+                    <td>~30–60 с</td>
+                    <td>Собирает единый артефакт с тегом <code>sha-&lt;7-char-git-sha&gt;</code> (никогда <code>:latest</code>!), который затем промоутится dev → staging → prod без пересборки.</td>
+                    <td><code>main</code> / release branch.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>5. Staging k6 SLO Gate → GitOps Bump</strong></td>
+                    <td>~2–5 мин</td>
+                    <td>Регрессии P95/P99 и 5xx под реалистичной нагрузкой; при провале блокирует обновление <code>values-prod.yaml</code>.</td>
+                    <td>Обязательный перед prod-промоутом.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h4>Linux <code>inotify</code> ловушка в CI (<code>DOTNET_HOSTBUILDER__RELOADCONFIGONCHANGE=false</code>)</h4>
+            <p>
+              По умолчанию <code>WebApplication.CreateBuilder</code> регистрирует провайдеры <code>appsettings.json</code> и <code>appsettings.{Env}.json</code>
+              с параметром <code>reloadOnChange: true</code>. На Linux .NET реализует отслеживание файлов через системный вызов ядра <strong><code>inotify_init1</code></strong>,
+              где стандартный лимит пользователя равен всего <strong><code>fs.inotify.max_user_instances = 128</code></strong>.
+              Когда в CI параллельно запускаются десятки тестов с <code>WebApplicationFactory&lt;Program&gt;</code>, каждый экземпляр хоста открывает несколько inotify-инстансов
+              и тесты внезапно падают с <code>System.IO.IOException: The configured user limit (128) on the number of inotify instances has been reached</code>.
+              Установка переменной окружения <code>DOTNET_HOSTBUILDER__RELOADCONFIGONCHANGE=false</code> полностью отключает файловые watcher-ы в тестах и контейнерах,
+              устраняя падения и лишний расход дескрипторов ядра.
+            </p>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/services/Order/ci/Jenkinsfile">backend/services/Order/ci/Jenkinsfile</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>environment {
+    DOTNET_HOSTBUILDER__RELOADCONFIGONCHANGE = 'false' // Защита от лимита inotify в Linux CI
+    DOCKER_BUILDKIT                          = '1'
+}
+stage('Restore &amp; Build (.NET 10)') {
+    steps {
+        dir("${env.BACKEND_DIR}") {
+            sh 'dotnet restore ProductsFlow.sln'
+            sh 'dotnet build ProductsFlow.sln -c Release --no-restore -p:GenerateDocumentationFile=true -warnaserror'
+        }
+    }
+}</code></pre>
+          </div>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/ci/Jenkinsfile" target="_blank" rel="noopener">Order/ci/Jenkinsfile</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/ci/Jenkinsfile" target="_blank" rel="noopener">Catalog/ci/Jenkinsfile</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Identity/ci/Jenkinsfile" target="_blank" rel="noopener">Identity/ci/Jenkinsfile</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/.github/workflows/pages.yml" target="_blank" rel="noopener">.github/workflows/pages.yml</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 12.6 ==================== -->
+        <section class="topic" id="t12-6">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 12.6</span>
+            <h2>Нагрузочное тестирование в <code>k6</code>: VUs vs Arrival-Rate Executors, Coordinated Omission и SLO Gate</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Чем закрытая модель (<code>vus</code>) в k6 отличается от открытой (<code>constant-arrival-rate</code>), как работает Coordinated Omission, и как автоматизировать отбраковку медленных релизов через k6 SLO thresholds?
+          </div>
+
+          <div class="theory-box">
+            <h4>Закрытая модель (VUs) против открытой модели (Arrival-Rate) в <code>k6</code></h4>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Параметр</th><th>Закрытая модель (<code>constant-vus</code> / <code>ramping-vus</code>)</th><th>Открытая модель (<code>constant-arrival-rate</code> / <code>ramping-arrival-rate</code>)</th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Что фиксируется</strong></td>
+                    <td>Число одновременных виртуальных пользователей (concurrency).</td>
+                    <td>Целевая частота запуска новых итераций в секунду (фиксированный RPS).</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Поведение при замедлении сервера</strong></td>
+                    <td>RPS падает пропорционально росту latency — генератор «подстраивается» под тормозящий сервер.</td>
+                    <td>k6 продолжает создавать новые запросы в заданном темпе (до <code>maxVUs</code>), честно моделируя реальную очередь клиентов!</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Coordinated Omission</strong></td>
+                    <td><strong>Подвержена:</strong> при 5-секундном зависании БД скрывает лавину задержанных запросов и сильно занижает P99.</td>
+                    <td><strong>Устраняет проблему:</strong> фиксирует реальное накопление задержки (queuing delay) и обвал пропускной способности.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Где применять</strong></td>
+                    <td>Smoke-тесты, ограниченный пул внутренних операторов или B2B-воркеров с фиксированной параллельностью.</td>
+                    <td>Публичная витрина, checkout и все высоконагруженные HTTP/gRPC API для честной проверки SLO по RPS.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h4>Весовой микс, прогрев .NET Tiered PGO и автоматический SLO Gate</h4>
+            <p>
+              Тестирование 100% трафика на один маршрут <code>GET /health</code> создаёт иллюзию производительности.
+              Профиль <code>loadtests/k6/storefront.js</code> воспроизводит реалистичный <strong>весовой микс продакшен-трафика</strong>:
+              45% каталог, 20% поиск OpenSearch, 15% корзина, 10% профиль, 5% checkout recovery, 5% checkout — с раздельными тегами маршрутов
+              (<code>tags: { route: 'checkout' }</code>) и индивидуальными порогами <code>thresholds</code> на каждый класс операций.
+            </p>
+            <ul>
+              <li><strong>Обязательная фаза Warm-up:</strong> в .NET 10 JIT использует <strong>Tiered Compilation + Dynamic PGO</strong> — первые сотни вызовов исполняются неоптимизированным Tier0 QuickJit, а пулы соединений Npgsql/HTTP ещё холодны. Замер SLO-метрик имеет смысл начинать только после короткого прогрева (или исключать стадию warm-up из порогов).</li>
+              <li><strong>Машинный контракт с CI (Exit Code 99):</strong> если нарушен хотя бы один порог (например, <code>p(99) checkout &gt; 700ms</code>, <code>http_req_failed &gt; 0.5%</code> или <code>checks &lt; 99.5%</code>), <code>k6</code> завершается с кодом выхода <code>99</code> (а с флагом <code>abortOnFail: true</code> останавливает тест досрочно при катастрофической деградации), автоматически блокируя продвижение релиза в продакшен.</li>
+            </ul>
+          </div>
+
+          <details class="reveal-box">
+            <summary><strong>Собеседование (Senior/Staff):</strong> В тесте <code>constant-arrival-rate</code> на 500 RPS вы видите предупреждение k6 <code>Insufficient VUs, reached 100 active VUs and cannot initialize more</code>. Что это значит?</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> проигнорировать предупреждение и радоваться «зелёному» P95, который на самом деле был измерен при вдвое меньшем RPS.</p>
+              <p><strong>Сильный ответ:</strong> по закону Литтла <code>VUs_needed = RPS × avg_duration_sec</code>. Если целевой темп 500 RPS, а под деградацией задержка выросла до 0.5 с, генератору нужно минимум <code>500 × 0.5 = 250</code> одновременных VU. Уперевшись в потолок <code>maxVUs = 100</code>, открытая модель <em>деградирует обратно в закрытую</em>, k6 начинает отбрасывать итерации (<code>dropped_iterations &gt; 0</code>) и теряет точность SLO-замера. Поэтому всегда задают достаточный запас <code>preAllocatedVUs</code> / <code>maxVUs</code> и добавляют порог на <code>dropped_iterations</code>.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/loadtests/k6/storefront.js" target="_blank" rel="noopener">k6/storefront.js</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/loadtests/k6/order.js" target="_blank" rel="noopener">k6/order.js</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/loadtests/k6/catalog.js" target="_blank" rel="noopener">k6/catalog.js</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/loadtests/k6/lib/common.js" target="_blank" rel="noopener">k6/lib/common.js</a>
+          </div>
+        </section>
+
+        <div class="chapter-footer">
+          <a class="btn" href="observability-devops.html">← Глава 11: Observability (OTel, RED/USE, SLO)</a>
+          <a class="btn btn-primary" href="testing-practice.html">Глава 13: Тестирование, Guardrails и Квиз →</a>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

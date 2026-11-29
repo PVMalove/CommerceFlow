@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Сети, TCP/TLS, HTTP/2–3, Protobuf и gRPC — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="networking-protocols-grpc">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">17 · Сети &amp; gRPC</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Глава 17 · Сетевой стек и транспортные протоколы</div>
+          <h1>Сети, TCP/TLS 1.3, HTTP/1.1 vs HTTP/2 vs HTTP/3, Protobuf, gRPC и REST API Design</h1>
+          <p class="hero-lead">
+            6 фундаментальных сетевых тем уровня Senior/Staff: механика TCP (3-way handshake, CWND/Slow Start, <code>TIME_WAIT</code>, Keep-Alive) и TLS 1.3 (1-RTT ECDHE, Forward Secrecy, риск 0-RTT replay),
+            мультиплексирование HTTP/2 (фреймы, HPACK, TCP HoL) против QUIC/HTTP/3 (Connection ID migration),
+            бинарный wire-формат Protobuf (TLV, Varint, ZigZag), проброс gRPC Deadlines и Rich Errors,
+            L4 (iptables/IPVS) vs L7 (Envoy/client DNS) балансировка в Kubernetes и строгая семантика REST по RFC 9110.
+          </p>
+          <div class="toc">
+            <a href="#t17-1">17.1 TCP Handshake, TIME_WAIT и TLS 1.3</a>
+            <a href="#t17-2">17.2 HTTP/1.1 vs HTTP/2 vs HTTP/3 (QUIC)</a>
+            <a href="#t17-3">17.3 Protobuf Wire Format и совместимость</a>
+            <a href="#t17-4">17.4 gRPC Deadlines, Metadata и Streaming</a>
+            <a href="#t17-5">17.5 L4 (ClusterIP) vs L7 (Envoy/Ingress)</a>
+            <a href="#t17-6">17.6 REST API Design и HTTP-коды</a>
+          </div>
+        </section>
+
+        <!-- 17.1 -->
+        <section class="topic" id="t17-1">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 17.1</span>
+            <h2>TCP 3-way Handshake, CWND/Slow Start, <code>TIME_WAIT</code>, Keep-Alive и TLS 1.3 (1-RTT / 0-RTT)</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Сколько RTT стоит холодное HTTPS-соединение, почему большой ответ медленно разгоняется на новом TCP-сокете, зачем ядро держит сокеты в <code>TIME_WAIT</code>, и чем опасен TLS 1.3 0-RTT?
+          </div>
+
+          <div class="theory-box">
+            <h4>Механика TCP: Handshake, Congestion Control и жизненный цикл сокета</h4>
+            <ul>
+              <li><strong>TCP 3-way Handshake (1 RTT):</strong> клиент шлёт <code>SYN(seq=x)</code> → сервер резервирует запись в SYN-очереди (<code>tcp_max_syn_backlog</code>, защита от SYN-flood через SYN Cookies) и отвечает <code>SYN-ACK(seq=y, ack=x+1)</code> → клиент отправляет <code>ACK(ack=y+1)</code>. После прихода финального <code>ACK</code> соединение переходит в Accept-очередь (<code>somaxconn</code>), откуда его забирает Kestrel через <code>accept()</code>.</li>
+              <li><strong>Slow Start и CWND (Congestion Window):</strong> даже на канале 10 Gbps новое TCP-соединение не может сразу отправить мегабайт данных. Передатчик начинает с начального окна <code>IW10</code> (10 сегментов MSS ≈ 14.6 КБ при MTU 1500). С каждым подтверждённым RTT окно удваивается (экспоненциальный рост Slow Start) до порога <code>ssthresh</code>, после чего переходит в линейный Congestion Avoidance (алгоритмы CUBIC или BBR). При потере пакета (3 дублирующихся ACK или таймаут RTO) CWND резко сбрасывается. Поэтому переиспользование разогретых соединений радикально снижает p99-латентность.</li>
+              <li><strong>4-way Teardown и <code>TIME_WAIT</code> (2 × MSL ≈ 60с в Linux):</strong> сторона, инициировавшая активное закрытие (<code>FIN</code>), после отправки последнего <code>ACK</code> обязана держать 4-tuple <code>(src_ip, src_port, dst_ip, dst_port)</code> в состоянии <code>TIME_WAIT</code> в течение <code>2 × MSL</code>. Задачи две: (1) гарантировать переотправку последнего <code>ACK</code>, если сервер не получил его и прислал повторный <code>FIN</code>; (2) дать всем блуждающим в сети пакетам старого соединения умереть, чтобы они не исказили новое соединение на том же порту.</li>
+              <li><strong>HTTP Keep-Alive vs TCP Keepalive:</strong> HTTP Keep-Alive управляет переиспользованием соединения на уровне L7; TCP Keepalive (<code>SO_KEEPALIVE</code>, в Linux по умолчанию <code>tcp_keepalive_time = 7200с</code>) отправляет пустые probe-сегменты на уровне L4, чтобы обнаружить «тихо умерший» peer за stateful NAT/firewall, который молча дропнул idle-сессию без <code>RST</code>.</li>
+            </ul>
+          </div>
+
+          <div class="theory-box">
+            <h4>TLS 1.3 (RFC 8446): 1-RTT ECDHE, Forward Secrecy и ловушка 0-RTT</h4>
+            <ul>
+              <li><strong>Сокращение до 1 RTT:</strong> в TLS 1.2 клиент и сервер сначала договаривались о шифронаборе (1 RTT) и только потом обменивались ключевыми долями (2-й RTT). В TLS 1.3 <code>ClientHello</code> сразу несёт расширение <code>key_share</code> (эфемерный публичный ключ ECDHE X25519/P-256), <code>SNI</code> и <code>ALPN</code> (<code>h2</code>, <code>http/1.1</code>). Сервер в одном пакете возвращает <code>ServerHello</code> с <code>key_share</code>, зашифрованный сертификат и <code>Finished</code> — после 1 RTT клиент уже шлёт HTTP-запрос.</li>
+              <li><strong>Perfect Forward Secrecy (PFS):</strong> TLS 1.3 полностью удалил статический RSA Key Exchange. Сессионные ключи выводятся из одноразовых эфемерных ключей ECDHE (HKDF) и уничтожаются после закрытия сокета. Даже если злоумышленник годами записывал трафик и позже украл приватный ключ сертификата сервера, расшифровать прошлые сессии математически невозможно.</li>
+              <li><strong>Риск 0-RTT Early Data (PSK Resumption):</strong> при повторном подключении клиент может прикрепить данные прямо к первому пакету, используя сохранённый <code>Pre-Shared Key</code>. Но в 0-RTT нет свежего серверного nonce — сетевой перехватчик может захватить и <strong>повторно воспроизвести (Replay Attack)</strong> этот пакет на другой ноде балансировщика. Поэтому 0-RTT разрешают исключительно для строго идемпотентных <code>GET</code> без побочных эффектов и запрещают для мутаций (<code>POST /checkout</code>).</li>
+              <li><strong>В ProductsFlow:</strong> внешний HTTPS (TLS 1.3) терминируется на NGINX Ingress (пробрасывая <code>X-Forwarded-Proto: https</code> в <code>Storefront</code>), а внутри кластера, изолированного <code>NetworkPolicy</code>, работает <code>h2c</code> (HTTP/2 cleartext) на порту <code>:8081</code> (или mTLS при включении service mesh).</li>
+            </ul>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Этап / Протокол</th>
+                  <th>RTT до первого HTTP-байта</th>
+                  <th>Forward Secrecy</th>
+                  <th>Защита от Replay</th>
+                  <th>Ключевой риск в проде</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>TCP + TLS 1.2 (RSA)</strong></td>
+                  <td>1 (TCP) + 2 (TLS) = 3 RTT</td>
+                  <td>Нет (устарело)</td>
+                  <td>Да</td>
+                  <td>Расшифровка записанного трафика при утечке ключа</td>
+                </tr>
+                <tr>
+                  <td><strong>TCP + TLS 1.2 (ECDHE)</strong></td>
+                  <td>1 (TCP) + 2 (TLS) = 3 RTT</td>
+                  <td>Да</td>
+                  <td>Да</td>
+                  <td>Лишний RTT на мобильных сетях (50–150 мс)</td>
+                </tr>
+                <tr>
+                  <td><strong>TCP + TLS 1.3 (Full)</strong></td>
+                  <td>1 (TCP) + 1 (TLS) = 2 RTT</td>
+                  <td>Да (обязательно)</td>
+                  <td>Да</td>
+                  <td>Холодный CWND (IW10) при отсутствии пулинга</td>
+                </tr>
+                <tr>
+                  <td><strong>TCP + TLS 1.3 (0-RTT)</strong></td>
+                  <td>1 (TCP) + 0 (TLS) = 1 RTT</td>
+                  <td>Ослаблена для early data</td>
+                  <td><strong>Нет (уязвим!)</strong></td>
+                  <td>Двойное списание/дубликат заказа при replay пакета</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout danger">
+            <div class="callout-title">Цепочка отказа: Socket Exhaustion из-за <code>new HttpClient()</code></div>
+            Создание <code>new HttpClient()</code> на каждый входящий запрос (даже внутри <code>using</code>) закрывает TCP-соединение с клиентской стороны. Каждый закрытый сокет уходит в <code>TIME_WAIT</code> на 60 секунд. В Linux диапазон эфемерных портов <code>ip_local_port_range</code> по умолчанию ~28 232 порта (32768–60999). При нагрузке всего 500 RPS все порты до одного апстрима (одна пара <code>dst_ip:dst_port</code>) исчерпываются за 56 секунд → новые вызовы падают с <code>SocketException: Cannot assign requested address</code> → каскадный <code>502 Bad Gateway</code> на витрине. Решение: <code>IHttpClientFactory</code> или долгоживущий <code>SocketsHttpHandler</code> с <code>PooledConnectionLifetime</code>.
+          </div>
+
+          <details class="reveal-box">
+            <summary style="cursor:pointer; font-weight:640; color:var(--text);">Разбор для собеседования: Почему нельзя просто включить <code>tcp_tw_recycle</code> и чем отличается <code>SO_REUSEADDR</code> от <code>tcp_tw_reuse</code>?</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> кандидаты предлагают «уменьшить <code>TIME_WAIT</code> до 1 секунды» или включить <code>net.ipv4.tcp_tw_recycle</code>.</p>
+              <p><strong>Ответ Senior/Staff:</strong> <code>tcp_tw_recycle</code> удалён из ядра Linux (с 4.12), потому что ломал соединения за NAT: ядро сравнивало TCP timestamps разных клиентов за одним NAT-IP и молча отбрасывало валидные <code>SYN</code>-пакеты. Безопасное архитектурное решение — пулинг соединений (HTTP/1.1 Keep-Alive или HTTP/2 мультиплексирование), чтобы TCP-соединения не закрывались на каждый запрос. Флаг <code>tcp_tw_reuse = 1</code> применим только для <em>исходящих</em> соединений при включённых TCP timestamps (RFC 1323), а <code>SO_REUSEADDR</code> нужен серверу для быстрого рестарта и привязки к своему listening-порту, пока старые сокеты висят в <code>TIME_WAIT</code>.</p>
+            </div>
+          </details>
+        </section>
+
+        <!-- 17.2 -->
+        <section class="topic" id="t17-2">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 17.2</span>
+            <h2>HTTP/1.1 (Pipelining) vs HTTP/2 (фреймы, HPACK, TCP HoL) vs HTTP/3 (QUIC / UDP)</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Почему HTTP/1.1 Pipelining провалился, как устроены бинарные фреймы и HPACK в HTTP/2, почему HTTP/2 всё равно страдает от Head-of-Line Blocking и как QUIC решает миграцию сети?
+          </div>
+
+          <div class="theory-box">
+            <h4>От текстового HTTP/1.1 к бинарному HTTP/2 и QUIC поверх UDP</h4>
+            <ul>
+              <li><strong>HTTP/1.1 и провал Pipelining:</strong> в текстовом HTTP/1.1 на одном TCP-соединении выполняется 1 запрос за раз. Попытка слать запросы подряд без ожидания ответа (<em>HTTP Pipelining</em>) не прижилась: сервер обязан отдавать ответы строго в том же порядке (<strong>HTTP Head-of-Line Blocking</strong> — один медленный запрос блокирует все последующие), плюс устаревшие прокси портили конвейер. Браузеры обошли это открытием до 6 параллельных TCP-соединений на домен, но каждый запрос всё равно дублирует килобайты несжатых текстовых заголовков (<code>Cookie</code>, <code>User-Agent</code>, <code>Authorization</code>).</li>
+              <li><strong>HTTP/2 (RFC 9113) — бинарный фрейминг и мультиплексирование:</strong> соединение делится на независимые логические потоки (<strong>Streams</strong>) с 31-битным <code>Stream ID</code> (нечётные открывает клиент, чётные — сервер). Сообщения дробятся на бинарные фреймы: <code>HEADERS</code>, <code>DATA</code>, <code>SETTINGS</code>, <code>WINDOW_UPDATE</code>, <code>PING</code>, <code>RST_STREAM</code>, <code>GOAWAY</code>. Фреймы разных потоков перемешиваются в одном TCP-соединении, полностью устраняя HTTP-уровневый HoL.</li>
+              <li><strong>HPACK и Flow Control в HTTP/2:</strong> заголовки сжимаются алгоритмом <strong>HPACK</strong> — статической таблицей частых заголовков, динамической FIFO-таблицей на соединение (повторный <code>Authorization</code> или <code>:authority</code> кодируется в 1–2 байта индексом!) и статическим кодом Хаффмана. Gzip/DEFLATE для заголовков намеренно запретили из-за атак <em>CRIME/BREACH</em>. Для backpressure действует двухуровневый кредитный Flow Control (окно на поток и окно на всё соединение, пополняемые фреймами <code>WINDOW_UPDATE</code>).</li>
+              <li><strong>TCP Head-of-Line Blocking в HTTP/2:</strong> TCP предоставляет ядру ОС абстракцию строго упорядоченного потока байтов. Если на сети потерян 1 TCP-сегмент (1460 байт), принадлежащий Stream #1, ядро ОС не имеет права передать в user-space (Kestrel) уже пришедшие пакеты для Stream #3, #5 и #7, пока не дождётся ретрансмиссии потерянного сегмента. При потере пакетов &gt;2% HTTP/2 на одном TCP-соединении может стать медленнее HTTP/1.1 на 6 соединениях!</li>
+              <li><strong>HTTP/3 (QUIC поверх UDP, RFC 9000/9114):</strong> переносит надёжную доставку, congestion control и встроенный TLS 1.3 в user-space поверх UDP. Каждый QUIC-стрим имеет независимый буфер переупорядочивания — потеря UDP-дейтаграммы тормозит ровно 1 стрим. Заголовки сжимает <strong>QPACK</strong> (разделяя потоки декодера, чтобы не вносить HoL в динамическую таблицу). Соединение идентифицируется 64-битным <strong>Connection ID (CID)</strong>, а не 4-tuple IP:port — поэтому при переключении смартфона с Wi-Fi на 5G (смена клиентского IP и NAT-порта) соединение мгновенно мигрирует без нового рукопожатия.</li>
+            </ul>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Характеристика</th>
+                  <th>HTTP/1.1</th>
+                  <th>HTTP/2 (h2 / h2c)</th>
+                  <th>HTTP/3 (QUIC)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Транспорт</strong></td>
+                  <td>TCP (обычно 6 сокетов/домен)</td>
+                  <td>TCP (1–N мультиплексированных сокетов)</td>
+                  <td>UDP (надежность + TLS 1.3 внутри QUIC)</td>
+                </tr>
+                <tr>
+                  <td><strong>Холодный старт (с TLS)</strong></td>
+                  <td>2–3 RTT</td>
+                  <td>2 RTT (TCP + TLS 1.3 + ALPN)</td>
+                  <td>1 RTT (0-RTT при resumption)</td>
+                </tr>
+                <tr>
+                  <td><strong>Head-of-Line Blocking</strong></td>
+                  <td>HTTP HoL + TCP HoL</td>
+                  <td>Нет HTTP HoL, <strong>есть TCP HoL</strong></td>
+                  <td>Нет ни HTTP HoL, ни TCP HoL</td>
+                </tr>
+                <tr>
+                  <td><strong>Сжатие заголовков</strong></td>
+                  <td>Нет (текст каждый раз)</td>
+                  <td>HPACK (динамическая таблица на сокет)</td>
+                  <td>QPACK (устойчив к переупорядочиванию)</td>
+                </tr>
+                <tr>
+                  <td><strong>Миграция сети (Wi-Fi → 5G)</strong></td>
+                  <td>Разрыв TCP + новый handshake</td>
+                  <td>Разрыв TCP + новый handshake</td>
+                  <td>Бесшовная по <strong>Connection ID</strong></td>
+                </tr>
+                <tr>
+                  <td><strong>Роль в ProductsFlow</strong></td>
+                  <td>Fallback / health-пробы</td>
+                  <td>Фундамент gRPC (<code>BffGrpcChannelFactory.cs</code>) и Ingress</td>
+                  <td>Edge/CDN для мобильных и браузерных клиентов</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout warn">
+            <div class="callout-title">Цепочка отказа: исчерпание <code>MAX_CONCURRENT_STREAMS</code> в .NET HTTP/2</div>
+            По умолчанию Kestrel и Envoy задают <code>SETTINGS_MAX_CONCURRENT_STREAMS = 100</code> на одно TCP-соединение. Если в <code>SocketsHttpHandler</code> не включён <code>EnableMultipleHttp2Connections = true</code>, то при 150 одновременных gRPC-вызовах от <code>Storefront</code> к <code>Catalog</code> 50 запросов встают в клиентскую очередь ожидания освобождения слота стрима — латентность p99 резко растёт, даже когда CPU обоих сервисов загружен на 15%. При включённой опции <code>SocketsHttpHandler</code> автоматически открывает дополнительное HTTP/2 соединение, как только первое упирается в лимит стримов.
+          </div>
+
+          <details class="reveal-box">
+            <summary style="cursor:pointer; font-weight:640; color:var(--text);">Разбор для собеседования: Почему для внутреннего service-to-service gRPC в дата-центре чаще используют HTTP/2 (TCP), а не HTTP/3 (QUIC)?</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> утверждать, что «HTTP/3 всегда быстрее, поэтому gRPC внутри K8s надо переводить на QUIC».</p>
+              <p><strong>Ответ Senior/Staff:</strong> в локальной сети дата-центра (L2/L3 fabric внутри K8s) потеря пакетов близка к 0%, RTT &lt; 0.5 мс, а сетевые карты имеют аппаратную разгрузку TCP (TSO/GRO/checksum offload) в ядре Linux. QUIC работает в user-space и требует шифрования каждого UDP-пакета, потребляя заметно больше CPU на гигабит трафика; к тому же корпоративные фаерволы и часть L4-балансировщиков исторически режут или троттлят UDP/443. QUIC даёт максимальный выигрыш на «последней миле» (мобильные сети, высокий packet loss, миграция IP), а внутри дата-центра <code>h2c</code>/<code>h2</code> поверх TCP эффективнее по CPU и зрелости инструментария.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Grpc/BffGrpcChannelFactory.cs" target="_blank" rel="noopener">BffGrpcChannelFactory.cs</a>
+          </div>
+        </section>
+
+        <!-- 17.3 -->
+        <section class="topic" id="t17-3">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 17.3</span>
+            <h2>Protobuf Wire Format: TLV, Varint, ZigZag, <code>optional</code> в proto3 и эволюция схем</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Как Protobuf кодирует поля в байты без имён полей, почему отрицательный <code>int32</code> занимает 10 байт и зачем нужен ZigZag (<code>sint32</code>), зачем в <code>money.proto</code> написано <code>optional int64 amount_minor = 1;</code>?
+          </div>
+
+          <div class="theory-box">
+            <h4>Бинарный формат Tag-Length-Value (TLV), Varint и ZigZag</h4>
+            <ul>
+              <li><strong>Кодирование тега (Key):</strong> каждое сериализованное поле начинается с Varint-тега <code>(field_number &lt;&lt; 3) | wire_type</code>. Младшие 3 бита задают <code>wire_type</code> (как прочитать длину значения, даже если декодер не знает это поле!), остальные биты — номер поля. Номера <strong>1–15</strong> занимают ровно <strong>1 байт</strong> (отводите их самым частым полям), номера 16–2047 — 2 байта. Имена полей в бинарный поток не попадают: переименование поля не ломает wire-совместимость, а смена номера — критический breaking change.</li>
+              <li><strong>Base-128 Varint:</strong> компактное представление целых чисел переменной длины. В каждом байте старший бит (MSB) — это флаг продолжения (<code>1</code> = следующий байт относится к этому же числу, <code>0</code> = последний байт), а младшие 7 бит несут данные в порядке little-endian. Число <code>150</code> (<code>1001 0110</code>) кодируется в 2 байта: <code>10010110 00000001</code>.</li>
+              <li><strong>Ловушка отрицательных чисел и ZigZag (<code>sint32</code>/<code>sint64</code>):</strong> обычные <code>int32</code>/<code>int64</code> кодируют отрицательные числа в дополнительном коде (two's complement) с расширением знака до 64 бит — поэтому <code>-1</code> в <code>int32</code> занимает целых <strong>10 байт</strong>! Типы <code>sint32</code>/<code>sint64</code> применяют <strong>ZigZag-отображение</strong> <code>(n &lt;&lt; 1) ^ (n &gt;&gt; 31)</code> (или <code>&gt;&gt; 63</code> для 64-bit): <code>0 → 0, -1 → 1, 1 → 2, -2 → 3</code>. Малые отрицательные значения (скидки, дельты остатков, координаты) ужимаются с 10 байт до 1 байта.</li>
+              <li><strong>Зачем <code>optional</code> в proto3:</strong> в proto3 скаляры по умолчанию имеют <em>implicit presence</em> — значение <code>0</code>, <code>""</code> или <code>false</code> вообще не пишется на провод. Сервер не отличит «клиент передал сумму 0 копеек» от «клиент забыл передать поле <code>amount_minor</code>». Модификатор <code>optional</code> включает <em>explicit presence</em>: генерируется флаг <code>HasAmountMinor</code>, и явно заданный <code>0</code> сериализуется в поток.</li>
+              <li><strong>Правило <code>reserved</code>:</strong> при удалении поля его номер и имя навсегда закрепляются директивой <code>reserved 4, 5; reserved "old_field";</code>, чтобы компилятор <code>protoc</code> физически запретил их повторное использование.</li>
+            </ul>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Wire Type</th>
+                  <th>Имя</th>
+                  <th>Типы Protobuf</th>
+                  <th>Как декодер пропускает неизвестное поле</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>0</code></td>
+                  <td><strong>VARINT</strong></td>
+                  <td><code>int32</code>, <code>int64</code>, <code>uint32</code>, <code>uint64</code>, <code>sint32</code>, <code>sint64</code>, <code>bool</code>, <code>enum</code></td>
+                  <td>Читает байты, пока MSB == 1</td>
+                </tr>
+                <tr>
+                  <td><code>1</code></td>
+                  <td><strong>I64</strong></td>
+                  <td><code>fixed64</code>, <code>sfixed64</code>, <code>double</code></td>
+                  <td>Пропускает ровно 8 байт</td>
+                </tr>
+                <tr>
+                  <td><code>2</code></td>
+                  <td><strong>LEN</strong> (Length-delimited)</td>
+                  <td><code>string</code>, <code>bytes</code>, вложенные <code>message</code>, packed <code>repeated</code></td>
+                  <td>Читает Varint-длину <code>L</code> и пропускает <code>L</code> байт</td>
+                </tr>
+                <tr>
+                  <td><code>5</code></td>
+                  <td><strong>I32</strong></td>
+                  <td><code>fixed32</code>, <code>sfixed32</code>, <code>float</code></td>
+                  <td>Пропускает ровно 4 байта</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/libs/ProductsFlow.Contracts.Grpc/Proto/money.proto">backend/libs/ProductsFlow.Contracts.Grpc/Proto/money.proto</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>syntax = "proto3";
+package productsflow.common.v1;
+
+message Money {
+  // Явное присутствие поля (HasAmountMinor): ноль допустим и отличим от отсутствующего значения!
+  optional int64 amount_minor = 1;
+  string currency = 2;
+}</code></pre>
+          </div>
+
+          <div class="callout danger">
+            <div class="callout-title">Цепочка отказа: тихая коррупция данных при смене <code>int64</code> на <code>sint64</code></div>
+            Оба типа имеют одинаковый <code>wire_type = 0</code> (VARINT), поэтому парсер <strong>не выбросит исключение</strong> при десериализации! Если в новом релизе поменять тип поля <code>amount_minor</code> с <code>int64</code> на <code>sint64</code> на том же теге <code>= 1</code>, старые поды при RollingUpdate отправят число <code>1000</code> (10.00 ₽), а новые декодируют его через ZigZag как <code>500</code> (5.00 ₽), а число <code>1001</code> — как <strong><code>-501</code></strong>. В бинарных контрактах смена кодирования на том же теге опаснее исключения, потому что ломает бизнес-инварианты бесшумно.
+          </div>
+
+          <details class="reveal-box">
+            <summary style="cursor:pointer; font-weight:640; color:var(--text);">Разбор для собеседования: В каких случаях <code>fixed64</code> эффективнее <code>int64</code>, и почему в Protobuf нет самоописания типов?</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> считать, что Varint всегда компактнее фиксированного типа.</p>
+              <p><strong>Ответ Senior/Staff:</strong> Varint тратит 1 бит в каждом байте на continuation flag, поэтому максимальное 64-битное число занимает <code>ceil(64 / 7) = 10 байт</code>, а любое равномерно распределённое случайное значение (например, хеш, Snowflake ID, timestamp в наносекундах или &gt; 2<sup>56</sup>) почти всегда занимает 9–10 байт. Для таких данных <code>fixed64</code> стабильно занимает ровно 8 байт и декодируется одним чтением из памяти без ветвлений цикла Varint. Отсутствие схемы в самом сообщении экономит 50–80% трафика по сравнению с JSON, но обязывает строго синхронизировать <code>.proto</code>-контракты и проверять совместимость в CI.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Contracts.Grpc/Proto/money.proto" target="_blank" rel="noopener">money.proto</a>
+          </div>
+        </section>
+
+        <!-- 17.4 -->
+        <section class="topic" id="t17-4">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 17.4</span>
+            <h2>gRPC Deadlines (Propagation), Metadata, 4 типа стриминга, Trailers и Rich Errors</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Чем gRPC <strong>Deadline</strong> принципиально лучше локального HTTP Timeout, зачем gRPC переносит статус в HTTP/2 Trailers, и как устроен <code>grpc-status-details-bin</code>?
+          </div>
+
+          <div class="theory-box">
+            <h4>Deadline Propagation, Metadata и HTTP/2 Trailers</h4>
+            <ul>
+              <li><strong>Deadline Propagation (бюджет времени на всю цепочку):</strong> локальный таймаут (например, по 2с на каждом сервисе) не знает, сколько времени уже потрачено выше по цепочке. gRPC-клиент задаёт абсолютный <code>Deadline</code>, который на проводе кодируется в заголовок <code>grpc-timeout</code> как оставшееся время (например, <code>2000m</code> = 2000 мс). Если <code>Storefront</code> выставил 2000 мс, <code>Order</code> потратил 1800 мс и вызывает <code>Catalog</code> с включённым <code>EnableCallContextPropagation</code>, то в <code>Catalog</code> автоматически уйдёт заголовок <code>grpc-timeout: 200m</code> и связанный <code>CancellationToken</code>. Как только дедлайн истекает, клиент шлёт HTTP/2 <code>RST_STREAM(CANCEL)</code>, и вся цепочка микросервисов синхронно прерывает SQL-запросы.</li>
+              <li><strong>Metadata (ASCII и <code>-bin</code>):</strong> передаётся поверх HTTP/2 заголовков. Обычные ключи содержат только ASCII; бинарные ключи обязаны заканчиваться на <code>-bin</code> (например, <code>grpc-status-details-bin</code>) — транспорт gRPC автоматически кодирует их в Base64 и декодирует обратно в <code>byte[]</code>.</li>
+              <li><strong>Зачем статус передаётся в HTTP/2 Trailers:</strong> HTTP-статус ответа gRPC почти всегда <code>200 OK</code> в начальных заголовках (Initial Metadata). Если при Server Streaming сервер уже отправил 50 сообщений, а на 51-м упала БД, изменить начальный HTTP 200 невозможно. Поэтому gRPC завершает поток фреймом <code>HEADERS</code> с флагом <code>END_STREAM</code> (<strong>Trailers</strong>), содержащим <code>grpc-status</code> (код 0..16), <code>grpc-message</code> и сериализованный Protobuf <code>google.rpc.Status</code> в <code>grpc-status-details-bin</code> (Rich Error Model: <code>ErrorInfo</code>, <code>BadRequest</code>, <code>RetryInfo</code>).</li>
+            </ul>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Режим gRPC</th>
+                  <th>Поток сообщений</th>
+                  <th>Применение</th>
+                  <th>Нюансы продакшена</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Unary</strong></td>
+                  <td>1 req → 1 resp</td>
+                  <td>Основной режим в ProductsFlow (Quote, Checkout, Profile)</td>
+                  <td>Простое ретраирование идемпотентных вызовов, понятные метрики p99</td>
+                </tr>
+                <tr>
+                  <td><strong>Server Streaming</strong></td>
+                  <td>1 req → N resp</td>
+                  <td>Выгрузка каталога, подписка на обновления статуса</td>
+                  <td>Backpressure через HTTP/2 <code>WINDOW_UPDATE</code>; ошибка в середине идёт в Trailers</td>
+                </tr>
+                <tr>
+                  <td><strong>Client Streaming</strong></td>
+                  <td>N req → 1 resp</td>
+                  <td>Загрузка батчей телеметрии/импорт прайс-листов</td>
+                  <td>Лимит на размер суммарного буфера и время жизни стрима</td>
+                </tr>
+                <tr>
+                  <td><strong>Bidirectional</strong></td>
+                  <td>N req ↔ M resp</td>
+                  <td>Дуплексный чат, real-time торги, синхронизация</td>
+                  <td>Сложный graceful shutdown и реконнект при переезде пода</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout danger">
+            <div class="callout-title">Цепочка отказа: Zombie Work и Retry Storm без Deadline Propagation</div>
+            Пользователь нажал «Оформить заказ» → <code>Storefront</code> ждёт 2с и отваливается с <code>504</code> → браузер/клиент делает повтор. Без проброса <code>Deadline</code> и <code>CancellationToken</code> сервис <code>Order</code> не знает, что клиент ушёл, и продолжает ждать медленный <code>Catalog</code> ещё 30 секунд. Повторы множат число «зомби-запросов» в геометрической прогрессии, забивая пул соединений PostgreSQL (<code>MaxPoolSize</code>) и укладывая весь кластер на десятки минут после окончания всплеска.
+          </div>
+
+          <details class="reveal-box">
+            <summary style="cursor:pointer; font-weight:640; color:var(--text);">Разбор для собеседования: Почему стандартный <code>nginx</code> без <code>grpc_pass</code> ломает gRPC-вызовы, даже если HTTP/2 включён?</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> думать, что любой HTTP/2 прокси автоматически поддерживает gRPC.</p>
+              <p><strong>Ответ Senior/Staff:</strong> обычный HTTP-прокси часто буферизирует тело ответа, понижает соединение до HTTP/1.1 к апстриму (где Trailers почти не поддерживаются) или обрезает HTTP/2 <strong>Trailers</strong>. Без фрейма Trailers с <code>grpc-status</code> клиент gRPC получает усечённый поток и падает с ошибкой <code>INTERNAL / Protocol error: missing grpc-status</code>, даже если апстрим успешно обработал запрос.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Contracts.Grpc/GrpcRichStatus.cs" target="_blank" rel="noopener">GrpcRichStatus.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Hosts/ProductsFlow.Order.Host.Api/Grpc/OrderCustomerGrpcService.cs" target="_blank" rel="noopener">OrderCustomerGrpcService.cs</a>
+          </div>
+        </section>
+
+        <!-- 17.5 -->
+        <section class="topic" id="t17-5">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 17.5</span>
+            <h2>Балансировка нагрузки: L4 (iptables / IPVS / ClusterIP) vs L7 (Envoy / Client-side DNS)</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Почему масштабирование gRPC-сервиса с 2 до 8 подов за стандартным Kubernetes <code>Service (ClusterIP)</code> не разгружает старые поды, чем IPVS отличается от iptables, и какие 3 архитектурных решения применяют в проде?
+          </div>
+
+          <div class="theory-box">
+            <h4>L4 Connection Balancing (iptables / IPVS) vs L7 Request Balancing</h4>
+            <ul>
+              <li><strong>Как работает Kubernetes <code>ClusterIP</code>:</strong> виртуальный IP-адрес реализуется демоном <code>kube-proxy</code> на каждом узле через <strong>iptables</strong> (DNAT-правила просматриваются линейно <code>O(N)</code> с вероятностным выбором backend-пода) или <strong>IPVS</strong> (хеш-таблица в ядре <code>O(1)</code> с алгоритмами <code>rr</code>, <code>lc</code>, <code>sed</code>). Критично одно: оба механизма работают на <strong>уровне L4 (TCP)</strong> и выбирают целевой под <em>один раз</em> — в момент прихода первого <code>SYN</code>-пакета и создания записи в таблице <code>conntrack</code>.</li>
+              <li><strong>Проблема Connection Pinning в HTTP/2 / gRPC:</strong> клиент <code>Storefront</code> открывает одно долгоживущее HTTP/2 TCP-соединение на <code>ClusterIP</code> сервиса <code>Catalog</code> и мультиплексирует тысячи RPC внутри него. Для L4-балансировщика это один бесконечный TCP-поток — <strong>100% запросов одного пода <code>Storefront</code> навечно прилипают к одному поду <code>Catalog</code></strong>.</li>
+              <li><strong>Три рабочих решения в продакшене:</strong>
+                <ol>
+                  <li><strong>L7-прокси (Envoy / Istio / Linkerd / NGINX gRPC):</strong> терминирует входящее HTTP/2 соединение, разбирает отдельные RPC-фреймы и распределяет каждый запрос (per-request) по пулу соединений ко всем живым подам с учётом latency (Peak EWMA / Least Request).</li>
+                  <li><strong>Client-side Load Balancing + Headless Service:</strong> Kubernetes Service объявляется с <code>clusterIP: None</code> (DNS возвращает A/AAAA-записи всех подов), а клиент <code>Grpc.Net.Client</code> использует <code>DnsResolverFactory</code> + <code>RoundRobinBalancer</code> (или <code>PickFirst</code>) и держит субканалы напрямую к каждому поду без лишнего сетевого хопа.</li>
+                  <li><strong>Управляемое переподключение (Connection Cycling):</strong> на клиенте задаётся <code>PooledConnectionLifetime</code> (например, 2–5 минут), а на сервере gRPC — <code>MaxConnectionAge</code> с jitter (сервер шлёт graceful <code>GOAWAY</code>), заставляя клиенты периодически переоткрывать TCP и подхватывать новые поды.</li>
+                </ol>
+              </li>
+            </ul>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Подход</th>
+                  <th>Уровень OSI</th>
+                  <th>Единица балансировки</th>
+                  <th>Плюсы</th>
+                  <th>Ограничения</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>K8s ClusterIP (iptables)</strong></td>
+                  <td>L4 (TCP)</td>
+                  <td>TCP-соединение (<code>conntrack</code>)</td>
+                  <td>Ноль инфраструктуры, встроен в K8s</td>
+                  <td>Сломан для gRPC (pinning), <code>O(N)</code> деградация при &gt;5000 сервисов</td>
+                </tr>
+                <tr>
+                  <td><strong>K8s ClusterIP (IPVS)</strong></td>
+                  <td>L4 (TCP)</td>
+                  <td>TCP-соединение</td>
+                  <td><code>O(1)</code> lookup, Least Connections</td>
+                  <td>Всё равно L4 — проблема gRPC pinning остаётся</td>
+                </tr>
+                <tr>
+                  <td><strong>Client-side DNS + Headless</strong></td>
+                  <td>L7 (в клиенте)</td>
+                  <td>Каждый gRPC-вызов</td>
+                  <td>Минимальный latency (0 лишних хопов), дёшево по RAM</td>
+                  <td>Толстый клиент, задержка обновления DNS TTL, нет единой политики mTLS</td>
+                </tr>
+                <tr>
+                  <td><strong>Envoy / Service Mesh</strong></td>
+                  <td>L7 (прокси)</td>
+                  <td>Каждый HTTP/2 stream</td>
+                  <td>Per-request EWMA, mTLS, retries, circuit breaking, Canary</td>
+                  <td>+1–2 мс latency, +CPU/RAM на sidecar (или ambient mesh)</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout warn">
+            <div class="callout-title">Цепочка отказа: ложное спокойствие HPA при пиковой нагрузке</div>
+            Во время распродажи HPA видит CPU 90% на 2 подах <code>Catalog</code> и запускает ещё 6 новых подов. Но существующие поды <code>Storefront</code> держат открытые HTTP/2 сокеты на <code>ClusterIP</code>, прибитые в <code>conntrack</code> к первым двум подам. Итог: старые 2 пода задыхаются на 100% CPU и роняют запросы с <code>DEADLINE_EXCEEDED</code>, а 6 новых подов простаивают с 0% трафика — причём средний CPU по Deployment падает до 25%, и HPA начинает <em>убивать</em> новые поды обратно!
+          </div>
+
+          <details class="reveal-box">
+            <summary style="cursor:pointer; font-weight:640; color:var(--text);">Разбор для собеседования: Почему <code>GOAWAY</code> в HTTP/2 критичен для Zero-Downtime RollingUpdate gRPC-сервиса?</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> считать, что достаточно <code>SIGTERM</code> и <code>preStop: sleep 5</code> без поддержки протокольного shutdown.</p>
+              <p><strong>Ответ Senior/Staff:</strong> если под просто оборвёт TCP-сокет, все in-flight стримы на этом соединении упадут с ошибкой транспорта. При корректном graceful shutdown сервер Kestrel отправляет HTTP/2 фрейм <code>GOAWAY(last_stream_id)</code>: клиент немедленно перестаёт открывать новые RPC на этом соединении (переключаясь на другой под), но все уже запущенные стримы до <code>last_stream_id</code> спокойно дорабатывают до конца и возвращают ответы, после чего сокет закрывается чисто без единой 5xx-ошибки.</p>
+            </div>
+          </details>
+        </section>
+
+        <!-- 17.6 -->
+        <section class="topic" id="t17-6">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 17.6</span>
+            <h2>REST API Design: матрица безопасности/идемпотентности (RFC 9110) и семантика HTTP-кодов</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Какие HTTP-методы безопасны и идемпотентны по RFC 9110, почему <code>PATCH</code> не гарантированно идемпотентен, и чем точно отличаются <code>401</code>/<code>403</code>, <code>400</code>/<code>422</code>/<code>409</code> и <code>502</code>/<code>503</code>/<code>504</code>?
+          </div>
+
+          <div class="theory-box">
+            <h4>Матрица свойств HTTP-методов по RFC 9110</h4>
+            <p>
+              <strong>Безопасность (Safe)</strong> означает отсутствие наблюдаемых побочных эффектов на состоянии сервера (допустимы логи, метрики, кэш).
+              <strong>Идемпотентность (Idempotent)</strong> означает, что <code>N</code> одинаковых запросов приводят сервер к тому же итоговому состоянию, что и <code>1</code> запрос (при этом HTTP-код ответа может отличаться: первый <code>DELETE</code> вернул <code>204</code>, второй — <code>404</code>, но состояние ресурса идентично: «удалён»).
+            </p>
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Метод</th>
+                    <th>Safe (read-only)</th>
+                    <th>Idempotent</th>
+                    <th>Cacheable</th>
+                    <th>Семантика и инженерный нюанс</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><code>GET</code></td>
+                    <td>Да</td>
+                    <td>Да</td>
+                    <td>Да</td>
+                    <td>Чтение ресурса. Нельзя менять состояние (даже счётчики с бизнес-эффектом)</td>
+                  </tr>
+                  <tr>
+                    <td><code>HEAD</code> / <code>OPTIONS</code></td>
+                    <td>Да</td>
+                    <td>Да</td>
+                    <td><code>HEAD</code> — да</td>
+                    <td>Метаданные / CORS preflight без тела ответа</td>
+                  </tr>
+                  <tr>
+                    <td><code>PUT</code></td>
+                    <td>Нет</td>
+                    <td><strong>Да</strong></td>
+                    <td>Нет</td>
+                    <td>Полная замена ресурса по известному URI (или upsert). Повтор даёт то же состояние</td>
+                  </tr>
+                  <tr>
+                    <td><code>DELETE</code></td>
+                    <td>Нет</td>
+                    <td><strong>Да</strong></td>
+                    <td>Нет</td>
+                    <td>Удаление ресурса. Повтор безопасен для ретрая при сетевом обрыве</td>
+                  </tr>
+                  <tr>
+                    <td><code>PATCH</code></td>
+                    <td>Нет</td>
+                    <td><strong>Зависит от операции</strong></td>
+                    <td>Нет</td>
+                    <td>Частичное обновление: Merge Patch (<code>{"price":100}</code>) идемпотентен, но JSON Patch с <code>add</code> в массив или инкрементом — нет!</td>
+                  </tr>
+                  <tr>
+                    <td><code>POST</code></td>
+                    <td>Нет</td>
+                    <td><strong>Нет</strong></td>
+                    <td>Редко</td>
+                    <td>Создание ресурса / выполнение команды (<code>/checkout</code>). Для защиты от дублей обязателен <code>Idempotency-Key</code></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="theory-box">
+            <h4>Шпаргалка точной HTTP-семантики в <code>Storefront</code></h4>
+            <ul>
+              <li><strong><code>401 Unauthorized</code> vs <code>403 Forbidden</code>:</strong> <code>401</code> = не аутентифицирован («не знаем, кто ты»: нет/протух токен или сессия; для iOS обязательно отдаётся <code>WWW-Authenticate: Bearer</code>, чтобы SDK инициировал refresh); <code>403</code> = аутентифицирован, но доступ запрещён (чужой заказ, неверная роль или провал проверки CSRF/<code>Origin</code>).</li>
+              <li><strong><code>400</code> vs <code>422</code> vs <code>409</code> vs <code>412</code>:</strong> <code>400 Bad Request</code> — синтаксически битый JSON или неверный тип поля; <code>422 Unprocessable Content</code> — JSON корректен, но нарушены правила валидации (отрицательное количество); <code>409 Conflict</code> — конфликт текущего состояния ресурса (<code>cart_version_conflict</code>, <code>checkout_total_changed</code>, <code>idempotency_key_reused</code>); <code>412 Precondition Failed</code> — не совпал <code>If-Match</code> (ETag).</li>
+              <li><strong><code>502 Bad Gateway</code> vs <code>503 Service Unavailable</code> vs <code>504 Gateway Timeout</code>:</strong> <code>502</code> = апстрим вернул некорректный/неизвестный ответ (безопасный fallback в <code>BffGrpcErrorTranslator</code>); <code>503</code> = сервис временно перегружен, открыт Circuit Breaker или недоступен Redis для Web-сессий (отдаётся с <code>Retry-After</code>); <code>504</code> = истёк gRPC <code>DEADLINE_EXCEEDED</code> при вызове апстрима.</li>
+            </ul>
+          </div>
+
+          <div class="callout danger">
+            <div class="callout-title">Цепочка отказа: «200 OK с ошибкой внутри JSON» и слепые ретраи</div>
+            Если BFF маппит бизнес-ошибку <code>409 Conflict</code> или валидацию <code>422</code> в <code>500 Internal Server Error</code> (или наоборот, проксирует всё как <code>200 OK</code>), то: (1) клиентские retry-политики и Envoy начинают ретраить невалидный запрос (усиливая нагрузку при <code>500</code>); (2) SLO-алерты по 5xx срабатывают на пользовательские опечатки; (3) CDN и браузеры могут закэшировать <code>200 OK</code> с телом ошибки. Чёткий маппинг gRPC Status → HTTP Status в <code>BffErrors.cs</code> и <code>BffHttpResults.cs</code> делает поведение системы детерминированным для всех слоёв.
+          </div>
+
+          <details class="reveal-box">
+            <summary style="cursor:pointer; font-weight:640; color:var(--text);">Разбор для собеседования: Можно ли автоматически ретраить <code>504 Gateway Timeout</code> на <code>POST /orders/checkout</code>?</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> ответить «конечно, 504 — это же временная сетевая ошибка, её надо ретраить».</p>
+              <p><strong>Ответ Senior/Staff:</strong> <code>504 Gateway Timeout</code> — это состояние <strong>неопределённости</strong>: сервер мог успеть зафиксировать транзакцию в БД, и обрыв случился на обратном пути ответа. Слепой ретрай <code>POST</code> без <code>Idempotency-Key</code> приведёт к дублированию заказа и двойному списанию! Автоматический ретрай <code>504</code> на мутации допустим <strong>только</strong> если запрос защищён серверным ключом идемпотентности (<code>Idempotency-Key</code> с проверкой хеша payload), а сам ретрай ограничен exponential backoff + jitter и retry budget.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Core/ProductsFlow.Storefront.Application/Errors/BffErrors.cs" target="_blank" rel="noopener">BffErrors.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffHttpResults.cs" target="_blank" rel="noopener">BffHttpResults.cs</a>
+          </div>
+        </section>
+
+        <div class="chapter-footer">
+          <a class="btn" href="masstransit-deep-dive.html">← Глава 16: MassTransit</a>
+          <a class="btn btn-primary" href="security-auth-cryptography.html">Глава 18: Безопасность, Криптография и OAuth2/OIDC →</a>
+        </div>
+      </div>
+    </main>
+  </div>
+  <script src="assets/app.js"></script>
+</body>
+</html>

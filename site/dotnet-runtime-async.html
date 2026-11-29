@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>CLR, Память, GC и async/await — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="dotnet-runtime-async">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">03 · CLR &amp; Async</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Глава 03 · Внутреннее устройство рантайма .NET 10 (CoreCLR)</div>
+          <h1>CLR, Память, GC (Server + DATAS), <code>async/await</code> и многопоточность</h1>
+          <p class="hero-lead">
+            6 подробных тем о том, как реально исполняется асинхронный .NET-код на сервере: машина состояний <code>async</code>,
+            <code>ThreadPool</code> и Hill Climbing, <code>CancellationToken</code> и <code>TimeProvider</code>, C# 13 <code>Lock</code> и Single-Flight,
+            поколения кучи и <code>0x4B</code> в контейнерах, <code>SocketsHttpHandler</code> и HTTP/2.
+          </p>
+          <div class="toc">
+            <a href="#t3-1">3.1 Машина состояний async/await</a>
+            <a href="#t3-2">3.2 ThreadPool, Starvation и AsyncLocal</a>
+            <a href="#t3-3">3.3 CancellationToken и TimeProvider</a>
+            <a href="#t3-4">3.4 Lock, SemaphoreSlim, Single-Flight</a>
+            <a href="#t3-5">3.5 GC .NET 10, DATAS и 0x4B</a>
+            <a href="#t3-6">3.6 SocketsHttpHandler и HTTP/2</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 3.1 ==================== -->
+        <section class="topic" id="t3-1">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 3.1</span>
+            <h2>Как работает <code>async/await</code> под капотом и почему <code>.Result</code> / <code>.Wait()</code> убивают сервер</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Создаёт ли <code>async/await</code> новый поток? Как компилятор переписывает <code>async</code>-метод и чем отличаются <code>ExecutionContext</code> и <code>SynchronizationContext</code>?
+          </div>
+
+          <div class="theory-box">
+            <h4>State Machine и I/O Completion Ports (IOCP / epoll)</h4>
+            <ol>
+              <li><strong>Новый поток НЕ создаётся!</strong> Когда вызывается <code>await connection.OpenAsync()</code> или <code>await grpcClient.CheckoutAsync()</code>, драйвер регистрирует операцию в ядре ОС (<code>epoll</code> в Linux / <code>IOCP</code> в Windows) и <strong>немедленно возвращает текущий поток обратно в <code>ThreadPool</code></strong> обслуживать других пользователей. Пока пакет идёт по сети 50 мс — ни один поток ОС не занят!</li>
+              <li><strong>Конечный автомат (<code>IAsyncStateMachine</code>):</strong> Roslyn переписывает каждый <code>async</code>-метод в <code>struct</code>-автомат с полем <code>int &lt;&gt;1__state</code>, локальными переменными (перенесёнными в поля автомата) и методом <code>MoveNext()</code>. Если операция уже завершена синхронно (<code>awaiter.IsCompleted == true</code>), автомат идёт дальше без паузы и без аллокации в куче! Если нет — <code>struct</code> боксится в кучу, а продолжение (<code>MoveNext</code>) подписывается на завершение <code>Task</code>.</li>
+              <li><strong><code>ExecutionContext</code> vs <code>SynchronizationContext</code>:</strong>
+                <ul>
+                  <li><code>ExecutionContext</code> (несёт <code>AsyncLocal</code>, <code>Activity.Current</code> для OpenTelemetry, <code>CultureInfo</code>) пробрасывается <strong>всегда</strong> — благодаря этому <code>trace_id</code> не теряется после <code>await</code>.</li>
+                  <li><code>SynchronizationContext</code> отвечает за «на какой поток вернуться после <code>await</code>». В ASP.NET Core его <strong>нет</strong> (<code>null</code>), поэтому продолжение выполняется на любом свободном потоке <code>ThreadPool</code>. В библиотеках (<code>libs/*</code>) всё равно часто пишут <code>ConfigureAwait(false)</code>, чтобы код был безопасен в любом хосте.</li>
+                </ul>
+              </li>
+              <li><strong>Почему <code>.Result</code> / <code>.Wait()</code> (sync-over-async) — катастрофа:</strong> поток <code>ThreadPool</code> встаёт в блокирующее ожидание, пока другой поток <code>ThreadPool</code> должен выполнить продолжение <code>MoveNext()</code>. При исчерпании потоков в пуле система попадает в <strong>ThreadPool Starvation</strong> (или мгновенный Deadlock при наличии <code>SynchronizationContext</code>).</li>
+            </ol>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Grpc/BffGrpcCallExecutor.cs">backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Grpc/BffGrpcCallExecutor.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>// Честная асинхронная цепочка: Circuit Breaker -&gt; Retry Budget (только чтения) -&gt; gRPC call с deadline
+// Ни одного .Result / .Wait() — поток освобождается на всё время сетевого ожидания gRPC!
+public async Task&lt;BffOutcome&lt;T&gt;&gt; ExecuteReadAsync&lt;T&gt;(
+    string upstream,
+    Func&lt;CancellationToken, Task&lt;T&gt;&gt; call,
+    CancellationToken cancellationToken)
+{
+    retryBudget.RecordRequest();
+    // 1-я попытка + не более 1 повтора, если retryBudget.TryConsumeRetry() вернул true
+    // и ошибка — транзиентный Unavailable / DeadlineExceeded
+}</code></pre>
+          </div>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Grpc/BffGrpcCallExecutor.cs" target="_blank" rel="noopener">BffGrpcCallExecutor.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs" target="_blank" rel="noopener">RedisBffPublicCache.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 3.2 ==================== -->
+        <section class="topic" id="t3-2">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 3.2</span>
+            <h2><code>ThreadPool</code>, алгоритм Hill Climbing, Starvation и запрет <code>IHttpContextAccessor</code></h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Как <code>ThreadPool</code> в .NET решает, сколько потоков создать, почему CPU может быть 15%, а сайт висит 10 секунд, и при чём тут <code>AsyncLocal&lt;T&gt;</code>?
+          </div>
+
+          <div class="theory-box">
+            <h4>Как устроен .NET ThreadPool и почему растёт <code>dotnet.thread_pool.queue.length</code></h4>
+            <ul>
+              <li><strong>Стартовый минимум:</strong> <code>MinThreads</code> по умолчанию равен числу логических ядер контейнера (например, 2 или 4 в Kubernetes!). Первые 4 потока создаются мгновенно.</li>
+              <li><strong>Hill Climbing (инжекция новых потоков):</strong> если все <code>MinThreads</code> потоков заняты, <code>ThreadPool</code> НЕ создаёт 100 потоков сразу (чтобы не устроить context-switch thrashing) — он подкидывает <strong>примерно 1–2 новых потока в секунду</strong>! Поэтому если внезапно заблокировать 4 потока синхронным <code>redis.StringGet()</code> или <code>Task.Result</code>, все остальные запросы встают в очередь на секунды при почти пустом CPU!</li>
+              <li><strong>Почему в ProductsFlow запрещён <code>IHttpContextAccessor</code>:</strong> он хранит контекст в <code>AsyncLocal&lt;HttpContextHolder&gt;</code>, модифицируя <code>ExecutionContext</code> на старте и финише каждого HTTP-запроса (доп. аллокации при каждом <code>await</code>) и скрыто привязывая код к HTTP. Вместо него <code>OrderActorAccessor</code> читает типизированную фичу напрямую из <code>HttpContext.Features.Get&lt;IOrderActorFeature&gt;()</code> за <strong>O(1)</strong> и передаёт <code>Actor</code> явно в команду.</li>
+            </ul>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/services/Order/src/Hosts/ProductsFlow.Order.Host.Api/Authentication/OrderActorAccessor.cs">backend/services/Order/src/Hosts/ProductsFlow.Order.Host.Api/Authentication/OrderActorAccessor.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>public static (Actor Actor, string BearerToken)? ResolveOptional(HttpContext context)
+{
+    ArgumentNullException.ThrowIfNull(context);
+
+    // O(1) прямое чтение из HttpContext.Features без AsyncLocal / IHttpContextAccessor:
+    if (context.Features.Get&lt;IOrderActorFeature&gt;() is { } feature)
+    {
+        return (feature.Actor, feature.BearerToken);
+    }
+    // ...
+}</code></pre>
+          </div>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Hosts/ProductsFlow.Order.Host.Api/Authentication/OrderActorAccessor.cs" target="_blank" rel="noopener">OrderActorAccessor.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs" target="_blank" rel="noopener">BffConcurrencyLimiter.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 3.3 ==================== -->
+        <section class="topic" id="t3-3">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 3.3</span>
+            <h2>Кооперативная отмена (<code>CancellationToken</code>) и тестируемое время (<code>TimeProvider</code> .NET 8–10)</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Что происходит в PostgreSQL и gRPC при пробросе <code>CancellationToken</code>, когда его НЕЛЬЗЯ пробрасывать, и зачем в .NET 8–10 появился встроенный <code>TimeProvider</code>?
+          </div>
+
+          <div class="theory-box">
+            <h4>Отмена запросов и управление временем без <code>Thread.Sleep</code></h4>
+            <ul>
+              <li><strong>Кооперативная отмена:</strong> в .NET потоки нельзя принудительно убить извне (<code>Thread.Abort</code> удалён, так как оставляет повреждённые локи и память). Вместо этого все I/O-методы принимают <code>CancellationToken</code>: при закрытии вкладки браузера (<code>HttpContext.RequestAborted</code>) или истечении gRPC deadline драйвер Npgsql шлёт PostgreSQL пакет отмены запроса, мгновенно разгружая БД.</li>
+              <li><strong>Нюанс на точке коммита:</strong> если клиент оборвал соединение в момент записи заказа, отмена прямо внутри финального <code>CommitAsync</code> создаёт неопределённость (транзакция могла успеть закоммититься). Защита — идемпотентность (<code>Idempotency-Key</code>) и короткий <code>CommandTimeout</code>.</li>
+              <li><strong><code>TimeProvider</code> (.NET 8–10):</strong> вместо жёстких вызовов <code>DateTimeOffset.UtcNow</code> и <code>Task.Delay</code>, которые делают тесты медленными и флаки, сервисы принимают системную абстракцию <code>TimeProvider</code> (<code>TimeProvider.System</code> в проде, <code>FakeTimeProvider</code> в тестах). Это позволяет за <strong>1 миллисекунду</strong> проверить 15-секундное открытие <code>CircuitBreaker</code>, 10-секундное скользящее окно <code>BffRetryBudget</code> или 7-дневную компактизацию ключей идемпотентности!</li>
+            </ul>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/libs/ProductsFlow.Kernel.Platform/Resilience/ProductsFlowCircuitBreaker.cs">backend/libs/ProductsFlow.Kernel.Platform/Resilience/ProductsFlowCircuitBreaker.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>// TimeProvider позволяет в unit-тестах мгновенно «перемотать» 15 секунд BreakDuration
+// без единого Task.Delay / Thread.Sleep!
+public sealed class ProductsFlowCircuitBreaker(
+    int failureThreshold,
+    TimeSpan breakDuration,
+    TimeProvider? timeProvider = null)
+{
+    private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
+    // var now = clock.GetUtcNow();
+}</code></pre>
+          </div>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Resilience/ProductsFlowCircuitBreaker.cs" target="_blank" rel="noopener">ProductsFlowCircuitBreaker.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Resilience/BffRetryBudget.cs" target="_blank" rel="noopener">BffRetryBudget.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 3.4 ==================== -->
+        <section class="topic" id="t3-4">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 3.4</span>
+            <h2>Синхронизация: C# 13 <code>System.Threading.Lock</code>, <code>SemaphoreSlim</code>, <code>Interlocked</code> и Single-Flight</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Почему нельзя писать <code>await</code> внутри <code>lock</code>? Чем новый C# 13 <code>System.Threading.Lock</code> лучше <code>lock(object)</code>, и как реализовать Single-Flight без гонок?
+          </div>
+
+          <div class="theory-box">
+            <h4>Выбор правильного примитива синхронизации в .NET 10</h4>
+            <div class="table-wrap" style="margin:10px 0 0;">
+              <table>
+                <thead>
+                  <tr><th>Примитив</th><th>Поддерживает <code>await</code>?</th><th>Механика</th><th>Где применён в ProductsFlow</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><code>Interlocked</code></td><td>Нет (атомарная CPU-инструкция)</td><td>Lock-free CAS / <code>LOCK XADD</code> на уровне процессора (~5 нс).</td><td>Счётчики метрик и отказов.</td></tr>
+                  <tr><td><code>System.Threading.Lock</code> (C# 13)</td><td>Нет (привязан к потоку)</td><td>Специализированный лёгкий lock вместо <code>Monitor</code> на <code>object</code> — меньше памяти, выше скорость.</td><td><code>BffRetryBudget</code> (очистка скользящего окна в памяти за наносекунды).</td></tr>
+                  <tr><td><code>SemaphoreSlim</code></td><td><strong>Да</strong> (<code>WaitAsync(ct)</code>)</td><td>Не привязан к потоку — безопасно ограничивает параллелизм вокруг <code>await</code>.</td><td><code>BffConcurrencyLimiter</code> (Bulkhead-семафоры Catalog/Customer/Checkout).</td></tr>
+                  <tr><td><code>ConcurrentDictionary + Lazy&lt;Task&gt;</code></td><td><strong>Да</strong> (Request Coalescing)</td><td>Гарантирует ровно 1 запуск <code>factory</code> на ключ при N параллельных потоках.</td><td><code>RedisBffPublicCache</code> и <code>KeycloakBffTokenExchangeClient</code> (Single-Flight).</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs">backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>// Паттерн Single-Flight: 100 параллельных cache miss по одному ключу делают ровно 1 вызов factory!
+// LazyThreadSafetyMode.ExecutionAndPublication гарантирует, что фабрика запустится 1 раз,
+// даже если GetOrAdd создал два Lazy-объекта в гонке.
+var lazy = inflight.GetOrAdd(
+    cacheKey,
+    _ =&gt; new Lazy&lt;Task&lt;object?&gt;&gt;(
+        async () =&gt;
+        {
+            var (outcome, ttl) = await factory(cancellationToken);
+            if (outcome.IsSuccess &amp;&amp; ttl is { } validTtl &amp;&amp; validTtl &gt; TimeSpan.Zero)
+            {
+                await TryWriteAsync(cacheKey, outcome.Value!, validTtl);
+            }
+            return outcome;
+        },
+        LazyThreadSafetyMode.ExecutionAndPublication));
+
+try
+{
+    return (BffOutcome&lt;T&gt;)(await lazy.Value)!;
+}
+finally
+{
+    // Удаляем строго пару (key, lazy), чтобы не стереть более новый in-flight вызов!
+    inflight.TryRemove(new KeyValuePair&lt;string, Lazy&lt;Task&lt;object?&gt;&gt;&gt;(cacheKey, lazy));
+}</code></pre>
+          </div>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs" target="_blank" rel="noopener">RedisBffPublicCache.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Resilience/BffRetryBudget.cs" target="_blank" rel="noopener">BffRetryBudget.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Auth/KeycloakBffTokenExchangeClient.cs" target="_blank" rel="noopener">KeycloakBffTokenExchangeClient.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 3.5 ==================== -->
+        <section class="topic" id="t3-5">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 3.5</span>
+            <h2>Устройство GC .NET 10 (Gen0/1/2, LOH, POH), Server GC, DATAS и <code>0x4B</code> в контейнерах</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Как работает сборщик мусора .NET, чем отличаются <code>gcServer=1</code> и <code>gcServer=0</code>, зачем нужен DATAS и почему в Dockerfile ProductsFlow стоит <code>0x4B</code>?
+          </div>
+
+          <div class="theory-box">
+            <h4>Поколения памяти, LOH/POH и выживание в cgroups Kubernetes</h4>
+            <ul>
+              <li><strong>Small Object Heap (SOH):</strong>
+                <ul>
+                  <li><strong>Gen0</strong> — новорождённые объекты (DTO, строки запроса); собирается за доли миллисекунды, почти всё умирает здесь.</li>
+                  <li><strong>Gen1</strong> — буфер между короткоживущими и долгоживущими объектами.</li>
+                  <li><strong>Gen2</strong> — кэши, синглтоны, статики; полная сборка дорогая и в худшем случае вызывает блокирующую STW-паузу.</li>
+                </ul>
+              </li>
+              <li><strong>LOH (Large Object Heap, объекты ≥ 85 000 байт):</strong> собирается только вместе с Gen2 и <em>не компактизируется</em> по умолчанию (риск фрагментации — поэтому для больших буферов используют <code>ArrayPool&lt;byte&gt;.Shared</code> или потоковый <code>MultipartReader</code> в Catalog).</li>
+              <li><strong>POH (Pinned Object Heap):</strong> отдельная область для закреплённых сетевых буферов Kestrel/Npgsql, чтобы они не фрагментировали SOH.</li>
+              <li><strong><code>DOTNET_gcServer=1</code> + <code>DATAS</code> vs <code>DOTNET_gcServer=0</code>:</strong> для долгоживущих API/воркеров включён <strong>Server GC + DATAS</strong> (высокий throughput + динамическое сжатие кучи при спаде трафика) с жёстким потолком managed heap <code>0x4B</code> (75% в hex → 25% резерв под нативную память JIT/TLS/стеков против OOMKill Exit 137). А для одноразового короткоживущего <strong>Migrator Job</strong> в <code>Dockerfile</code> осознанно задан <code>DOTNET_gcServer=0</code> (Workstation GC) — он запускается быстрее и потребляет минимум RAM!</li>
+            </ul>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/services/Order/Dockerfile">backend/services/Order/Dockerfile</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code># Долгоживущий API: Server GC + DATAS + 75% (0x4B hex) потолок кучи от cgroup memory limit
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS api
+ENV DOTNET_gcServer=1
+ENV DOTNET_GCDynamicAdaptationMode=1
+ENV DOTNET_GCHeapHardLimitPercent=0x4B
+USER $APP_UID
+
+# Короткоживущий K8s PreSync Migrator Job: лёгкий runtime:10.0 + Workstation GC (gcServer=0)
+FROM mcr.microsoft.com/dotnet/runtime:10.0 AS migrator
+ENV DOTNET_gcServer=0</code></pre>
+          </div>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/Dockerfile" target="_blank" rel="noopener">Order/Dockerfile</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/Dockerfile" target="_blank" rel="noopener">Storefront/Dockerfile</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/Dockerfile" target="_blank" rel="noopener">Catalog/Dockerfile</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 3.6 ==================== -->
+        <section class="topic" id="t3-6">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 3.6</span>
+            <h2><code>HttpClientFactory</code>, <code>SocketsHttpHandler</code>, Socket Exhaustion и HTTP/2</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Что сломается при <code>using var client = new HttpClient()</code> на каждый запрос, что сломается при вечном <code>static HttpClient</code> в Kubernetes, и как настроить HTTP/2 для gRPC?
+          </div>
+
+          <div class="theory-box">
+            <h4>TCP-сокеты, <code>TIME_WAIT</code>, DNS Pinning и HTTP/2 потоки</h4>
+            <ul>
+              <li><strong>Ловушка 1 — <code>new HttpClient()</code> на каждый запрос (Socket Exhaustion):</strong> закрытый TCP-сокет не освобождается мгновенно — по RFC 9293 ядро держит его в состоянии <code>TIME_WAIT</code> 60–240 секунд. Под нагрузкой 500 RPS локальные эфемерные порты (~28 000 в Linux) заканчиваются за минуту, и сервис начинает падать с <code>SocketException: Cannot assign requested address</code>.</li>
+              <li><strong>Ловушка 2 — вечный <code>static HttpClient</code> без ротации (DNS Pinning):</strong> если в Kubernetes пересоздался под апстрима или сменился IP сервиса, вечное Keep-Alive TCP-соединение продолжит слать запросы на старый адрес.</li>
+              <li><strong>Правильное решение в .NET 10:</strong> использовать <code>IHttpClientFactory</code> или долгоживущий <code>SocketsHttpHandler</code> с <code>PooledConnectionLifetime = TimeSpan.FromMinutes(2..5)</code> (соединения переиспользуются, но плавно переоткрываются с обновлением DNS).</li>
+              <li><strong>Настройка для gRPC поверх HTTP/2:</strong> одно HTTP/2 соединение имеет лимит одновременных потоков (обычно <code>MAX_CONCURRENT_STREAMS = 100</code>). Флаг <code>EnableMultipleHttp2Connections = true</code> позволяет <code>SocketsHttpHandler</code> автоматически открывать дополнительные HTTP/2 соединения при превышении лимита, а <code>KeepAlivePingDelay</code> / <code>KeepAlivePingTimeout</code> мгновенно обнаруживают «молча умершие» TCP-каналы за балансировщиком.</li>
+            </ul>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Grpc/BffGrpcChannelFactory.cs">backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Grpc/BffGrpcChannelFactory.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>var handler = new SocketsHttpHandler
+{
+    PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
+    KeepAlivePingDelay = TimeSpan.FromSeconds(60),
+    KeepAlivePingTimeout = TimeSpan.FromSeconds(30),
+    EnableMultipleHttp2Connections = true
+};
+// Канал GrpcChannel потокобезопасен и регистрируется как Singleton (1 на апстрим),
+// мультиплексируя тысячи параллельных gRPC-вызовов без Socket Exhaustion.</code></pre>
+          </div>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Grpc/BffGrpcChannelFactory.cs" target="_blank" rel="noopener">BffGrpcChannelFactory.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.CatalogClient/KeycloakOrderCatalogTokenProvider.cs" target="_blank" rel="noopener">KeycloakOrderCatalogTokenProvider.cs</a>
+          </div>
+        </section>
+
+        <div class="chapter-footer">
+          <a class="btn" href="csharp-fundamentals.html">← Глава 02: Язык C# 13/14</a>
+          <a class="btn btn-primary" href="csharp-linq-collections-generics.html">Глава 04: Коллекции, Generics, LINQ и JSON →</a>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

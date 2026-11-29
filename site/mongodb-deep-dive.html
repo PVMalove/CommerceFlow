@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>MongoDB: BSON, Индексы, WiredTiger и Watermark Read-Model — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="mongodb-deep-dive">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">08 · MongoDB</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Глава 08 · Документная Read-Model сервиса Inventory</div>
+          <h1>MongoDB: BSON, WiredTiger, Индексы, Atomic Watermark Upsert и <code>MongoDB.Driver 3.x</code></h1>
+          <p class="hero-lead">
+            6 подробных тем по MongoDB на примере реальной документной Read-модели <code>Inventory</code>:
+            моделирование документов (Embedding vs Referencing), движок WiredTiger и Read/Write Concerns,
+            атомарный Watermark-Upsert для идемпотентности при Kafka <code>at-least-once</code>,
+            гонка кода <code>11000</code>, ленивый Singleton <code>IMongoClient</code> и идемпотентное создание индексов.
+          </p>
+          <div class="toc">
+            <a href="#t8-1">8.1 Документная модель и BSON (Embedding vs Ref)</a>
+            <a href="#t8-2">8.2 WiredTiger, WriteConcern и ReadPreference</a>
+            <a href="#t8-3">8.3 Atomic Watermark Upsert и код 11000</a>
+            <a href="#t8-4">8.4 Индексы MongoDB (ESR, Compound, TTL)</a>
+            <a href="#t8-5">8.5 Singleton IMongoClient и ValidateOnBuild</a>
+            <a href="#t8-6">8.6 Когда MongoDB хороша, а когда нужен SQL</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 8.1 ==================== -->
+        <section class="topic" id="t8-1">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 8.1</span>
+            <h2>Документная модель BSON: Embedding vs Referencing и лимит 16 МБ</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Что такое BSON, когда вложенные массивы (Embedding) лучше ссылок (Referencing), и почему «безгранично растущий массив» внутри документа — главный антипаттерн MongoDB?
+          </div>
+
+          <div class="theory-box">
+            <h4>Бинарный формат BSON, анатомия <code>ObjectId</code> и паттерны моделирования</h4>
+            <p>
+              <strong>BSON (Binary JSON)</strong> — не просто «сжатый JSON», а типизированный бинарный формат с little-endian кодированием, оптимизированный под быстрый обход полей (traversability).
+              Каждый BSON-документ начинается с 4-байтового <code>int32</code> общей длины, далее идут элементы вида <code>[1 байт типа][null-terminated UTF-8 имя поля][значение]</code> и завершающий байт <code>0x00</code>.
+              Строки, массивы и вложенные документы содержат явный префикс длины: движку не нужно парсить вложенный блок посимвольно, чтобы перепрыгнуть к следующему полю (O(1) skip).
+              BSON нативно поддерживает <code>Int32</code>, <code>Int64</code>, <code>DateTime</code> (UTC мс с эпохи Unix), <code>Decimal128</code> (IEEE 754-2008 для точных денег без ошибок <code>double</code>), <code>BinData</code> (включая <code>UUID</code> subtype 0x04 — стандарт <code>MongoDB.Driver 3.x</code>) и 12-байтовый <strong><code>ObjectId</code></strong> (4 байта Unix-секунд + 5 байт случайного значения процесса + 3 байта инкрементального счётчика, что даёт грубую сортировку по времени создания).
+            </p>
+            <div class="formula">
+              Формат BSON: [int32 total_size (LE)] [byte type][cstring key\0][payload] ... [0x00]  |  Макс. документ: 16 777 216 байт (16 МБ)<br />
+              ObjectId (12 байт): [4B Unix Timestamp (BE)] [5B Random (Machine+PID)] [3B Inc Counter]  →  монотонность + без координатора
+            </div>
+            <ul>
+              <li><strong>Жёсткий лимит 16 МБ на документ:</strong> ограничивает максимальный размер одного BSON-объекта в памяти и в одной записи Oplog (для бинарников &gt; 16 МБ существует GridFS, но в продакшене для файлов используют S3/MinIO). Имена полей повторяются в <em>каждом</em> документе, поэтому в коллекциях на сотни миллионов записей чрезмерно длинные имена полей раздувают Working Set до сжатия на диске.</li>
+              <li><strong>Embedding vs Referencing:</strong> базовое правило MongoDB — <em>«данные, читаемые вместе в 95% запросов, хранятся вместе»</em>. В <code>Inventory</code> документ <code>inventory_reservation_views</code> встраивает массив позиций резерва <code>lines</code> (связь <strong>1:Few</strong> — обычно 1–20 SKU в заказе), обеспечивая чтение за <strong>1 индексный поиск без <code>$lookup</code></strong>.</li>
+              <li><strong>Антипаттерн Unbounded Array (1:Squillions):</strong> нельзя встраивать в документ растущую без лимита историю событий, комментариев или логов. При каждом <code>$push</code> WiredTiger переписывает документ целиком в памяти и журнале, при наличии Multikey-индекса перестраивает записи индекса, рабочий набор (Working Set) вытесняет горячие данные из RAM, и в итоге документ упирается в 16 МБ.</li>
+            </ul>
+
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr><th>Кардинальность связи</th><th>Паттерн в MongoDB</th><th>Пример и обоснование</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong>1 : Few</strong> (до ~50–100)</td><td><strong>Embedding</strong> (вложенный массив)</td><td><code>inventory_reservation_views.lines</code> — атомарное чтение и запись за 1 операцию.</td></tr>
+                  <tr><td><strong>1 : Many</strong> (сотни / тысячи)</td><td><strong>Referencing</strong> + <strong>Extended Reference</strong></td><td>Отдельная коллекция + дублирование 2–3 неизменяемых полей (<code>sku</code>, <code>title</code>) для избежания <code>$lookup</code>.</td></tr>
+                  <tr><td><strong>1 : Squillions</strong> (миллионы)</td><td><strong>Child → Parent Ref</strong> или <strong>Bucket Pattern</strong></td><td>Телеметрия/логи: группировка по 100–500 записей в «корзину» на час, чтобы сократить число документов и размер индекса в 100×.</td></tr>
+                  <tr><td><strong>Большой документ с редкими полями</strong></td><td><strong>Subset Pattern</strong></td><td>В основном документе — только топ-10 отзывов; остальные — в отдельной коллекции (экономит RAM кэша WiredTiger).</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: почему <code>$lookup</code> в Aggregation Pipeline — опасная замена SQL JOIN в highload?</summary>
+            <div class="reveal-body">
+              <p>
+                <code>$lookup</code> выполняет по сути <strong>Nested Loop Join</strong>: для каждого входного документа делается отдельный запрос к внешней коллекции (если на поле <code>foreignField</code> нет индекса — это полный <code>COLLSCAN</code> на каждую строку, O(N × M)!).
+                Кроме того, результат <code>$lookup</code> встраивается как массив внутрь промежуточного документа в памяти и ограничен тем же <strong>16 МБ лимитом BSON</strong>. Если ваши запросы постоянно требуют 3–4 <code>$lookup</code> — модель данных спроектирована не под документную БД либо вам нужен PostgreSQL.
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/Documents/InventoryReadDocuments.cs" target="_blank" rel="noopener">InventoryReadDocuments.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/Documents/MongoBsonDocuments.cs" target="_blank" rel="noopener">MongoBsonDocuments.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 8.2 ==================== -->
+        <section class="topic" id="t8-2">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 8.2</span>
+            <h2>Движок WiredTiger, Replica Set, <code>WriteConcern</code> и <code>ReadConcern</code></h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Как работают уровни блокировок в WiredTiger, чем отличается <code>w: 1</code> от <code>w: "majority"</code> и можно ли потерять данные при failover Primary?
+          </div>
+
+          <div class="theory-box">
+            <h4>Внутренности WiredTiger (MVCC, Cache Eviction, Journal, Checkpoints) и Oplog Replica Set</h4>
+            <p>
+              <strong>WiredTiger</strong> — основной движок хранения MongoDB, построенный на B-Tree с <strong>MVCC-снимками и оптимистичным контролем конкурентности на уровне документа (Document-Level Concurrency)</strong>.
+              Вместо тяжёлых блокировок коллекции два потока могут одновременно изменять разные документы одной коллекции; если два потока столкнулись на одном документе, WiredTiger возвращает внутренний <code>WriteConflict</code> и прозрачно повторяет операцию.
+            </p>
+            <ul>
+              <li><strong>WiredTiger Cache и Eviction Pressure:</strong> по умолчанию кэш занимает <code>max(50% × (RAM - 1 ГБ), 256 МБ)</code> и хранит страницы в <em>несжатом</em> виде (на диске коллекции сжимаются <code>snappy</code> или <code>zstd</code>, а индексы используют prefix compression). Когда доля «грязных» (изменённых) страниц превышает <strong>5%</strong>, включаются фоновые потоки вытеснения; при достижении <strong>20% dirty</strong> (или 95% заполнения кэша) вытеснением начинают заниматься <em>сами рабочие потоки приложения</em> — латентность резко подскакивает в десятки раз!</li>
+              <li><strong>Durability (Checkpoints + Write-Ahead Journal):</strong> раз в 60 секунд WiredTiger снимает консистентный <strong>Checkpoint</strong> всех изменённых страниц на диск (Copy-on-Write без перезаписи старых блоков). Между чекпоинтами все записи попадают в сжатый WAL-журнал (<code>journal</code>), который сбрасывается на диск каждые <strong>50–100 мс</strong> (либо немедленно, если клиент указал <code>j: true</code>).</li>
+              <li><strong>Oplog (<code>local.oplog.rs</code>) и репликация:</strong> каждая запись на Primary атомарно фиксирует идемпотентную операцию в кольцевой коллекции <code>oplog</code>. Secondary-ноды непрерывно вытягивают (tail) новые записи Oplog и применяют их в параллельных батчах. Если Secondary отстала дольше окна хранения Oplog (например, была выключена на 48 часов при 24-часовом Oplog), она проваливается в статус <code>RECOVERING</code> и требует полного <strong>Initial Sync</strong>.</li>
+            </ul>
+            <div class="formula">
+              Пороги WiredTiger Cache: eviction_target = 80% | eviction_trigger = 95% (app stall) | dirty_trigger = 5% (bg) → 20% (app stall)<br />
+              Вторая половина RAM хоста обязательна для OS Filesystem Cache (сжатые блоки данных с диска перед декомпрессией в WT Cache).
+            </div>
+
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr><th>Комбинация WriteConcern + ReadConcern</th><th>Защита от потери при Failover</th><th>Защита от чтения откаченных данных (Dirty Read)</th><th>Цена по латентности</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><code>w: 1</code> + <code>readConcern: "local"</code></td><td><strong>Нет</strong> (откат при падении Primary до репликации)</td><td><strong>Нет</strong> (читает незафиксированное большинством)</td><td>Минимальная (1 локальный RTT)</td></tr>
+                  <tr><td><code>w: "majority", j: true</code> + <code>readConcern: "local"</code></td><td><strong>Да</strong> (запись на кворуме в журнале)</td><td>Нет (может прочитать чужую <code>w: 1</code> запись до отката)</td><td>+1 RTT до ближайшей Secondary</td></tr>
+                  <tr><td><code>w: "majority", j: true</code> + <code>readConcern: "majority"</code></td><td><strong>Да</strong> (дефолт в MongoDB 5.0+ для <code>w</code>)</td><td><strong>Да</strong> (читает только majority-committed snapshot)</td><td>+1 RTT на запись; чтение из кэша снимков</td></tr>
+                  <tr><td><code>w: "majority"</code> + <code>readConcern: "linearizable"</code></td><td><strong>Да</strong></td><td><strong>Да</strong> + исключает stale read от изолированного Primary</td><td>Высокая (+1 RTT кворумная проверка на каждый read)</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="callout warn">
+            <div class="callout-title">Production Failure Mode: ловушка топологии PSA (Primary-Secondary-Arbiter)</div>
+            Многие экономят на третьем сервере данных и ставят 3-нодовый Replica Set в конфигурации <strong>Primary + Secondary + Arbiter</strong>. Если единственная Secondary-нода уходит на перезагрузку, Arbiter данных не хранит — <strong>majority commit point замирает</strong>! WiredTiger вынужден удерживать в RAM всю историю версий с момента заморозки, кэш заполняется dirty-страницами на 100%, и кластер полностью останавливает приём записей (<em>Cache Pressure Stall</em>). В продакшене всегда используйте полноценный <strong>PSS (3 ноды с данными)</strong>.
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: если мы настроили <code>ReadPreference = secondaryPreferred</code>, что может пойти не так при обновлении документа?</summary>
+            <div class="reveal-body">
+              <p>
+                Во-первых, вы теряете гарантию <strong>Read-Your-Writes</strong>: клиент записал обновление на Primary и через 5 мс прочитал старую версию со слегка отставшей Secondary.
+                Во-вторых, если на Secondary произошёл кратковременный скачок replication lag, запросы со Secondary будут отдавать устаревшие данные (для ограничения лага задают <code>maxStalenessSeconds</code> ≥ 90s).
+                В-третьих, при сбое Secondary весь её трафик чтения резко переключится на Primary и может перегрузить его, если Primary не имел запаса мощности.
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/InventoryMongoOptions.cs" target="_blank" rel="noopener">InventoryMongoOptions.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/Inject.cs" target="_blank" rel="noopener">ReadModel.MongoDb/Inject.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 8.3 ==================== -->
+        <section class="topic" id="t8-3">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 8.3</span>
+            <h2>Атомарный Watermark-Upsert и обработка гонки <code>DuplicateKey (11000)</code></h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Из Kafka пришли события проекции версии 5, а затем (после ретрая/ребаланса) устаревшее событие версии 3. Как не перезатереть новое состояние в MongoDB старым?
+          </div>
+
+          <div class="theory-box">
+            <h4>Идемпотентная проекция на базе однодокументной атомарности без распределённых транзакций</h4>
+            <p>
+              В MongoDB любая операция модификации <strong>одного документа</strong> (<code>UpdateOne</code>, <code>ReplaceOne</code>, <code>FindOneAndUpdate</code>) всегда выполняется <strong>строго атомарно</strong> — даже если обновляется 20 вложенных полей и массивов.
+              В сервисе <code>Inventory</code> консьюмер Kafka получает события с гарантией <code>at-least-once</code>: после ребаланса или ретрая сообщения могут дублироваться или прийти с нарушением порядка версий.
+              Вместо антипаттерна <em>Read-Modify-Write</em> (сначала <code>Find</code>, в C# проверить <code>if (doc.Version &lt; incoming)</code>, затем <code>Replace</code> — классическая гонка TOCTOU!), <code>MongoInventoryReadModelStore</code> делегирует проверку версии самому движку MongoDB в одном атомарном вызове:
+            </p>
+            <div class="formula">
+              Filter: { _id: productId, projection_version: { $lt: incomingVersion } }   +   UpdateOptions { IsUpsert = true }
+            </div>
+            <ol>
+              <li><strong>Случай 1 — документа ещё нет:</strong> фильтр не находит совпадения → срабатывает <code>Upsert</code> → MongoDB вставляет новый документ с <code>_id = productId</code> и <code>projection_version = incomingVersion</code>.</li>
+              <li><strong>Случай 2 — в БД старая версия (например, 3 &lt; 5):</strong> фильтр совпадает → MongoDB атомарно обновляет документ до версии 5.</li>
+              <li><strong>Случай 3 — в БД уже новая или равная версия (5 &gt;= 3):</strong> фильтр <em>не совпадает</em> (потому что <code>5 &lt; 3</code> ложно) → из-за <code>IsUpsert = true</code> MongoDB пытается вставить новый документ с тем же <code>_id = productId</code> → уникальный индекс <code>_id_</code> мгновенно отклоняет вставку с <strong><code>MongoWriteException</code>, код <code>11000</code> (DuplicateKey)</strong>!</li>
+              <li><strong>Случай 4 — гонка двух параллельных потоков при первом создании:</strong> оба не нашли документ и оба пошли в <code>Upsert</code>; один выиграл, второй получил код <code>11000</code>. Адаптер перехватывает <code>11000</code> (а при параллельной вставке более свежей версии может повторить операцию или штатно пропустить устаревшее событие как idempotent no-op).</li>
+            </ol>
+            <p>
+              <strong>Почему не многодокументные ACID-транзакции MongoDB?</strong> Начиная с MongoDB 4.0/4.2 поддерживаются multi-document транзакции (через WiredTiger snapshots), но они существенно дороже однодокументного upsert: все изменения транзакции должны помещаться в ограниченный буфер Oplog (до 16 МБ на запись до 4.2, chunked позже), удерживают WiredTiger snapshot (провоцируя cache pressure), ограничены по умолчанию 60 секундами и дают 2–5× больше CPU/latency overhead. В проекциях Read-Model однодокументная атомарность с watermark-фильтром выигрывает на порядок.
+            </p>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs">backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>// Атомарный watermark-upsert защищает Read-Model от out-of-order и дублей Kafka at-least-once:
+private const int DuplicateKeyErrorCode = 11000;
+// Filter: Builders&lt;BsonDocument&gt;.Filter.And(
+//     Eq("_id", productId),
+//     Lt("projection_version", incomingVersion))
+// При гонке или более старой версии код 11000 безопасно игнорируется!</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: есть ли тонкий edge-case при перехвате кода <code>11000</code> в watermark-upsert?</summary>
+            <div class="reveal-body">
+              <p>
+                <strong>Да!</strong> Представьте, что документа ещё не существует, и два потока одновременно получили события <strong>версии 3</strong> и <strong>версии 5</strong>.
+                Оба не находят документ и идут в ветку <code>insert</code>. Поток с версией 3 успевает вставить документ на 1 мс раньше, и поток с <strong>версией 5</strong> получает <code>11000 DuplicateKey</code>!
+                Если поток с версией 5 <em>просто проигнорирует</em> <code>11000</code>, в БД останется версия 3 вместо 5!
+                <strong>Правильное решение:</strong> при получении <code>11000</code> на watermark-upsert выполнить ровно <strong>1 повторный обычный <code>UpdateOne</code> (без upsert)</strong> с тем же фильтром <code>_id == id AND projection_version &lt; incomingVersion</code> (либо ретраить <code>Upsert</code> 1 раз): если в БД действительно версия 3, обновление до 5 пройдёт; если в БД уже версия ≥ 5, <code>MatchedCount == 0</code> подтвердит, что событие действительно устарело.
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs" target="_blank" rel="noopener">MongoInventoryReadModelStore.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Messaging.Kafka/InventoryKafkaEventProcessor.cs" target="_blank" rel="noopener">InventoryKafkaEventProcessor.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 8.4 ==================== -->
+        <section class="topic" id="t8-4">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 8.4</span>
+            <h2>Индексы MongoDB: правило ESR, Compound, TTL-индексы и идемпотентный <code>EnsureIndexesAsync</code></h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Как работают индексы в MongoDB (включая TTL-индексы для автоматической очистки документов) и где правильно вызывать <code>Indexes.CreateManyAsync</code>?
+          </div>
+
+          <div class="theory-box">
+            <h4>Правило ESR (Equality-Sort-Range), Multikey-индексы, диагностика <code>explain()</code> и TTL-очистка</h4>
+            <p>
+              В MongoDB (WiredTiger) индексы реализованы как B-Tree со сжатием префиксов ключей и обязательным уникальным индексом <code>_id_</code> на каждой коллекции.
+              Как и в реляционных СУБД, составной индекс (Compound Index) работает только по левому префиксу и проектируется по строгому правилу <strong>ESR</strong>:
+            </p>
+            <ol>
+              <li><strong>E — Equality (равенство):</strong> первыми идут поля с точным совпадением (<code>status: "Reserved"</code>, <code>warehouseId: "msk-1"</code>). Они мгновенно сужают диапазон B-Tree до узкой ветки.</li>
+              <li><strong>S — Sort (сортировка):</strong> следующими идут поля из <code>.sort({ updatedAt: -1 })</code>. Тогда документы уже физически упорядочены в индексе — MongoDB отдаёт результат потоково без блокирующей стадии <code>SORT</code> в памяти (которая по умолчанию ограничена <strong>32 МБ RAM</strong> и падает с ошибкой, если не задан <code>allowDiskUse: true</code>).</li>
+              <li><strong>R — Range (диапазон):</strong> последними идут <code>$gt</code>, <code>$lt</code>, <code>$in</code> (при большом списке), <code>$ne</code>. Если поставить Range <em>перед</em> Sort (например, <code>{ available: 1, updatedAt: -1 }</code> для <code>available &gt; 0 ORDER BY updatedAt DESC</code>), порядок по <code>updatedAt</code> разрушается, и MongoDB вынуждена считывать все подходящие документы и сортировать их в RAM!</li>
+            </ol>
+            <div class="formula">
+              Запрос: find({ warehouse_id: "msk-1", available: { $gt: 0 } }).sort({ updated_at: -1 }).limit(50)<br />
+              Плохой индекс (E→R→S): { warehouse_id: 1, available: 1, updated_at: -1 } → IXSCAN + blocking SORT в памяти (риск 32 МБ OOM)<br />
+              Правильный индекс (E→S→R): { warehouse_id: 1, updated_at: -1, available: 1 } → потоковый IXSCAN без стадии SORT!
+            </div>
+            <ul>
+              <li><strong>Multikey-индексы на массивах:</strong> если индексируемое поле — массив из 15 элементов, MongoDB создаст <strong>15 индексных записей</strong>, указывающих на один документ. Жёсткое ограничение: составной индекс может содержать <strong>не более одного поля-массива</strong> (иначе возникнет декартов взрыв записей индекса).</li>
+              <li><strong>Covered Queries и Partial / Sparse индексы:</strong> если все поля в фильтре и проекции (при явном <code>_id: 0</code>) входят в индекс, MongoDB выполняет запрос целиком из индекса (<code>totalDocsExamined: 0</code> в <code>explain("executionStats")</code>). Для фильтрации подмножества документов используйте <strong>Partial Indexes</strong> (<code>partialFilterExpression</code>) — они заменяют устаревшие Sparse-индексы, экономят RAM и не индексируют ненужные статусы.</li>
+              <li><strong>TTL-индексы:</strong> индекс по полю типа <code>BsonDateTime</code> (или массиву дат) с параметром <code>ExpireAfter</code>. Фоновый поток <code>TTLMonitor</code> просыпается каждые <strong>60 секунд</strong> и удаляет истёкшие документы батчами. Важно: это <em>не мгновенное</em> истечение (документ может оставаться видимым ещё 60+ секунд под нагрузкой — бизнес-логика всё равно обязана проверять <code>expiresAt &gt; now</code>!), а если записать дату как ISO-строку вместо <code>Date</code>, TTL просто не сработает!</li>
+              <li><strong>Где создавать индексы:</strong> создание индекса на большой коллекции в MongoDB 4.2+ выполняется в две фазы (гибридный build без длительной блокировки коллекции, с коротким lock в начале и конце), но всё равно создаёт серьёзную нагрузку на I/O и CPU. В ProductsFlow метод <code>EnsureIndexesAsync()</code> вынесен в <code>IInventoryReadModelSchemaInitializer</code> и вызывается строго из <strong><code>Inventory.Host.Migrator</code></strong> (K8s PreSync Job), а не в конструкторе API-подов.</li>
+            </ul>
+
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr><th>Метрика <code>explain("executionStats")</code></th><th>Здоровое значение</th><th>Красный флаг в проде</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><code>winningPlan.stage</code></td><td><code>IXSCAN</code> → <code>FETCH</code> (или чистый <code>PROJECTION_COVERED</code>)</td><td><code>COLLSCAN</code> (полный скан коллекции) или <code>SORT</code> (сортировка в RAM)</td></tr>
+                  <tr><td><code>totalKeysExamined / nReturned</code></td><td>≈ 1.0</td><td>&gt; 10–100 (индекс неселективен или нарушено правило ESR)</td></tr>
+                  <tr><td><code>totalDocsExamined / nReturned</code></td><td>0 (covered) или ≈ 1.0</td><td>&gt; 5 (после индекса отбрасывается много документов в <code>FETCH</code>)</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: изменили опцию <code>ExpireAfter</code> в коде мигратора и повторно вызвали <code>CreateOneAsync</code> — что произойдёт?</summary>
+            <div class="reveal-body">
+              <p>
+                MongoDB выбросит ошибку <strong><code>IndexOptionsConflict (код 85)</code></strong>! Метод <code>createIndexes</code> идемпотентен <em>только</em> при полном совпадении имени, ключей и опций существующего индекса.
+                Чтобы изменить TTL (например, с 7 дней на 30 дней) без перестроения индекса, нужно выполнить команду <code>collMod</code> (<code>{ collMod: "collection", index: { keyPattern: {...}, expireAfterSeconds: 2592000 } }</code>) — она обновляет метаданные мгновенно без пересканирования коллекции.
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs" target="_blank" rel="noopener">MongoInventoryReadModelStore.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 8.5 ==================== -->
+        <section class="topic" id="t8-5">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 8.5</span>
+            <h2>Почему <code>IMongoClient</code> обязан быть Singleton, пул соединений и <code>Lazy&lt;IMongoClient&gt;</code></h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Что случится, если зарегистрировать <code>MongoClient</code> как Scoped/Transient, и зачем в ProductsFlow клиент обёрнут в <code>Lazy&lt;IMongoClient&gt;</code>?
+          </div>
+
+          <div class="theory-box">
+            <h4>SDAM-мониторинг топологии, параметры пула и совместимость с <code>ValidateOnBuild = true</code></h4>
+            <p>
+              <code>MongoClient</code> (и получаемые из него <code>IMongoDatabase</code> / <code>IMongoCollection&lt;T&gt;</code>) полностью потокобезопасны и спроектированы как <strong>один Singleton на всё приложение</strong> (для одного connection string).
+              Внутри <code>MongoClient</code> живёт целая сетевая подсистема:
+            </p>
+            <ul>
+              <li><strong>SDAM (Server Discovery and Monitoring):</strong> для каждого узла Replica Set драйвер поддерживает выделенные фоновые потоки и мониторинговые TCP-соединения (heartbeat каждые 10 секунд + RTT-мониторинг), чтобы мгновенно узнавать о выборах нового Primary при failover.</li>
+              <li><strong>Connection Pool на каждую ноду кластера:</strong> по умолчанию <code>MaxConnectionPoolSize = 100</code>, <code>MaxConnecting = 2</code> (ограничение скорости одновременного открытия новых TLS/TCP-хендшейков, защищает MongoDB от connection storm), <code>WaitQueueTimeout</code> (сколько запрос ждёт свободный коннект, прежде чем бросить <code>MongoWaitQueueFullException</code>). В ProductsFlow размер пула задаётся явно через <code>InventoryMongoOptions</code> с учётом числа K8s-реплик.</li>
+              <li><strong>Цена ошибки Scoped/Transient:</strong> если создавать <code>new MongoClient()</code> на каждый HTTP-запрос, при 500 RPS за 10 секунд откроются тысячи TCP-сокетов и фоновых потоков SDAM → исчерпание ephemeral ports и <code>ulimit -n</code> на поде, OOM на сервере MongoDB (каждое соединение в <code>mongod</code> забирает ~1 МБ стека потока!).</li>
+              <li><strong>Паттерн <code>Lazy&lt;IMongoClient&gt;</code> и <code>ValidateOnBuild</code>:</strong> обёртка <code>new Lazy&lt;IMongoClient&gt;(CreateMongoClient, LazyThreadSafetyMode.ExecutionAndPublication)</code> решает две задачи одновременно: гарантирует строго однократную потокобезопасную инициализацию в рантайме и <strong>не запускает фоновые TCP-подключения SDAM</strong> при построении DI-контейнера в unit-тестах <code>ValidateOnBuild = true</code> (где Docker/MongoDB отсутствуют).</li>
+            </ul>
+
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr><th>Параметр <code>MongoClientSettings</code></th><th>Значение по умолчанию</th><th>Рекомендация для K8s-микросервиса</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><code>MaxConnectionPoolSize</code></td><td><code>100</code> на каждую ноду</td><td>Явно под бюджет кластера: <code>20–50</code> × число подов (экономит ~1 МБ стека на коннект в <code>mongod</code>).</td></tr>
+                  <tr><td><code>MaxConnecting</code></td><td><code>2</code></td><td>Оставить 2–4: защищает MongoDB от шторма TLS-хендшейков при массовом автоскейле подов.</td></tr>
+                  <tr><td><code>ServerSelectionTimeout</code></td><td><code>30s</code></td><td>Снизить до <strong><code>3–5s</code></strong> (fail-fast вместо накопления очередей в Kestrel).</td></tr>
+                  <tr><td><code>WaitQueueTimeout</code></td><td><code>2m</code></td><td>Снизить до <strong><code>2–5s</code></strong>: быстрее вернуть 503/fallback, чем держать поток 2 минуты.</td></tr>
+                  <tr><td><code>ConnectTimeout</code> / <code>SocketTimeout</code></td><td><code>30s</code> / <code>∞</code></td><td>Задать <code>5s</code> / <code>10–15s</code> (бесконечный socket timeout подвешивает пул при потере пакетов NAT/LB!).</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: что такое <code>ServerSelectionTimeout</code> (30 секунд по умолчанию) и как он влияет на API при падении MongoDB?</summary>
+            <div class="reveal-body">
+              <p>
+                Если кластер MongoDB недоступен или идёт выбор нового Primary, драйвер <code>MongoDB.Driver</code> по умолчанию ждёт <strong>30 секунд</strong> (<code>ServerSelectionTimeout</code>) перед выбросом <code>TimeoutException</code>.
+                Под нагрузкой 500 RPS это означает 15 000 зависших HTTP-запросов, мгновенное исчерпание соединений и падение всего сервиса!
+                В продакшене <code>ServerSelectionTimeout</code> снижают до <strong>3–5 секунд</strong>, задают <code>ConnectTimeout</code> / <code>SocketTimeout</code> и обязательно прокидывают <code>CancellationToken</code> от HTTP-запроса (иначе драйвер не прервёт ожидание, даже если клиент давно закрыл соединение).
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs" target="_blank" rel="noopener">MongoInventoryReadModelStore.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 8.6 ==================== -->
+        <section class="topic" id="t8-6">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 8.6</span>
+            <h2>PostgreSQL (Write) + MongoDB (Read) в <code>Inventory</code>: честный Trade-off</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Почему в <code>Inventory</code> сам резерв остатка пишется в PostgreSQL, а MongoDB используется только как Read-Model?
+          </div>
+
+          <div class="theory-box">
+            <h4>Инженерное обоснование Polyglot CQRS и когда PostgreSQL <code>JSONB</code> побеждает MongoDB</h4>
+            <p>
+              Выбор хранилища на Senior/Staff-собеседовании оценивается не по любви к технологии, а по пониманию <strong>цены эксплуатации и инвариантов данных</strong>.
+              В <code>Inventory</code> критический путь резервирования заказа требует атомарно проверить и уменьшить остатки <strong>сразу по N разным SKU</strong> (<code>UPDATE stocks SET reserved = reserved + @qty WHERE product_id = @id AND available - reserved &gt;= @qty</code>),
+              создать заголовок резерва + строки резерва + запись в <code>outbox_messages</code> — и гарантировать отсутствие дедлоков через сортировку <code>ORDER BY product_id</code>.
+              PostgreSQL выполняет такой многострочный ACID-батч за 2–4 мс с предсказуемыми строковыми замками и нулевой фрагментацией кэша.
+            </p>
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr><th>Критерий сравнения</th><th>PostgreSQL 18 (Write Store)</th><th>MongoDB (Read-Model)</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong>Многострочные ACID-инварианты</strong></td><td>Нативно, быстро, строковые замки, <code>CHECK</code> constraints</td><td>Multi-doc TX дороже и ограничивают масштабирование</td></tr>
+                  <tr><td><strong>Чтение агрегата с массивом <code>lines</code></strong></td><td><code>JOIN</code> двух таблиц или JSON-агрегация на лету</td><td>1 документ = 1 <code>IXSCAN</code> lookup, готовая структура для API</td></tr>
+                  <tr><td><strong>Изоляция нагрузки R/W</strong></td><td>Write Primary защищён от всплесков чтений витрины</td><td>Масштабируется независимо; переживает перестроение из Kafka/PG</td></tr>
+                  <tr><td><strong>Горизонтальное шардирование</strong></td><td>Требует Citus или прикладного шардирования</td><td>Встроенный Sharding (<code>mongos</code> + shard key + balancer)</td></tr>
+                  <tr><td><strong>Операционная цена</strong></td><td>Единый стек бэкапов/мониторинга</td><td>Отдельный кластер (PSS), свой мониторинг кэша и Oplog</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p style="margin-top:12px;">
+              <strong>Честный Staff-вывод:</strong> на раннем этапе стартапа эту же Read-Model легко держать в отдельной схеме или Read-Replica PostgreSQL с колонкой <code>JSONB</code> (чтобы не сопровождать лишний кластер БД).
+              Выделение MongoDB оправдано, когда Read-модель имеет высокую долю полиморфных/вложенных документов, требует независимого горизонтального шардирования чтений или встроенного TTL-автоудаления проекций — и в ProductsFlow эта интеграция изолирована за интерфейсом и проверяется отдельным адаптером.
+            </p>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: чем <code>JSONB</code> в PostgreSQL фундаментально хуже MongoDB при частых точечных обновлениях поля внутри 20 КБ документа?</summary>
+            <div class="reveal-body">
+              <p>
+                В PostgreSQL (MVCC) <code>jsonb_set()</code> физически <strong>переписывает весь 20 КБ JSONB-блоб</strong> в новую версию кортежа (включая TOAST-чанки и полную запись в WAL) — для горячих документов с частым обновлением одного счётчика внутри JSONB это вызывает взрывной WAL amplification и table bloat.
+                В MongoDB <code>$set</code> / <code>$inc</code> одного поля фиксирует в Oplog и журнале компактную дельту изменённых полей, поддерживает нативный <strong>Sharding</strong> из коробки и встроенные <strong>TTL-индексы</strong>. Зато PostgreSQL <code>JSONB</code> выигрывает там, где документ нужно джойнить с реляционными таблицами в одной ACID-транзакции.
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Infrastructure/Repositories/PostgresInventoryRepository.cs" target="_blank" rel="noopener">PostgresInventoryRepository.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs" target="_blank" rel="noopener">MongoInventoryReadModelStore.cs</a>
+          </div>
+        </section>
+
+        <div class="chapter-footer">
+          <a class="btn" href="mssql-deep-dive.html">← Глава 07: MS SQL Server</a>
+          <a class="btn btn-primary" href="redis-deep-dive.html">Глава 09: Redis 8.2 (Память, Eviction, AOF/RDB, Single-Flight) →</a>
+        </div>
+      </div>
+    </main>
+  </div>
+  <script src="assets/app.js"></script>
+</body>
+</html>

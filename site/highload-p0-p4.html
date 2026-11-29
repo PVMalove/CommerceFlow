@@ -3,26 +3,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Highload P0–P4: Кэш, БД, Resilience и GC — ProductsFlow Academy</title>
+  <meta name="color-scheme" content="dark light" />
+  <title>Highload P0–P4: Кэш, БД, Resilience и GC — ProductsFlow</title>
   <link rel="stylesheet" href="assets/styles.css" />
 </head>
 <body data-page="highload-p0-p4">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:10px;">
-      <button type="button" class="btn menu-toggle" id="menuToggle">☰ Меню</button>
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
       <a class="brand" href="index.html">
         <span class="brand-logo">PF</span>
-        <span>ProductsFlow Academy</span>
-        <span class="brand-sub">Глава 6</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">10 · Highload</span>
       </a>
     </div>
     <div class="topbar-actions">
       <div class="search-box">
-        <span class="search-icon">⌕</span>
-        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по темам (Ctrl+K)..." autocomplete="off" />
-        <div class="search-results" id="searchResults"></div>
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
       </div>
-      <button type="button" class="btn" id="themeToggle">◐ Тема</button>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
     </div>
   </header>
 
@@ -31,15 +30,15 @@
       <nav id="sidebarNav"></nav>
     </aside>
 
-    <main class="main">
+    <main class="main" id="main-content">
       <div class="content">
         <section class="hero">
-          <div class="hero-eyebrow">Глава 6 · Высоконагруженные паттерны (P0–P4)</div>
+          <div class="hero-eyebrow">Глава 10 · Высоконагруженные паттерны (P0–P4)</div>
           <h1>Highload-рефакторинг P0–P4: отказоустойчивость, кэш, БД и .NET 10 GC</h1>
-          <p class="muted">
+          <p class="hero-lead">
             Системный разбор всех оптимизаций производительности и отказоустойчивости ProductsFlow:
-            от Circuit Breaker и 5% Retry Budget до кросс-под инвалидации кэша через PostgreSQL <code>LISTEN/NOTIFY</code>,
-            R/W-разделения реплик и тюнинга Server GC DATAS.
+            от математики Retry Storm, Circuit Breaker и 5% Retry Budget до кросс-под инвалидации кэша через PostgreSQL <code>LISTEN/NOTIFY</code>,
+            R/W-разделения реплик, lock-free retention pruning и тюнинга Server GC DATAS.
           </p>
           <div class="toc">
             <a href="#resilience">Circuit Breaker и 5% Retry Budget</a>
@@ -51,20 +50,95 @@
           </div>
         </section>
 
-        <h2 id="resilience">1. Защита от каскадных сбоев: Circuit Breaker и 5% Retry Budget</h2>
+        <!-- ==================== SECTION 1 ==================== -->
+        <h2 id="resilience">1. Защита от каскадных сбоев: Retry Storm, Circuit Breaker, 5% Retry Budget и Bulkhead</h2>
+
+        <div class="theory-box">
+          <h4>Математика Retry Storm (экспоненциальное усиление 3<sup>N</sup>) и закон Литтла</h4>
+          <p>
+            Пусть в графе синхронных вызовов глубиной <code>N</code> слоёв (например, <code>Client → Storefront → Order → Catalog</code>, <code>N = 3</code>)
+            на каждом уровне настроено по <code>R = 3</code> попытки (1 исходный запрос + 2 повтора).
+            Когда нижний сервис <code>Catalog</code> начинает деградировать (таймауты или 503), каждый верхний слой повторяет упавший вызов, порождая лавину:
+          </p>
+          <div class="formula">
+            Усиление нагрузки на глубине N:  Amplification = R^N = 3^3 = 27x<br />
+            Закон Литтла (Little's Law):     L = λ × W<br />
+            При росте задержки W с 20 мс до 5000 мс (250x) и повторах (27x) число одновременных<br />
+            in-flight запросов L взлетает до предела пула потоков и сокетов — возникает Self-DDoS.
+          </div>
+          <p>
+            Даже когда исходная причина сбоя (например, короткий GC-спайк или failover БД) уже прошла,
+            умноженный поток ретраев продолжает удерживать апстрим в состоянии полного насыщения (<strong>metastable failure</strong>):
+            сервис не может восстановиться самостоятельно, пока внешний трафик не будет принудительно сброшен.
+          </p>
+
+          <h4>Exponential Backoff и выбор алгоритма Jitter</h4>
+          <p>
+            Наивный экспоненциальный backoff <code>sleep = min(cap, base × 2^attempt)</code> без случайного разброса
+            синхронизирует клиентов: если 2 000 запросов упали в одну секунду, все они ударят в апстрим единой волной через 200 мс, затем через 400 мс.
+            В продакшене применяют три варианта джиттера (по исследованию AWS Architecture):
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Алгоритм</th><th>Формула задержки</th><th>Поведение под нагрузкой</th><th>Когда применять</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>No Jitter (Deterministic)</strong></td>
+                  <td><code>min(cap, base × 2^n)</code></td>
+                  <td>Синхронные ударные волны (thundering herd), пиковая конкуренция за сокеты.</td>
+                  <td>Антипаттерн в распределённых системах; допустим только для одиночного фонового процесса.</td>
+                </tr>
+                <tr>
+                  <td><strong>Full Jitter</strong></td>
+                  <td><code>rand(0, min(cap, base × 2^n))</code></td>
+                  <td>Минимальное число суммарных вызовов к апстриму; возможны очень короткие паузы (близкие к 0).</td>
+                  <td>Рекомендован по умолчанию для BFF и HTTP/gRPC-клиентов с большим числом конкурентных вызовов.</td>
+                </tr>
+                <tr>
+                  <td><strong>Equal Jitter</strong></td>
+                  <td><code>temp/2 + rand(0, temp/2)</code>,<br />где <code>temp = min(cap, base × 2^n)</code></td>
+                  <td>Гарантирует минимальную паузу <code>temp/2</code>, но создаёт более плотные кластеры повторов, чем Full Jitter.</td>
+                  <td>Когда нельзя допускать мгновенного повтора на <code>t ≈ 0</code> (например, защита от кратковременного rate limit).</td>
+                </tr>
+                <tr>
+                  <td><strong>Decorrelated Jitter</strong></td>
+                  <td><code>min(cap, rand(base, prev_sleep × 3))</code></td>
+                  <td>Зависит от предыдущей задержки, равномерно размазывает нагрузку во времени с хорошим балансом latency/работы.</td>
+                  <td>Фоновые воркеры (Outbox, Saga, Webhook delivery) с длинной серией ретраев.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h4>5% Retry Budget (Token Bucket / Sliding Window) против фиксированного числа ретраев</h4>
+          <p>
+            Даже 1 повтор на запрос при 100% отказе апстрима удваивает (<code>2.0×</code>) нагрузку.
+            Механизм <strong>Retry Budget</strong> ограничивает не количество попыток одного запроса, а <em>глобальную долю повторов</em> в скользящем окне (или через token bucket:
+            каждый обычный запрос добавляет <code>0.05</code> токена, каждый повтор списывает <code>1.0</code> токен).
+            Пока сбои единичные (&lt; 5% трафика), каждый случайный сбой успешно восстанавливается.
+            При массовой деградации бюджет мгновенно обнуляется, и усиление трафика физически ограничено величиной <code>1.05×</code> (плюс 5% вместо 200–2700%).
+          </p>
+        </div>
+
         <p>
-          <strong>Теория (Retry Storm):</strong> если сервис <code>Catalog</code> замедлился, а 10 подов <code>Storefront</code>
-          делают по 3 автоматических повтора на каждый запрос, нагрузка на уже падающий <code>Catalog</code> мгновенно
-          <strong>учетверяется</strong> и добивает его окончательно.
-        </p>
-        <p>
-          В ProductsFlow работают три взаимодополняющих защитных механизма:
+          В ProductsFlow работают три взаимодополняющих защитных механизма, каждый из которых закрывает свой класс отказов:
         </p>
         <ul>
-          <li><strong><code>ProductsFlowCircuitBreaker</code></strong> (отдельный экземпляр на каждую зависимость): после 5 последовательных инфраструктурных сбоев переходит в <code>Open</code> и отклоняет вызовы за 0 мс (fail-fast), возвращая <code>503</code> вместо ожидания таймаутов. Бизнес-ошибки (404, 409, 422) цепь <strong>не размыкают</strong>.</li>
-          <li><strong><code>BffRetryBudget</code> (5% скользящее окно):</strong> автоматический 1 повтор разрешён <em>только</em> на идемпотентных чтениях и <em>только</em> если доля повторов не превышает 5% трафика. Мутации (корзина, checkout, cancel) не повторяются никогда.</li>
-          <li><strong><code>BffConcurrencyLimiter</code> (Bulkhead-семафоры):</strong> отдельные лимиты одновременных запросов для групп <code>Catalog</code> (256), <code>Customer</code> (128) и <code>Checkout</code> (64) — всплеск на поиске не блокирует оформление заказа!</li>
+          <li><strong><code>ProductsFlowCircuitBreaker</code></strong> (изолированный экземпляр на каждую зависимость): после 5 последовательных <em>инфраструктурных</em> сбоев (таймаут, <code>503</code>, <code>Unavailable</code>, обрыв TCP) переходит из <code>Closed</code> в <code>Open</code> и отклоняет вызовы за &lt;0.1 мс (<strong>fail-fast</strong>), возвращая <code>503</code> вместо зависания потоков на многосекундных таймаутах. Бизнес-ошибки (<code>400</code>, <code>404</code>, <code>409</code>, <code>422</code>) цепь <strong>никогда не размыкают</strong> — иначе один клиент с невалидными запросами положил бы интеграцию для всей платформы. В ratio-based реализациях (Polly v8) дополнительно обязательны <code>SamplingDuration</code> (окно оценки, например 30 с) и <code>MinimumThroughput</code> (минимум запросов в окне, например 20), чтобы единичная ошибка ночью при 1 RPS не размыкала цепь на 100% error rate. В состоянии <code>HalfOpen</code> пропускается ровно один пробный запрос под атомарным замком, чтобы толпа потоков не снесла просыпающийся сервис.</li>
+          <li><strong><code>BffRetryBudget</code> (5% скользящее окно):</strong> автоматический 1 повтор разрешён <em>строго</em> на идемпотентных GET-чтениях и <em>только</em> пока доля повторов не превышает 5% от общего объёма запросов в окне. Мутации (корзина, checkout, cancel) на уровне BFF не повторяются никогда — повтором мутации управляет клиент с явным заголовком <code>Idempotency-Key</code>.</li>
+          <li><strong><code>BffConcurrencyLimiter</code> (Bulkhead-семафоры на <code>SemaphoreSlim</code>):</strong> отдельные квоты параллельных вызовов для групп <code>Catalog</code> (256), <code>Customer</code> (128) и <code>Checkout</code> (64) с коротким или нулевым ожиданием в очереди. Если OpenSearch завис, заполняются только 256 слотов поиска — оформление заказов (<code>Checkout</code>) сохраняет выделенные потоки и стабильный P99.</li>
         </ul>
+
+        <div class="callout danger">
+          <div class="callout-title">Цепочка каскадного отказа без Bulkhead и Retry Budget</div>
+          <p style="margin-bottom:0;">
+            OpenSearch начинает отвечать за 8 с вместо 40 мс → потоки Kestrel в Storefront застревают на ожидании поиска → клиенты и BFF запускают по 3 ретрая →
+            поток запросов в поиск растёт в 9–27 раз → исчерпывается ThreadPool и пул исходящих TCP-портов (SNAT port exhaustion) →
+            независимые маршруты <code>POST /checkout</code> и <code>/health/ready</code> не получают потоки → Kubernetes выводит поды из ротации → полная остановка витрины.
+          </p>
+        </div>
 
         <div class="diagram-card">
           <div class="diagram-title">
@@ -104,18 +178,87 @@
           </svg>
         </div>
 
-        <h2 id="cache">2. Многослойное кэширование, HTTP ETag и <code>LISTEN/NOTIFY</code> (P3.2 + P3.3)</h2>
+        <details class="reveal-box">
+          <summary><strong>Собеседование (Staff-уровень):</strong> Что произойдёт, если настроить таймаут на <code>Storefront</code> в 5 с, а на внутреннем <code>Order → Catalog</code> — 10 с, и включить ретраи на обоих слоях?</summary>
+          <div class="reveal-body">
+            <p><strong>Ловушка:</strong> кандидаты часто отвечают только про «медленный ответ пользователю», упуская феномен <strong>zombie work</strong> (бесполезной работы) и отсутствие <strong>Deadline Propagation</strong>.</p>
+            <p><strong>Сильный ответ:</strong> на <code>t = 5s</code> Storefront отменяет запрос и отдаёт клиенту <code>504</code>, но <code>Order</code> и <code>Catalog</code> без проброса оставшегося дедлайна (gRPC <code>Deadline</code> / <code>CancellationToken</code>) продолжают выполнять запрос ещё 5 секунд, а затем запускают ретрай для уже ушедшего клиента. В результате БД и CPU тратятся на 100% бесполезную нагрузку. Правильное проектирование: внешний таймаут всегда больше суммы внутренних таймаутов с учётом ретраев (<code>T_outer &gt; T_inner</code>), либо передаётся единый абсолютный <strong>gRPC Deadline</strong>, уменьшающийся на каждом хопе; ретрай выполняется только на самом верхнем допустимом уровне и ограничен Retry Budget.</p>
+          </div>
+        </details>
+
+        <!-- ==================== SECTION 2 ==================== -->
+        <h2 id="cache">2. Теория кэширования: Penetration, Avalanche, Stampede, Single-Flight, HTTP ETag и <code>LISTEN/NOTIFY</code> (P3.2 + P3.3)</h2>
+
+        <div class="theory-box">
+          <h4>Три классических отказа распределённого кэша и инженерные способы их подавления</h4>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Аномалия</th><th>Механизм возникновения</th><th>Радиус поражения</th><th>Инженерная защита</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Cache Penetration</strong> (пробитие кэша)</td>
+                  <td>Запросы к заведомо несуществующим ключам (<code>/products/random-guid</code> или скан ботами) всегда дают cache miss и бьют напрямую в БД.</td>
+                  <td>100% трафика атакующего ложится на PostgreSQL, кэш не работает вообще.</td>
+                  <td><strong>Negative Caching</strong> (кэширование маркера «не найдено» с коротким TTL 15–60 с), строгая валидация формата ID и <strong>Bloom Filter</strong> перед обращением к БД.</td>
+                </tr>
+                <tr>
+                  <td><strong>Cache Avalanche</strong> (лавина истечений)</td>
+                  <td>Тысячи ключей загружены одновременно с одинаковым TTL (например, после прогрева или рестарта Redis) и истекают в одну секунду.</td>
+                  <td>Резкий скачок RPS в апстрим/БД по всем ключам одновременно; каскадный отказ.</td>
+                  <td><strong>TTL Jitter</strong> (<code>TTL × (1 ± 0.15)</code>), стратегия <strong>fail-open</strong> при падении Redis, Circuit Breaker и многоуровневый L1+L2 кэш.</td>
+                </tr>
+                <tr>
+                  <td><strong>Cache Stampede / Thundering Herd</strong></td>
+                  <td>Истекает TTL одного сверхгорячего ключа (1-я страница витрины при 5 000 RPS) — сотни одновременных потоков получают miss и идут в апстрим за одним и тем же значением.</td>
+                  <td>Мгновенное умножение нагрузки на один тяжёлый запрос в сотни раз.</td>
+                  <td><strong>Single-Flight (Request Coalescing)</strong> в памяти пода + <strong>Probabilistic Early Expiration (XFetch)</strong> для упреждающего фонового обновления.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h4>Single-Flight (Request Coalescing) и Probabilistic Early Expiration (XFetch)</h4>
+          <p>
+            В <strong>Single-Flight</strong> первый поток, обнаруживший cache miss по ключу <code>K</code>, атомарно регистрирует общий <code>Lazy&lt;Task&lt;T&gt;&gt;</code>
+            в <code>ConcurrentDictionary&lt;string, Lazy&lt;Task&lt;T&gt;&gt;&gt;</code> (именно <code>Lazy</code> гарантирует, что фабрика вызовется строго один раз,
+            так как <code>ConcurrentDictionary.GetOrAdd</code> может выполнить делегат значения несколько раз при гонке!).
+            Остальные <code>N − 1</code> потоков просто <code>await</code>-ят тот же <code>Task</code> и получают один результат. В блоке <code>finally</code> ключ удаляется из словаря,
+            а критическая деталь — <strong>изоляция отмены</strong>: если первый клиент оборвал соединение (<code>HttpContext.RequestAborted</code>),
+            его <code>CancellationToken</code> нельзя передавать напрямую в общую фабрику, иначе отмена одного браузера уронит <code>TaskCanceledException</code> для всех остальных <code>N − 1</code> ожидающих клиентов!
+          </p>
+          <p>
+            Второй подход для сверхгорячих ключей в распределённом L2 (когда подов 20, и каждый под делает свой 1 Single-Flight запрос) —
+            <strong>Probabilistic Early Expiration (алгоритм XFetch)</strong>:
+          </p>
+          <div class="formula">
+            Условие досрочного пересчёта:  now - delta × beta × ln(rand(0, 1)) &gt;= expiry<br />
+            где delta — время вычисления значения, beta ≥ 1 — агрессивность упреждения.<br />
+            Чем ближе expiry и тяжелее вычисление (delta), тем выше вероятность, что один случайный<br />
+            поток обновит ключ заранее, пока остальные продолжают читать валидный кэш.
+          </div>
+
+          <h4>Анатомия PostgreSQL <code>LISTEN/NOTIFY</code>: транзакционность, лимит 8 КБ и потеря событий</h4>
+          <ol>
+            <li><strong>Строгая транзакционная семантика:</strong> в PostgreSQL <code>NOTIFY channel, 'payload'</code> <em>не отправляется</em> в момент выполнения инструкции. Уведомление буферизуется в транзакции и рассылается слушателям <strong>только после успешного <code>COMMIT</code></strong> (при <code>ROLLBACK</code> оно тихо отбрасывается; дубликаты с одинаковыми каналом и payload внутри одной транзакции схлопываются). Поэтому слушатель гарантированно увидит уже зафиксированные данные, если пойдёт перечитывать БД.</li>
+            <li><strong>Жёсткий лимит payload — 8 000 байт:</strong> <code>NOTIFY</code> не является заменой Kafka/RabbitMQ — в payload передают только компактный идентификатор инвалидации (например, <code>userId</code>), а не сериализованный JSON-объект.</li>
+            <li><strong>Отсутствие персистентности (at-most-once):</strong> <code>LISTEN/NOTIFY</code> не хранит очередь на диске. Если под потерял TCP-соединение с PostgreSQL на 3 секунды, все уведомления за этот интервал безвозвратно потеряны. Поэтому в ProductsFlow реализован обязательный инвариант: <strong>при каждом реконнекте слушателя L1-кэш сбрасывается целиком</strong>, а записи всё равно имеют конечный fallback TTL. Кроме того, соединение <code>LISTEN</code> обязано идти напрямую к БД (или через PgBouncer в режиме <code>session</code>), так как <code>transaction pooling</code> несовместим с подпиской на сессию.</li>
+            <li><strong>Ловушка S3 Presigned URLs в кэше:</strong> если закэшировать JSON каталога на 60 секунд, а подписанная ссылка MinIO внутри него истечёт через 30 секунд, покупатели получат сломанные картинки (<code>403 Forbidden</code>). <code>ComputeSafeCacheTtl</code> парсит <code>X-Amz-Date</code> + <code>X-Amz-Expires</code> и обрезает TTL кэша с запасом 60 секунд (или полностью запрещает кэширование, если запас исчерпан).</li>
+          </ol>
+        </div>
+
         <div class="grid-2">
           <div class="card">
-            <span class="pill pill-purple">L1 In-Memory + PostgreSQL LISTEN/NOTIFY</span>
+            <span class="pill">L1 In-Memory + PostgreSQL LISTEN/NOTIFY</span>
             <p>
               В <code>Catalog</code> роли и статус владельца кэшируются в памяти (<code>CatalogIdentityResolutionCache</code>),
-              чтобы не дёргать <code>Identity</code> на каждом запросе. Когда <code>Identity</code> меняет роль или деактивирует пользователя,
-              он отправляет <code>NOTIFY productsflow_identity_invalidation</code> — все поды мгновенно сбрасывают устаревшую запись без ожидания TTL!
+              чтобы не дёргать <code>Identity</code> на каждом запросе (~1 мкс против ~2–5 мс по сети). Когда <code>Identity</code> меняет роль или деактивирует пользователя,
+              он отправляет <code>NOTIFY productsflow_identity_invalidation</code> в той же транзакции — все поды мгновенно сбрасывают устаревшую запись без ожидания TTL.
             </p>
           </div>
           <div class="card">
-            <span class="pill pill-cyan">L2 Redis Single-Flight + Signed URL Guard</span>
+            <span class="pill">L2 Redis Single-Flight + Signed URL Guard</span>
             <p>
               Публичный кэш витрины (30 с) и первой страницы поиска (10 с) работает строго <strong>fail-open</strong>: сбой Redis
               не ломает витрину. <code>ComputeSafeCacheTtl</code> проверяет срок действия подписанных S3 URL (<code>X-Amz-Date</code> + <code>X-Amz-Expires</code>)
@@ -124,31 +267,161 @@
           </div>
         </div>
         <p>
-          На публичных HTTP-маршрутах дополнительно выставляются слабые <code>ETag</code> (SHA-256) и <code>Cache-Control</code>
-          (<code>HttpCacheHeaders</code>): повторный запрос клиента с <code>If-None-Match</code> получает компактный ответ
-          <strong><code>304 Not Modified</code></strong> без сериализации и передачи JSON-тела.
+          На публичных HTTP-маршрутах дополнительно выставляются слабые <code>ETag</code> (SHA-256 от тела ответа) и <code>Cache-Control</code>
+          (<code>HttpCacheHeaders</code>): повторный запрос клиента с заголовком <code>If-None-Match</code> получает компактный ответ
+          <strong><code>304 Not Modified</code></strong> (0 байт тела вместо 15–50 КБ JSON), разгружая сетевой канал Ingress и мобильный трафик.
         </p>
 
-        <h2 id="db">3. Read-Replica R/W Split и явные пулы соединений (P2.3 + P3.5)</h2>
+        <details class="reveal-box">
+          <summary><strong>Собеседование (Senior/Staff):</strong> Почему нельзя просто положить <code>IMemoryCache</code> с TTL 5 минут для ролей пользователей, и чем <code>LISTEN/NOTIFY</code> лучше или хуже Redis Pub/Sub для инвалидации?</summary>
+          <div class="reveal-body">
+            <p><strong>Ловушка:</strong> «Мы сбросим кэш в том поде, куда пришёл запрос на блокировку» — забывая, что подов в Kubernetes несколько, а отзыв прав администратора с задержкой 5 минут — это уязвимость безопасности.</p>
+            <p><strong>Сильный ответ:</strong> кросс-под инвалидация обязательна. Главное преимущество PostgreSQL <code>LISTEN/NOTIFY</code> перед Redis Pub/Sub в том, что <code>NOTIFY</code> привязан к <strong>ACID-транзакции БД</strong> (нет dual-write: при откате транзакции уведомление не уйдёт, а после коммита нет гонки, когда слушатель перечитывает ещё старые данные) и не вводит дополнительную инфраструктурную зависимость в сервисах без Redis. Ограничения: неперсистентность (лечится полным сбросом L1 при реконнекте + коротким TTL), одно выделенное persistent-соединение на под (обход PgBouncer transaction pool) и предел масштабирования при десятках тысяч публикаций в секунду (для высокочастотных событий нужен брокер).</p>
+          </div>
+        </details>
+
+        <!-- ==================== SECTION 3 ==================== -->
+        <h2 id="db">3. Read-Replica R/W Split, пулы соединений и Replication Lag (P2.3 + P3.5)</h2>
+
+        <div class="theory-box">
+          <h4>Почему в PostgreSQL «чем больше <code>MaxPoolSize</code> — тем медленнее БД»</h4>
+          <p>
+            PostgreSQL использует архитектуру <strong>process-per-connection</strong>: каждое клиентское подключение — это отдельный процесс ОС
+            (~5–10 МБ частной RAM, кэши метаданных каталога, <code>work_mem</code> на операции сортировки/хеш-джойна).
+            На каждом запросе при снятии MVCC-снапшота бэкенд сканирует глобальный массив активных процессов <code>ProcArray</code>.
+            Если 10 подов приложения поставят <code>MaxPoolSize=100</code> (= 1 000 соединений) на 8-ядерную БД,
+            то под нагрузкой ядро ОС начинает тратить большую часть CPU на переключение контекстов и сброс L1/L2 CPU-кэшей (<strong>thrashing</strong>),
+            а конкуренция за <code>LWLock</code> внутри PostgreSQL обрушивает throughput в 3–5 раз.
+          </p>
+          <div class="formula">
+            Базовый ориентир активных соединений БД:  Active_Connections ≈ (2 .. 4) × CPU_cores<br />
+            Пример для 8 vCPU БД и 6 подов приложения: суммарный активный пул ~24–32 соединения<br />
+            (или PgBouncer в режиме transaction pooling перед БД для сотен клиентских соединений).
+          </div>
+          <p>
+            <strong>Ограничения PgBouncer <code>transaction pooling</code>:</strong> соединение с PostgreSQL возвращается в пул сразу после <code>COMMIT</code>,
+            поэтому в режиме <code>transaction</code> не работают сессионные команды (<code>LISTEN/NOTIFY</code>, временные таблицы <code>CREATE TEMP TABLE</code>,
+            <code>SET</code> без <code>LOCAL</code>, session-level advisory locks <code>pg_advisory_lock</code> — поэтому мигратор ProductsFlow использует именно транзакционный <code>pg_advisory_xact_lock</code>!).
+          </p>
+
+          <h4>Replication Lag, конфликты восстановления и маршрутизация Read-Your-Own-Writes (RYOW)</h4>
+          <p>
+            Потоковая репликация PostgreSQL (physical WAL streaming) по умолчанию асинхронна: Primary фиксирует транзакцию локально,
+            затем отправляет сегменты WAL по сети на Standby, где процесс <code>startup</code> воспроизводит изменения.
+            В норме <code>replay_lag</code> составляет 5–50 мс, но при массовом <code>DELETE</code>, построении индекса или пике записи лаг способен вырасти до нескольких секунд.
+            Ещё один скрытый риск реплики — <strong><code>canceling statement due to conflict with recovery</code></strong>:
+            если на Primary <code>VACUUM</code> удалил старые версии строк, которые всё ещё читает долгий отчёт на реплике, Standby вынужден либо отменить запрос (если истёк <code>max_standby_streaming_delay</code>), либо задержать применение WAL (наращивая lag).
+          </p>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Тип операции</th><th>Куда маршрутизируется</th><th>Почему именно туда</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Команды записи, транзакции, <code>FOR UPDATE</code>, Outbox/Inbox</td>
+                <td><strong>Primary</strong> (<code>NpgsqlDataSource</code>)</td>
+                <td>Реплика работает строго в read-only режиме; блокировки и мутации возможны только на лидере.</td>
+              </tr>
+              <tr>
+                <td><strong>Read-Your-Own-Writes (RYOW):</strong> <code>GET /checkout-result</code> сразу после checkout, проверка идемпотентности, проверка прав перед мутацией</td>
+                <td><strong>Primary</strong></td>
+                <td>При лаге реплики в 50 мс клиент, только что оформивший заказ, получил бы <code>404 Not Found</code> или устаревшую роль.</td>
+              </tr>
+              <tr>
+                <td>Списки заказов, история тикетов, просмотр каталога, аналитические выборки</td>
+                <td><strong>Read-Replica</strong> (<code>*ReadOnlyDataSource</code>)</td>
+                <td>Снимают 70–85% read IOPS и CPU с Primary; допуск eventual consistency в десятки миллисекунд приемлем для UX.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
         <p>
           В <code>Identity</code>, <code>Order</code> и <code>Support</code> разделены два <code>NpgsqlDataSource</code>:
         </p>
         <ul>
-          <li><strong>Primary (<code>NpgsqlDataSource</code>):</strong> все команды записи, транзакции, <code>FOR UPDATE</code>, Outbox/Inbox.</li>
-          <li><strong>Read-Replica (<code>*ReadOnlyDataSource</code>):</strong> тяжёлые read-only запросы и просмотры, настраивается через опциональную строку <code>ReadOnlyConnectionString</code> (если не задана — безопасный fallback на Primary).</li>
-          <li>Явно зафиксированы параметры пулов соединений (<code>MaxPoolSize</code>, <code>ConnectionIdleLifetime</code>, <code>Timeout</code>, <code>CommandTimeout</code>) для PostgreSQL и MongoDB, при этом параметры из строки подключения никогда не перезаписываются.</li>
+          <li><strong>Primary (<code>NpgsqlDataSource</code>):</strong> все команды записи, транзакции, <code>FOR UPDATE</code>, Outbox/Inbox и критичные read-after-write проверки.</li>
+          <li><strong>Read-Replica (<code>*ReadOnlyDataSource</code>):</strong> read-only запросы и просмотры, настраивается через опциональную строку <code>ReadOnlyConnectionString</code> (если не задана в dev/test — прозрачный fallback на Primary).</li>
+          <li>Явно зафиксированы параметры пулов (<code>MaxPoolSize</code>, <code>ConnectionIdleLifetime</code>, <code>Timeout</code>, <code>CommandTimeout</code>) для PostgreSQL и MongoDB, при этом параметры, переданные в строке подключения оператором, никогда не перезаписываются.</li>
         </ul>
 
-        <h2 id="ratelimit">4. Proxy-aware <code>ForwardedHeaders</code> и дифференцированный Rate Limiting (P3.1 + P4.2)</h2>
-        <p>
-          <strong>Подводный камень Kubernetes:</strong> если не подключить <code>UseForwardedHeaders()</code> <em>строго до</em>
-          <code>UseRateLimiter()</code>, то все клиенты за NGINX Ingress будут видны сервису под одним IP-адресом Ingress-пода —
-          и один «шумный» пользователь забанит весь сайт!
-        </p>
-        <p>
-          В <code>ProductsFlowWebHardeningExtensions</code> настроены доверенные RFC 1918 прокси-сети + <code>ForwardLimit = 1</code>
-          (защита от спуфинга <code>X-Forwarded-For</code>), а для дорогих эндпоинтов назначены отдельные квоты:
-        </p>
+        <details class="reveal-box">
+          <summary><strong>Собеседование (Senior/Staff):</strong> Как гарантировать Read-Your-Own-Writes при наличии Read-Replica, не переводя вообще все чтения на Primary?</summary>
+          <div class="reveal-body">
+            <p><strong>Ловушка:</strong> предложить <code>synchronous_commit = remote_apply</code> для всей БД — это привязывает latency каждой записи к самому медленному сетевому хопу и останавливает запись при падении реплики.</p>
+            <p><strong>Сильный ответ:</strong> применяют три прагматичных паттерна: (1) <strong>маршрутизация по контракту сценария</strong> — критичные RYOW-эндпоинты (<code>checkout-result</code>, auth/permissions) всегда читают Primary, как в ProductsFlow; (2) <strong>sticky-to-Primary window</strong> — после записи выставляется короткий токен/cookie на 2–5 секунд, в течение которых чтения данного пользователя идут на Primary; (3) <strong>LSN-pinned reads</strong> — запись возвращает <code>pg_current_wal_lsn()</code>, а клиент/прокси проверяет, что <code>pg_last_wal_replay_lsn() &gt;= target_lsn</code> на реплике (если нет — короткое ожидание или fallback на Primary).</p>
+          </div>
+        </details>
+
+        <!-- ==================== SECTION 4 ==================== -->
+        <h2 id="ratelimit">4. Алгоритмы Rate Limiting и Proxy-aware <code>ForwardedHeaders</code> (P3.1 + P4.2)</h2>
+
+        <div class="theory-box">
+          <h4>Сравнение алгоритмов Rate Limiting (<code>System.Threading.RateLimiting</code> и распределённые лимитеры)</h4>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Алгоритм</th><th>Память на ключ</th><th>Поведение на всплесках (Burst)</th><th>Главный компромисс</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Fixed Window</strong></td>
+                  <td><code>O(1)</code> (1 счётчик)</td>
+                  <td>Уязвим к <strong>двойному всплеску на стыке окон</strong> (60 req в 00:59 + 60 req в 01:01 = 120 за 2 с).</td>
+                  <td>Максимально простой и дешёвый, но грубый на границах окна.</td>
+                </tr>
+                <tr>
+                  <td><strong>Sliding Window Counter</strong></td>
+                  <td><code>O(k)</code> (k сегментов)</td>
+                  <td>Интерполирует границу по весу предыдущего сегмента — сглаживает всплеск на стыке.</td>
+                  <td>Отличный баланс точности и памяти для HTTP API в <code>System.Threading.RateLimiting</code>.</td>
+                </tr>
+                <tr>
+                  <td><strong>Sliding Window Log</strong></td>
+                  <td><code>O(N)</code> (timestamps всех запросов)</td>
+                  <td>Абсолютно точный контроль лимита в любой момент времени.</td>
+                  <td>Высокий расход памяти (особенно в Redis Sorted Sets при высоких RPS).</td>
+                </tr>
+                <tr>
+                  <td><strong>Token Bucket</strong></td>
+                  <td><code>O(1)</code> (tokens + timestamp)</td>
+                  <td>Пополняется со скоростью <code>R</code> токенов/сек до ёмкости <code>B</code>; пропускает легитимный короткий burst до <code>B</code>.</td>
+                  <td>Идеален для пользовательского API (страница загружает 10 ресурсов разом, затем пауза).</td>
+                </tr>
+                <tr>
+                  <td><strong>Leaky Bucket</strong></td>
+                  <td><code>O(1)</code> или очередь</td>
+                  <td>Выравнивает исходящий поток в строго равномерный темп (smoothing), отбрасывая переполнение.</td>
+                  <td>Удобен для защиты внешнего API с жёстким лимитом RPS, но добавляет latency очередью.</td>
+                </tr>
+                <tr>
+                  <td><strong>Concurrency Limiter</strong></td>
+                  <td><code>O(1)</code> (атомарный счётчик)</td>
+                  <td>Ограничивает число <em>одновременно активных</em> запросов, а не RPS.</td>
+                  <td>Лучшая защита от медленных/тяжёлых эндпоинтов (Bulkhead), не зависит от длительности ответа.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h4>Почему порядок <code>UseForwardedHeaders()</code> → <code>UseRateLimiter()</code> критичен для безопасности</h4>
+          <p>
+            В Kubernetes внешний трафик проходит через L7-прокси (NGINX Ingress). TCP-соединение до Kestrel открывается от IP-адреса самого Ingress-пода,
+            а реальный IP клиента передаётся в HTTP-заголовке <code>X-Forwarded-For</code>. Здесь возникают две противоположные катастрофы:
+          </p>
+          <ul>
+            <li><strong>Ошибка порядка middleware:</strong> если <code>UseRateLimiter()</code> стоит <em>до</em> <code>UseForwardedHeaders()</code>, ASP.NET Core партиционирует квоты по <code>RemoteIpAddress</code> Ingress-пода — один агрессивный бот за секунду исчерпывает лимит для <em>всех</em> живых пользователей платформы (глобальный DoS через собственный Rate Limiter).</li>
+            <li><strong>Ошибка доверия прокси (XFF Spoofing):</strong> если «починить» прокси, очистив <code>KnownNetworks</code> (доверять любым IP), атакующий шлёт на каждый запрос случайный заголовок <code>X-Forwarded-For: 198.51.100.&lt;rand&gt;</code> и полностью обходит per-IP лимитер.</li>
+          </ul>
+          <p>
+            Поэтому в <code>ProductsFlowWebHardeningExtensions</code> разрешены только доверенные RFC 1918 прокси-сети кластера и жёстко зафиксирован <code>ForwardLimit = 1</code>,
+            а порядок middleware проверяется автоматическим guardrail-тестом. При превышении лимита API возвращает <code>429 Too Many Requests</code> с заголовком <code>Retry-After</code>.
+          </p>
+        </div>
+
         <div class="table-wrap">
           <table>
             <thead>
@@ -164,18 +437,115 @@
           </table>
         </div>
 
-        <h2 id="retention">5. Lock-free Retention / Pruning очередей и <code>idempotency_keys</code> (P4.1)</h2>
+        <!-- ==================== SECTION 5 ==================== -->
+        <h2 id="retention">5. MVCC Bloat, Lock-free Retention / Pruning и Table Partitioning (P4.1)</h2>
+
+        <div class="theory-box">
+          <h4>Почему одиночный <code>DELETE</code> на миллионы строк роняет PostgreSQL</h4>
+          <p>
+            В MVCC PostgreSQL операция <code>DELETE</code> не освобождает место на диске мгновенно: она лишь записывает номер текущей транзакции в скрытое поле
+            <code>xmax</code> каждой удаляемой версии кортежа (превращая её в <strong>dead tuple</strong>) и логирует изменения в WAL.
+            Запуск одиночного <code>DELETE FROM outbox_messages WHERE published_at &lt; now() - interval '7 days'</code> на 20 млн строк вызывает каскад проблем:
+          </p>
+          <ol>
+            <li><strong>Долгая транзакция и удержание горизонта MVCC:</strong> пока транзакция открыта, <code>autovacuum</code> не может очистить ни один dead tuple, созданный позже её начала, во <em>всей базе данных</em>.</li>
+            <li><strong>WAL Amplification и Replication Lag:</strong> гигабайты WAL забивают диск и сеть, заставляя Read-Replicas отставать на десятки минут.</li>
+            <li><strong>Table &amp; Index Bloat:</strong> обычный <code>VACUUM</code> лишь помечает страницы в Free Space Map (FSM) для повторного использования, но <strong>не возвращает место операционной системе</strong> (а <code>VACUUM FULL</code> берёт <code>ACCESS EXCLUSIVE</code> lock и полностью останавливает таблицу!). Для онлайн-сжатия распухшей таблицы требуется утилита <code>pg_repack</code>.</li>
+          </ol>
+
+          <h4>Lock-free Batch Pruning против Declarative Range Partitioning</h4>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Подход</th><th>Механика удаления</th><th>Нагрузка на WAL и Bloat</th><th>Когда выбирать</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Lock-free Batch Pruning (CTE + <code>SKIP LOCKED</code>)</strong></td>
+                  <td>Удаление малыми порциями (1 000 строк, до 10 батчей за цикл) с коротким <code>COMMIT</code> после каждого батча; <code>FOR UPDATE SKIP LOCKED</code> / <code>WITH (ROWLOCK, READPAST)</code> исключает конфликт с живыми воркерами.</td>
+                  <td>Умеренный поток WAL, стабильный размер таблицы (<code>autovacuum</code> успевает переиспользовать FSM между батчами).</td>
+                  <td>Таблицы до десятков миллионов строк/месяц (Outbox, Inbox, Idempotency keys), где схема должна оставаться простой без управления партициями.</td>
+                </tr>
+                <tr>
+                  <td><strong>Declarative Range Partitioning</strong></td>
+                  <td>Таблица разбита по времени (<code>PARTITION BY RANGE (created_at)</code> — по дням/неделям). Устаревшая партиция удаляется за O(1): <code>ALTER TABLE ... DETACH PARTITION CONCURRENTLY</code> → <code>DROP TABLE</code>.</td>
+                  <td>Почти нулевой WAL и нулевой bloat — физический файл сегмента просто удаляется с диска ОС за миллисекунды.</td>
+                  <td>Сотни миллионов / миллиарды строк (журналы аудита, события телеметрии, высоконагруженный Outbox при тысячах событий/сек).</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
         <p>
-          Опубликованные строки <code>outbox_messages</code>, <code>telegram_webhook_updates</code> и старые ключи
-          <code>idempotency_keys</code> без фоновой очистки раздувают таблицы и тормозят <code>autovacuum</code>.
-          <code>OutboxRetentionCleanupService</code> во всех 6 воркерах удаляет их маленькими батчами (1000 строк, до 10 батчей за цикл)
-          через <code>FOR UPDATE SKIP LOCKED</code> / <code>WITH (ROWLOCK, READPAST)</code> без блокировки живого трафика и публикует
-          метрику <code>outbox.retention.pruned_rows</code>.
+          Поэтому <code>OutboxRetentionCleanupService</code> во всех 6 воркерах и <code>PostgresOrderIdempotencyRetentionPruner</code> работают строго
+          <strong>короткими lock-free батчами</strong> (1 000 строк, до 10 батчей за цикл) через CTE с <code>FOR UPDATE SKIP LOCKED</code> / <code>WITH (ROWLOCK, READPAST)</code>
+          без блокировки живого трафика и публикуют метрику <code>outbox.retention.pruned_rows</code>.
         </p>
 
-        <h2 id="gc">6. .NET 10 Server GC + DATAS в контейнерах (<code>0x4B</code>)</h2>
+        <details class="reveal-box">
+          <summary><strong>Собеседование (Senior/Staff):</strong> Вы удалили 80% строк из таблицы <code>outbox_messages</code> размером 40 ГБ, но <code>pg_total_relation_size</code> остался 40 ГБ. Почему и как безопасно вернуть диск?</summary>
+          <div class="reveal-body">
+            <p><strong>Ловушка:</strong> посоветовать <code>VACUUM FULL</code> на продакшене — эта команда блокирует таблицу на чтение и запись на всё время перестроения (минуты или часы простоя).</p>
+            <p><strong>Сильный ответ:</strong> <code>DELETE</code> создал dead tuples, а обычный <code>VACUUM</code> лишь освободил слоты внутри страниц (FSM) для будущих <code>INSERT</code>, не сжимая файл таблицы (кроме редкого случая полностью пустых страниц в самом конце файла). Для возврата места ОС без даунтайма используют <strong><code>pg_repack</code></strong> (создаёт теневую копию, ловит дельту триггером и делает короткую подмену) или переходят на <strong>Range Partitioning</strong> с <code>DETACH PARTITION CONCURRENTLY</code> + <code>DROP TABLE</code>. Если таблица продолжает активно наполняться, регулярный batch pruning удержит её в стабильном объёме за счёт переиспользования FSM без необходимости сжимать файл.</p>
+          </div>
+        </details>
+
+        <!-- ==================== SECTION 6 ==================== -->
+        <h2 id="gc">6. .NET 10 Server GC + DATAS в контейнерах Kubernetes (<code>0x4B</code>)</h2>
+
+        <div class="theory-box">
+          <h4>Анатомия сборщика мусора .NET 10 (GC Regions, LOH/POH, Write Barriers)</h4>
+          <ul>
+            <li><strong>Гипотеза поколений и GC Regions:</strong> большинство объектов умирают молодыми (HTTP DTO, буферы JSON). Начиная с .NET 7+ вместо жёстких сегментов используются гибкие <strong>GC Regions</strong> (по умолчанию 4 МБ): <strong>Gen0</strong> (сборки &lt; 1 мс), <strong>Gen1</strong> (буфер выживших), <strong>Gen2</strong> (долгоживущие кэши, синглтоны; полная блокирующая сборка — самая дорогая пауза Stop-The-World).</li>
+            <li><strong>LOH (Large Object Heap) и POH (Pinned Object Heap):</strong> объекты размером <strong>≥ 85 000 байт</strong> аллоцируются сразу в LOH и <em>не компактизируются по умолчанию</em> (фрагментация LOH — частая причина OOM при сериализации крупных массивов; лечится через <code>ArrayPool&lt;byte&gt;</code> и <code>RecyclableMemoryStream</code>). Буферы сетевого I/O (Kestrel, Npgsql), закреплённые для ОС, живут в отдельном <strong>POH</strong>, чтобы не мешать дефрагментации Gen0/Gen1.</li>
+            <li><strong>Write Barriers и Card Tables:</strong> чтобы при сборке Gen0 не сканировать весь многогигабайтный Gen2, JIT вставляет короткий <em>write barrier</em> при записи ссылки в поле объекта — если старый объект в Gen2 начинает ссылаться на молодой объект в Gen0, соответствующий бит помечается в <em>Card Table</em>.</li>
+          </ul>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Режим GC</th><th>Структура куч</th><th>Пропускная способность и память</th><th>Применение в ProductsFlow</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Workstation GC</strong> (<code>gcServer=0</code>)</td>
+                  <td>1 управляемая куча, сборка на потоке, вызвавшем аллокацию.</td>
+                  <td>Минимальный footprint RAM, ниже пиковый RPS на многоядерных хостах.</td>
+                  <td>Короткоживущие K8s Jobs (<code>*-migrator</code>), где важна минимальная память.</td>
+                </tr>
+                <tr>
+                  <td><strong>Классический Server GC</strong> (<code>gcServer=1</code>, DATAS выкл.)</td>
+                  <td>По 1 куче и выделенному GC-потоку на каждое логическое ядро.</td>
+                  <td>Максимальный throughput, но агрессивно удерживает память и легко пробивает cgroup limit на нодах с 16+ vCPU.</td>
+                  <td>Не используется без DATAS в контейнерах с жёсткими лимитами RAM.</td>
+                </tr>
+                <tr>
+                  <td><strong>Server GC + DATAS</strong> (<code>gcServer=1</code>, <code>GCDynamicAdaptationMode=1</code>)</td>
+                  <td>Динамически изменяет число активных куч и размер бюджета Gen0 под фактический трафик.</td>
+                  <td>Масштабируется под пиковый RPS и сжимает кучу при спаде трафика, возвращая страницы ядру ОС.</td>
+                  <td>Эталон для всех <code>api</code> и <code>worker</code> подов в .NET 10.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h4>Почему контейнеры падают в <code>OOMKilled (Exit 137)</code> и зачем нужен именно <code>0x4B</code></h4>
+          <p>
+            Ядро Linux (cgroup v2) убивает контейнер сигналом <code>SIGKILL (Exit 137)</code>, когда суммарное потребление анонимной памяти и невытесняемого page cache
+            превышает <code>resources.limits.memory</code>. Управляемая куча .NET — лишь часть процесса!
+            Оставшиеся <strong>25% лимита cgroup</strong> необходимы под <strong>нативную память</strong>: машинный код RyuJIT, метаданные типов,
+            стеки потоков ОС (~1–2 МБ на поток), буферы OpenSSL/TLS, нативные буферы сокетов и фрагментацию арен <code>glibc malloc</code>.
+          </p>
+          <p>
+            <strong>Критическая ловушка конфигурации:</strong> переменные <code>DOTNET_GCHeapHardLimitPercent</code> (в отличие от большинства других env)
+            парсятся рантаймом как <strong>шестнадцатеричное число</strong>! Запись десятичного <code>75</code> интерпретируется как <code>0x75 = 117%</code>,
+            что фактически отключает лимит и приводит к OOMKill под нагрузкой. Правильное значение — <code>0x4B</code> (75%).
+          </p>
+        </div>
+
         <p>
-          Во всех <code>Dockerfile</code> и Helm-шаблонах задана эталонная конфигурация сборщика мусора .NET 10 для Kubernetes:
+          Во всех <code>Dockerfile</code> и Helm-шаблонах задана эталонная конфигурация сборщика мусора .NET 10 для Kubernetes (проверяется автотестами):
         </p>
         <div class="code-block">
           <div class="code-header">
@@ -187,9 +557,24 @@ DOTNET_GCDynamicAdaptationMode=1    # DATAS: динамически сжимае
 DOTNET_GCHeapHardLimitPercent=0x4B  # 0x4B = 75% от cgroup memory limit (25% запас на нативную память и защиту от OOMKill!)</code></pre>
         </div>
 
+        <details class="reveal-box">
+          <summary><strong>Собеседование (Staff-уровень):</strong> Под .NET 10 имеет лимит <code>1Gi</code>, метрика <code>dotnet_gc_heap_size</code> держится на 550 МБ, но под всё равно падает с <code>OOMKilled (137)</code>. Где искать утечку?</summary>
+          <div class="reveal-body">
+            <p><strong>Ловушка:</strong> бесконечно снимать managed-дампы через <code>dotnet-gcdump</code> и не видеть там утечки, потому что она находится <em>вне</em> управляемой кучи.</p>
+            <p><strong>Сильный ответ:</strong> если <code>GC Heap = 550 МБ</code>, а RSS приближается к <code>1024 МБ</code>, утекает либо <strong>нативная память</strong> (неосвобождённые <code>SafeHandle</code>, <code>Regex</code> с бесконечной компиляцией, нативные библиотеки вроде SkiaSharp/ImageSharp, OpenSSL-контексты, рост числа потоков ОС), либо <strong>фрагментация <code>glibc malloc</code> arenas</strong> на многоядерной ноде (проверяется через <code>MALLOC_ARENA_MAX=2</code>), либо кэширование временных файлов в <code>/tmp</code> (tmpfs/emptyDir засчитывается в memory cgroup!). Диагностика: <code>dotnet-dump</code> + <code>eeheap</code>/<code>dumpheap</code> для сравнения с Linux <code>/proc/&lt;pid&gt;/smaps_rollup</code> и <code>pmap -x</code>.</p>
+          </div>
+        </details>
+
+        <div class="topic-sources">
+          <span class="topic-sources-label">Код в репозитории:</span>
+          <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Resilience/ProductsFlowCircuitBreaker.cs" target="_blank" rel="noopener">ProductsFlowCircuitBreaker.cs</a>
+          <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Resilience/BffRetryBudget.cs" target="_blank" rel="noopener">BffRetryBudget.cs</a>
+          <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability.Core/Maintenance/OutboxRetentionCleanupService.cs" target="_blank" rel="noopener">OutboxRetentionCleanupService.cs</a>
+        </div>
+
         <div class="chapter-footer">
-          <a class="btn" href="storefront-auth.html">← Глава 5: Storefront, gRPC и Keycloak</a>
-          <a class="btn btn-primary" href="observability-devops.html">Глава 7: Observability, Docker, Helm и CI →</a>
+          <a class="btn" href="storefront-auth.html">← Глава 09: Storefront, gRPC и Keycloak</a>
+          <a class="btn btn-primary" href="observability-devops.html">Глава 11: Observability (OTel, RED/USE, SLO) →</a>
         </div>
       </div>
     </main>

@@ -1,0 +1,1202 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Банк вопросов на собеседование (48 Q&amp;A) — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="interview-qa">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">14 · Q&amp;A</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Глава 14 · Подготовка к техническому интервью Middle+ / Senior / Staff</div>
+          <h1>Банк вопросов на собеседование: 48 Q&amp;A с подвохами и примерами из ProductsFlow</h1>
+          <p class="hero-lead">
+            Карточки построены на нативном <code>&lt;details&gt;</code> — поддерживают клавиатуру и поиск <code>Ctrl+F</code> по закрытым ответам.
+            Проговаривайте ответ вслух, затем раскрывайте разбор: теория, пример из кодовой базы, подвох интервьюера и Red Flags.
+          </p>
+          <div class="hero-actions">
+            <button type="button" class="btn btn-primary" id="qaRandomBtn">Случайный вопрос</button>
+            <button type="button" class="btn" id="qaExpandAll">Раскрыть все</button>
+            <button type="button" class="btn" id="qaCollapseAll">Скрыть все</button>
+            <a class="btn" href="interview-system-design.html">System Design &amp; Pitch →</a>
+          </div>
+        </section>
+
+        <div class="filter-bar" id="qa-bank">
+          <span class="filter-label">Тема:</span>
+          <button type="button" class="filter-btn active" data-filter-cat="all">Все (48)</button>
+          <button type="button" class="filter-btn" data-filter-cat="dotnet">.NET 10 &amp; CLR (10)</button>
+          <button type="button" class="filter-btn" data-filter-cat="db">БД &amp; SQL (9)</button>
+          <button type="button" class="filter-btn" data-filter-cat="distributed">Distributed &amp; Sagas (9)</button>
+          <button type="button" class="filter-btn" data-filter-cat="security">Security &amp; BFF (8)</button>
+          <button type="button" class="filter-btn" data-filter-cat="arch">Architecture &amp; DDD (6)</button>
+          <button type="button" class="filter-btn" data-filter-cat="devops">K8s &amp; Observability (6)</button>
+        </div>
+
+        <div class="filter-bar">
+          <span class="filter-label">Грейд:</span>
+          <button type="button" class="filter-btn active" data-filter-lvl="all">Любой</button>
+          <button type="button" class="filter-btn" data-filter-lvl="middle">Middle+</button>
+          <button type="button" class="filter-btn" data-filter-lvl="senior">Senior</button>
+          <button type="button" class="filter-btn" data-filter-lvl="staff">Staff / Architect</button>
+          <button type="button" class="filter-btn" id="filterUnmastered">Только невыученные</button>
+          <input type="search" id="qaFilterSearch" class="search-input ml-auto" placeholder="Фильтр по тексту..." aria-label="Фильтр вопросов по тексту" />
+        </div>
+
+        <div class="qa-stats-bar">
+          <div id="qaStatsText">Загрузка...</div>
+          <span class="muted" style="font-size:12.5px;">Прогресс сохраняется в <code>localStorage</code> браузера</span>
+        </div>
+
+        <!-- ==================== CATEGORY 1: .NET 10 & CLR (10) ==================== -->
+        <h2 id="cat-dotnet">1. .NET 10, CLR, GC, async/await, DI и EF Core (10 вопросов)</h2>
+
+        <details class="qa-card" data-qa-id="dn-1" data-cat="dotnet" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-blue">.NET &amp; CLR</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">1. Как работает Server GC в контейнерах Kubernetes, что такое DATAS и зачем задавать <code>GCHeapHardLimitPercent=0x4B</code>?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p><strong>Server GC</strong> создаёт по отдельной управляемой куче и GC-потоку на каждое логическое ядро, что даёт максимальный throughput, но может агрессивно расти в памяти. В контейнере cgroup лимит жёсткий — при превышении Linux OOM Killer мгновенно убивает процесс (exit 137).</p>
+              <p><strong>DATAS</strong> (Dynamic Adaptation To Application Sizes, по умолчанию в .NET 9/10) динамически масштабирует число куч и бюджет Gen0 под реальный трафик: при спаде нагрузки память возвращается ОС. <code>DOTNET_GCHeapHardLimitPercent=0x4B</code> (75% в hex) ограничивает managed heap, оставляя 25% под нативную память (JIT-код, стеки потоков, буферы Npgsql/gRPC/TLS, LOH-фрагментацию).</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              Во всех <code>Dockerfile</code> и Helm-чартах заданы <code>DOTNET_gcServer=1</code>, <code>DOTNET_GCDynamicAdaptationMode=1</code> и <code>DOTNET_GCHeapHardLimitPercent=0x4B</code>, а также отдельный архитектурный тест проверяет их наличие в манифестах.
+            </div>
+            <div class="qa-box-trap">
+              <span class="qa-label qa-label-trap">Вопрос с подвохом: «А почему 0x4B, а не 75?»</span>
+              Runtime .NET парсит <code>DOTNET_GCHeapHardLimit*</code> в <strong>шестнадцатеричной</strong> системе! Если написать <code>75</code>, runtime воспримет это как <code>0x75 = 117%</code> и упадёт при старте или проигнорирует лимит.
+            </div>
+            <div class="qa-box-red">
+              <span class="qa-label qa-label-red">Red Flag</span>
+              Сказать «GC сам всё почистит до лимита контейнера» или не знать про нативную память (25% headroom).
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="dn-2" data-cat="dotnet" data-lvl="middle">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-blue">.NET &amp; CLR</span><span class="pill pill-cyan">Middle+</span></div>
+              <div class="qa-q-title">2. Что такое Captive Dependency в DI ASP.NET Core и как поймать ошибки DI до продакшена?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p><strong>Captive Dependency</strong> возникает, когда сервис с более длинным временем жизни (<code>Singleton</code>) получает через конструктор сервис с коротким временем жизни (<code>Scoped</code>, например <code>DbContext</code>). Scoped-сервис оказывается «в плену» у Singleton, живёт вечно, разделяется между конкурентными потоками и приводит к race conditions и утечкам памяти.</p>
+              <p>Ловится включением <code>ValidateScopes = true</code> и <code>ValidateOnBuild = true</code> в <code>UseDefaultServiceProvider</code> — приложение упадёт fail-fast на старте (и в unit-тесте), а не на первом редком HTTP-запросе в продакшене.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              Во всех 20+ хостах (API и Workers) включены <code>ValidateScopes = true</code> и <code>ValidateOnBuild = true</code> в любых средах, а в тестах каждого сервиса есть тесты сборки DI-контейнера. В фоновых <code>BackgroundService</code> (Singleton) зависимости создаются строго через <code>IServiceScopeFactory.CreateAsyncScope()</code>.
+            </div>
+            <div class="qa-box-trap">
+              <span class="qa-label qa-label-trap">Вопрос с подвохом: «А Transient внутри Singleton — это Captive Dependency?»</span>
+              Технически <code>ValidateScopes</code> на Transient внутри Singleton не ругается, но проблема та же: Transient фактически становится Singleton и никогда не диспозится до остановки приложения.
+            </div>
+            <div class="qa-box-red">
+              <span class="qa-label qa-label-red">Red Flag</span>
+              Оставлять <code>ValidateScopes</code> только для <code>IsDevelopment()</code> — тогда ошибки DI, специфичные для Production-конфигурации (например Redis/Keycloak/ReadReplica), проскочат в релиз.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="dn-3" data-cat="dotnet" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-blue">.NET &amp; CLR</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">3. Почему в highload .NET рекомендуют избегать <code>IHttpContextAccessor</code> в Application/Domain слоях?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p><code>IHttpContextAccessor</code> использует внутри <code>AsyncLocal&lt;HttpContextHolder&gt;</code>. Во-первых, это даёт накладные расходы на копирование <code>ExecutionContext</code> при каждом <code>await</code>. Во-вторых, это скрытая глобальная зависимость (Service Locator): обработчик невозможно переиспользовать в gRPC-воркере, Kafka consumer или unit-тесте без имитации HTTP-контекста. В-третьих, обращение к <code>HttpContext</code> после завершения запроса (в фоновой задаче) приводит к <code>ObjectDisposedException</code> или утечке данных чужого запроса.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              В проекте действует жёсткое правило (проверяется тестами): в <code>Application</code>/<code>Domain</code> нет <code>IHttpContextAccessor</code>. Данные субъекта (<code>UserId</code>, <code>Roles</code>, <code>CorrelationId</code>) извлекаются на границе в Endpoint/gRPC-сервисе и передаются явно в <code>Command</code>/<code>Query</code> record.
+            </div>
+            <div class="qa-box-trap">
+              <span class="qa-label qa-label-trap">Вопрос с подвохом: «А как же DelegatingHandler для HttpClient, которому нужен текущий токен?»</span>
+              Передавать контекст явно через <code>HttpRequestMessage.Options</code> или специализированный scoped-сервис/параметр метода (как в <code>Order.CatalogClient</code> для Token Exchange V2), а не тащить <code>HttpContext</code> в фоновый пул <code>HttpClientFactory</code> (у handler-ов отдельный DI scope!).
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="dn-4" data-cat="dotnet" data-lvl="middle">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-blue">.NET &amp; CLR</span><span class="pill pill-cyan">Middle+</span></div>
+              <div class="qa-q-title">4. Зачем ставить модификатор <code>sealed</code> на классы в .NET 8–10?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p><strong>1) Производительность (RyuJIT):</strong> зная, что наследников нет, JIT девиртуализирует вызовы виртуальных и интерфейсных методов (вместо косвенного вызова по vtable/stub), что открывает дорогу к <strong>inlining</strong>. Также ускоряются проверки типов <code>is</code>/<code>as</code> (простое сравнение указателя MethodTable без обхода иерархии) и ковариантные проверки массивов.</p>
+              <p><strong>2) Дизайн:</strong> наследование должно быть осознанным (Open/Closed через композицию и интерфейсы, а не хрупкие базовые классы).</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              Все обработчики CQRS, валидаторы, gRPC-сервисы, репозитории, декораторы и Value Objects помечены <code>sealed</code>. Исключение — только базовые сущности/абстракции, явно рассчитанные на наследование.
+            </div>
+            <div class="qa-box-trap">
+              <span class="qa-label qa-label-trap">Вопрос с подвохом: «А разве Dynamic PGO в .NET 8–10 не делает то же самое без sealed?»</span>
+              Dynamic PGO выполняет <em>guarded devirtualization</em> (добавляет ветку проверки типа <code>if (obj.MethodTable == X)</code> и прогревается только после Tier0 → Tier1). <code>sealed</code> даёт безусловную девиртуализацию сразу и без проверки ветвления.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="dn-5" data-cat="dotnet" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-blue">.NET &amp; CLR</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">5. Что такое ThreadPool Starvation, как его диагностировать и как не допустить в ASP.NET Core?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p><strong>ThreadPool Starvation</strong> — ситуация, когда все потоки пула заблокированы синхронным ожиданием (<code>.Result</code>, <code>.Wait()</code>, <code>lock</code> вокруг I/O, тяжёлые CPU-циклы без изоляции), и новые запросы/колбэки таймеров стоят в очереди. Алгоритм Hill Climbing добавляет потоки медленно (~1–2 потока в секунду после исчерпания <code>MinThreads</code>), поэтому латентность подскакивает с 10 мс до секунд при низком CPU!</p>
+              <p><strong>Диагностика:</strong> метрика <code>dotnet.thread_pool.queue.length</code>, рост <code>thread_count</code> при низком CPU, дампы через <code>dotnet-dump</code> / <code>dotnet-trace</code>.</p>
+              <p><strong>Защита:</strong> честный <code>async/await</code> до самого низа, никаких sync-over-async, <code>SemaphoreSlim.WaitAsync</code> вместо <code>lock</code> на асинхронных участках, и изоляция CPU-тяжёлых воркеров в отдельные хосты (Bulkhead).</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              Тяжёлая фоновая обработка (например, <code>Support.VoiceWorker</code> с Whisper, <code>Catalog.ProjectionWorker</code>, <code>Order.SagaWorker</code>) вынесена из API-хостов в отдельные контейнеры (Bulkhead), а в <code>Storefront</code> стоит <code>BffConcurrencyLimiter</code> (лимит на одновременные запросы к апстриму).
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="dn-6" data-cat="dotnet" data-lvl="middle">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-blue">.NET &amp; CLR</span><span class="pill pill-cyan">Middle+</span></div>
+              <div class="qa-q-title">6. Зачем пробрасывать <code>CancellationToken</code> через всю цепочку вызовов и что бывает, если этого не делать?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p>Если клиент закрыл вкладку или истёк gRPC deadline, сервер без проброшенного <code>CancellationToken</code> продолжает выполнять тяжёлый SQL-запрос, держать соединение БД и делать сетевые вызовы впустую. Под нагрузкой это создаёт эффект снежного кома («зомби-запросы» добивают базу).</p>
+              <p>Кроме того, <code>CancellationToken</code> от <code>IHostApplicationLifetime</code> нужен для <strong>graceful shutdown</strong> в Kubernetes (<code>SIGTERM</code> → <code>terminationGracePeriodSeconds</code>), чтобы воркеры корректно дожали текущую пачку Outbox и не оборвали коммит на полуслове.</p>
+            </div>
+            <div class="qa-box-trap">
+              <span class="qa-label qa-label-trap">Вопрос с подвохом: «Нужно ли передавать HttpContext.RequestAborted в CommitAsync при создании заказа?»</span>
+              Осторожно! При отмене HTTP-запроса прямо во время <code>CommitAsync</code> транзакция может успеть закоммититься в PostgreSQL, но клиент получит отмену. Критичные мутации защищают <strong>идемпотентностью</strong> (<code>Idempotency-Key</code>), а для <code>SaveChanges</code> после прохождения точки невозврата иногда осознанно используют <code>CancellationToken.None</code> с коротким command timeout.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="dn-7" data-cat="dotnet" data-lvl="middle">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-blue">.NET &amp; CLR</span><span class="pill pill-cyan">Middle+</span></div>
+              <div class="qa-q-title">7. Когда использовать EF Core, а когда Dapper / сырой SQL? Что даёт <code>AsNoTracking()</code>?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p><strong>EF Core</strong> идеален для <strong>Write-стороны</strong> (CQRS Commands): Change Tracker автоматически отслеживает мутации графа агрегата, генерирует оптимистичную конкурентность (<code>xmin</code> / <code>RowVersion</code>), поддерживает миграции и транзакции. Но Change Tracker тратит CPU и память на снапшоты каждой загруженной сущности.</p>
+              <p>Для <strong>Read-стороны</strong> в EF Core обязательно <code>AsNoTracking()</code> + проекция <code>.Select(x =&gt; new Dto(...))</code> (чтобы не тянуть лишние колонки). А на самых горячих чтениях, сложных CTE, Keyset-пагинации и <code>FOR UPDATE SKIP LOCKED</code> быстрее и прозрачнее <strong>Dapper / NpgsqlCommand</strong> — полный контроль над планом выполнения и минимум аллокаций.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              В <code>Catalog</code> витрина (PostgreSQL Read-Model) и курсорные выборки работают через <strong>Dapper</strong>, а в <code>Order</code>/<code>Identity</code>/<code>Support</code> для чтений используется отдельный <code>ReadOnly</code> пул/DbContext без трекинга, а Outbox/Retention воркеры используют явный SQL с <code>SKIP LOCKED</code>.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="dn-8" data-cat="dotnet" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-blue">.NET &amp; CLR</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">8. Почему нельзя создавать <code>new HttpClient()</code> на каждый запрос и как правильно жить с DNS в Kubernetes?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p>1) <code>using var client = new HttpClient()</code> на каждый запрос быстро исчерпывает эфемерные порты (<strong>Socket Exhaustion</strong>): после закрытия TCP-сокет остаётся в состоянии <code>TIME_WAIT</code> до 60–240 секунд.</p>
+              <p>2) Вечный <code>static HttpClient</code> без ротации соединений приводит к <strong>DNS pinning</strong>: если в Kubernetes обновился IP сервиса/пода, открытое TCP-соединение продолжит слать трафик на старый адрес.</p>
+              <p><strong>Правильное решение:</strong> <code>IHttpClientFactory</code> или <code>SocketsHttpHandler</code> с <code>PooledConnectionLifetime = TimeSpan.FromMinutes(2..5)</code> — сокеты переиспользуются, а соединения плавно переоткрываются с обновлением DNS.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              Все gRPC-каналы в <code>Storefront</code> и HTTP-клиенты (<code>Keycloak</code>, <code>Order.CatalogClient</code>) настроены через <code>IHttpClientFactory</code> + <code>SocketsHttpHandler</code> с HTTP/2 <code>EnableMultipleHttp2Connections = true</code>, keep-alive пингами и таймаутами.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="dn-9" data-cat="dotnet" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-blue">.NET &amp; CLR</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">9. Когда стоит использовать <code>ValueTask&lt;T&gt;</code> вместо <code>Task&lt;T&gt;</code> и какие у него ограничения?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p><code>ValueTask&lt;T&gt;</code> (struct) имеет смысл на <strong>горячих путях</strong>, которые в большинстве случаев завершаются <strong>синхронно</strong> (например, попадание в L1-кэш, чтение из буфера сокета) — это убирает аллокацию объекта <code>Task&lt;T&gt;</code> в Gen0.</p>
+              <p><strong>Строгие ограничения:</strong> <code>ValueTask</code> нельзя <code>await</code>-ить дважды, нельзя передавать в <code>Task.WhenAll</code> без <code>.AsTask()</code>, и нельзя вызывать <code>.GetAwaiter().GetResult()</code> до завершения (если внутри <code>IValueTaskSource</code>, он мог вернуться в пул и переиспользоваться другим потоком!).</p>
+            </div>
+            <div class="qa-box-red">
+              <span class="qa-label qa-label-red">Red Flag</span>
+              Заменять все <code>Task</code> на <code>ValueTask</code> «для скорости» — на реально асинхронных методах (БД/HTTP) struct больше по размеру и замедляет state machine.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="dn-10" data-cat="dotnet" data-lvl="middle">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-blue">.NET &amp; CLR</span><span class="pill pill-cyan">Middle+</span></div>
+              <div class="qa-q-title">10. Зачем в ProductsFlow отказались от MediatR в пользу собственных интерфейсов + Scrutor-декораторов?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p>В MediatR вызов идёт через <code>IMediator.Send(object)</code> с runtime-диспетчеризацией, скрытыми зависимостями в конструкторе контроллера и лицензионными/версионными рисками сторонней библиотеки. Явный инжект <code>ICommandHandler&lt;TCommand, TResult&gt;</code> делает граф зависимостей статически типизированным, мгновенно навигируемым (Go to Implementation в IDE), проверяемым через <code>ValidateOnBuild</code> и без лишних аллокаций.</p>
+              <p>А сквозная логика (логирование, метрики, валидация) элегантно строится через паттерн <strong>Decorator</strong> с помощью <code>Scrutor</code>: <code>Logging → Metrics → Validation → Handler</code>.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              Все <code>IValidator&lt;T&gt;</code> (FluentValidation) зарегистрированы как <strong>Singleton</strong> (валидаторы stateless), что полностью убирает их пересоздание на каждый запрос в <code>ValidationDecorator</code>.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <!-- ==================== CATEGORY 2: DB & SQL (9) ==================== -->
+        <h2 id="cat-db">2. Базы данных: PostgreSQL, MS SQL, транзакции, блокировки и индексы (9 вопросов)</h2>
+
+        <details class="qa-card" data-qa-id="db-1" data-cat="db" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-green">БД &amp; SQL</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">11. Как устроен MVCC в PostgreSQL, что такое table bloat и как autovacuum связан с очередями в БД?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p>В PostgreSQL при <code>UPDATE</code> и <code>DELETE</code> строка не перезаписывается на месте: создаётся новая версия кортежа (tuple) с новым <code>xmin</code>, а старая помечается <code>xmax</code> (dead tuple). Читатели не блокируют писателей и видят снапшот на момент начала транзакции/оператора.</p>
+              <p>Если таблица интенсивно обновляется (как Outbox/Inbox/Webhook queue) и при этом висят <strong>долгие транзакции</strong>, <code>autovacuum</code> не может освободить мёртвые кортежи — таблица и её индексы раздуваются (<strong>bloat</strong>), последовательные сканы и индексные поиски деградируют в разы, а в пределе грозит <em>transaction ID wraparound</em>.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              Мы держим транзакции максимально короткими (3-фазный Checkout без I/O внутри транзакции), используем lock-free батчевый pruner (<code>OutboxRetentionCleanupService</code>, <code>PostgresOrderIdempotencyRetentionPruner</code>) и частичные индексы <code>WHERE processed_at IS NULL</code>, чтобы индекс всегда оставался крошечным.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="db-2" data-cat="db" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-green">БД &amp; SQL</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">12. Как работает <code>FOR UPDATE SKIP LOCKED</code> (PostgreSQL) и <code>WITH (UPDLOCK, READPAST)</code> (MS SQL)?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p>Когда N реплик воркеров одновременно читают пачку задач из одной таблицы, обычный <code>SELECT ... FOR UPDATE</code> заставляет 2..N реплики ждать разблокировки тех же самых строк — масштабирование деградирует до 1 воркера.</p>
+              <p><code>SKIP LOCKED</code> (в MS SQL аналог <code>UPDLOCK, READPAST</code>) говорит БД: «захвати эксклюзивную блокировку на первые <code>LIMIT 50</code> свободных строк, а уже заблокированные другими транзакциями просто пропусти». В результате все реплики параллельно разбирают непересекающиеся пачки без дедлоков и дублей.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              Применяется в 4 местах: <code>PostgresOutbox</code>, <code>SqlServerOutbox</code> (Catalog), <code>OutboxRetentionCleanupService</code> (P4.1) и <code>TelegramWebhookQueue</code> (Support P2.2 — позволило поднять 2+ реплики вместо single-replica long polling).
+            </div>
+            <div class="qa-box-trap">
+              <span class="qa-label qa-label-trap">Вопрос с подвохом: «Что если воркер упал по OOM после захвата строк?»</span>
+              Если воркер держит <code>SKIP LOCKED</code> внутри открытой транзакции — при обрыве соединения PostgreSQL откатит транзакцию и освободит строки автоматически. Если же воркер использует паттерн <strong>lease</strong> (пометил <code>locked_until = now() + 30s</code> и закрыл транзакцию), то после истечения lease другая реплика подхватит «зависшую» задачу (stale lock recovery).
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="db-3" data-cat="db" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-green">БД &amp; SQL</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">13. Почему нельзя делать HTTP/gRPC-запрос к другому сервису внутри транзакции БД? Как это обойти?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p>Сетевой вызов занимает 50–500 мс (а при деградации апстрима — до 5–30 секунд таймаута). Всё это время занято физическое соединение пула БД (<code>MaxPoolSize</code>), удерживаются row-level locks, растёт очередь ожидающих запросов и тормозит <code>autovacuum</code>. По закону Литтла (<code>L = λ · W</code>): при 200 RPS и транзакции 500 мс нужно 100 соединений; при деградации до 2 с пул из 100 соединений умирает мгновенно.</p>
+              <p><strong>Решение:</strong> 3-фазный паттерн: (1) короткая транзакция/чтение снапшота (2 мс) → (2) сетевой вызов вне транзакции БД → (3) короткая финальная транзакция записи с проверкой оптимистичной версии (<code>cart_version</code> / <code>xmin</code>) и идемпотентности (3 мс).</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              Именно так переписан <code>CheckoutCommandHandler</code> в <code>Order</code>: чтение корзины → вызов <code>Catalog</code> (gRPC/HTTP c Token Exchange V2) за актуальными ценами <strong>вне транзакции</strong> → атомарный коммит заказа + <code>idempotency_keys</code> + Outbox с перепроверкой <code>cart_version</code>.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="db-4" data-cat="db" data-lvl="middle">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-green">БД &amp; SQL</span><span class="pill pill-cyan">Middle+</span></div>
+              <div class="qa-q-title">14. Чем Keyset (курсорная) пагинация лучше <code>OFFSET / LIMIT</code> и какие у неё ограничения?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p><code>OFFSET 100000 LIMIT 20</code> заставляет БД прочитать и отсортировать 100 020 строк, чтобы выкинуть первые 100 000 — сложность <code>O(OFFSET + LIMIT)</code>. Кроме того, при вставке/удалении новых товаров строки «плывут» между страницами (дубли или пропуски).</p>
+              <p><strong>Keyset-пагинация</strong> использует условие по уникальному составному ключу сортировки: <code>WHERE (created_at, id) &lt; (:cursorTs, :cursorId) ORDER BY created_at DESC, id DESC LIMIT 20</code>. По B-Tree индексу это всегда стабильные <code>O(log N)</code> на любой глубине и без дублей.</p>
+              <p><strong>Ограничение:</strong> нельзя прыгнуть сразу на «страницу 47» (нужен последовательный просмотр / infinite scroll) и требуется строго детерминированный tie-breaker (<code>id</code>).</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              Витрина <code>Catalog</code> и <code>Storefront</code> используют непрозрачный base64-курсор <code>cursor</code> поверх <code>(sort_key, product_id)</code> + покрывающий индекс в PostgreSQL Read-Model.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="db-5" data-cat="db" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-green">БД &amp; SQL</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">15. Как реализовать Read-Replica R/W Split и что делать с Replication Lag (Read-Your-Writes)?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p>В CQRS команды идут в <strong>Primary</strong>, а тяжёлые/частые запросы чтения — в <strong>Read-Replica</strong> через отдельный <code>NpgsqlDataSource</code> / ReadOnly DbContext. Асинхронная репликация PostgreSQL обычно отстаёт на 5–50 мс (а под пиковой записью — на секунды).</p>
+              <p><strong>Как решать Read-Your-Writes:</strong> (1) Критичные чтения сразу после записи (например, <code>GET /checkout-result</code>, проверка прав при мутации) направлять на Primary. (2) Возвращать созданный объект прямо в теле ответа команды (<code>201 Created</code>). (3) Для остальных чтений (витрина, списки тикетов, аналитика) лаг в десятки миллисекунд приемлем.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              В P2.3 и P3.5 разделены пулы Primary и Read-Replica в <code>Identity</code>, <code>Order</code> и <code>Support</code> с явными <code>MaxPoolSize</code>, а если строка <code>ReadReplica</code> не задана (dev/test), система прозрачно откатывается на Primary.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="db-6" data-cat="db" data-lvl="middle">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-green">БД &amp; SQL</span><span class="pill pill-cyan">Middle+</span></div>
+              <div class="qa-q-title">16. Чем отличаются уровни изоляции <code>Read Committed</code>, <code>Repeatable Read</code> и <code>Serializable</code> в PostgreSQL?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p><strong>Read Committed (default):</strong> каждый SQL-оператор видит свой свежий снапшот данных. Возможны non-repeatable read и lost update без явных блокировок (<code>SELECT ... FOR UPDATE</code>) или optimistic concurrency (<code>WHERE version = @v</code>).</p>
+              <p><strong>Repeatable Read (Snapshot Isolation):</strong> вся транзакция видит один снапшот на момент первого оператора. При конфликте записи PostgreSQL бросает <code>40001 serialization_failure</code> (нужен retry!). Фантомных чтений в PG на этом уровне уже нет, но возможен <strong>Write Skew</strong> (два потока читают пересекающееся условие и обновляют разные строки).</p>
+              <p><strong>Serializable (SSI):</strong> отслеживает граф зависимостей чтений/записей (SIREAD locks) и полностью исключает Write Skew ценой более частых <code>40001</code> откатов.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              Мы используем <code>Read Committed</code> + явные гарантии: оптимистичный <code>cart_version</code> в Order Checkout, <code>UNIQUE (user_id, key_uuid)</code> для идемпотентности и <code>FOR UPDATE SKIP LOCKED</code> для воркеров — это даёт предсказуемый highload throughput без частых откатов <code>40001</code>.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="db-7" data-cat="db" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-green">БД &amp; SQL</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">17. Как правильно чистить таблицы-журналы (Outbox, Idempotency) на 50+ млн строк без простоя продакшена?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p>Одиночный <code>DELETE FROM outbox WHERE created_at &lt; now() - interval '7 days'</code> заблокирует миллионы строк, забьёт WAL и репликацию, создаст гигантский bloat и уронит прод.</p>
+              <p><strong>Два правильных подхода:</strong></p>
+              <ul>
+                <li><strong>Lock-free батчевый pruning:</strong> удалять порциями по 500–2000 строк в коротких транзакциях через CTE с <code>FOR UPDATE SKIP LOCKED</code> и паузой между батчами, чтобы успевал <code>autovacuum</code> и реплика.</li>
+                <li><strong>Партиционирование по времени (range partitioning):</strong> на совсем огромных объёмах (сотни ГБ) просто делать <code>DROP TABLE partition_2026_01</code> за миллисекунды без нагрузки на VACUUM.</li>
+              </ul>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              В P4.1 внедрён <code>OutboxRetentionCleanupService</code> (PostgreSQL + MS SQL) и <code>PostgresOrderIdempotencyRetentionPruner</code> (7d compaction + 90d purge) — оба работают батчами через <code>SKIP LOCKED</code>/<code>READPAST</code> с ограничением числа итераций за цикл.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="db-8" data-cat="db" data-lvl="middle">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-green">БД &amp; SQL</span><span class="pill pill-cyan">Middle+</span></div>
+              <div class="qa-q-title">18. Как работают составные, покрывающие (<code>INCLUDE</code>) и частичные (<code>WHERE</code>) B-Tree индексы?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p><strong>Составной индекс <code>(a, b)</code></strong> работает по правилу левого префикса: ускоряет <code>WHERE a = ?</code> и <code>WHERE a = ? AND b &gt; ?</code>, но почти бесполезен для <code>WHERE b = ?</code>. Равенство (<code>=</code>) ставят левее диапазона (<code>&gt;, &lt;, BETWEEN</code>).</p>
+              <p><strong>Покрывающий индекс (<code>INCLUDE (col)</code>)</strong> хранит доп. колонки в листьях B-Tree, позволяя выполнить <strong>Index-Only Scan</strong> без похода в heap-таблицу.</p>
+              <p><strong>Частичный индекс (<code>WHERE processed_at IS NULL</code>)</strong> индексирует только «живую» долю строк (0.1% таблицы), занимая килобайты вместо гигабайт и не замедляя <code>INSERT</code> обработанных записей.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              В миграции <code>002_order_bff_checkout.sql</code> добавлены частичные индексы для 7-дневной компактизации (<code>WHERE compacted_at IS NULL</code>) и для <code>key_uuid</code> lookups — это гарантирует мгновенные запросы без сканирования архивных строк.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="db-9" data-cat="db" data-lvl="staff">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-green">БД &amp; SQL</span><span class="pill pill-amber">Staff / Architect</span></div>
+              <div class="qa-q-title">19. Почему слишком большой <code>MaxPoolSize</code> вредит PostgreSQL сильнее, чем маленький?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p>PostgreSQL использует process-per-connection модель: каждое активное соединение — это отдельный OS-процесс (~5–10 МБ RAM + переключение контекста + конкуренция за lock manager и <code>ProcArray</code> при снятии MVCC-снапшотов).</p>
+              <p>Если 10 подов приложения имеют по <code>MaxPoolSize=100</code>, БД получает 1000 соединений на 8 vCPU — пропускная способность падает в 3–5 раз из-за context switching thrashing. Оптимум для активных соединений БД: <code>~(2..4) × CPU_cores</code>; поверх большого числа подов ставят <strong>PgBouncer</strong> в режиме <code>transaction pooling</code> и ограничивают пул на каждом поде.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              В P3.5 для всех хостов (API и Workers) заданы явные, рассчитанные <code>MaxPoolSize</code>/<code>MinPoolSize</code> с разделением Primary/ReadReplica — воркеры никогда не «съедают» пул клиентского API.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <!-- ==================== CATEGORY 3: DISTRIBUTED & SAGAS (9) ==================== -->
+        <h2 id="cat-distributed">3. Распределённые системы, Messaging, Саги и Идемпотентность (9 вопросов)</h2>
+
+        <details class="qa-card" data-qa-id="ds-1" data-cat="distributed" data-lvl="middle">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-purple">Distributed</span><span class="pill pill-cyan">Middle+</span></div>
+              <div class="qa-q-title">20. Что такое проблема Dual-Write и как Transactional Outbox + Idempotent Inbox её решают?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p><strong>Dual-Write</strong> — попытка в одном методе записать данные в БД и отправить сообщение в Kafka/RabbitMQ. Распределённых транзакций между БД и брокером нет (2PC медленный и не поддерживается большинством брокеров): если сервис упал между коммитом в БД и отправкой в брокер — событие потеряно; если отправить до коммита и БД откатится — ушло «фантомное» событие.</p>
+              <p><strong>Transactional Outbox:</strong> бизнес-данные и запись в таблицу <code>outbox_messages</code> пишутся в <strong>одной локальной ACID-транзакции</strong>. Отдельный релей-воркер читает Outbox и публикует в брокер (<strong>At-Least-Once</strong>). Чтобы дубли не сломали получателя, на стороне consumer работает <strong>Idempotent Inbox</strong> (уникальный <code>message_id</code> в той же транзакции, что и бизнес-эффект).</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              Вынесено в переиспользуемые библиотеки <code>Persistence.Postgres</code> и <code>Persistence.SqlServer</code>; используется в <code>Catalog</code>, <code>Order</code>, <code>Inventory</code>, <code>Identity</code> и <code>Support</code> с сохранением W3C <code>traceparent</code> для сквозного трейсинга.
+            </div>
+            <div class="qa-box-trap">
+              <span class="qa-label qa-label-trap">Вопрос с подвохом: «Polling Outbox vs Debezium CDC — что выбрать?»</span>
+              <strong>Polling + SKIP LOCKED</strong> проще в эксплуатации (нет Kafka Connect, репликационных слотов и WAL-рисков при падении коннектора) и легко держит тысячи msg/sec. <strong>CDC (Debezium)</strong> выигрывает по минимальному лагу (&lt;10 мс) и нулевой нагрузке чтения на БД при десятках тысяч msg/sec.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="ds-2" data-cat="distributed" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-purple">Distributed</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">21. Почему в распределённых системах говорят, что «настоящего Exactly-Once не существует»?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p>По теореме о двух генералах (Two Generals Problem) в ненадёжной сети отправитель никогда не может одновременно знать, доставлено ли сообщение и получил ли получатель подтверждение. Поэтому транспорт даёт либо <em>At-Most-Once</em> (возможна потеря), либо <em>At-Least-Once</em> (возможны дубли).</p>
+              <p>То, что в индустрии называют <strong>Effectively-Once</strong> — это комбинация <code>At-Least-Once доставка + идемпотентный обработчик</code> (проверка уникального ключа в той же транзакции, что и изменение состояния, или естественная идемпотентность операции вроде <code>SET status = 'Cancelled'</code>).</p>
+            </div>
+            <div class="qa-box-red">
+              <span class="qa-label qa-label-red">Red Flag</span>
+              Ответить «просто включим <code>enable.idempotence=true</code> в Kafka, и дублей никогда не будет» — это защищает только сегмент Producer → Broker, но не спасёт от дублей на стороне Consumer или при рестарте Producer.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="ds-3" data-cat="distributed" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-purple">Distributed</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">22. Choreography vs Orchestration Saga. Что такое «точка невозврата» (Pivot Transaction)?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p><strong>Choreography:</strong> сервисы обмениваются событиями без центрального координатора — низкая связность на 2–3 шагах, но при 4+ шагах и компенсациях превращается в «распределённое спагетти» (непонятно, в каком статусе заказ).</p>
+              <p><strong>Orchestration:</strong> выделенный state-machine оркестратор хранит состояние саги, шлёт команды и запускает компенсации. Легко мониторить, ретраить и дебажить.</p>
+              <p><strong>Pivot Transaction (точка невозврата):</strong> шаг, после которого откат уже невозможен (или дорог) — все шаги ДО него компенсируемые (<em>compensatable</em>), а шаги ПОСЛЕ него обязаны быть дожаты до конца (<em>retriable</em>).</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              <code>Order</code> использует Orchestration Saga на <strong>MassTransit</strong>: <code>ReserveStock</code> → <code>AuthorizePayment</code> → <code>AllocateStock</code> (точка невозврата) → <code>AwaitingCapture</code> → <code>Completed</code>. Если упал шаг до Allocate — запускаются компенсации (<code>ReleaseReservation</code>, <code>VoidPayment</code>).
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="ds-4" data-cat="distributed" data-lvl="middle">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-purple">Distributed</span><span class="pill pill-cyan">Middle+</span></div>
+              <div class="qa-q-title">23. Kafka vs RabbitMQ: в чём фундаментальная разница и почему в ProductsFlow есть оба?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p><strong>RabbitMQ</strong> — smart broker / push-модель, сложная маршрутизация (exchanges, routing keys, TTL, per-message ack/nack, приоритеты). После подтверждения сообщение удаляется из очереди. Отлично подходит для task queues, RPC-команд и гибкого роутинга.</p>
+              <p><strong>Apache Kafka</strong> — распределённый append-only commit log / pull-модель. Сообщения хранятся по retention-политике, несколько независимых consumer groups читают один поток со своим offset, возможен <strong>replay</strong>, строгий порядок внутри партиции по ключу и огромный throughput.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              <strong>Kafka</strong> обслуживает высоконагруженный поток жизненного цикла заказов и инвентаря (Order ↔ Inventory, порядок по <code>order_id</code>, replay). <strong>RabbitMQ</strong> используется для команд, проекций и интеграций в <code>Catalog</code>, <code>Identity</code> и <code>Support</code> с Publisher Confirms и DLQ. (На интервью честно отмечаем: в маленькой команде одного брокера часто достаточно, два оправданы разными паттернами доставки).
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="ds-5" data-cat="distributed" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-purple">Distributed</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">24. Как гарантировать порядок сообщений в Kafka и что происходит при rebalance?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p>Kafka гарантирует порядок только <strong>внутри одной партиции</strong>. Поэтому все события одного агрегата обязаны публиковаться с одинаковым <strong>partition key</strong> (например, <code>OrderId</code>). Параллелизм consumer group ограничен числом партиций: больше инстансов, чем партиций, будут простаивать.</p>
+              <p>При добавлении/падении пода происходит <strong>rebalance</strong> (предпочтительно <code>CooperativeStickyAssignor</code>, чтобы не останавливать всю группу, как в eager rebalance). Также в producer важно <code>enable.idempotence=true</code> (и <code>max.in.flight.requests.per.connection &lt;= 5</code>), иначе ретрай пачки может нарушить порядок.</p>
+            </div>
+            <div class="qa-box-trap">
+              <span class="qa-label qa-label-trap">Вопрос с подвохом: «Что делать с "отравленным" сообщением (poison pill), чтобы оно не остановило всю партицию?»</span>
+              Сделать 2–3 быстрых retry в памяти, затем перекинуть в <strong>Dead Letter Topic (DLT/DLQ)</strong> с метаданными ошибки и заголовком <code>traceparent</code>, закоммитить offset и поднять алерт — иначе вся партиция встанет колом (head-of-line blocking).
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="ds-6" data-cat="distributed" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-purple">Distributed</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">25. Что такое Retry Storm и как работают Retry Budget, Circuit Breaker и Bulkhead?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p><strong>Retry Storm:</strong> если апстрим перегружен и отвечает ошибкой, а 3 уровня микросервисов делают по 3 ретрая, нагрузка умножается в <code>3 × 3 × 3 = 27</code> раз — апстрим никогда не поднимется (self-DDoS).</p>
+              <ul>
+                <li><strong>Retry Budget (например, 5%):</strong> ретраи разрешены только пока их доля &lt; 5% от успешных запросов в скользящем окне + только на идемпотентных чтениях + с jitter.</li>
+                <li><strong>Circuit Breaker:</strong> при превышении порога ошибок размыкает цепь (<code>Open</code>) и отвечает fail-fast за &lt;1 мс, давая апстриму восстановиться, затем пробует <code>Half-Open</code>.</li>
+                <li><strong>Bulkhead (Concurrency Limiter):</strong> ограничивает max число параллельных вызовов к одному апстриму, чтобы медленный Catalog не съел все потоки Storefront и не положил Identity/Order.</li>
+              </ul>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              В <code>Storefront</code> реализованы собственный скользящий 5% <code>BffRetryBudget</code> (только GET, макс. 1 повтор, мутации без авто-ретрая), <code>BffConcurrencyLimiter</code> по каждому апстриму и Circuit Breaker в <code>Kernel.Platform</code>.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="ds-7" data-cat="distributed" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-purple">Distributed</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">26. Как спроектировать идеальный идемпотентный Checkout с защитой от смены цены и двойных кликов?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p>1) Клиент генерирует UUID v4 в заголовке <code>Idempotency-Key</code> и передаёт текущую <code>cart_version</code> (optimistic lock).</p>
+              <p>2) Сервер вычисляет канонический <strong>HMAC-SHA256 отпечаток</strong> запроса (<code>user_id + cart_version + items + shipping</code>) и проверяет таблицу <code>idempotency_keys</code> с уникальным индексом <code>(user_id, key_uuid)</code>:</p>
+              <ul>
+                <li>Тот же ключ + тот же отпечаток (в окне 7 дней) → возвращаем сохранённый <code>order_id</code> (replay 200).</li>
+                <li>Тот же ключ + другой отпечаток → <code>409 idempotency_key_reused</code>.</li>
+                <li>Изменилась <code>cart_version</code> или цена в Catalog → <code>409 cart_version_conflict</code> / <code>price_changed</code> (клиент перерисовывает корзину).</li>
+                <li>Через 7 дней отпечаток компактизируется (POST replay закрыт), но связка <code>(user_id, key_uuid) → order_id</code> хранится 90 дней для безопасного <code>GET /orders/checkout-result</code>.</li>
+              </ul>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              Полностью реализовано в <code>Order</code> (Checkout v2 + миграция <code>002_order_bff_checkout.sql</code> + <code>PostgresOrderIdempotencyRetentionPruner</code>) и покрыто Testcontainers-тестами на реальном PostgreSQL 18.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="ds-8" data-cat="distributed" data-lvl="staff">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-purple">Distributed</span><span class="pill pill-amber">Staff / Architect</span></div>
+              <div class="qa-q-title">27. Объясни теоремы CAP и PACELC на реальных сервисах проекта (Catalog vs Order vs Inventory).</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p><strong>CAP</strong> говорит, что при сетевом разделении (P) система выбирает между Consistency (C) и Availability (A). <strong>PACELC</strong> важнее для реального продакшена: <em>если P — выбираем A или C; ИНАЧЕ (E — в нормальной работе!) выбираем между Latency (L) и Consistency (C)</em>.</p>
+              <ul>
+                <li><strong>Catalog витрина (PA/EL):</strong> важнее доступность и миллисекундная латентность — используем кэш Redis fail-open, асинхронные проекции из Event Store и OpenSearch (eventual consistency допустима на секунды).</li>
+                <li><strong>Order &amp; Inventory резерв (PC/EC):</strong> нельзя продать один товар дважды и списать деньги без заказа — строгая локальная ACID-согласованность Primary PostgreSQL, оптимистичные версии и сага с компенсациями.</li>
+              </ul>
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="ds-9" data-cat="distributed" data-lvl="middle">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-purple">Distributed</span><span class="pill pill-cyan">Middle+</span></div>
+              <div class="qa-q-title">28. Как принимать внешние Webhook-и под высокой нагрузкой без потери событий и дублей?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p>Внешние провайдеры (Telegram, платёжки) ждут быстрый <code>200 OK</code> (обычно &lt; 2–5 сек) и агрессивно ретраят при таймауте. Поэтому тяжёлую бизнес-логику <strong>нельзя</strong> выполнять синхронно в HTTP-обработчике вебхука.</p>
+              <p><strong>Паттерн Ingress Queue:</strong> (1) проверить криптографическую подпись/секрет заголовка, (2) идемпотентно вставить сырой апдейт в БД-очередь/брокер по <code>UNIQUE (update_id)</code> (<code>ON CONFLICT DO NOTHING</code>), (3) мгновенно вернуть <code>200 OK</code>, (4) асинхронно обработать воркерами на 2+ репликах через <code>SKIP LOCKED</code> с retry и DLQ.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              В <code>Support</code> (P2.2) заменили single-replica Telegram long-polling на таблицу <code>support.telegram_webhook_updates</code> + быстрый webhook endpoint + масштабируемый <code>TelegramWorker</code>.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <!-- ==================== CATEGORY 4: SECURITY & BFF (8) ==================== -->
+        <h2 id="cat-security">4. Безопасность, OIDC, Keycloak, Storefront (BFF) и gRPC (8 вопросов)</h2>
+
+        <details class="qa-card" data-qa-id="sec-1" data-cat="security" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-cyan">Security &amp; BFF</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">29. Зачем нужен BFF (<code>Storefront</code>) и почему нельзя хранить JWT в <code>localStorage</code> браузера?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p><code>localStorage</code> доступен любому JS-коду на странице — одна XSS-уязвимость (даже через сторонний npm-пакет) мгновенно крадёт Access и Refresh токены. Современный стандарт (IETF OAuth 2.0 for Browser-Based Apps) рекомендует <strong>BFF-паттерн</strong>: токены вообще никогда не попадают в браузер.</p>
+              <p>Браузер получает только непрозрачную <code>HttpOnly; Secure; SameSite=Lax</code> cookie с префиксом <code>__Host-</code> (<code>__Host-pf_session</code>), а токены хранятся на сервере в Redis в зашифрованном виде. Второе преимущество BFF — агрегация данных и адаптация контрактов отдельно для Web и iOS (без выставления внутренних gRPC-сервисов наружу).</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              <code>Storefront</code> разделяет <code>/api/web/v1</code> (cookie <code>__Host-pf_session</code> + строгая проверка <code>Origin</code> + <code>X-CSRF-Token</code> на мутациях) и <code>/api/ios/v1</code> (Bearer JWT из Keychain с проверкой <code>azp</code>).
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="sec-2" data-cat="security" data-lvl="middle">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-cyan">Security &amp; BFF</span><span class="pill pill-cyan">Middle+</span></div>
+              <div class="qa-q-title">30. Как работает OAuth2 Authorization Code + PKCE (S256) и от какой атаки защищает PKCE?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p>1) Клиент (или Storefront) генерирует случайный <code>code_verifier</code>, считает <code>code_challenge = BASE64URL(SHA256(code_verifier))</code> и отправляет <code>code_challenge</code> в запросе <code>/authorize</code> (плюс случайный <code>state</code> против Login CSRF и <code>nonce</code> для ID Token).</p>
+              <p>2) После логина Keycloak возвращает короткоживущий <code>code</code> на redirect URI.</p>
+              <p>3) При обмене <code>code</code> на токены клиент присылает исходный <code>code_verifier</code>. Keycloak пересчитывает SHA-256 и сверяет с сохранённым <code>code_challenge</code>.</p>
+              <p><strong>Защита:</strong> даже если злоумышленник перехватил <code>authorization_code</code> (например, вредоносное мобильное приложение на перехваченном deep-link), он не сможет обменять его на токены без <code>code_verifier</code>.</p>
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="sec-3" data-cat="security" data-lvl="staff">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-cyan">Security &amp; BFF</span><span class="pill pill-amber">Staff / Architect</span></div>
+              <div class="qa-q-title">31. Что такое атака Confused Deputy в микросервисах и зачем нужен RFC 8693 Token Exchange V2?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p>Если один и тот же широкий пользовательский JWT прокидывается «как есть» через все микросервисы (token passthrough), то при компрометации любого сервиса A (например, Support) злоумышленник может взять чужой токен и вызывать от имени пользователя платёжные или административные методы сервиса B (Order/Identity).</p>
+              <p><strong>Token Exchange V2 (RFC 8693):</strong> каждый сервис проверяет узкую аудиторию (<code>aud</code>). Чтобы <code>Storefront</code> вызвал <code>Order</code>, он обменивает пользовательский токен (<code>aud: productsflow-bff</code>) в Keycloak на узкий токен (<code>aud: order-api</code>). А <code>Order</code> при походе в <code>Catalog</code> за ценами обменивает его на <code>aud: catalog-checkout</code>.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              Цепочка <code>productsflow-bff → order-api → catalog-checkout</code> реализована в <code>Storefront</code> и <code>Order.CatalogClient</code> с in-memory Single-Flight кэшем по <code>SHA-256(subject_token) + audience</code> (чтобы не DDoS-ить Keycloak на каждый запрос).
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="sec-4" data-cat="security" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-cyan">Security &amp; BFF</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">32. Как устроено шифрование Web-сессий AES-256-GCM в Redis и как ротировать ключи без разлогина пользователей?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p><strong>AES-256-GCM</strong> — это AEAD-шифр (Authenticated Encryption with Associated Data): даёт одновременно конфиденциальность и проверку целостности (auth tag 16 байт + случайный 12-байтный nonce на каждую запись). В качестве <strong>AAD</strong> привязывают <code>session_id</code> — злоумышленник с доступом к Redis не сможет перенести чужой шифротекст под другой ключ сессии.</p>
+              <p><strong>Zero-downtime ротация ключей:</strong> к шифротексту дописывается префикс версии ключа (<code>v2:nonce:tag:ciphertext</code>). Конфиг хранит 1 активный ключ шифрования (<code>v2</code>) и набор старых ключей (<code>v1</code>) для расшифровки. Новые записи шифруются <code>v2</code>, старые читаются <code>v1</code>; после истечения TTL сессий ключ <code>v1</code> удаляется.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              Класс <code>BffSessionCipher</code> в <code>Storefront</code> с тестами ротации ключей и Testcontainers-тестом <code>StorefrontRedisIntegrationTests</code>, проверяющим отсутствие plaintext-токенов в Redis.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="sec-5" data-cat="security" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-cyan">Security &amp; BFF</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">33. Зачем нужны gRPC Rich Errors (<code>google.rpc.Status</code>) и почему нельзя отдавать наружу <code>RpcException.Status.Detail</code>?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p>16 стандартных gRPC-кодов (<code>FAILED_PRECONDITION</code>, <code>INVALID_ARGUMENT</code>) слишком грубые: невозможно отличить «изменилась цена» от «недостаточно товара» или вернуть ошибки по полям формы. Парсить текст <code>Detail</code> хрупко и опасно — туда могут попасть имена таблиц БД или stack trace.</p>
+              <p><strong>Google AIP-193 Rich Error Model:</strong> в бинарный трейлер <code>grpc-status-details-bin</code> упаковывается protobuf <code>google.rpc.Status</code> со структурированными деталями <code>ErrorInfo(domain, reason, metadata)</code> и <code>BadRequest(field_violations)</code>. На границе <code>Storefront</code> маппит только <strong>белый список</strong> пар <code>(domain, reason)</code> в публичные HTTP коды, а всё неизвестное закрывает безопасным <code>502 bad_gateway</code>.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              Реализовано в <code>ProductsFlow.Contracts.Grpc</code> (<code>GrpcRichStatus</code>) + <code>BffGrpcErrorTranslator</code> в <code>Storefront</code>.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="sec-6" data-cat="security" data-lvl="middle">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-cyan">Security &amp; BFF</span><span class="pill pill-cyan">Middle+</span></div>
+              <div class="qa-q-title">34. Чем gRPC поверх HTTP/2 быстрее REST/JSON для межсервисного общения и какие у него подводные камни в K8s?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p><strong>Плюсы:</strong> бинарная сериализация Protobuf (меньше CPU и трафика в 3–5×), строгие версионированные контракты (<code>.proto</code>), мультиплексирование множества потоков по одному TCP-соединению (HTTP/2) и сжатие заголовков HPACK, нативная передача deadlines.</p>
+              <p><strong>Главный подвох в Kubernetes:</strong> стандартный K8s <code>Service (ClusterIP)</code> балансирует на уровне L4 (TCP). Поскольку HTTP/2 держит одно долгоживущее TCP-соединение, весь трафик пойдёт на <strong>один</strong> под! Решается через L7-балансировщик (Envoy/Linkerd/Istio), headless service + клиентскую балансировку (<code>dns:///</code> round-robin) или <code>PooledConnectionLifetime</code> + <code>EnableMultipleHttp2Connections</code>.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              Доменные сервисы (<code>Catalog</code>, <code>Order</code>, <code>Identity</code>) слушают внутренний gRPC h2c на выделенном порту <code>:8081</code> (не публикуется в Ingress, закрыт <code>NetworkPolicy</code>), а REST API остаётся на <code>:8080</code>.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="sec-7" data-cat="security" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-cyan">Security &amp; BFF</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">35. Почему <code>UseForwardedHeaders()</code> опасен без <code>KnownNetworks</code> и обязан идти строго ДО <code>UseRateLimiter()</code>?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p>1) Если <code>UseRateLimiter()</code> стоит ДО <code>UseForwardedHeaders()</code>, он видит <code>RemoteIpAddress</code> балансировщика (NGINX Ingress) вместо IP пользователя — один бот исчерпает квоту для всех клиентов сайта.</p>
+              <p>2) Если в <code>ForwardedHeadersOptions</code> очистить <code>KnownNetworks</code>/<code>KnownProxies</code> («доверять всем»), любой атакующий пришлёт поддельный заголовок <code>X-Forwarded-For: 1.2.3.4</code> на каждый запрос и полностью обойдёт IP-лимиты (<strong>XFF Spoofing</strong>). Нужно явно указывать CIDR доверенных прокси и <code>ForwardLimit</code> (обычно 1–2).</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              В P3.1 + P4.2 вынесен общий <code>WebHardening</code> в <code>Kernel.Platform</code> с проверкой порядка middleware тестами и 4 политиками Rate Limiting: <code>strict-write</code>, <code>search</code>, <code>upload</code>, <code>webhook</code>.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="sec-8" data-cat="security" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-cyan">Security &amp; BFF</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">36. Что такое Cache Stampede (Thundering Herd) и как Single-Flight + Fail-Open кэш решают проблему?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p><strong>Cache Stampede:</strong> когда истекает TTL горячего ключа (например, главная страница каталога при 5000 RPS), тысячи одновременных запросов получают cache miss и одновременно бьют в базу/апстрим, кладя его.</p>
+              <p><strong>Решения:</strong> (1) <strong>Single-Flight (request coalescing)</strong> — внутри процесса по ключу кэша держится один in-flight <code>Task</code> (или <code>SemaphoreSlim</code>), остальные 999 потоков ждут его результата, не создавая лишних запросов. (2) <strong>TTL Jitter</strong> (±10–20%), чтобы ключи не протухали хором. (3) <strong>Fail-Open:</strong> при падении Redis чтение витрины не отдаёт 500, а идёт в апстрим через Single-Flight и Bulkhead.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              Single-Flight реализован в <code>Storefront</code> сразу в двух местах: публичный кэш каталога (покрыт конкурентным тестом: 6 параллельных запросов → ровно 1 вызов фабрики) и кэш Token Exchange V2.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <!-- ==================== CATEGORY 5: ARCHITECTURE & DDD (6) ==================== -->
+        <h2 id="cat-arch">5. Архитектура, DDD, Clean Architecture и Тестирование (6 вопросов)</h2>
+
+        <details class="qa-card" data-qa-id="ar-1" data-cat="arch" data-lvl="middle">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-amber">Arch &amp; DDD</span><span class="pill pill-cyan">Middle+</span></div>
+              <div class="qa-q-title">37. Зачем нужна Clean Architecture, если она добавляет слои и маппинг? Когда она НЕ нужна?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p>Clean Architecture (Dependency Inversion) защищает сложную бизнес-логику от протекания деталей инфраструктуры (ORM, SQL-диалект, Kafka, HTTP-фреймворк). Доменный код тестируется за миллисекунды без БД и Docker, а смену хранилища (например, переход на Read-Replica или Dapper) можно сделать без правки правил бизнеса.</p>
+              <p><strong>Когда НЕ нужна (честный ответ Senior-а!):</strong> для простых CRUD-админок, одноразовых прототипов или маленьких сервисов без инвариантов — там Vertical Slice + Transaction Script проще и быстрее в разработке.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              Чёткая 3-зонная структура (<code>Core</code> / <code>Infrastructure</code> / <code>Hosts</code>), но без фанатизма: Read-запросы в <code>Catalog</code> ходят напрямую к Read-Model через Dapper, минуя тяжёлые Write-агрегаты.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="ar-2" data-cat="arch" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-amber">Arch &amp; DDD</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">38. Как определить границы DDD-агрегата и почему «огромный агрегат» убивает производительность?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p><strong>Агрегат</strong> — это граница <strong>транзакционной консистентности</strong> (набор сущностей, чьи инварианты обязаны соблюдаться атомарно в одной транзакции). Правило Вона Вернона: проектируйте <strong>маленькие агрегаты</strong> и ссылайтесь на другие агрегаты только по <code>Id</code>, а не по навигационному свойству.</p>
+              <p>Огромный агрегат (например, <code>Customer</code>, содержащий коллекцию всех его <code>Orders</code> и <code>Tickets</code>) при каждом изменении грузит мегабайты данных и вызывает постоянные конфликты оптимистичной блокировки (optimistic concurrency failure) между параллельными запросами.</p>
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="ar-3" data-cat="arch" data-lvl="middle">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-amber">Arch &amp; DDD</span><span class="pill pill-cyan">Middle+</span></div>
+              <div class="qa-q-title">39. Почему доменные ошибки лучше возвращать через <code>Result&lt;T, DomainError&gt;</code>, а не кидать <code>Exception</code>?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p>1) <strong>Контракт и читаемость:</strong> сигнатура метода честно говорит вызывающему коду, что операция может завершиться бизнес-ошибкой (товар не найден, недостаточно стока, протухла версия корзины), — невозможно забыть обработать ошибку.</p>
+              <p>2) <strong>Производительность:</strong> генерация исключения в .NET собирает stack trace и стоит на 2–3 порядка дороже возврата struct <code>Result</code>. В highload валидация и 404/409 — штатный поток, а не исключительная ситуация.</p>
+              <p>3) <strong>Исключения оставляем для реально исключительных сбоев:</strong> обрыв БД, OOM, баг программиста (<code>ArgumentNullException</code>).</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              Общий <code>DomainError</code> (<code>Code</code>, <code>Message</code>, <code>Category</code>, <code>Field</code>) + <code>CSharpFunctionalExtensions.Result</code> во всех сервисах, который детерминированно маппится в HTTP ProblemDetails и gRPC <code>google.rpc.Status</code>.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="ar-4" data-cat="arch" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-amber">Arch &amp; DDD</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">40. Зачем нужен Event Sourcing в <code>Catalog</code> и какие у него главные минусы в эксплуатации?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p><strong>Плюсы:</strong> полная неизменяемая история всех изменений товара/цены (аудит, time-travel), естественный источник для множественных Read-проекций (PostgreSQL для витрины, OpenSearch для полнотекстового поиска), можно пересобрать новую проекцию «с нуля» из потока событий.</p>
+              <p><strong>Минусы (обязательно называй на собеседовании!):</strong> (1) <strong>Версионирование схем событий (upcasting)</strong> — события живут вечно, менять их структуру сложно. (2) <strong>Eventual consistency</strong> между Write и Read. (3) Рост длинных потоков требует <strong>snapshots</strong>. (4) Сложность удаления персональных данных (GDPR — решается crypto-shredding).</p>
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="ar-5" data-cat="arch" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-amber">Arch &amp; DDD</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">41. Что такое Architecture Guardrails (fitness functions) и зачем проверять Helm/Dockerfile в юнит-тестах?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p>Устные договорённости в Confluence и ручной Code Review со временем деградируют (архитектурная эрозия). <strong>Architectural Fitness Functions</strong> (автоматические тесты на рефлексии и статических файлах) превращают правила в исполняемый контракт в CI.</p>
+              <p>Они за секунду ловят: запрещённую ссылку из <code>Domain</code> на <code>Infrastructure</code>, забытый <code>ValidateOnBuild</code>, отсутствие <code>DOTNET_GCHeapHardLimitPercent=0x4B</code> в новом Dockerfile, незакрытый порт в Helm, пропущенный <code>topologySpreadConstraints</code> или несовпадение <code>UseForwardedHeaders</code> перед <code>UseRateLimiter</code>.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              Из 461 быстрого теста значительная часть — именно Architecture &amp; Highload Guardrails (для всех 5 доменных сервисов + Storefront), проходящие за ~4 секунды без Docker.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="ar-6" data-cat="arch" data-lvl="middle">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-amber">Arch &amp; DDD</span><span class="pill pill-cyan">Middle+</span></div>
+              <div class="qa-q-title">42. Почему InMemory-провайдер EF Core — антипаттерн и как правильно строить интеграционные тесты?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p><code>EF Core InMemory</code> — не реляционная БД: он не проверяет реальные транзакции, <code>UNIQUE</code>/<code>FK</code> ограничения, сырой SQL, <code>SKIP LOCKED</code>, JSONB, частичные индексы и миграции. Тесты зелёные, а в проде падает SQL.</p>
+              <p><strong>Правильная пирамида:</strong> быстрые Unit-тесты на чистый домен + In-Process <code>WebApplicationFactory</code>/Kestrel с фейками внешних границ + <strong>Testcontainers</strong> на настоящих Docker-образах той же мажорной версии, что в продакшене (PostgreSQL 18, Redis 8.2, RabbitMQ 4.1, MS SQL 2022).</p>
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <!-- ==================== CATEGORY 6: K8S & OBSERVABILITY (6) ==================== -->
+        <h2 id="cat-devops">6. Observability, Kubernetes, CI/CD и Production (6 вопросов)</h2>
+
+        <details class="qa-card" data-qa-id="op-1" data-cat="devops" data-lvl="middle">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-red">K8s &amp; Obs</span><span class="pill pill-cyan">Middle+</span></div>
+              <div class="qa-q-title">43. В чём разница между метриками RED и USE? Почему на алертах смотрят на P99, а не на среднее (Avg)?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p><strong>RED</strong> (для сервисов/API — взгляд пользователя): <strong>R</strong>ate (RPS), <strong>E</strong>rrors (доля 5xx), <strong>D</strong>uration (гистограммы P50/P95/P99).</p>
+              <p><strong>USE</strong> (для ресурсов — взгляд железа/БД): <strong>U</strong>tilization (CPU/RAM/pool %), <strong>S</strong>aturation (очереди ThreadPool/disk/DB), <strong>E</strong>rrors.</p>
+              <p><strong>Почему не Average:</strong> если 99 запросов отвечают за 10 мс, а 1 запрос — за 10 секунд, среднее будет «красивые» 110 мс, хотя каждый сотый покупатель (или каждая сложная страница, делающая 10 подзапросов — вероятность увидеть тормоз <code>1 - 0.99^10 ≈ 9.6%</code>!) страдает от 10-секундной задержки.</p>
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="op-2" data-cat="devops" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-red">K8s &amp; Obs</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">44. В чём разница между <code>livenessProbe</code>, <code>readinessProbe</code> и <code>startupProbe</code>? Какие зависимости НЕЛЬЗЯ включать в liveness?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <ul>
+                <li><strong>startupProbe:</strong> даёт приложению время подняться (прогрев кэшей/JIT), пока не включаются liveness/readiness.</li>
+                <li><strong>livenessProbe (<code>/health/live</code>):</strong> проверяет только, что сам процесс жив и не в deadlock. <strong>НИКОГДА</strong> не проверяет БД, Redis или внешние API! Иначе кратковременное моргание БД заставит Kubernetes перезагрузить все поды одновременно (CrashLoopBackOff storm).</li>
+                <li><strong>readinessProbe (<code>/health/ready</code>):</strong> решает, подавать ли трафик на под. Важный нюанс: если зависимость опциональна (как Redis для публичного каталога и iOS в <code>Storefront</code>), её отказ должен отдавать <code>degraded</code> с HTTP 200, а не выводить под из Service!</li>
+              </ul>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              В <code>Storefront</code> при недоступном Redis <code>/health/ready</code> возвращает <code>200 OK</code> с <code>status: degraded</code>, чтобы трафик iOS и публичного каталога не обрывался.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="op-3" data-cat="devops" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-red">K8s &amp; Obs</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">45. Как работает сквозной распределённый трейсинг через асинхронный Outbox и брокер сообщений?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p>На синхронных вызовах (HTTP/gRPC) OpenTelemetry автоматически прокидывает W3C-заголовок <code>traceparent</code> (<code>version-traceId-parentSpanId-flags</code>). Но при записи в таблицу Outbox поток прерывается — релей-воркер запускается позже и не знает исходного <code>Activity.Current</code>.</p>
+              <p><strong>Решение:</strong> при записи строки в Outbox сохранять колонки <code>trace_parent</code> / <code>trace_state</code> из текущего <code>Activity.Current?.Id</code>. Релей-воркер кладёт их в заголовки сообщения Kafka/RabbitMQ, а consumer на приёме восстанавливает <code>ActivityContext</code> (через Parent или ActivityLink для batch-обработки). В итоге в Jaeger/Tempo видна вся цепочка от клика в браузере до саги в Inventory.</p>
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="op-4" data-cat="devops" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-red">K8s &amp; Obs</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">46. Как делать Zero-Downtime миграции БД в Kubernetes при RollingUpdate?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p>Во время RollingUpdate одновременно работают <strong>старая (v1)</strong> и <strong>новая (v2)</strong> версии приложения поверх одной схемы БД. Поэтому миграции обязаны следовать паттерну <strong>Expand &amp; Contract</strong>:</p>
+              <ol>
+                <li><strong>Expand:</strong> добавляем новые колонки как <code>NULL</code> (или с default в PG 11+ без переписывания таблицы), строим индексы через <code>CREATE INDEX CONCURRENTLY</code> (без блокировки записей!).</li>
+                <li><strong>Migrate:</strong> деплоим v2, которая пишет/читает по-новому, мигрируем старые данные батчами.</li>
+                <li><strong>Contract:</strong> в следующем релизе удаляем старую колонку, когда v1 полностью выведена.</li>
+              </ol>
+              <p>Саму миграцию запускает отдельный одноразовый <strong>Helm PreSync / PreUpgrade Job (Migrator)</strong> с <code>pg_advisory_xact_lock</code>, а не <code>Program.cs</code> каждого API-пода при старте.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              У каждого доменного сервиса выделен отдельный хост <code>*.Migrator</code> (образ <code>runtime:10.0</code>) + ArgoCD PreSync hook + Testcontainers-тест на двойной идемпотентный прогон миграций.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="op-5" data-cat="devops" data-lvl="middle">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-red">K8s &amp; Obs</span><span class="pill pill-cyan">Middle+</span></div>
+              <div class="qa-q-title">47. Зачем в Kubernetes вместе используют HPA, PDB и <code>topologySpreadConstraints</code>?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <ul>
+                <li><strong>HPA (HorizontalPodAutoscaler):</strong> автоматически масштабирует число реплик (например, от 2 до 10) по CPU/RAM или кастомным метрикам (RPS / глубина очереди).</li>
+                <li><strong>topologySpreadConstraints:</strong> равномерно раскидывает поды по разным Availability Zones и нодам, чтобы падение одной ноды/зоны не положило весь сервис.</li>
+                <li><strong>PDB (PodDisruptionBudget):</strong> запрещает Kubernetes при плановом обновлении нод (<code>kubectl drain</code>) одновременно выселить слишком много подов (например, <code>minAvailable: 1</code> при 2+ репликах).</li>
+              </ul>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              Все 6 Helm-чартов имеют HPA, PDB, <code>topologySpreadConstraints</code>, <code>NetworkPolicy</code> (zero-trust) и <code>preStop</code> hook для плавного слива HTTP/gRPC соединений перед <code>SIGTERM</code>.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="op-6" data-cat="devops" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-red">K8s &amp; Obs</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">48. Как работает кросс-под инвалидация кэша через PostgreSQL <code>LISTEN/NOTIFY</code> и в чём его плюсы/ограничения?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Эталонный ответ</span>
+              <p>Когда поды хранят локальный L1 in-memory кэш (микросекунды на чтение, ноль сетевых хопов), изменение прав/ролей в БД оставляет устаревшие данные на других подах до истечения TTL.</p>
+              <p><strong>PostgreSQL <code>LISTEN/NOTIFY</code>:</strong> в той же транзакции, где <code>Identity</code> меняет роль или деактивирует пользователя, вызывается <code>pg_notify('identity_invalidation', payload)</code>. Уведомление доставляется <strong>только после COMMIT</strong> (нет фантомных инвалидаций при откате!) всем подписанным подам за миллисекунды, и они сбрасывают ключ из локального кэша.</p>
+              <p><strong>Ограничения:</strong> payload до 8 КБ, доставка fire-and-forget (при обрыве соединения уведомление не буферизуется) — поэтому всегда комбинируется с коротким fallback TTL и переподключением с полным сбросом L1-кэша при reconnect.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Пример из ProductsFlow</span>
+              Внедрено в P3.2 для синхронизации <code>CatalogIdentityResolutionCache</code> между всеми подами при отзыве прав в <code>Identity</code>.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <div class="chapter-footer">
+          <a class="btn" href="testing-practice.html">← Глава 13: Тестирование и Практикум</a>
+          <a class="btn btn-primary" href="interview-system-design.html">Глава 15: System Design и Pitch проекта →</a>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

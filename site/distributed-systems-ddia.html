@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Теория распределённых систем (DDIA / Kleppmann) — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="distributed-systems-ddia">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">Теория DDIA</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Фундамент распределённых систем (Designing Data-Intensive Applications)</div>
+          <h1>Распределённые системы (DDIA): Raft, Split-Brain, Fencing Tokens, Consistent Hashing, Шардирование и Часы</h1>
+          <p class="hero-lead">
+            6 фундаментальных тем уровня Senior/Staff, объясняющих, как устроены под капотом Kubernetes <code>etcd</code>,
+            Kafka KRaft, RabbitMQ Quorum Queues, Redis Cluster и распределённые блокировки — и почему физическое время на серверах врёт.
+          </p>
+          <div class="toc">
+            <a href="#tdd-1">1. Консенсус Raft (etcd, KRaft, Quorum Queues)</a>
+            <a href="#tdd-2">2. Split-Brain, GC-паузы и Fencing Tokens</a>
+            <a href="#tdd-3">3. Consistent Hashing и виртуальные ноды</a>
+            <a href="#tdd-4">4. Партиционирование vs Шардирование</a>
+            <a href="#tdd-5">5. Clock Skew, NTP и логические часы</a>
+            <a href="#tdd-6">6. Модели консистентности (Linearizable → Eventual)</a>
+          </div>
+        </section>
+
+        <!-- 1 -->
+        <section class="topic" id="tdd-1">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 1</span>
+            <h2>Консенсус <strong>Raft</strong>: Term, Leader Election, Log Matching, Split Vote и математика кворума</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Как алгоритм Raft (в <code>etcd</code>, Kafka KRaft и RabbitMQ Quorum Queues) гарантирует безопасность при сетевом расколе, как решается Split Vote, зачем нужно правило коммита записей только текущего <code>term</code> и почему 4 ноды не надёжнее 3?
+          </div>
+
+          <div class="theory-box">
+            <h4>Внутренняя механика Raft: 3 роли, 2 RPC и 5 инвариантов безопасности</h4>
+            <p>
+              Raft решает задачу <strong>реплицируемого конечного автомата (Replicated State Machine)</strong> в модели
+              crash-recovery (без византийских злонамеренных узлов) через декомпозицию на выбор лидера (Leader Election),
+              репликацию лога (Log Replication) и гарантии безопасности (Safety).
+            </p>
+            <ul>
+              <li><strong>Состояния и логическое время (<code>Term</code>):</strong> каждый узел находится в состоянии <code>Follower</code>, <code>Candidate</code> или <code>Leader</code>. Время разбито на пронумерованные эпохи — <code>term</code>. В каждом <code>term</code> может быть избран <strong>максимум один лидер</strong> (Election Safety), потому что каждый узел голосует не более одного раза за <code>term</code>, а победа требует строгого большинства <code>⌊N/2⌋ + 1</code>. Любой узел, увидевший RPC с <code>term &gt; currentTerm</code>, немедленно обновляет свой <code>currentTerm</code> и переходит в <code>Follower</code>.</li>
+              <li><strong>Выборы лидера и защита от Split Vote:</strong> если <code>Follower</code> не получает heartbeat (<code>AppendEntries</code>) в течение случайного <code>election timeout</code> (обычно 150–300 мс), он инкрементирует <code>term</code>, голосует за себя и рассылает <code>RequestVote(term, candidateId, lastLogIndex, lastLogTerm)</code>. Случайный разброс таймаутов гарантирует, что при ничьей (Split Vote, когда два кандидата поделили голоса поровну) один из узлов проснётся раньше другого и выиграет следующий раунд.</li>
+              <li><strong>Ограничение голосования (Log Completeness):</strong> узел отдаёт голос кандидату <em>только</em> если лог кандидата «не старее» лога голосующего: <code>candidate.lastLogTerm &gt; voter.lastLogTerm</code> либо термы равны и <code>candidate.lastLogIndex &gt;= voter.lastLogIndex</code>. Это гарантирует, что избранный лидер уже содержит все ранее закоммиченные записи (Leader Completeness).</li>
+              <li><strong>Репликация и Log Matching Property:</strong> лидер шлёт <code>AppendEntries(term, prevLogIndex, prevLogTerm, entries[], leaderCommit)</code>. Фолловер принимает батч, только если у него в позиции <code>prevLogIndex</code> лежит запись с тем же <code>prevLogTerm</code>; иначе отказывает, и лидер откатывает <code>nextIndex</code> назад до точки расхождения, перезаписывая конфликтующий хвост фолловера. Индукция гарантирует: если две записи в разных логах имеют одинаковый <code>(index, term)</code>, то совпадают и они сами, и весь префикс лога до них.</li>
+              <li><strong>Тонкое правило коммита (Figure 8 из статьи Raft):</strong> лидер имеет право явно сдвигать <code>commitIndex</code> (подтверждать запись клиенту) <strong>только для записей своего текущего <code>term</code></strong>, скопированных на большинство узлов; записи прошлых термов коммитятся косвенно вместе с новой записью текущего терма (обычно лидер сразу пишет пустую <code>no-op</code> запись при вступлении в должность). Иначе возможна перезапись уже «закоммиченной» старой записи при повторных выборах!</li>
+            </ul>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Размер кластера (N)</th>
+                    <th>Кворум записи (<code>⌊N/2⌋ + 1</code>)</th>
+                    <th>Макс. отказов (F)</th>
+                    <th>Инженерная оценка</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>1</strong></td>
+                    <td>1</td>
+                    <td>0</td>
+                    <td>Нет отказоустойчивости (только dev/local).</td>
+                  </tr>
+                  <tr>
+                    <td><strong>3</strong></td>
+                    <td>2</td>
+                    <td>1</td>
+                    <td>Минимальный production-кластер (переживает падение 1 узла или rolling restart).</td>
+                  </tr>
+                  <tr>
+                    <td><strong>4</strong></td>
+                    <td>3</td>
+                    <td>1</td>
+                    <td><strong>Антипаттерн:</strong> отказоустойчивость такая же (F=1), но нужно ждать 3 узла вместо 2 и при расколе 2+2 кластер полностью встаёт (нет кворума ни в одной половине).</td>
+                  </tr>
+                  <tr>
+                    <td><strong>5</strong></td>
+                    <td>3</td>
+                    <td>2</td>
+                    <td>Золотой стандарт для критичного прода (<code>etcd</code>, KRaft): переживает плановый рестарт 1 ноды + внезапный отказ ещё 1 ноды одновременно.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>7</strong></td>
+                    <td>4</td>
+                    <td>3</td>
+                    <td>Редко оправдано: растёт p99-задержка записи (нужно ждать 4-й по скорости узел) и трафик репликации.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="callout danger">
+            <div class="callout-title">Цепочка отказа: Stale Read у изолированного старого лидера</div>
+            Сеть раскалывается на <code>[Лидер A]</code> и <code>[Фолловер B, Фолловер C]</code> → B и C выбирают нового лидера B (<code>term = 2</code>) и коммитят запись <code>x = 10</code> → клиент шлёт запрос чтения на старого лидера A, который ещё не узнал о <code>term = 2</code>. Если A отвечает напрямую из локального state machine без проверки кворума, он возвращает устаревшее <code>x = 5</code>, нарушая линеаризуемость! Поэтому в <code>etcd</code> линеаризуемое чтение использует протокол <strong><code>ReadIndex</code></strong>: лидер A фиксирует свой <code>commitIndex</code> и шлёт раунд heartbeat большинству, чтобы доказать, что он всё ещё действующий лидер, и лишь затем отдаёт ответ.
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «Почему нельзя просто использовать Lease Read вместо ReadIndex, чтобы не тратить 1 RTT на чтение?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> утверждать, что лидер может безопасно отвечать локально в течение <code>election_timeout</code>, пока «гарантированно никто другой не стал лидером».</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> Lease Read опирается на предположение об <strong>ограниченном дрейфе физических часов (bounded clock drift)</strong> и отсутствии длинных пауз процесса. Если на старом лидере случится пауза GC или freeze виртуальной машины на 400 мс (или скачок часов), его локальный таймер аренды может считать, что lease ещё валиден, в то время как большинство узлов уже выбрало нового лидера и приняло записи. <code>ReadIndex</code> не зависит от физических часов и сохраняет строгую безопасность даже в полностью асинхронной сети.</p>
+            </div>
+          </details>
+        </section>
+
+        <!-- 2 -->
+        <section class="topic" id="tdd-2">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 2</span>
+            <h2>Split-Brain, критика <code>Redlock</code> (Клеппман), паузы GC и <strong>Fencing Tokens</strong></h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Процесс A взял распределённую блокировку в Redis на 10 секунд, завис на паузе GC Gen2 на 15 секунд, блокировка истекла, процесс B взял блокировку и обновил заказ, а затем проснулся процесс A и перезаписал данные. Почему даже <code>Redlock</code> на 5 нодах Redis не спасает, и как построить математически строгую защиту?
+          </div>
+
+          <div class="theory-box">
+            <h4>Efficiency vs Correctness и аргументы Мартина Клеппмана против Redlock</h4>
+            <p>
+              Первое правило DDIA для распределённых блокировок — различать цель блокировки:
+            </p>
+            <ul>
+              <li><strong>Efficiency (эффективность):</strong> избежать дублирующей дорогой работы (например, дважды сгенерировать тяжёлый отчёт или дважды прогреть кэш). Если блокировка случайно нарушится раз в месяц — никто не потеряет деньги. Здесь достаточно простого <code>SET key token NX PX ttl</code> в Redis.</li>
+              <li><strong>Correctness (корректность данных):</strong> предотвратить двойное списание денег, порчу инварианта стока или перезапись файла. Здесь TTL-блокировки без проверки со стороны хранилища <strong>фундаментально небезопасны</strong>.</li>
+            </ul>
+            <p>
+              <strong>Почему критика Мартина Клеппмана бьёт по алгоритму <code>Redlock</code> (5 независимых инстансов Redis):</strong>
+            </p>
+            <ol>
+              <li><strong>Неустранимая пауза процесса (Process Pause):</strong> даже если <code>Redlock</code> идеально выдал замок с TTL 10 секунд, клиент A может встать на Stop-the-World GC Gen2, свопинг ОС, pause контейнера из-за CPU throttling в cgroups или live migration VM <em>ровно между</em> проверкой «замок ещё мой» и отправкой TCP-пакета в БД. Когда A проснётся через 15 секунд, его запрос всё равно долетит до хранилища уже после коммита клиента B.</li>
+              <li><strong>Зависимость от физических часов (NTP jump):</strong> <code>Redlock</code> вычисляет оставшееся время жизни замка, вычитая прошедшее время на клиенте и полагаясь на одинаковую скорость истечения TTL на 5 серверах. Скачок часов на одном из узлов Redis (NTP step) досрочно сбрасывает TTL, и два клиента одновременно получают кворум 3 из 5!</li>
+              <li><strong>Асинхронная репликация и рестарт без fsync:</strong> при перезапуске узла Redis с AOF <code>appendfsync everysec</code> информация о выданной блокировке за последнюю секунду теряется (для обхода Redlock требует <code>delayed restarts</code> больше максимального TTL).</li>
+            </ol>
+
+            <h4>Единственная строгая защита: Fencing Token, проверяемый самим хранилищем</h4>
+            <div class="formula">
+              t = 0s:  Клиент A получает lock + fencing_token = 33 от консенсус-сервиса (etcd/ZooKeeper/PG)<br />
+              t = 1s:  Клиент A зависает на GC Gen2 Pause (15 секунд) или теряет сеть<br />
+              t = 10s: TTL блокировки истекает → Клиент B получает lock + fencing_token = 34<br />
+              t = 11s: Клиент B пишет в Хранилище (token = 34) → Хранилище атомарно сохраняет last_token = 34<br />
+              t = 16s: Клиент A просыпается и шлёт запись (token = 33) → Хранилище ОТКЛОНЯЕТ: 33 &lt; 34!
+            </div>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Механизм</th>
+                    <th>Защита от GC-паузы клиента</th>
+                    <th>Защита от NTP-скачка</th>
+                    <th>Применение</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Redis <code>SET NX PX</code> (1 мастер + реплика)</strong></td>
+                    <td>Нет</td>
+                    <td>Нет (плюс потеря лока при async failover)</td>
+                    <td>Только Efficiency (дедупликация фоновых задач, прогрев кэша).</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Redis Redlock (5 мастеров)</strong></td>
+                    <td>Нет</td>
+                    <td>Нет (зависит от синхронности хода TTL)</td>
+                    <td>Спорный компромисс; слишком сложен для Efficiency и недостаточно строг для Correctness.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Raft/etcd Lease + Fencing Token в БД</strong></td>
+                    <td><strong>Да</strong> (отсекает само хранилище)</td>
+                    <td><strong>Да</strong> (монотонность терма/ревизии)</td>
+                    <td>Распределённые хранилища, объектные стораджи, лидерство воркеров с записью во внешнюю БД.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>CAS / Optimistic Version / Advisory Xact Lock в самой БД</strong></td>
+                    <td><strong>Да</strong> (транзакция откатывается при обрыве)</td>
+                    <td><strong>Да</strong> (не использует часы вообще)</td>
+                    <td><strong>Выбор ProductsFlow:</strong> <code>cart_version</code>, <code>projection_version &lt; incoming</code> в <code>MongoInventoryReadModelStore</code>, <code>CompensationVersion</code> в <code>OrderSagaStateMachine</code>, <code>pg_advisory_xact_lock</code>.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «Если у вас уже есть PostgreSQL / MongoDB, зачем вообще отдельный сервис распределённых блокировок?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> тянуть Redis Lock или ZooKeeper перед записью в PostgreSQL, когда целевое хранилище само поддерживает атомарные условные обновления.</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> если все конкурентные участники пишут в <em>одно и то же</em> хранилище, внешний лок-менеджер часто вообще лишний: достаточно условного обновления (<code>UPDATE ... WHERE version = @expected</code>), уникального индекса (Idempotency Key) или транзакционного <code>pg_advisory_xact_lock</code>, который автоматически отпускается при разрыве TCP-соединения или откате транзакции. Внешний сервис с Fencing Token реально нужен только тогда, когда вы координируете доступ к «глупому» хранилищу без транзакций (файловый сторадж, S3-подобные объекты) или внешнему API с поддержкой версионности/idempotency token.</p>
+            </div>
+          </details>
+        </section>
+
+        <!-- 3 -->
+        <section class="topic" id="tdd-3">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 3</span>
+            <h2>Consistent Hashing (согласованное хеширование), математика кольца и виртуальные ноды (vnodes)</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Почему обычное <code>hash(key) % N</code> вызывает Cache Miss Storm при добавлении одного сервера, какую проблему решают виртуальные ноды (vnodes) и чем Consistent Hashing отличается от Hash Slots в Redis Cluster?
+          </div>
+
+          <div class="theory-box">
+            <h4>Математика переезда ключей: <code>hash(key) % N</code> vs кольцо <code>[0 .. 2³² − 1]</code></h4>
+            <ul>
+              <li><strong>Катастрофа <code>hash(key) % N</code>:</strong> при изменении <code>N → N + 1</code> (например, с 4 серверов на 5) доля ключей, меняющих сервер, стремится к <strong><code>N / (N + 1)</code></strong> — то есть переезжают <strong>80% всех ключей</strong> (для 9 → 10 уже 90%!). В распределённом кэше это мгновенно превращается в глобальный Cache Miss Storm (Thundering Herd), который кладёт базу данных.</li>
+              <li><strong>Кольцо Consistent Hashing:</strong> пространство хеш-функции (например, <code>MurmurHash3</code> или <code>xxHash</code> на <code>0 .. 2³² − 1</code>) замыкается в кольцо. На это же кольцо хешируются и узлы, и ключи. Ключ принадлежит <strong>первому узлу по часовой стрелке</strong> от <code>hash(key)</code> (поиск за <code>O(log(N × V))</code> бинарным поиском по отсортированному массиву точек кольца).</li>
+              <li><strong>Доля переезда ключей:</strong> при добавлении или удалении одного из <code>N</code> узлов перемещаются в среднем только <strong><code>1 / N</code></strong> всех ключей — причём исключительно из диапазонов, прилегающих к добавленному/удалённому узлу.</li>
+              <li><strong>Зачем обязательны виртуальные ноды (vnodes):</strong> без vnodes (1 точка на физический сервер) случайное размещение 4–10 точек на кольце даёт огромный дисбаланс дуг (один сервер получает в 3–5× больше трафика). Более того, при падении одного узла <strong>100% его нагрузки</strong> падает на <em>одного</em> следующего соседа по часовой стрелке, вызывая каскадный домино-отказ! Размещение каждого физического сервера в <code>V = 100..200</code> виртуальных точках (<code>hash("node-A#0") .. hash("node-A#199")</code>) снижает стандартное отклонение нагрузки пропорционально <code>1 / √V</code> (~5–10%), равномерно раскидывает трафик упавшего узла по <em>всем</em> оставшимся серверам и позволяет выдавать мощным машинам больше vnodes (весовая балансировка).</li>
+            </ul>
+
+            <div class="formula">
+              Модульное хеширование:  миграция при N → N+1 ≈ N/(N+1)  (для 10 нод ≈ 91% ключей)<br />
+              Consistent Hashing:     миграция при N → N+1 ≈ 1/(N+1)  (для 10 нод ≈ 9.1% ключей)<br />
+              Дисбаланс с V vnodes:   σ ≈ 1 / √V  (при V = 150 разброс нагрузки ≈ ±8%)
+            </div>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Схема распределения</th>
+                    <th>Поиск узла</th>
+                    <th>Миграция при +1 ноде</th>
+                    <th>Где применяется</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Modulo <code>hash % N</code></strong></td>
+                    <td><code>O(1)</code></td>
+                    <td><code>~N/(N+1)</code> (катастрофична)</td>
+                    <td>Только фиксированное число партиций (например, внутри топика Kafka).</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Consistent Hashing + vnodes</strong></td>
+                    <td><code>O(log(N·V))</code></td>
+                    <td><code>~1/(N+1)</code> (минимальная)</td>
+                    <td>DynamoDB, Apache Cassandra, распределённые кэши (Memcached/Twemproxy), L7 балансировщики (Envoy Ring Hash).</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Rendezvous Hashing (HRW)</strong></td>
+                    <td><code>O(N)</code></td>
+                    <td><code>~1/(N+1)</code> (идеальная равномерность без vnodes)</td>
+                    <td>Кластеры с небольшим числом узлов (десятки), где критична нулевая дисперсия без состояния кольца.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Фиксированные Hash Slots</strong></td>
+                    <td><code>O(1)</code> таблица слотов</td>
+                    <td>Перенос целых слотов <code>16384 / N</code></td>
+                    <td><strong>Redis Cluster (16 384 слота):</strong> <code>CRC16(key) mod 16384</code> + поддержка hash tags <code>{user:42}</code> для мульти-ключевых команд.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «Почему слишком большое число vnodes (например, 5000 на узел) тоже вредно?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> думать «чем больше vnodes, тем равномернее — поставим 10 000 на сервер».</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> рост числа vnodes раздувает метаданные топологии (gossip-трафик и размер таблицы маршрутизации в памяти каждого клиента), замедляет бинарный поиск и — самое опасное в распределённых БД (Cassandra/Dynamo) — <strong>резко увеличивает вероятность потери данных при одновременном отказе 2 нод</strong>, потому что один физический узел оказывается соседом по репликации со всеми остальными узлами кластера (эффект «все со всеми» вместо изолированных реплика-групп). В современных версиях Cassandra число vnodes наоборот снизили с 256 до 16–32.</p>
+            </div>
+          </details>
+        </section>
+
+        <!-- 4 -->
+        <section class="topic" id="tdd-4">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 4</span>
+            <h2>Партиционирование vs Шардирование: выбор Shard Key, ребалансировка и борьба с Hot Keys</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> В чём принципиальная разница между партиционированием в PostgreSQL и шардированием? Как выбрать shard key, как безопасно мигрировать шарды без простоя и как спастись от Hot Key на распродаже?
+          </div>
+
+          <div class="theory-box">
+            <h4>Эскалация масштабирования: сначала партиционирование и Read-Replicas, шардирование — крайняя мера</h4>
+            <ul>
+              <li><strong>Локальное партиционирование (1 инстанс БД):</strong> декларативное разбиение большой таблицы (например, <code>outbox_messages</code> или <code>audit_log</code> по месяцам) на дочерние физические таблицы-партиции на том же сервере. Даёт: (1) <strong>Partition Pruning</strong> — планировщик сканирует только нужный месяц; (2) компактные B-Tree индексы, помещающиеся в <code>shared_buffers</code>; (3) мгновенную очистку старых данных через <code>DROP TABLE</code> за миллисекунды вместо дорогого <code>DELETE</code> + bloat + <code>VACUUM</code>. Все <code>JOIN</code> и ACID-транзакции сохраняются.</li>
+              <li><strong>Горизонтальное шардирование (N независимых серверов БД):</strong> каждый шард владеет своим непересекающимся подмножеством строк (shared-nothing архитектура), масштабируя <strong>пропускную способность записи (Write IOPS)</strong> и объём RAM/диска за пределы одной машины.</li>
+              <li><strong>Критерии выбора Shard Key:</strong> (1) высокая кардинальность (<code>tenant_id</code>, <code>user_id</code>, <code>order_id</code> — никогда не <code>status</code> или <code>country</code>); (2) равномерное распределение записей во времени (монотонный <code>created_at</code> при range-шардировании отправляет 100% вставок на один «крайний» горячий шард!); (3) локальность 95%+ частых запросов (всё, что нужно для отображения заказов пользователя, должно жить на одном шарде по <code>user_id</code>, чтобы избежать scatter-gather).</li>
+              <li><strong>Ребалансировка шардов без простоя:</strong> никогда не используйте <code>hash % physical_servers</code>. Проверенный паттерн — <strong>фиксированное число логических шардов (vshards)</strong> (например, 1024 логические БД/схемы поверх 4 физических серверов) или Vitess/Citus: при добавлении 5-го сервера часть логических шардов копируется через логическую репликацию, затем происходит краткий атомарный cutover таблицы маршрутизации.</li>
+              <li><strong>Проблема Hot Key (Celebrity / Flash Sale Problem):</strong> даже при идеальном хеш-шардировании один вирусный товар (iPhone со скидкой 50%) или аккаунт звезды прибивает 100% своего трафика в один шард. Способы защиты:
+                (a) <strong>Key Salting</strong> — добавление суффикса <code>sku_id#0 .. sku_id#9</code> для распределения записей по 10 шардам (цена: чтение требует scatter-gather по 10 ключам);
+                (b) <strong>L1-кэш + Single-Flight</strong> на уровне приложения для горячих чтений;
+                (c) <strong>Write Coalescing / Async Batching</strong> (агрегация счётчиков/просмотров в памяти или Kafka перед записью в БД).</li>
+            </ul>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Возможность</th>
+                    <th>Партиционирование (1 PG)</th>
+                    <th>Шардирование (N серверов)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Масштабирование Write IOPS</strong></td>
+                    <td>Нет (упирается в CPU/WAL/диск одного primary).</td>
+                    <td>Да, линейно по числу шардов (при отсутствии hot keys).</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Кросс-сущностные <code>JOIN</code></strong></td>
+                    <td>Работают нативно.</td>
+                    <td>Невозможны в БД — либо денормализация, либо join в приложении (scatter-gather).</td>
+                  </tr>
+                  <tr>
+                    <td><strong>ACID-транзакции</strong></td>
+                    <td>Полные локальные транзакции.</td>
+                    <td>Только внутри одного шарда; между шардами — Saga или медленный 2PC (падает доступность).</td>
+                  </tr>
+                  <tr>
+                    <td><strong><code>UNIQUE</code> и вторичные индексы</strong></td>
+                    <td><code>UNIQUE</code> обязан включать partition key.</td>
+                    <td>Глобальный <code>UNIQUE</code> невозможен без отдельного lookup-сервиса; вторичные индексы локальны (scatter-gather при поиске) или глобальны (асинхронно обновляются).</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Глобальная пагинация</strong></td>
+                    <td>Нативный <code>ORDER BY</code> + Keyset.</td>
+                    <td>Требует запросить top-K с каждого из N шардов и выполнить K-way merge в координаторе.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «У вас таблица orders выросла до 200 млн строк (~80 ГБ) и тормозят отчёты. Пора ли шардировать PostgreSQL?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> броситься проектировать шардирование на 80 ГБ данных, сломав ACID, джойны и простоту эксплуатации.</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> 80 ГБ и 200 млн строк — это <strong>не повод для шардирования</strong>. Современный PostgreSQL спокойно переваривает терабайты на одном узле. Правильная лестница эскалации: (1) проверить индексы, Keyset-пагинацию и план запроса (<code>EXPLAIN (ANALYZE, BUFFERS)</code>); (2) вынести тяжёлые отчёты и чтения на <strong>Read-Replica</strong> или OLAP/Read-Model; (3) включить <strong>партиционирование по дате</strong> для архивации старых данных; (4) вертикально масштабировать RAM/NVMe и настроить пулер (PgBouncer). К шардированию переходят только тогда, когда исчерпаны Write IOPS / объём WAL одного мощнейшего primary-сервера либо этого требует data residency (размещение данных по регионам).</p>
+            </div>
+          </details>
+        </section>
+
+        <!-- 5 -->
+        <section class="topic" id="tdd-5">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 5</span>
+            <h2>Clock Skew, NTP Step vs Slew, монотонные часы и логические часы (Lamport / Vector Clocks)</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Почему <code>var elapsed = DateTime.UtcNow - start;</code> в продакшене возвращает отрицательное значение, чем режим NTP <code>step</code> отличается от <code>slew</code>, почему Last-Write-Wins (LWW) по timestamp молча теряет данные и зачем нужны Lamport и Vector Clocks?
+          </div>
+
+          <div class="theory-box">
+            <h4>Физические часы врут: Wall Clock vs Monotonic Clock и режимы NTP</h4>
+            <p>
+              Кварцевый резонатор на материнской плате сервера дрейфует со скоростью 10–50 ppm (до ~4 секунд в сутки в зависимости от
+              температуры и нагрузки). Демон NTP (<code>chrony</code> / <code>ntpd</code>) синхронизирует системное время двумя способами:
+            </p>
+            <ul>
+              <li><strong>NTP Slew (плавная подстройка, при расхождении &lt; 128 мс):</strong> ядро Linux чуть ускоряет или замедляет ход системных часов (до ±500 ppm — 0.5 мс на секунду), пока дрейф не исчезнет. Часы не прыгают назад, но «секунда» реально длится 999.5 или 1000.5 мс.</li>
+              <li><strong>NTP Step (жёсткий скачок, при расхождении &gt; 128 мс, старте VM или leap second):</strong> демон мгновенно переводит <code>CLOCK_REALTIME</code> назад или вперёд. В этот момент <code>DateTime.UtcNow</code> на сервере <strong>идёт вспять</strong>!</li>
+              <li><strong>Time-of-Day / Wall Clock (<code>DateTime.UtcNow</code>, <code>CLOCK_REALTIME</code>):</strong> нужен для человеческих меток времени («заказ создан 29 ноября в 16:00 UTC»), но <strong>категорически непригоден</strong> для измерения длительностей, таймаутов, интервалов Circuit Breaker и упорядочивания событий с разных серверов.</li>
+              <li><strong>Monotonic Clock (<code>Stopwatch.GetTimestamp()</code> / <code>TimeProvider.GetTimestamp()</code> + <code>GetElapsedTime(start)</code>, <code>CLOCK_MONOTONIC</code>):</strong> опирается на аппаратный счётчик CPU (TSC/HPET), гарантированно <strong>никогда не идёт назад</strong>, нечувствителен к NTP step. В .NET 10 именно <code>TimeProvider.GetTimestamp()</code> используется для метрик OpenTelemetry (<code>MetricsCommandHandlerDecorator</code>), таймаутов и тестируемых таймеров (<code>FakeTimeProvider</code>).</li>
+            </ul>
+
+            <h4>Логические часы: порядок причинности без доверия к кварцу</h4>
+            <p>
+              Поскольку даже при идеальном NTP разброс между двумя серверами в дата-центре составляет 1–20 мс (а через WAN — сотни мс),
+              сравнение <code>eventA.Timestamp &lt; eventB.Timestamp</code> с разных нод <strong>не может доказать, какое событие случилось раньше</strong>.
+              Конфликт-резолюция <strong>Last-Write-Wins (LWW)</strong> по wall-clock timestamp (например, по умолчанию в Cassandra) способна
+              молча уничтожить <em>более новую</em> запись, если часы её сервера отставали на 50 мс!
+            </p>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Тип часов</th>
+                    <th>Что гарантирует</th>
+                    <th>Чего НЕ может</th>
+                    <th>Где используется</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Wall Clock (<code>CLOCK_REALTIME</code>)</strong></td>
+                    <td>Привязка к календарному UTC.</td>
+                    <td>Не монотонен; не определяет порядок между узлами (LWW теряет данные).</td>
+                    <td>Аудит, UI-даты, бизнес-дедлайны (с допуском на skew).</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Monotonic Clock (<code>CLOCK_MONOTONIC</code>)</strong></td>
+                    <td>Строгое движение вперёд внутри одного процесса/хоста.</td>
+                    <td>Бессмысленно сравнивать значения с двух разных серверов.</td>
+                    <td>Замеры latency, таймауты, Sliding Window, Circuit Breaker.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Lamport Timestamps</strong></td>
+                    <td>Если <code>A → B</code> (причинно-следственная связь), то <code>L(A) &lt; L(B)</code>. Пара <code>(counter, nodeId)</code> задаёт полный порядок.</td>
+                    <td>Из <code>L(A) &lt; L(B)</code> <strong>нельзя</strong> узнать, вызвало ли A событие B или они были конкурентны!</td>
+                    <td>Глобальное упорядочивание, детерминированный tie-breaking.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Vector Clocks / Version Vectors</strong></td>
+                    <td>Точно отличает причинность (<code>V(A) &lt; V(B)</code>) от истинной конкурентности (<code>V(A) ∥ V(B)</code> → конфликт!).</td>
+                    <td>Размер вектора растёт пропорционально числу узлов/клиентов.</td>
+                    <td>Leaderless-хранилища (Dynamo, Riak) для обнаружения siblings/конфликтов.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>TrueTime (Spanner) / HLC</strong></td>
+                    <td>TrueTime возвращает интервал <code>[earliest, latest]</code> (атомные часы + GPS, ε ≈ 1–7 мс) и делает <code>commit-wait(2ε)</code> ради External Consistency.</td>
+                    <td>TrueTime требует спецоборудования; HLC (CockroachDB) всё равно подвержен ретраям при большом clock skew.</td>
+                    <td>Глобально распределённые NewSQL БД (Google Spanner, CockroachDB).</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="callout warn">
+            <div class="callout-title">Цепочка отказа: LWW + Clock Skew в распределённой системе</div>
+            Узел 1 (часы спешат на +200 мс) записывает старое состояние корзины с <code>ts = 12:00:00.200</code> → через 50 мс реального времени клиент добавляет товар на Узле 2 (часы точные), который пишет новое состояние с <code>ts = 12:00:00.050</code> → при репликации LWW сравнивает <code>.200 &gt; .050</code> и <strong>молча выбрасывает более свежую запись клиента</strong>. Решение в <code>ProductsFlow</code>: монотонные целочисленные версии (<code>cart_version</code>, <code>projection_version</code>, <code>CompensationVersion</code>), полностью не зависящие от физических часов.
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «Почему JWT-валидатор в ASP.NET Core по умолчанию имеет ClockSkew = 5 минут, и когда его нужно уменьшать?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> выставить <code>ClockSkew = TimeSpan.Zero</code> на всех сервисах, не проверив синхронизацию NTP, либо оставить 5 минут для краткоживущих 1-минутных токенов.</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> <code>ClockSkew</code> компенсирует реальное расхождение часов между Identity Provider (выпустившим <code>iat</code>/<code>nbf</code>/<code>exp</code>) и Resource Server. Если <code>exp</code> токена равен 2 минутам, дефолтный <code>ClockSkew = 5 мин</code> фактически продлевает жизнь скомпрометированного токена в 3.5 раза (до 7 минут)! В современном Kubernetes с <code>chrony</code> (дрейф &lt; 10–50 мс) <code>ClockSkew</code> безопасно снижают до 15–30 секунд — этого достаточно, чтобы не ловить ложные 401 на границе <code>nbf</code>, не раздувая окно действия истёкших токенов.</p>
+            </div>
+          </details>
+        </section>
+
+        <!-- 6 -->
+        <section class="topic" id="tdd-6">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 6</span>
+            <h2>Иерархия моделей консистентности: Linearizability → Sequential → Causal → Session → Eventual</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Чем Linearizability принципиально отличается от Sequential Consistency и Serializability? Какие клиентские гарантии (Read-Your-Own-Writes, Monotonic Reads) нужны в e-commerce и как в это вписывается теорема PACELC?
+          </div>
+
+          <div class="theory-box">
+            <h4>Спектр моделей консистентности и строгие определения</h4>
+            <p>
+              На интервью уровня Staff критически важно не путать <strong>Linearizability</strong> (гарантия свежести чтения <em>одного объекта</em> в реальном времени)
+              с <strong>Serializability</strong> (гарантия изоляции <em>многообъектных транзакций</em> в БД). Их комбинация называется
+              <strong>Strict Serializability (External Consistency)</strong>.
+            </p>
+            <ol>
+              <li><strong>Linearizability (Сильная / Атомарная консистентность):</strong> система ведёт себя так, будто существует ровно 1 физическая копия данных, и каждая операция атомарно срабатывает в некоторой точке реального времени между вызовом и получением ответа. <em>Гарантия свежести (recency):</em> как только запись <code>W(x=2)</code> завершилась, <strong>любое</strong> последующее чтение с любого узла обязано вернуть <code>2</code> (или более новое значение), никогда не <code>1</code>. Цена по CAP/PACELC: при сетевом расколе (<code>P</code>) приходится жертвовать доступностью (<code>C</code>), а даже без раскола (<code>E</code>) приходится платить задержкой консенсуса/кворума (<code>L</code>).</li>
+              <li><strong>Sequential Consistency:</strong> все узлы наблюдают операции в едином глобальном порядке, согласованном с локальным порядком каждого потока, <strong>но без привязки к реальному времени</strong>. Процесс B может увидеть старое значение, даже если процесс A закончил запись секунду назад — главное, чтобы все процессы согласились на один и тот же порядок переходов.</li>
+              <li><strong>Causal Consistency (Причинная консистентность):</strong> если операция B причинно зависит от A (<code>A → B</code>, например ответ на комментарий), то <em>каждый</em> узел обязан увидеть A до B. Независимые (конкурентные) операции разные узлы могут видеть в разном порядке. Это <strong>сильнейшая модель, совместимая с полной доступностью при сетевых расколах</strong> (теорема ALPS).</li>
+              <li><strong>Session Guarantees (клиентские гарантии поверх асинхронной репликации):</strong>
+                <ul>
+                  <li><strong>Read-Your-Own-Writes (RYOW):</strong> пользователь всегда видит собственные изменения сразу после сохранения (например, <code>GET /checkout-result</code> или профиль сразу после <code>POST</code> маршрутизируются на Primary или на реплику с проверкой LSN <code>pg_last_wal_replay_lsn() &gt;= write_lsn</code>).</li>
+                  <li><strong>Monotonic Reads:</strong> если пользователь уже прочитал версию 5, повторное обновление страницы никогда не «откатит время назад» к отстающей реплике версии 3 (решается sticky-маршрутизацией пользователя на одну реплику или проверкой watermark-версии).</li>
+                  <li><strong>Monotonic Writes &amp; Writes-Follow-Reads:</strong> записи одного клиента применяются строго в порядке отправки, а запись, сделанная после чтения версии <code>v</code>, применяется только поверх состояния не старее <code>v</code>.</li>
+                </ul>
+              </li>
+              <li><strong>Eventual Consistency (Конечная согласованность):</strong> слабое свойство живучести (liveness): если новых записей больше нет, все реплики и проекции <em>когда-нибудь</em> сойдутся к одинаковому состоянию. Не даёт никаких ограничений на время задержки (replication lag) и порядок промежуточных чтений.</li>
+            </ol>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Модель</th>
+                    <th>Задержка записи/чтения</th>
+                    <th>Доступность при расколе (P)</th>
+                    <th>Где применяется в ProductsFlow</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Linearizability</strong></td>
+                    <td>Высокая (Primary / Raft кворум)</td>
+                    <td>Снижается (CP: меньшинство недоступно)</td>
+                    <td><code>Order</code> Primary PostgreSQL + <code>cart_version</code> + <code>UNIQUE</code> (идемпотентность чекаута, блокировка корзины), резервирование стока в <code>Inventory</code>.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Read-Your-Own-Writes</strong></td>
+                    <td>Средняя (Primary на короткое окно после записи)</td>
+                    <td>Высокая для чужих чтений</td>
+                    <td><code>GET /checkout-result</code> и состояние корзины сразу после мутации читаются с Primary.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Causal / Monotonic</strong></td>
+                    <td>Низкая (локальный узел + версия)</td>
+                    <td>Высокая (AP)</td>
+                    <td>Проекции с монотонным водяным знаком (<code>projection_version &lt; incoming</code> в <code>MongoInventoryReadModelStore</code> защищает от отката версии назад).</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Eventual Consistency</strong></td>
+                    <td>Минимальная (кэш / Read-Replica / индекс)</td>
+                    <td>Максимальная (AP)</td>
+                    <td>Витрина <code>Catalog</code> (PostgreSQL Read-Model + OpenSearch после MS SQL Event Store через Outbox/RabbitMQ).</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="callout warn">
+            <div class="callout-title">Цепочка отказа: нарушение Monotonic Reads на Read-Replicas</div>
+            Запрос 1 (<code>GET /orders/42</code>) балансируется на быструю реплику R1 (лаг 10 мс) — пользователь видит статус <code>Paid</code>. Через секунду пользователь обновляет страницу: Запрос 2 попадает на нагруженную реплику R2 (лаг 4 секунды) — пользователь видит статус <code>Pending</code>, думает, что оплата слетела, и нажимает «Оплатить ещё раз». Исправление: для статусных экранов после мутации обеспечивать RYOW (маршрутизация на Primary в течение окна <code>N</code> секунд после записи либо передача клиентского LSN-токена / версии).
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «В чём ошибка классической формулировки CAP: “выберите 2 из 3 — C, A или P”?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> говорить «PostgreSQL — это CA-система, потому что у неё нет P».</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> сетевые расколы (<code>P</code>) в распределённой системе нельзя «выключить» — сеть рано или поздно разорвётся, поэтому выбор «CA» на практике означает лишь отказ от распределённости (один узел). Реальный выбор CAP возникает <strong>только в момент раскола</strong>: либо отказать в части запросов ради Linearizability (CP), либо отвечать потенциально устаревшими данными (AP). Но ещё полезнее теорема <strong>PACELC</strong> Даниэля Абади: <em>if Partition → choose A or C; Else (в 99.9% нормальной работы без раскола!) → choose Latency or Consistency</em>. Именно компромисс <code>E → L vs C</code> объясняет, почему в e-commerce мы не делаем синхронную линеаризуемую запись в OpenSearch прямо в транзакции заказа, а принимаем Eventual Consistency ради p99 &lt; 50 мс.</p>
+            </div>
+          </details>
+        </section>
+
+        <div class="chapter-footer"></div>
+      </div>
+    </main>
+  </div>
+  <script src="assets/app.js"></script>
+</body>
+</html>

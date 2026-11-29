@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Интерактивный визуализатор Saga и 3-фазного Checkout — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="saga-visualizer">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">Визуализатор Saga</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Интерактивная симуляция · 3-Phase Checkout + MassTransit OrderSagaStateMachine</div>
+          <h1>Пошаговый визуализатор Saga и сбоев до / после Pivot</h1>
+          <p class="hero-lead">
+            Выберите сценарий (успешное оформление или сбой на любом шаге) и прокрутите его шаг за шагом, чтобы наглядно увидеть,
+            как меняются <code>Order DB</code>, <code>Outbox / Kafka</code>, <code>Inventory Stock</code> и <code>Payment</code> — и почему
+            до точки <strong>Pivot (AwaitingCapture)</strong> выполняются компенсации, а после неё — только forward-ретраи.
+          </p>
+        </section>
+
+        <section class="sim-panel" id="sagaVisRoot">
+          <div class="sim-controls-row" style="align-items:center;">
+            <div class="sim-control-group">
+              <span class="sim-label">Сценарий выполнения</span>
+              <div class="filter-group" id="sagaScenarioGroup">
+                <button type="button" class="filter-btn active" data-saga-sc="happy">Успешный Checkout</button>
+                <button type="button" class="filter-btn" data-saga-sc="price-conflict">Сбой: Цена изменилась (409)</button>
+                <button type="button" class="filter-btn" data-saga-sc="auth-failed">Сбой: Отказ оплаты (до Pivot)</button>
+                <button type="button" class="filter-btn" data-saga-sc="capture-retry">Сбой: Сеть на Capture (после Pivot)</button>
+                <button type="button" class="filter-btn" data-saga-sc="timeout">Сбой: Таймаут Inventory</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="sim-toolbar">
+            <button type="button" class="btn" id="sagaPrevBtn">← Назад</button>
+            <button type="button" class="btn btn-primary" id="sagaNextBtn">Следующий шаг →</button>
+            <button type="button" class="btn" id="sagaPlayBtn">Автопроигрывание</button>
+            <button type="button" class="btn" id="sagaResetBtn">В начало</button>
+            <div class="sim-score-pill tabular" id="sagaStepCounter">Шаг 1 / 7</div>
+          </div>
+        </section>
+
+        <section class="saga-pipeline" id="sagaPipeline" aria-label="Состояния конвейера Checkout и Saga"></section>
+
+        <div class="grid-2" style="margin-top: var(--space-5);">
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+              <h3 style="margin:0;" id="sagaStepTitle">Описание шага</h3>
+              <span class="badge blue" id="sagaStepBadge">Фаза 1</span>
+            </div>
+            <p id="sagaStepDesc" style="margin-bottom:10px;"></p>
+            <div class="callout info" style="margin:0;">
+              <strong>Инженерный инвариант на этом шаге</strong>
+              <p id="sagaStepInvariant" style="margin-bottom:0;"></p>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Состояние хранилищ и брокера в реальном времени</h3>
+            <div class="saga-ledger" id="sagaLedger"></div>
+          </div>
+        </div>
+
+        <div class="topic-sources" style="margin-top: var(--space-5);">
+          <strong>Реальный код саги в репозитории:</strong>
+          <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaStateMachine.cs" target="_blank" rel="noopener">OrderSagaStateMachine.cs</a>
+          <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Domain/Services/OrderSagaTransitionPolicy.cs" target="_blank" rel="noopener">OrderSagaTransitionPolicy.cs</a>
+          <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Timeouts/OrderSagaTimeoutWorker.cs" target="_blank" rel="noopener">OrderSagaTimeoutWorker.cs</a>
+          <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Sagas/InventoryOrderSagaConsumer.cs" target="_blank" rel="noopener">InventoryOrderSagaConsumer.cs</a>
+        </div>
+
+        <div class="chapter-footer"></div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

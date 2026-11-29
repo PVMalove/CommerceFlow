@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>OpenSearch, MinIO S3 и выбор хранилища — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="nosql-search-storage">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">10 · Search &amp; S3</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Глава 10 · Полнотекстовый поиск, объектное хранилище и Polyglot Persistence</div>
+          <h1>OpenSearch, MinIO (S3) и сводная матрица выбора хранилища</h1>
+          <p class="hero-lead">
+            4 концентрированные темы, завершающие блок хранилищ: инвертированный индекс и асинхронная индексация в OpenSearch,
+            потоковая загрузка медиа в MinIO S3 без LOH-аллокаций, защита Presigned URLs в кэше и итоговая матрица выбора БД на System Design.
+          </p>
+          <div class="toc">
+            <a href="#t10-1">10.1 OpenSearch: Инвертированный индекс и BM25</a>
+            <a href="#t10-2">10.2 Асинхронная индексация и Reindex</a>
+            <a href="#t10-3">10.3 MinIO S3: MultipartReader и Presigned URLs</a>
+            <a href="#t10-4">10.4 Сводная матрица выбора хранилища</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 10.1 ==================== -->
+        <section class="topic" id="t10-1">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 10.1</span>
+            <h2>Как работает OpenSearch / Elasticsearch: инвертированный индекс, анализаторы, BM25 и Near Real-Time</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Почему <code>LIKE '%iphone%'</code> в PostgreSQL не масштабируется, как устроен инвертированный индекс Apache Lucene и почему документ появляется в поиске не мгновенно (refresh interval)?
+          </div>
+
+          <div class="theory-box">
+            <h4>Внутри Apache Lucene: неизменяемые сегменты, FST, Doc Values, BM25, Translog и расчёт шардов</h4>
+            <p>
+              Каждый шард OpenSearch физически представляет собой полноценный локальный индекс <strong>Apache Lucene</strong>, состоящий из набора <strong>неизменяемых сегментов (Immutable Segments)</strong>.
+              Неизменяемость — ключ к скорости: сегмент можно безопасно отображать в память через <code>mmap</code> (OS Page Cache) без блокировок, кэшировать фильтры навсегда и сжимать максимально плотно.
+              При <code>UPDATE</code> документа Lucene не перезаписывает старый сегмент: он помечает старый <code>docId</code> в битовой маске удалений (<code>.liv</code>) и пишет новую версию в свежий сегмент; физическое освобождение диска происходит позже во время фонового <strong>Segment Merge</strong>.
+            </p>
+            <ul>
+              <li><strong>Анатомия поиска (Analyzer → FST → Postings List):</strong> при индексации текст проходит конвейер <code>Char Filters → Tokenizer → Token Filters</code> (lowercasing, русская морфология/стемминг «смартфоны» → «смартфон», синонимы, <code>edge_ngram</code> для подсказок). Словарь термов хранится на диске (<code>.tim</code>), а в RAM держится компактный префиксный автомат <strong>FST (Finite State Transducer)</strong>, который за O(длина терма) находит смещение блока в словаре. Далее считывается сжатый <strong>Postings List</strong> (список <code>docId</code> + частота + позиции для фразового поиска, сжатый Frame-of-Reference / Roaring Bitmaps с skip-list для быстрого пересечения <code>AND</code>-запросов).</li>
+              <li><strong><code>Doc Values</code> vs <code>Fielddata</code>:</strong> инвертированный индекс идеально отвечает на вопрос <em>«в каких документах есть слово X?»</em>, но бесполезен для сортировки и фасетов (<em>«средняя цена по брендам»</em>). Для колоночных операций Lucene при записи строит дисковую структуру <strong>Doc Values</strong> (читается из OS Page Cache без нагрузки на JVM Heap). Для полей типа <code>text</code> Doc Values отключены: попытка сортировать по <code>text</code> включает <code>fielddata</code> (подгрузка всего словаря в JVM Heap → мгновенный <strong>Circuit Breaker / OOM</strong>!). Поэтому строковые поля дублируют как мультиполе <code>title</code> (<code>text</code> для поиска) + <code>title.keyword</code> (<code>keyword</code> с Doc Values для фасетов и сортировки).</li>
+              <li><strong>Ранжирование BM25:</strong> учитывает три фактора — <em>Term Frequency</em> с насыщением (<code>k1 = 1.2</code>: 100 повторов слова не в 100 раз релевантнее 5), <em>Inverse Document Frequency</em> (редкие слова вроде «OLED» весят больше частых «чехол») и нормализацию по длине документа (<code>b = 0.75</code>: совпадение в коротком заголовке важнее совпадения в длинном описании).</li>
+            </ul>
+            <div class="formula">
+              BM25(D, Q) = Σ IDF(q_i) · [ f(q_i, D) · (k1 + 1) ] / [ f(q_i, D) + k1 · (1 - b + b · |D| / avgdl) ]   (дефолт: k1 = 1.2, b = 0.75)<br />
+              Путь записи NRT: Index Request → Memory Buffer + translog (fsync) → [refresh 1s] → OS Page Cache Segment (видим в поиске!) → [flush] → Disk Commit
+            </div>
+            <ul>
+              <li><strong>Near Real-Time (<code>refresh_interval</code>) и <code>translog</code>:</strong> при записи документ одновременно попадает в буфер памяти и в WAL-журнал <strong><code>translog</code></strong> (с <code>fsync</code> на каждый запрос по умолчанию — гарантирует сохранность при краше). Раз в <code>refresh_interval = 1s</code> буфер сбрасывается в новый сегмент Lucene в кэше ОС (без дорогого <code>fsync</code> самого сегмента) — с этого момента документ становится доступен для поиска. Полный <code>flush</code> с <code>fsync</code> сегментов и очисткой <code>translog</code> происходит реже (при росте translog до 512 МБ или раз в 30 мин).</li>
+              <li><strong>Правила сайзинга шардов и памяти JVM:</strong> оптимальный размер одного шарда — <strong>10–50 ГБ</strong>; число шардов на узел — не более <strong>20 шардов на 1 ГБ JVM Heap</strong>. Избыточное число мелких шардов (<em>Oversharding</em>) сжирает RAM на FST/метаданные и умножает fan-out латентность. Правило JVM Heap: отдавать JVM не более <strong>50% RAM ноды и строго ≤ 31–32 ГБ</strong> (чтобы работали <em>Compressed OOPs</em> 32-битные указатели), а остальные ≥ 50% RAM оставлять под <strong>OS Page Cache</strong> для Lucene!</li>
+            </ul>
+
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr><th>Компонент Lucene-сегмента</th><th>Где хранится</th><th>Назначение и влияние на производительность</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong>FST Term Index (<code>.tip</code>)</strong></td><td>RAM / Off-Heap</td><td>Сжатый префиксный автомат, отображает префиксы термов в смещения на диске — ускоряет поиск терма до O(len).</td></tr>
+                  <tr><td><strong>Term Dictionary + Postings (<code>.tim/.doc/.pos</code>)</strong></td><td>Диск + <strong>OS Page Cache</strong></td><td>Сжатые Roaring Bitmaps / FOR-блоки <code>docId</code> и позиций; пересечение фильтров и <code>AND</code> идёт за микросекунды.</td></tr>
+                  <tr><td><strong>Doc Values (<code>.dvd/.dvm</code>)</strong></td><td>Диск + <strong>OS Page Cache</strong></td><td>Колоночное хранилище для <code>sort</code> и <code>aggs</code> (фасеты) — <strong>не</strong> расходует JVM Heap!</td></tr>
+                  <tr><td><strong>Live Docs (<code>.liv</code>)</strong></td><td>RAM bitset</td><td>Битовая маска удалённых/перезаписанных документов; старые байты реально чистятся только при <strong>Segment Merge</strong>.</td></tr>
+                  <tr><td><strong>Translog</strong></td><td>Диск (<code>fsync</code>)</td><td>WAL шарда: гарантирует восстановление проиндексированных документов между редкими <code>flush</code>.</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="code-block" style="margin-top:14px;">
+              <div class="code-header">
+                <span>Пример строгого маппинга OpenSearch: мультиполе text + keyword и защита от Mapping Explosion</span>
+                <button type="button" class="copy-btn">Копировать</button>
+              </div>
+              <pre><code>{
+  "settings": {
+    "number_of_shards": 3,
+    "number_of_replicas": 1,
+    "refresh_interval": "1s"
+  },
+  "mappings": {
+    "dynamic": "strict",
+    "properties": {
+      "product_id": { "type": "keyword" },
+      "title": {
+        "type": "text",
+        "analyzer": "russian",
+        "fields": { "keyword": { "type": "keyword", "ignore_above": 256 } }
+      },
+      "brand": { "type": "keyword" },
+      "price_minor": { "type": "long" },
+      "updated_version": { "type": "long" }
+    }
+  }
+}</code></pre>
+            </div>
+
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr><th>Операция</th><th>PostgreSQL B-Tree</th><th>PostgreSQL <code>pg_trgm</code> / <code>tsvector</code> (GIN)</th><th>OpenSearch (Lucene)</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><code>LIKE '%смартфон%'</code></td><td>Seq Scan O(N)</td><td>Ускоряет триграммами, но тяжёлая запись GIN</td><td>FST + n-gram / морфология за 5–15 мс</td></tr>
+                  <tr><td><strong>Морфология + опечатки + BM25</strong></td><td>Нет</td><td>Ограниченное ранжирование <code>ts_rank</code></td><td>Нативный BM25, fuzzy (Levenshtein), синонимы, бустинг полей</td></tr>
+                  <tr><td><strong>Фасеты (бренд, цена, цвет)</strong></td><td><code>GROUP BY</code> на каждый фильтр</td><td>Тяжёлый пересчёт поверх большой выборки</td><td><code>Doc Values</code> агрегации за 1 запрос + кэш фильтров</td></tr>
+                  <tr><td><strong>ACID-транзакции и источник истины</strong></td><td>Полные ACID</td><td>Полные ACID</td><td>Нет (Near Real-Time вторичный индекс!)</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="callout tip" style="margin:12px 0 0;">
+              <div class="callout-title">Оптимизация запросов OpenSearch: <code>query</code> context vs <code>filter</code> context</div>
+              Все точные предикаты витрины (<code>in_stock = true</code>, <code>category_id = 42</code>, диапазон цены <code>price_minor</code>) обязаны идти в секцию <strong><code>bool.filter</code></strong>, а полнотекстовый ввод пользователя — в <strong><code>bool.must</code></strong>.
+              Условия в <code>filter</code> не вычисляют дорогой скор BM25 и автоматически кэшируются на уровне каждого сегмента в <strong>Node Query Cache</strong> в виде сжатых <strong>Roaring Bitmaps</strong> — повторные запросы отрабатывают в 5–20× быстрее.
+            </div>
+
+            <div class="code-block" style="margin-top:12px;">
+              <div class="code-header">
+                <span>Глубокая пагинация OpenSearch через Point-in-Time (PIT) + search_after без OOM</span>
+                <button type="button" class="copy-btn">Копировать</button>
+              </div>
+              <pre><code>POST /_search
+{
+  "size": 20,
+  "pit": { "id": "46ToAwMD...", "keep_alive": "1m" },
+  "query": {
+    "bool": {
+      "must":   [{ "match": { "title": "смартфон oled" } }],
+      "filter": [{ "term": { "brand": "acme" } }, { "range": { "price_minor": { "lte": 15000000 } } }]
+    }
+  },
+  "sort": [ { "_score": "desc" }, { "product_id": "asc" } ],
+  "search_after": [ 8.4215, "prod-0001842" ]
+}</code></pre>
+            </div>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: почему <code>from: 10000, size: 20</code> в OpenSearch по умолчанию запрещён и как делать глубокую пагинацию?</summary>
+            <div class="reveal-body">
+              <p>
+                При запросе <code>from = 10 000, size = 20</code> на индексе из 10 шардов <strong>каждый из 10 шардов</strong> обязан построить очередь приоритетов из <strong>10 020 документов</strong> и переслать их координирующей ноде, которая затем отсортирует <strong>100 200 записей</strong> в JVM Heap и выбросит первые 10 000!
+                Поэтому <code>index.max_result_window</code> по умолчанию ограничен 10 000. Для глубокой пагинации используют <strong><code>search_after</code></strong> (аналог Keyset-пагинации по массиву значений сортировки + уникальный tie-breaker <code>_id</code>) в связке с <strong>Point-in-Time (PIT)</strong> для фиксации стабильного снимка сегментов между страницами.
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Abstractions/IProductSearchIndexer.cs" target="_blank" rel="noopener">IProductSearchIndexer.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Abstractions/IProductSearchReader.cs" target="_blank" rel="noopener">IProductSearchReader.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 10.2 ==================== -->
+        <section class="topic" id="t10-2">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 10.2</span>
+            <h2>Асинхронная индексация (<code>Catalog.SearchWorker</code>) и Zero-Downtime Reindex через Aliases</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Как обновить маппинг индекса OpenSearch в продакшене без даунтайма поиска и почему нельзя писать в OpenSearch синхронно в том же HTTP-запросе создания товара?
+          </div>
+
+          <div class="theory-box">
+            <h4>Защита Write-пути через Outbox + Bulkhead, Bulk-индексация, Mapping Explosion и Alias Swap</h4>
+            <p>
+              Синхронная запись в БД и OpenSearch в одном HTTP-запросе — классический <strong>Dual-Write антипаттерн</strong>: если MS SQL закоммитил товар, а OpenSearch вернул таймаут или <code>429 Too Many Requests</code> (переполнена очередь <code>write</code> thread pool), поиск навсегда рассинхронизируется с каталогом; а краш поискового кластера положит весь админский API продавцов!
+              В <code>Catalog</code> запись товара атомарно коммитится только в MS SQL Event Store + Outbox; выделенный Bulkhead-хост <strong><code>Catalog.Host.SearchWorker</code></strong> асинхронно вычитывает события из RabbitMQ и отправляет батчи через <code>_bulk</code> API (оптимальный размер батча — <strong>5–15 МБ</strong>).
+            </p>
+            <ol>
+              <li><strong>Почему нельзя поменять тип поля «на месте»:</strong> сегменты Lucene неизменяемы, поэтому изменить анализатор или сменить тип поля <code>price</code> с <code>long</code> на <code>scaled_float</code> в существующем индексе невозможно — требуется создать новый индекс и переиндексировать данные.</li>
+              <li><strong>Протокол Zero-Downtime Alias Swap:</strong> приложение никогда не обращается к физическому имени индекса — все чтения идут через алиас <strong><code>products_current</code></strong> (указывает на <code>products_v1</code>).</li>
+              <li><strong>Ускорение Reindex в 5–10×:</strong> создаётся <code>products_v2</code> с явным строгим маппингом и временно выставляется <code>refresh_interval: -1</code> + <code>number_of_replicas: 0</code> (чтобы не тратить CPU/IO на ежесекундный refresh и репликацию во время заливки). <code>IProductSearchReindexer</code> потоково перегоняет актуальное состояние из источника истины (а события, приходящие в момент переиндексации, доигрываются с защитой <code>version_type = external_gte</code>, чтобы старый документ не перетёр более новую версию!).</li>
+              <li><strong>Атомарное переключение за 0 мс:</strong> после прогрева возвращаем <code>refresh_interval: 1s</code> и <code>number_of_replicas: 1</code>, ждём <code>green</code> статус кластера и выполняем <strong>один атомарный запрос <code>POST /_aliases</code></strong> с двумя действиями (<code>remove: products_v1</code> + <code>add: products_v2</code>). Старый индекс <code>products_v1</code> держат 24 часа для мгновенного отката и затем удаляют.</li>
+            </ol>
+
+            <div class="code-block" style="margin-top:12px;">
+              <div class="code-header">
+                <span>Атомарный Zero-Downtime Alias Swap в OpenSearch (0 мс простоя поиска)</span>
+                <button type="button" class="copy-btn">Копировать</button>
+              </div>
+              <pre><code># 1. Перед массовым reindex отключаем refresh и реплики на products_v2 (ускорение в 5–10x):
+PUT /products_v2/_settings
+{ "index": { "refresh_interval": "-1", "number_of_replicas": 0 } }
+
+# 2. После заливки через _bulk (батчами 5–15 МБ с version_type=external_gte) включаем обратно:
+PUT /products_v2/_settings
+{ "index": { "refresh_interval": "1s", "number_of_replicas": 1 } }
+
+# 3. Атомарное переключение алиаса чтения products_current (1 запрос = 0 мс простоя):
+POST /_aliases
+{
+  "actions": [
+    { "remove": { "index": "products_v1", "alias": "products_current" } },
+    { "add":    { "index": "products_v2", "alias": "products_current" } }
+  ]
+}</code></pre>
+            </div>
+
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr><th>Роль ноды OpenSearch</th><th>Ответственность в продакшен-кластере</th><th>Почему выделяют отдельно</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong><code>cluster_manager</code> (3 ноды)</strong></td><td>Кворум выборов, метаданные Cluster State, распределение шардов</td><td>Защита от split-brain и стабильность кластера во время GC-пауз на Data-нодах.</td></tr>
+                  <tr><td><strong><code>data</code></strong></td><td>Хранение Lucene-сегментов, индексация и локальный поиск по шардам</td><td>Основная нагрузка CPU, SSD IOPS и OS Page Cache.</td></tr>
+                  <tr><td><strong><code>coordinating</code></strong></td><td>Приём HTTP, scatter-gather fan-out по шардам, финальный merge и агрегации</td><td>Изолирует тяжёлые фасетные агрегации от Data-нод и защищает их от OOM.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="callout warn">
+            <div class="callout-title">Production Failure Mode: Mapping Explosion при динамических атрибутах товаров</div>
+            В e-commerce у каждой категории сотни уникальных характеристик (размер, диагональ, цвет, материал). Если складывать их плоскими ключами в корень документа OpenSearch при <code>dynamic: true</code>, каждый новый ключ добавляет поле в <strong>Cluster State</strong> (распространяется на все ноды кластера). На 1 000 полей индекс падает с ошибкой <code>Limit of total fields [1000] has been exceeded</code>, а раздутый Cluster State вешает Master-ноды. Защита: задавать <code>dynamic: "strict"</code> (или <code>false</code>) и хранить произвольные характеристики массивом объектов <code>nested</code> вида <code>[{ "name": "color", "value": "black" }]</code> (всего 2 поля в маппинге на миллион атрибутов!).
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: OpenSearch вернул <code>HTTP 200 OK</code> на <code>_bulk</code> запрос — можно ли сразу делать ACK сообщениям RabbitMQ?</summary>
+            <div class="reveal-body">
+              <p>
+                <strong>Нет — классическая ловушка OpenSearch/Elasticsearch!</strong> Эндпоинт <code>_bulk</code> возвращает <strong><code>HTTP 200 OK</code> даже если часть (или все!) документов внутри батча провалились</strong> с ошибками <code>429 es_rejected_execution_exception</code>, <code>409 version_conflict_engine_exception</code> или <code>400 mapper_parsing_exception</code>!
+                Обработчик <code>Catalog.SearchWorker</code> обязан проверять поле <strong><code>"errors": true</code></strong> в теле JSON-ответа и разбирать массив <code>items[]</code> построчно:
+                <code>409</code> (при <code>version_type=external_gte</code>) трактуется как штатный skip устаревшего события, <code>429</code> — отправляется в retry с exponential backoff, а <code>400</code> (битый маппинг) — уводится в DLQ, чтобы не зациклить Poison Pill.
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Abstractions/IProductSearchReindexer.cs" target="_blank" rel="noopener">IProductSearchReindexer.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 10.3 ==================== -->
+        <section class="topic" id="t10-3">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 10.3</span>
+            <h2>Объектное хранилище MinIO / S3: потоковый <code>MultipartReader</code> (без LOH) и Presigned URLs</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Почему нельзя хранить картинки/аудио в <code>bytea</code> PostgreSQL и буферизовать файлы через <code>IFormFile</code> в <code>MemoryStream</code>, и как безопасно раздавать приватные файлы через Presigned URL?
+          </div>
+
+          <div class="theory-box">
+            <h4>Внутренности MinIO S3 (Erasure Coding, Bitrot), потоковый Multipart Upload и криптография Presigned URLs</h4>
+            <p>
+              <strong>S3 / MinIO</strong> — объектное хранилище с плоским пространством ключей (<code>bucket/prefix/object-key</code>, где «папки» — лишь логические префиксы) и моделью <strong>неизменяемых объектов</strong> (перезапись создаёт новую атомарную версию объекта целиком, без частичного POSIX-редактирования).
+              Хранить бинарные файлы (фото товаров 2–10 МБ, голосовые записи тикетов 20 МБ) в <code>bytea</code> PostgreSQL — тяжелейший антипаттерн: бинарники уходят в TOAST-таблицы, раздувают WAL, бэкапы, трафик репликации и вытесняют горячие индексы из <code>shared_buffers</code> и OS Page Cache.
+            </p>
+            <ul>
+              <li><strong>Erasure Coding (коды Рида-Соломона) и Bitrot Protection в MinIO:</strong> вместо дорогой 3× репликации (где на 100 ТБ полезных данных нужно <strong>300 ТБ дисков</strong> = 200% overhead для переживания отказа 2 дисков), MinIO разбивает каждый объект на блоки данных и чётности прямо на лету. Например, страйп из 16 дисков с <strong><code>EC:4</code></strong> (12 data + 4 parity) выдерживает одновременную гибель <strong>до 4 дисков</strong> (вдвое надёжнее 3× репликации!) ценой всего <strong>33% накладных расходов</strong>! При каждом чтении и записи MinIO проверяет контрольную сумму <strong>HighwayHash</strong>, мгновенно выявляя и самовосстанавливая тихое повреждение секторов диска (<em>bitrot</em>).</li>
+              <li><strong>Потоковая загрузка без LOH (<code>MultipartReader</code> + S3 Multipart Upload):</strong> стандартный биндинг <code>IFormFile</code> в ASP.NET Core буферизует файлы (в RAM до 30 КБ, затем на диск <code>/tmp</code> — риск заполнить ephemeral storage пода в Kubernetes!), а вызов <code>MemoryStream.ToArray()</code> для 5 МБ файла мгновенно аллоцирует массив в <strong>Large Object Heap (LOH ≥ 85 КБ)</strong>. LOH по умолчанию не компактизируется и чистится только тяжёлым Gen2 GC — под 50 одновременными загрузками под ловит паузы GC и OOMKill! В ProductsFlow загрузка идёт потоком через <strong><code>MultipartReader</code></strong> (и ограничена выделенным Rate Limiter <code>upload = 30 req/min</code>) напрямую в S3/MinIO: для больших файлов используется S3 <strong>Multipart Upload API</strong> (<code>Initiate</code> → параллельные <code>UploadPart</code> от 5 МБ → <code>Complete</code>), а на бакете настраивается Lifecycle Rule <strong><code>AbortIncompleteMultipartUpload</code></strong> (удаление брошенных частей через 1–7 дней, иначе оборванные загрузки незаметно съедят терабайты диска!).</li>
+              <li><strong>Анатомия Presigned URL (AWS SigV4):</strong> бэкенд <em>не</em> проксирует мегабайты фото через Kestrel и <em>не</em> делает сетевой вызов к MinIO, чтобы сгенерировать ссылку! <code>ProductImageUrlAttacher</code> локально вычисляет криптографическую подпись <strong>HMAC-SHA256 (AWS Signature Version 4)</strong> от канонического запроса (HTTP-метод <code>GET</code> или <code>PUT</code>, хост, ключ объекта, <code>X-Amz-Date</code>, <code>X-Amz-Expires</code> и подписанные заголовки вроде <code>Content-Type</code>/<code>Content-Length</code>). Браузер или CDN скачивает (или загружает) файл напрямую из MinIO/S3, а бакет остаётся <strong>100% приватным</strong>.</li>
+              <li><strong>Синхронизация TTL Presigned URL и кэша:</strong> если Presigned URL действует 15 минут, а ответ витрины закэширован в Redis на 20 минут, последние 5 минут пользователи будут получать <code>403 Forbidden (Request has expired)</code> на картинках! В <code>Storefront</code> функция <code>ComputeSafeCacheTtl</code> гарантирует: <code>cache_ttl ≤ min_presigned_remaining_ttl - safety_margin</code>.</li>
+            </ul>
+
+            <div class="formula">
+              AWS SigV4 Presigned URL: HMAC-SHA256(SigningKey, CanonicalRequest[Method + URI + X-Amz-Date + X-Amz-Expires + SignedHeaders])<br />
+              Правило кэширования в Storefront: Safe_Cache_TTL = min(Default_Cache_TTL, Min_Presigned_Remaining_TTL - Safety_Margin)
+            </div>
+
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr><th>Способ загрузки файла в ASP.NET Core</th><th>Память / LOH (≥ 85 КБ)</th><th>Диск пода (<code>/tmp</code>)</th><th>Риск под 50 параллельными аплоадами по 20 МБ</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><code>MemoryStream.ToArray()</code></td><td><strong>2× 20 МБ в LOH</strong> на запрос</td><td>Нет</td><td>Мгновенный OOMKill (2+ ГБ LOH) и Gen2 GC-паузы</td></tr>
+                  <tr><td>Стандартный <code>IFormFile</code></td><td>Буфер 30 КБ → файл в <code>/tmp</code></td><td><strong>1 ГБ в ephemeral-storage</strong></td><td>Eviction пода в Kubernetes при исчерпании <code>/tmp</code></td></tr>
+                  <tr><td><strong><code>MultipartReader</code> → S3 Stream / Multipart</strong></td><td><strong>Фиксированный буфер 64–80 КБ</strong> (0 LOH)</td><td><strong>0 байт</strong></td><td>Стабильная память O(1), ограничено Rate Limit <code>upload</code></td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr><th>Схема защиты хранения</th><th>Отказоустойчивость (диски)</th><th>Storage Overhead</th><th>Полезная ёмкость из 160 ТБ</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong>3× Replication</strong></td><td>До 2 отказов</td><td>200% (3.0× raw)</td><td>53.3 ТБ</td></tr>
+                  <tr><td><strong>MinIO Erasure Coding <code>EC:4</code> (12+4)</strong></td><td>До <strong>4 отказов</strong></td><td><strong>33%</strong> (1.33× raw)</td><td><strong>120.0 ТБ</strong></td></tr>
+                  <tr><td><strong>MinIO Erasure Coding <code>EC:2</code> (14+2)</strong></td><td>До 2 отказов</td><td><strong>14%</strong> (1.14× raw)</td><td><strong>140.0 ТБ</strong></td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="code-block" style="margin-top:14px;">
+              <div class="code-header">
+                <span>Протокол S3 Multipart Upload (для файлов &gt; 5 МБ) и обязательное правило очистки Lifecycle</span>
+                <button type="button" class="copy-btn">Копировать</button>
+              </div>
+              <pre><code>1. CreateMultipartUpload(bucket, key)         --&gt; uploadId (атомарность: объект невидим до Complete)
+2. UploadPart(uploadId, partNumber=1..10000)  --&gt; min 5 МБ на часть (кроме последней), возврат ETag
+3. CompleteMultipartUpload(uploadId, ETags[]) --&gt; атомарная сборка объекта (до 5 ТБ) без копирования
+4. Обязательная Lifecycle Policy на бакете:
+   AbortIncompleteMultipartUpload: DaysAfterInitiation = 1
+   -- Иначе оборванные загрузки клиентов невидимы в ListObjects, но молча сжирают терабайты диска!</code></pre>
+            </div>
+
+            <div class="callout tip" style="margin:12px 0 0;">
+              <div class="callout-title">Иммутабельные ключи и кэширование на CDN</div>
+              Вместо перезаписи одного и того же ключа <code>products/42/main.jpg</code> (что требует дорогой инвалидации кэша CDN) используйте версионированный или content-hashed ключ <code>products/42/{sha256_prefix}.webp</code> с заголовком <code>Cache-Control: public, max-age=31536000, immutable</code>. Для публичных фото каталога поверх приватного бакета ставят CDN с Origin Access Control; для приватных вложений <code>Support</code> (голосовые сообщения тикетов) — строго короткоживущие Presigned URLs (5–15 мин) без публичного CDN-кэширования.
+            </div>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: при прямой загрузке клиентом через Presigned <code>PUT</code> URL как не дать злоумышленнику залить 5 ГБ исполняемого файла под видом JPEG?</summary>
+            <div class="reveal-body">
+              <p>
+                Есть три уровня защиты: (1) при генерации Presigned <code>PUT</code> (или Presigned <code>POST</code> policy) жёстко включать в подпись SigV4 заголовки <strong><code>Content-Length</code></strong> (или диапазон <code>content-length-range</code> в POST policy — S3 отклонит любой файл больше лимита до записи) и <code>Content-Type</code>;
+                (2) после загрузки на бэкенде или в асинхронном воркере проверять первые байты объекта (<strong>magic bytes</strong>: <code>FF D8 FF</code> для JPEG, <code>89 50 4E 47</code> для PNG, а не доверять расширению файла!), перекодировать/снимать EXIF и только затем публиковать объект из карантинного бакета в рабочий;
+                (3) раздавать пользовательский контент со строго отдельного домена/origin с заголовком <code>Content-Security-Policy: default-src 'none'</code> и <code>X-Content-Type-Options: nosniff</code>, чтобы исключить Stored XSS через SVG/HTML.
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Abstractions/IProductImageStorage.cs" target="_blank" rel="noopener">IProductImageStorage.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Images/Commands/UpsertProductImageCommandHandler.cs" target="_blank" rel="noopener">UpsertProductImageCommandHandler.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Images/ProductImageUrlAttacher.cs" target="_blank" rel="noopener">ProductImageUrlAttacher.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 10.4 ==================== -->
+        <section class="topic" id="t10-4">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 10.4</span>
+            <h2>Итоговая матрица Polyglot Persistence: какое хранилище выбрать на System Design</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> На System Design раунде вам нужно спроектировать e-commerce платформу. Как вы обоснуете выбор каждого хранилища, его модель консистентности, масштабирование и главные риски эксплуатации?
+          </div>
+
+          <div class="theory-box">
+            <h4>Сводная инженерная матрица хранилищ ProductsFlow</h4>
+            <p>
+              <strong>Polyglot Persistence</strong> — это выбор специализированного движка под конкретный профиль доступа (<em>access pattern</em>), а не стремление поставить «все базы мира».
+              Каждый дополнительный класс хранилища приносит налог эксплуатации (бэкапы, алерты, миграции, failover-учения, компетенции дежурной команды), поэтому выбор всегда привязывается к измеримым ограничениям: ACID-инварианты, P99 латентность, структура запросов и объём данных.
+            </p>
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr><th>Хранилище</th><th>Движок и модель</th><th>Консистентность и P99</th><th>Масштабирование</th><th>Главный риск в проде</th><th>Роль в ProductsFlow</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong>PostgreSQL 18</strong></td><td>Heap + MVCC (<code>xmin/xmax</code>), B-Tree/GIN/BRIN</td><td>Полный ACID, SSI; P99 2–15 мс</td><td>Vertical + Read-Replicas + Partitioning / PgBouncer</td><td>Bloat от <code>idle in transaction</code>, XID wraparound, Lock Queue на DDL</td><td>Order, Identity, Inventory (Write), Support, Catalog Read-Model.</td></tr>
+                  <tr><td><strong>MS SQL Server</strong></td><td>8 КБ Clustered B-Tree, RCSI (<code>tempdb</code>/PVS)</td><td>Полный ACID, RCSI; P99 2–15 мс</td><td>Vertical + Always On AG (Readable Secondaries)</td><td>Page Splits от UUID v4, Lock Escalation при 5k locks, Parameter Sniffing</td><td>Catalog Write Event Store + Outbox.</td></tr>
+                  <tr><td><strong>MongoDB</strong></td><td>WiredTiger B-Tree, BSON ≤ 16 МБ, Oplog</td><td>1-doc Atomic, <code>w:majority</code>; P99 2–10 мс</td><td>PSS Replica Set + нативный Sharding (<code>mongos</code>)</td><td>Unbounded Arrays, <code>COLLSCAN</code>, PSA cache pressure, <code>$lookup</code></td><td>Inventory Read-Model (<code>inventory_stock_views</code>).</td></tr>
+                  <tr><td><strong>Redis 8.2</strong></td><td>In-Memory, 1-thread Event Loop, SDS/listpack</td><td>Eventual (async repl); P99 <strong>&lt; 1 мс</strong></td><td>Sentinel (HA) или Cluster (16 384 slots)</td><td>O(N) <code>KEYS *</code>, OOM при <code>fork()</code> COW + THP, eviction сессий</td><td>Storefront (AES-GCM сессии + fail-open кэш), Catalog, Support.</td></tr>
+                  <tr><td><strong>OpenSearch</strong></td><td>Apache Lucene Immutable Segments, FST, BM25</td><td>Near Real-Time (<code>1s</code>); P99 10–50 мс</td><td>Горизонтальные шарды (10–50 ГБ) + реплики</td><td>Oversharding, Mapping Explosion, Fielddata OOM, deep pagination</td><td>Полнотекстовый поиск и фасеты витрины Catalog.</td></tr>
+                  <tr><td><strong>MinIO (S3)</strong></td><td>Immutable Object Store, Erasure Coding <code>EC:N</code></td><td>Read-after-Write (strong); P99 15–80 мс</td><td>Линейное добавление erasure sets + CDN</td><td>Брошенные Multipart uploads, утечка приватных бакетов, TTL Presigned URL</td><td>Фотографии товаров (Catalog) и голосовые записи (Support).</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="table-wrap" style="margin:14px 0 0;">
+              <table>
+                <thead>
+                  <tr><th>Профиль доступа на System Design</th><th>Оптимальный выбор</th><th>Почему не альтернатива</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td>Финансовые инварианты, заказы, резервы N товаров в 1 TX</td><td><strong>PostgreSQL / MS SQL</strong></td><td>Нужны многострочные ACID-транзакции, FK/CHECK и предсказуемые строковые блокировки.</td></tr>
+                  <tr><td>Append-only журнал событий агрегата + Outbox</td><td><strong>MS SQL / PostgreSQL</strong> (или EventStoreDB)</td><td>Кластерный монотонный ключ (<code>BIGINT</code>) + <code>UNIQUE (stream_id, version)</code> без распределённых транзакций.</td></tr>
+                  <tr><td>Высокочастотная витрина с вложенными массивами (1:Few)</td><td><strong>MongoDB</strong> (или PG Read-Replica)</td><td>1 документ = 1 <code>IXSCAN</code> без JOIN + однодокументный атомарный Watermark-Upsert.</td></tr>
+                  <tr><td>Сессии, кэш витрины, скользящие окна Rate Limiter (&lt; 1 мс)</td><td><strong>Redis</strong></td><td>In-memory Event Loop, нативный TTL, атомарные Lua-скрипты и <code>ZSET</code>.</td></tr>
+                  <tr><td>Морфологический поиск, опечатки, BM25 и фасеты по 10M SKU</td><td><strong>OpenSearch</strong></td><td>Инвертированный индекс Lucene + FST + колоночные Doc Values (B-Tree делает Seq Scan).</td></tr>
+                  <tr><td>Фото, видео, PDF, голосовые сообщения (&gt; 100 КБ)</td><td><strong>MinIO / S3 + CDN</strong></td><td>Erasure Coding 1.33×, нулевая нагрузка на БД/Kestrel, раздача через Presigned URLs.</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="formula" style="margin-top:12px;">
+              Быстрая прикидка сайзинга на System Design:<br />
+              • OLTP (PG/MSSQL): Working Set (горячие индексы + активные таблицы) ≤ shared_buffers + OS Page Cache; Disk ≥ 3× сырых данных (индексы + WAL + bloat)<br />
+              • Redis: RAM_Container ≥ 2× maxmemory (запас на fork() COW); 1M ключей × (100B meta + 400B payload) ≈ 500 МБ → контейнер ≥ 1.5–2 ГБ<br />
+              • OpenSearch: Primary_Shards = ceil(Index_GB / 30 GB); Total_Disk = Index_GB × (1 + Replicas) × 1.3 (запас на Segment Merge); JVM Heap ≤ 31 ГБ (50% RAM)<br />
+              • MinIO S3 (EC:4): Raw_Disk = Useful_TB × 1.33  (на 100 ТБ медиа нужно 133 ТБ дисков вместо 300 ТБ при 3× репликации)
+            </div>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: Staff-интервьюер спрашивает — «Зачем вам 6 разных хранилищ? Разве нельзя всё оставить на одном PostgreSQL?»</summary>
+            <div class="reveal-body">
+              <p>
+                <strong>Зрелый Staff-ответ:</strong> «Для MVP и команды из 3–5 человек я действительно начну с <strong>PostgreSQL + S3</strong> (для бинарников) + <strong>Redis</strong> (когда появятся сессии/горячий кэш): PostgreSQL покроет и JSONB-проекции, и базовый <code>tsvector</code>-поиск, и очереди <code>SKIP LOCKED</code> без налога на эксплуатацию 6 кластеров.
+                В ProductsFlow границы каждого хранилища изолированы за портами Clean Architecture (<code>IProductSearchReader</code>, <code>IInventoryReadModelStore</code>, <code>IProductImageStorage</code>), а переход к специализированным движкам оправдан конкретными физическими пределами: S3 снимает бинарный трафик и TOAST-нагрузку с БД с первого дня; Redis нужен для субмиллисекундных BFF-сессий и защиты витрины; OpenSearch вводится, когда требуется качественное морфологическое ранжирование BM25 и фасеты по миллионам SKU; а MongoDB/MS SQL в разных микросервисах демонстрируют принцип <em>Database-per-Service</em> и независимую эволюцию Write/Read-моделей без общей связности по схеме».
+              </p>
+            </div>
+          </details>
+        </section>
+
+        <div class="chapter-footer">
+          <a class="btn" href="redis-deep-dive.html">← Глава 09: Redis 8.2</a>
+          <a class="btn btn-primary" href="architecture.html">Глава 11: Чистая архитектура и Bulkhead →</a>
+        </div>
+      </div>
+    </main>
+  </div>
+  <script src="assets/app.js"></script>
+</body>
+</html>

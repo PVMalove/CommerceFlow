@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>MassTransit: State Machine, Саги, Таймауты и Идемпотентность — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="masstransit-deep-dive">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">16 · MassTransit</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Глава 16 · Распределённая оркестрация заказов в .NET 10</div>
+          <h1>MassTransit: <code>MassTransitStateMachine</code>, персистентность саги, <code>CompensationVersion</code> и Таймауты</h1>
+          <p class="hero-lead">
+            6 подробных тем по продакшен-применению MassTransit в <code>Order</code> и <code>Inventory</code>:
+            <code>Send</code> vs <code>Publish</code>, топология RabbitMQ и очереди <code>_error</code>/<code>_skipped</code>,
+            конечный автомат <code>OrderSagaStateMachine</code> и корреляция событий,
+            репозиторий саг в PostgreSQL (Optimistic vs Pessimistic locking + Inbox/Outbox),
+            Pivot-точка <code>AwaitingCapture</code> и barrier-компенсации, защита от поздних ответов (<code>CompensationVersion</code>)
+            и сравнение MassTransit <code>Schedule</code> vs персистентный <code>OrderSagaTimeoutWorker</code>.
+          </p>
+          <div class="toc">
+            <a href="#t16-1">16.1 MassTransit: Send vs Publish, _error и _skipped</a>
+            <a href="#t16-2">16.2 OrderSagaStateMachine и корреляция событий</a>
+            <a href="#t16-3">16.3 Saga Repository: Optimistic/Pessimistic и Outbox</a>
+            <a href="#t16-4">16.4 Pivot-точка и barrier-компенсация</a>
+            <a href="#t16-5">16.5 Поздние ответы и CompensationVersion</a>
+            <a href="#t16-6">16.6 Schedule vs OrderSagaTimeoutWorker и Inbox</a>
+          </div>
+        </section>
+
+        <!-- 16.1 -->
+        <section class="topic" id="t16-1">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 16.1</span>
+            <h2><code>Send</code> (Команда) vs <code>Publish</code> (Событие), топология RabbitMQ, <code>_error</code>/<code>_skipped</code> и Bulkhead</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Как MassTransit строит топологию Exchanges и очередей поверх RabbitMQ, чем <code>Send</code> отличается от <code>Publish</code>, в чём разница между <code>UseMessageRetry</code> и <code>UseScheduledRedelivery</code> и когда сообщения попадают в <code>_error</code> vs <code>_skipped</code>?
+          </div>
+
+          <div class="theory-box">
+            <h4>Топология MassTransit на RabbitMQ и конвейер обработки ошибок</h4>
+            <p>
+              MassTransit создаёт поверх RabbitMQ строгую объектно-ориентированную топологию, опирающуюся на <strong>типы .NET-контрактов</strong>:
+            </p>
+            <ul>
+              <li><strong>Топология <code>Publish</code> (Событие — 0..N подписчиков):</strong> для каждого типа сообщения создаётся отдельный <code>fanout</code> Exchange вида <code>ProductsFlow.Contracts:OrderInventoryReserved</code> (если контракт реализует базовый интерфейс — создаётся Exchange-to-Exchange binding). Каждый Receive Endpoint создаёт одноимённый Exchange + Queue и привязывает свой Exchange ко всем Exchange-ам типов, на которые подписаны его consumers/sagas.</li>
+              <li><strong>Топология <code>Send</code> (Команда — ровно 1 исполнитель):</strong> <code>ISendEndpointProvider.GetSendEndpoint(new Uri("queue:inventory-reserve"))</code> шлёт команду напрямую в Exchange конкретной очереди получателя — гарантирует, что императивную команду (<code>ReserveInventoryCommand</code>, <code>VoidPaymentCommand</code>) выполнит ровно один владелец домена.</li>
+              <li><strong><code>UseMessageRetry</code> vs <code>UseScheduledRedelivery</code>:</strong>
+                <em><code>UseMessageRetry</code></em> повторяет обработку в памяти <strong>не отпуская сообщение обратно в брокер</strong> (удерживая слот <code>prefetchCount</code> и consumer lock — подходит только для коротких ретраев: 100мс → 500мс → 1с, например на <code>DbUpdateConcurrencyException</code>).
+                <em><code>UseScheduledRedelivery</code></em> делает ACK текущему сообщению и перепланирует доставку через брокер/Quartz (например, 1м → 5м → 15м), освобождая слот воркера для других заказов.</li>
+              <li><strong>Очереди <code>{endpoint}_error</code> и <code>{endpoint}_skipped</code>:</strong>
+                <ul>
+                  <li><strong><code>_error</code> (встроенный DLQ):</strong> сюда MassTransit переносит сообщение после исчерпания всех политик retry/redelivery, дописывая заголовки <code>MT-Fault-ExceptionType</code>, <code>MT-Fault-Message</code>, <code>MT-Fault-StackTrace</code>, <code>MT-Host-MachineName</code> (и публикуя событие <code>Fault&lt;T&gt;</code>, на которое можно подписаться!).</li>
+                  <li><strong><code>_skipped</code>:</strong> сюда попадает сообщение, которое пришло в Receive Endpoint, но <strong>ни один зарегистрированный consumer/saga в этом endpoint-е не обрабатывает данный тип контракта</strong> (например, переименовали namespace контракта или удалили consumer, оставив старый binding в RabbitMQ). MassTransit специально не удаляет его молча, чтобы предотвратить тихую потерю данных.</li>
+                </ul>
+              </li>
+              <li><strong>Bulkhead-изоляция в ProductsFlow:</strong> весь MassTransit-рантайм оркестрации вынесен в отдельный контейнер <strong><code>Order.Host.SagaWorker</code></strong> (минимальный образ <code>runtime:10.0</code> без Kestrel), тогда как <code>Order.Host.OutboxWorker</code> вообще не имеет зависимости на MassTransit — сбой или всплеск нагрузки в саге не влияет на API чекаута и публикацию Outbox.</li>
+            </ul>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Очередь / Механизм</th>
+                    <th>Причина попадания</th>
+                    <th>Влияние на поток</th>
+                    <th>Действие инженера</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong><code>UseMessageRetry</code></strong></td>
+                    <td>Транзиентный сбой БД / concurrency conflict.</td>
+                    <td>Удерживает слот consumer-а на время backoff.</td>
+                    <td>Держать суммарное время коротким (&lt; 5–10с).</td>
+                  </tr>
+                  <tr>
+                    <td><strong><code>{queue}_error</code></strong></td>
+                    <td>Исчерпаны retry/redelivery или необработанный баг.</td>
+                    <td>Освобождает основную очередь от poison pill.</td>
+                    <td>Алерт по глубине &gt; 0 → анализ <code>MT-Fault-*</code> → фикс → replay обратно в <code>{queue}</code>.</td>
+                  </tr>
+                  <tr>
+                    <td><strong><code>{queue}_skipped</code></strong></td>
+                    <td>Несовпадение namespace/типа контракта или лишний binding.</td>
+                    <td>Сообщение НЕ обработано, но сохранено.</td>
+                    <td>Проверить <code>[EntityName]</code> / namespace контрактов и очистить осиротевшие bindings.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «Почему переименование C# namespace у контракта события в MassTransit ломает доставку, даже если JSON-поля не изменились?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> считать, что JSON-сериализация не зависит от имени C#-типа.</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> по умолчанию MassTransit включает <strong>полное имя типа вместе с namespace</strong> (<code>urn:message:Namespace:TypeName</code>) в конверт сообщения (<code>messageType</code> array) и использует его для именования RabbitMQ Exchange! Переименование namespace без атрибута <code>[MessageUrn("...")]</code> / <code>[EntityName("...")]</code> приводит к тому, что продюсер начинает слать в новый Exchange, либо при <code>Send</code> в старую очередь все сообщения улетают в <code>_skipped</code>. Контрактные сборки MassTransit обязаны иметь стабильные namespace или явные URN.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/DependencyInjection.cs" target="_blank" rel="noopener">Order.Sagas/DependencyInjection.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Sagas/InventoryTransportRegistration.cs" target="_blank" rel="noopener">InventoryTransportRegistration.cs</a>
+          </div>
+        </section>
+
+        <!-- 16.2 -->
+        <section class="topic" id="t16-2">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 16.2</span>
+            <h2>Конечный автомат <code>OrderSagaStateMachine</code>: 8 состояний, корреляция и сохранение финальной записи</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Как <code>MassTransitStateMachine&lt;TState&gt;</code> находит нужную строку саги по входящему событию, чем <code>CorrelateById</code> быстрее <code>CorrelateBy</code>, и почему вызов <code>SetCompletedWhenFinalized()</code> опасен в продакшене?
+          </div>
+
+          <div class="theory-box">
+            <h4>Корреляция, матрица переходов и защита от фантомных дублей саги</h4>
+            <ul>
+              <li><strong>Корреляция событий (<code>CorrelateById</code> vs <code>CorrelateBy</code>):</strong> в <code>OrderSagaStateMachine</code> каждое событие коррелируется по первичному ключу <code>CorrelationId = OrderId</code> через <code>Event(() =&gt; ..., x =&gt; x.CorrelateById(m =&gt; m.Message.OrderId))</code> — это мгновенный PK-поиск (Index Scan / <code>FindAsync</code>) в PostgreSQL. Альтернатива <code>CorrelateBy((saga, ctx) =&gt; saga.ExternalPaymentId == ctx.Message.PaymentId)</code> генерирует произвольный <code>WHERE</code>-запрос и без явного индекса в <code>OrderSagaMap</code> вызывает <code>Seq Scan</code> всей таблицы саг на каждое событие!</li>
+              <li><strong>Обработка отсутствующего экземпляра (<code>OnMissingInstance</code>):</strong> если пришло событие, для которого в БД нет строки (например, запоздалый callback для неизвестного <code>OrderId</code>), нужно явно задавать политику: <code>m.Discard()</code> (отбросить) или <code>m.Fault()</code> (отправить в <code>_error</code> / ретрай, если событие пришло раньше стартового <code>StartOrderSaga</code> из-за обгона в сети!).</li>
+              <li><strong>Почему в ProductsFlow НЕ используется <code>SetCompletedWhenFinalized()</code>:</strong> стандартные туториалы советуют вызывать <code>SetCompletedWhenFinalized()</code>, чтобы MassTransit удалял строку саги из БД сразу при переходе в финальное состояние. В реальной распределённой системе с <strong>At-Least-Once доставкой</strong> это критический баг: если через 5 минут прилетит сетевой дубль <code>StartOrderSaga</code> для уже завершённого заказа, MassTransit не найдёт удалённую строку, решит, что заказ новый, и <strong>запустит вторую сагу (двойное списание и двойной резерв!)</strong>. Поэтому в <code>ProductsFlow</code> финальные состояния <code>Completed</code> / <code>Cancelled</code> / <code>Failed</code> <strong>сохраняются в БД</strong> как персистентная дедупликация (а очистка старых записей идёт отложенным retention-процессом через недели).</li>
+            </ul>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Состояние саги</th>
+                    <th>Фаза</th>
+                    <th>Ожидаемое событие</th>
+                    <th>Допустима ли отмена клиентом</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><code>AwaitingReservation</code></td>
+                    <td>До Pivot</td>
+                    <td><code>InventoryReserved</code> / <code>Rejected</code> / Timeout</td>
+                    <td>Да → переход в <code>Compensating</code> / <code>Cancelled</code>.</td>
+                  </tr>
+                  <tr>
+                    <td><code>AwaitingAuthorization</code></td>
+                    <td>До Pivot</td>
+                    <td><code>PaymentAuthorized</code> / <code>Failed</code> / Timeout</td>
+                    <td>Да → освободить резерв склада (и void при позднем ответе).</td>
+                  </tr>
+                  <tr>
+                    <td><code>AwaitingAllocation</code></td>
+                    <td>До Pivot</td>
+                    <td><code>StockAllocated</code> / <code>Failed</code> / Timeout</td>
+                    <td>Да → двойная компенсация (Release + Void).</td>
+                  </tr>
+                  <tr>
+                    <td><code>AwaitingCapture</code></td>
+                    <td><strong>Pivot (точка невозврата)</strong></td>
+                    <td><code>PaymentCaptured</code> / Retriable Timeout</td>
+                    <td><strong>Нет</strong> (отклоняется <code>OrderSagaTransitionPolicy</code>).</td>
+                  </tr>
+                  <tr>
+                    <td><code>Compensating</code></td>
+                    <td>Откат (Barrier)</td>
+                    <td>Подтверждения всех нужных компенсаций</td>
+                    <td>Уже в откате (идемпотентно).</td>
+                  </tr>
+                  <tr>
+                    <td><code>Completed</code> / <code>Cancelled</code> / <code>Failed</code></td>
+                    <td>Терминальные (сохраняются!)</td>
+                    <td>Все повторные события безопасно игнорируются / отсекаются</td>
+                    <td>Нет (финальный снимок для дедупликации).</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaStateMachine.cs">backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaStateMachine.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>public sealed class OrderSagaStateMachine : MassTransitStateMachine&lt;OrderSagaState&gt;
+{
+    public State AwaitingReservation { get; private set; } = null!;
+    public State AwaitingAuthorization { get; private set; } = null!;
+    public State AwaitingAllocation { get; private set; } = null!;
+    public State AwaitingCapture { get; private set; } = null!; // Точка невозврата!
+    public State Compensating { get; private set; } = null!;
+    public State Completed { get; private set; } = null!;       // Сохраняется для дедупликации!
+    public State Cancelled { get; private set; } = null!;
+    public State Failed { get; private set; } = null!;
+}</code></pre>
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «Что делать, если событие InventoryReserved прилетело в SagaWorker на 20 мс раньше, чем стартовое событие StartOrderSaga?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> настроить <code>OnMissingInstance(m =&gt; m.Discard())</code> для всех событий — тогда опередившее событие будет навсегда выброшено, и сага повиснет до таймаута.</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> в распределённой системе без единой партиции Kafka сообщения могут обгонять друг друга. Для рабочих событий прогресса (<code>InventoryReserved</code>, <code>PaymentAuthorized</code>) либо оставляют <code>OnMissingInstance(m =&gt; m.Fault())</code> в паре с коротким <code>UseMessageRetry</code> (через 200 мс стартовая строка уже будет закоммичена), либо (в чистых event-driven сагах) разрешают инициализацию состояния из любого начального события через <code>Initially(...)</code> с отложенным слиянием фактов.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaStateMachine.cs" target="_blank" rel="noopener">OrderSagaStateMachine.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaState.cs" target="_blank" rel="noopener">OrderSagaState.cs</a>
+          </div>
+        </section>
+
+        <!-- 16.3 -->
+        <section class="topic" id="t16-3">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 16.3</span>
+            <h2>Saga Repository в PostgreSQL (<code>OrderSagaMap</code>): Optimistic vs Pessimistic Concurrency и Inbox/Outbox</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Две реплики <code>SagaWorker</code> в одну миллисекунду получили два события для одного <code>OrderId</code> («Оплата авторизована» и «Пользователь нажал Отмена»). Как MassTransit EF Core Repository предотвращает Lost Update, чем Pessimistic locking отличается от Optimistic и почему <code>UseInMemoryOutbox</code> НЕ спасает от краша пода?
+          </div>
+
+          <div class="theory-box">
+            <h4>Конкурентный доступ к строке саги и защита от Dual-Write внутри оркестратора</h4>
+            <p>
+              Состояние саги — это разделяемый изменяемый ресурс в PostgreSQL. Без строгой стратегии конкурентности две реплики
+              прочитают одну версию строки и перезапишут изменения друг друга (<strong>Lost Update</strong>), породив невозможную
+              комбинацию команд (например, одновременно улетят и <code>AllocateStock</code>, и <code>ReleaseInventory</code>!).
+            </p>
+            <div class="table-wrap" style="margin:10px 0 0;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Механизм</th>
+                    <th>Как работает в PostgreSQL</th>
+                    <th>Плюсы</th>
+                    <th>Подводные камни</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Optimistic Concurrency (<code>ConcurrencyMode.Optimistic</code>)</strong></td>
+                    <td>Маппинг системной колонки <code>xmin</code> (или <code>RowVersion</code>) в <code>OrderSagaMap</code>. SQL: <code>UPDATE ... WHERE correlation_id = @id AND xmin = @ver</code>. Проигравший получает <code>DbUpdateConcurrencyException</code>.</td>
+                    <td>Нет удержания row-lock во время вычислений; максимальная пропускная способность при редких коллизиях.</td>
+                    <td><strong>Обязателен</strong> <code>UseMessageRetry(r =&gt; r.Handle&lt;DbUpdateConcurrencyException&gt;())</code> + Outbox! Иначе проигравшая реплика уже успела отправить команду в брокер до отката БД!</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Pessimistic Concurrency (<code>ConcurrencyMode.Pessimistic</code>)</strong></td>
+                    <td>EF Core Saga Repository (через <code>PostgresLockStatementProvider</code>) открывает транзакцию и выполняет <code>SELECT ... FROM order_sagas WHERE correlation_id = @id FOR UPDATE</code>.</td>
+                    <td>Сериализует конкурентные события на одном <code>OrderId</code> без откатов и повторных попыток — вторая реплика просто ждёт 2–5 мс.</td>
+                    <td>Не защищает от гонки <strong>первого <code>INSERT</code></strong> (строки ещё нет → нужна обработка кода <code>23505</code> уникального ключа PK через retry); держит DB-транзакцию на время хендлера (запрещены синхронные HTTP-вызовы внутри саги!).</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h4 style="margin-top:16px;"><code>UseInMemoryOutbox</code> vs Transactional EF Core Outbox / <code>PostgresSagaOutboxPublisher</code></h4>
+            <ul>
+              <li><strong>Ловушка <code>UseInMemoryOutbox</code>:</strong> буферизует исходящие команды саги в оперативной памяти до завершения <code>SaveChangesAsync()</code>. Это защищает от утечки команд при <em>откате</em> транзакции (например, при <code>DbUpdateConcurrencyException</code>), <strong>НО не спасает от краша пода сразу после <code>COMMIT</code></strong>! Если транзакция PostgreSQL уже закоммитила переход в <code>AwaitingAuthorization</code>, а в следующую миллисекунду под убит по OOM до отправки <code>AuthorizePaymentCommand</code> в RabbitMQ — команда потеряна навсегда, и заказ зависнет до таймаута.</li>
+              <li><strong>Transactional Outbox + Inbox в PostgreSQL:</strong> исходящие команды саги (и маркер обработанного входящего <code>MessageId</code> в таблице Inbox) записываются <strong>в той же ACID-транзакции PostgreSQL</strong>, что и обновление строки <code>OrderSagaState</code>! Фоновый воркер гарантированно доставит их в брокер даже после полного падения процесса.</li>
+            </ul>
+          </div>
+
+          <div class="callout danger">
+            <div class="callout-title">Цепочка отказа: публикация команд без Outbox при Optimistic Concurrency</div>
+            Реплика 1 и Реплика 2 одновременно читают сагу (версия 3) → обе вызывают <code>context.Send(new ReserveInventoryCommand())</code> напрямую в RabbitMQ → Реплика 1 коммитит версию 4 → Реплика 2 падает с <code>DbUpdateConcurrencyException</code> и откатывает БД → но команда от Реплики 2 <strong>уже улетела в брокер</strong>, порождая фантомную работу, а при ретрае отправится ещё раз! Никогда не используйте Optimistic Concurrency без Outbox.
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «Если мы включили ConcurrencyMode.Pessimistic в MassTransit, можно ли убрать retry на дубликат первичного ключа (23505)?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> считать, что <code>SELECT ... FOR UPDATE</code> блокирует несуществующую строку.</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> нет! В PostgreSQL на уровне изоляции <code>READ COMMITTED</code> команда <code>SELECT ... FOR UPDATE</code> блокирует только <em>уже существующие</em> строки. Если два дубля стартового события <code>StartOrderSaga</code> с одинаковым <code>OrderId</code> придут одновременно, оба увидят 0 строк и оба выполнят <code>INSERT</code>: первый пройдёт, второй получит <code>23505 unique_violation</code>. Поэтому retry на <code>DbUpdateException</code> (23505) или <code>UsePartitioner(16, x =&gt; x.Message.OrderId)</code> внутри реплики обязательны даже при пессимистичной блокировке.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Persistence/OrderSagaMap.cs" target="_blank" rel="noopener">OrderSagaMap.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Persistence/OrderSagaDbContext.cs" target="_blank" rel="noopener">OrderSagaDbContext.cs</a>
+          </div>
+        </section>
+
+        <!-- 16.4 -->
+        <section class="topic" id="t16-4">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 16.4</span>
+            <h2>Точка невозврата (Pivot <code>AwaitingCapture</code>), классификация шагов и barrier-компенсация</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Что такое Compensable, Pivot и Retriable транзакции в теории Saga, почему пользователь не может отменить заказ в состоянии <code>AwaitingCapture</code>, и как barrier-компенсация в <code>Compensating</code> гарантирует освобождение обоих ресурсов (склад + платёжка)?
+          </div>
+
+          <div class="theory-box">
+            <h4>Формальная структура саги и координированная двойная компенсация</h4>
+            <p>
+              Согласно формальной модели Saga (Крис Ричардсон / Гарсиа-Молина), шаги оркестрации делятся на 3 строго упорядоченные группы:
+            </p>
+            <ol>
+              <li><strong>Compensable Transactions (компенсируемые шаги до Pivot):</strong> <code>ReserveInventory</code>, <code>AuthorizePayment</code> (холд средств на карте), <code>AllocateStock</code>. Каждый из них имеет семантическую обратную операцию (<code>ReleaseInventory</code>, <code>VoidPayment</code>), которая возвращает систему в консистентное состояние без участия службы поддержки.</li>
+              <li><strong>Pivot Transaction (точка невозврата — граница входа в <code>AwaitingCapture</code>):</strong> решающий шаг, после которого сага <strong>больше не может быть отменена откатом</strong>. Как только склад окончательно аллоцировал сток и отправлена команда <code>CapturePayment</code>, политика <code>OrderSagaTransitionPolicy</code> запрещает клиентскую отмену (возвращает бизнес-отказ — после списания отмена возможна только через отдельный процесс <em>Refund / Возврат</em>).</li>
+              <li><strong>Retriable Transactions (повторяемые шаги после Pivot):</strong> шаги после точки невозврата обязаны дойти до завершения <code>Completed</code> (через экспоненциальные ретраи с идемпотентным ключом в PSP, а при перманентном инциденте — эскалация в ops-очередь ручного разбора, но <em>не</em> тихий откат).</li>
+            </ol>
+
+            <h4>Barrier-компенсация в состоянии <code>Compensating</code></h4>
+            <p>
+              Грубая ошибка новичков — перевести заказ в <code>Cancelled</code> в ту же секунду, когда отправлены команды отката.
+              Если <code>VoidPayment</code> упадёт из-за таймаута платёжного шлюза, заказ в БД уже будет <code>Cancelled</code>, а деньги
+              на карте клиента останутся заморожены на 14–30 дней! В <code>OrderSagaStateMachine</code> реализован
+              <strong>компенсационный барьер (join barrier)</strong>: состояние <code>Compensating</code> отслеживает флаги
+              завершения по каждому реально захваченному ресурсу (<code>InventoryReservationReleased</code> И <code>PaymentAuthorizationVoided</code>),
+              и переход в финальное <code>Cancelled</code> / <code>Failed</code> выполняется <strong>только когда все обязательные компенсации подтверждены</strong>.
+            </p>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Шаг сбоя / отмены</th>
+                    <th>Захваченные ресурсы</th>
+                    <th>Обязательные компенсации в барьере</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><code>AwaitingReservation</code></td>
+                    <td>Нет (или резерв в полёте)</td>
+                    <td>Ожидание ответа/отмена резерва при позднем подтверждении.</td>
+                  </tr>
+                  <tr>
+                    <td><code>AwaitingAuthorization</code></td>
+                    <td>Сток зарезервирован</td>
+                    <td><code>ReleaseInventory</code> (+ <code>VoidPayment</code>, если авторизация успела пройти с задержкой).</td>
+                  </tr>
+                  <tr>
+                    <td><code>AwaitingAllocation</code></td>
+                    <td>Сток зарезервирован + Деньги захолдированы</td>
+                    <td><strong>Двойной барьер:</strong> <code>ReleaseInventory</code> <strong>И</strong> <code>VoidPayment</code>.</td>
+                  </tr>
+                  <tr>
+                    <td><code>AwaitingCapture</code> (Pivot)</td>
+                    <td>Сток аллоцирован + Capture в процессе</td>
+                    <td>Отмена запрещена; доводка <code>CapturePayment</code> до <code>Completed</code>.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «Что делать, если сама компенсирующая команда (например, VoidPayment) стабильно падает с 500 от внешнего PSP?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> сдаться после 3 ретраев и перевести сагу в <code>Cancelled</code> или <code>Failed</code> без возврата холда.</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> компенсирующие транзакции по своей природе являются <strong>Retriable</strong> — они <em>не имеют права</em> молча падать! Консьюмер компенсации должен использовать долгий backoff (retry → redelivery → <code>_error</code> + критический P1-алерт), а сама сага остаётся в состоянии <code>Compensating</code> (что сразу видно в мониторинге по метрике <code>stuck_compensating_sagas</code> и по таймеру <code>OrderSagaTimeoutWorker</code>) до тех пор, пока <code>VoidPayment</code> не пройдёт успешно или оператор не закроет инцидент reconciliation-скриптом.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Domain/Services/OrderSagaTransitionPolicy.cs" target="_blank" rel="noopener">OrderSagaTransitionPolicy.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaStateMachine.cs" target="_blank" rel="noopener">OrderSagaStateMachine.cs</a>
+          </div>
+        </section>
+
+        <!-- 16.5 -->
+        <section class="topic" id="t16-5">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 16.5</span>
+            <h2>Гонка поздних ответов и эпохи <code>CompensationVersion</code> (Fencing Token внутри саги)</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Сага перешла в <code>Compensating</code> по таймауту ожидания оплаты и уже отправила <code>ReleaseInventory</code>. Через 10 секунд внезапно приходит запоздалое событие <code>OrderPaymentAuthorized</code> (PSP всё-таки успел захолдировать деньги!). Как не оставить висячий холд и не закрыть сагу преждевременно?
+          </div>
+
+          <div class="theory-box">
+            <h4>Анатомия гонки Late Response и механика <code>CompensationVersion</code></h4>
+            <p>
+              В асинхронных сетях таймаут на стороне оркестратора <strong>не отменяет уже выполняющуюся работу</strong> во внешнем
+              сервисе! Если в <code>OrderSagaStateMachine</code> внутри блока <code>During(Compensating)</code> наивно написать
+              <code>Ignore(OrderPaymentAuthorized)</code>, произойдёт финансовый дефект: сага дождётся только <code>InventoryReservationReleased</code>,
+              перейдёт в <code>Cancelled</code>, а захолдированные в PSP деньги останутся заблокированы у покупателя.
+            </p>
+            <div class="formula">
+              t = 0s:   Saga в AwaitingAuthorization → отправлена AuthorizePaymentCommand<br />
+              t = 15s:  Таймаут оплаты! Saga → Compensating (CompensationVersion = 1), шлёт ReleaseInventory<br />
+              t = 18s:  Прилетает запоздалое OrderPaymentAuthorized (PSP успел захолдировать authId = "pay_99")!<br />
+              &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;→ Saga НЕ игнорирует событие: фиксирует authId, инкрементирует CompensationVersion = 2,<br />
+              &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;→ расширяет барьер компенсации и немедленно шлёт VoidPayment(authId, version = 2)!<br />
+              t = 19s:  Приходит InventoryReservationReleased (от версии 1) → барьер ещё НЕ закрыт (ждём VoidPayment!)<br />
+              t = 21s:  Приходит PaymentAuthorizationVoided (version = 2) → оба ресурса освобождены → Saga → Failed/Cancelled!
+            </div>
+            <p>
+              Поле <strong><code>CompensationVersion</code></strong> (миграция <code>20261120061643_AddCompensationVersion</code> в <code>OrderSagaState</code>)
+              работает как <strong>монотонный Fencing Token / эпоха раунда компенсации</strong> внутри конечного автомата:
+            </p>
+            <ul>
+              <li>Каждый раз, когда в состоянии <code>Compensating</code> всплывает ранее неизвестный захваченный ресурс (поздний <code>OrderPaymentAuthorized</code> или поздний <code>InventoryReserved</code>), <code>CompensationVersion</code> увеличивается, переоткрывая критерий завершения компенсации.</li>
+              <li>Запоздалые или дублирующиеся ответы от более старой версии компенсации не способны преждевременно перевести сагу в финальный статус, пока не закрыты все обязательства актуального поколения <code>CompensationVersion</code>.</li>
+            </ul>
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «А что если запоздалое OrderPaymentAuthorized пришло уже ПОСЛЕ того, как сага закрылась в Cancelled (через 2 минуты)?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> считать, что в терминальном состоянии <code>Cancelled</code> достаточно просто игнорировать все входящие события.</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> именно поэтому сохранение строки саги в <code>Cancelled</code>/<code>Failed</code> (а не удаление через <code>SetCompletedWhenFinalized</code>) даёт двойную пользу! В <code>During(Cancelled, Failed)</code> на позднее событие захвата реального ресурса (<code>OrderPaymentAuthorized</code>, <code>InventoryReserved</code>) автомат может сразу реагировать <strong>реактивной компенсацией</strong> (отправить <code>VoidPayment</code> / <code>ReleaseInventory</code>, не воскрешая заказ в активный статус) — либо, на уровне платёжного адаптера, перед авторизацией передавать <code>expires_at</code> / идемпотентный статус отмены в PSP.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Persistence/Migrations/20261120061643_AddCompensationVersion.cs" target="_blank" rel="noopener">20261120061643_AddCompensationVersion.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaState.cs" target="_blank" rel="noopener">OrderSagaState.cs</a>
+          </div>
+        </section>
+
+        <!-- 16.6 -->
+        <section class="topic" id="t16-6">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 16.6</span>
+            <h2>MassTransit <code>Schedule</code> vs персистентный <code>OrderSagaTimeoutWorker</code> и идемпотентные Consumers</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Почему <code>Task.Delay</code> в памяти пода непригоден для таймаутов саги, чем выделенный БД-воркер <code>OrderSagaTimeoutWorker</code> лучше встроенного MassTransit <code>Schedule</code> (RabbitMQ Delayed Exchange / Quartz), и как <code>InventoryOrderSagaConsumer</code> обеспечивает идемпотентность?
+          </div>
+
+          <div class="theory-box">
+            <h4>Сравнение 3 архитектур таймаутов саги и защита Consumer-а через Inbox</h4>
+            <p>
+              Любой in-memory таймер (<code>Task.Delay</code>, <code>System.Threading.Timer</code>) бесследно исчезает при деплое,
+              autoscaling down или OOMKill пода — заказ и зарезервированный на складе товар остаются замороженными навечно.
+              Для продакшен-таймаутов существуют 3 персистентных подхода:
+            </p>
+            <div class="table-wrap" style="margin:10px 0 0;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Подход</th>
+                    <th>Как хранятся таймеры</th>
+                    <th>Плюсы</th>
+                    <th>Минусы / Риски</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>MassTransit <code>Schedule</code> + RabbitMQ Delayed Exchange</strong></td>
+                    <td>В плагине <code>x-delayed-message</code> (локальная Mnesia брокера).</td>
+                    <td>Декларативный синтаксис <code>Schedule(...)</code> прямо в State Machine.</td>
+                    <td>Не реплицируется по Raft, нельзя сделать SQL-запрос «сколько саг истекут через 5 мин», трудно массово перенести дедлайн, проблемы при апгрейде RabbitMQ.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>MassTransit <code>Schedule</code> + Quartz.NET / Hangfire</strong></td>
+                    <td>Отдельные таблицы планировщика в БД + кластер Quartz.</td>
+                    <td>Надёжное хранение, поддержка отмены <code>Unschedule</code> по <code>TokenId</code>.</td>
+                    <td>Дополнительная тяжёлая инфраструктура и схема БД (11+ таблиц Quartz), отдельный рантайм планировщика.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Persistent DB Timeout Worker (<code>OrderSagaTimeoutWorker</code> в ProductsFlow)</strong></td>
+                    <td>Колонка <code>NextTimeoutAtUtc</code> прямо в таблице <code>order_sagas</code> (частичный индекс по активным состояниям).</td>
+                    <td><strong>Ноль внешних зависимостей</strong>, атомарно обновляется в той же транзакции, что и переход саги (нет Dual-Write при отмене таймера!), тривиальный SQL-мониторинг, переживает падение и подов, и брокера.</td>
+                    <td>Дискретность срабатывания равна интервалу поллинга воркера (например, 1–5с — более чем достаточно для бизнес-таймаутов в минуты).</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h4 style="margin-top:16px;">Как работают <code>OrderSagaTimeoutWorker</code> и <code>InventoryOrderSagaConsumer</code></h4>
+            <ul>
+              <li><strong>Безопасный диспатч таймаутов:</strong> <code>OrderSagaTimeoutWorker</code> периодически выбирает батчи саг с <code>NextTimeoutAtUtc &lt;= now()</code> (в нетерминальных состояниях) и через <code>OrderSagaTimeoutDispatcher</code> отправляет событие таймаута с привязкой к текущему шагу/версии. Если сага за секунду до этого уже перешла на следующий шаг, устаревший таймаут безопасно игнорируется автоматом (проверка состояния и актуального <code>NextTimeoutAtUtc</code>).</li>
+              <li><strong>Идемпотентность на стороне получателя (<code>InventoryOrderSagaConsumer</code> + <code>InventoryInboxDbContext</code>):</strong> MassTransit гарантирует <strong>At-Least-Once</strong> доставку команд. Поэтому в сервисе <code>Inventory</code> каждый обработчик саги записывает входящий идентификатор сообщения / бизнес-ключ операции в таблицу <strong><code>InventoryInboxDbContext</code></strong> в <em>одной транзакции БД</em> с изменением резерва стока. Если <code>ReserveInventoryCommand</code> прилетит дважды (повтор от Outbox, retry MassTransit или сбой сети), вторая попытка увидит запись в Inbox и вернёт детерминированный идемпотентный ответ без двойного списания остатков!</li>
+            </ul>
+          </div>
+
+          <div class="callout warn">
+            <div class="callout-title">Цепочка отказа при запуске 3 реплик Timeout Worker без конкурентной защиты</div>
+            Запущено 3 пода <code>Order.Host.SagaWorker</code> → все 3 экземпляра <code>OrderSagaTimeoutWorker</code> одновременно выбирают одни и те же 500 просроченных саг и шлют по 3 копии события таймаута на каждую → утроение нагрузки на БД и массовые конфликты блокировок! Защита: (1) выбирать батчи с координацией (<code>FOR UPDATE SKIP LOCKED</code> / advisory lock / lease-метка) либо шардировать, и (2) сохранять строгую идемпотентность обработки события таймаута внутри <code>OrderSagaStateMachine</code> (проверка, что сага всё ещё в просроченном состоянии).
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «Если InventoryOrderSagaConsumer обнаружил дубль команды в InventoryInboxDbContext, нужно ли просто молча сделать return или переотправить ответное событие саге?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> сделать <code>if (alreadyProcessed) return;</code> без учёта того, почему пришёл дубль.</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> если <code>Inventory</code> записывает своё исходящее ответное событие (<code>InventoryReserved</code>) в <strong>свой собственный Transactional Outbox</strong> в той же транзакции, что и запись в Inbox + резервирование стока, то просто <code>return</code> полностью безопасен — ответ уже гарантированно доставлен (или будет доставлен) <code>Inventory.OutboxWorker</code>-ом. Если же <code>Inventory</code> публикует ответ напрямую в MassTransit <em>без</em> собственного Outbox, то падение пода сразу после коммита Inbox оставит сагу без ответа — и при повторном приходе команды тихий <code>return</code> заморозит сагу до таймаута! В таком случае при хите в Inbox нужно повторно опубликовать сохранённый результат.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Timeouts/OrderSagaTimeoutWorker.cs" target="_blank" rel="noopener">OrderSagaTimeoutWorker.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Timeouts/OrderSagaTimeoutDispatcher.cs" target="_blank" rel="noopener">OrderSagaTimeoutDispatcher.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Sagas/InventoryOrderSagaConsumer.cs" target="_blank" rel="noopener">InventoryOrderSagaConsumer.cs</a>
+          </div>
+        </section>
+
+        <div class="chapter-footer">
+          <a class="btn" href="rabbitmq-deep-dive.html">← Глава 15: RabbitMQ 4.1</a>
+          <a class="btn btn-primary" href="networking-protocols-grpc.html">Глава 17: Сети, TCP/TLS, HTTP/2–3 и gRPC →</a>
+        </div>
+      </div>
+    </main>
+  </div>
+  <script src="assets/app.js"></script>
+</body>
+</html>

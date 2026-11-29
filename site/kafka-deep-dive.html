@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Apache Kafka: Лог, Партиции, Rebalance и Offsets — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="kafka-deep-dive">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">14 · Apache Kafka</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Глава 14 · Потоковая шина событий (Order ↔ Inventory)</div>
+          <h1>Apache Kafka: Commit Log, Партиции, ISR, Leader Epoch, Idempotent Producer, Rebalance и DLQ</h1>
+          <p class="hero-lead">
+            6 глубоких тем по внутреннему устройству Apache Kafka и <code>Confluent.Kafka</code> в ProductsFlow:
+            сегментные файлы, OS Page Cache и Zero-Copy <code>sendfile</code>, математика Partition Key и Hot Partitions,
+            протокол репликации (<code>acks=all</code>, ISR, High Watermark, Leader Epoch, PID+Sequence),
+            Consumer Group Coordinator и <code>CooperativeSticky</code>, ручной коммит offset + <code>ReadCommitted</code> и защита от Poison Pills / DLT.
+          </p>
+          <div class="toc">
+            <a href="#t14-1">14.1 Commit Log, Page Cache, Zero-Copy и Retention</a>
+            <a href="#t14-2">14.2 Топики, Партиции и Partition Key</a>
+            <a href="#t14-3">14.3 Producer: acks=all, ISR, HW/Epoch, Idempotence</a>
+            <a href="#t14-4">14.4 Consumer Groups, Coordinator и CooperativeSticky</a>
+            <a href="#t14-5">14.5 Manual Offset Commit и ReadCommitted</a>
+            <a href="#t14-6">14.6 Poison Pill, DLT и W3C traceparent</a>
+          </div>
+        </section>
+
+        <!-- 14.1 -->
+        <section class="topic" id="t14-1">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 14.1</span>
+            <h2>Архитектура хранения: сегменты (<code>.log</code> / <code>.index</code>), OS Page Cache и Zero-Copy (<code>sendfile</code>)</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Почему Apache Kafka пишет каждое сообщение на диск, но при этом обеспечивает сотни тысяч сообщений в секунду, как физически устроена партиция на диске и при каких условиях Zero-Copy (<code>sendfile</code>) перестаёт работать?
+          </div>
+
+          <div class="theory-box">
+            <h4>Физическое устройство партиции и 4 столпа пропускной способности Kafka</h4>
+            <p>
+              Партиция Kafka — это не монолитный файл, а каталог вида <code>orders-0/</code>, разбитый на неизменяемые
+              <strong>сегменты (Segment Files)</strong>, ротируемые по <code>log.segment.bytes</code> (по умолчанию 1 ГБ)
+              или <code>log.segment.ms</code> (7 дней). Каждый сегмент состоит из тройки файлов, названных по базовому offset (например, <code>00000000000000368769</code>):
+            </p>
+            <ul>
+              <li><strong><code>.log</code></strong> — последовательный append-only файл с батчами записей (RecordBatch).</li>
+              <li><strong><code>.index</code></strong> — разреженный (sparse) memory-mapped индекс <code>relative_offset → physical_position</code> (запись раз в <code>log.index.interval.bytes</code>, по умолчанию 4 КБ). Поиск offset выполняется за <code>O(log N)</code> бинарным поиском по <code>.index</code> + короткое линейное сканирование до 4 КБ в <code>.log</code>.</li>
+              <li><strong><code>.timeindex</code></strong> — разреженный индекс <code>timestamp → relative_offset</code> для поиска по времени (<code>OffsetsForTimes</code>) и очистки по TTL.</li>
+            </ul>
+            <p>
+              <strong>Почему это работает быстрее многих in-memory брокеров:</strong>
+            </p>
+            <ol>
+              <li><strong>Sequential Disk I/O:</strong> последовательная дозапись в конец активного сегмента избавляет от seek-задержек, даёт максимальный throughput NVMe/SSD/HDD и позволяет ОС агрессивно выполнять <em>read-ahead</em> и <em>write-coalescing</em>.</li>
+              <li><strong>OS Page Cache вместо JVM Heap:</strong> Kafka намеренно держит кучу JVM маленькой (~4–6 ГБ) и отдаёт 80%+ RAM ядру Linux под <strong>Page Cache</strong>. Это убирает гигантские GC-паузы JVM, сохраняет кэш тёплым даже после рестарта процесса брокера и позволяет догоняющим consumer-ам читать свежие батчи напрямую из Page Cache без физического чтения диска. Запись на диск обычно асинхронна (ядро сбрасывает dirty pages), а прочность достигается репликацией по сети (RF=3), а не <code>fsync</code> на каждое сообщение.</li>
+              <li><strong>Zero-Copy (системный вызов <code>sendfile(2)</code>):</strong> обычный путь отдачи файла по сети делает <strong>4 копирования и 4 переключения контекста</strong> (<code>Disk → Kernel Page Cache → User Space JVM → Kernel Socket Buffer → NIC</code>). Системный вызов <code>sendfile</code> с поддержкой NIC scatter-gather DMA передаёт данные напрямую <code>Page Cache → NIC</code> (<strong>0 копирований в user-space, 2 переключения контекста</strong>), освобождая CPU и шину памяти.</li>
+              <li><strong>Retention (<code>delete</code> vs <code>compact</code>):</strong> удаление старых данных — это мгновенный <code>unlink()</code> целого закрытого сегмента, а не построчный <code>DELETE</code>. Для changelog-топиков (<code>__consumer_offsets</code>, справочники) используется <strong>Log Compaction</strong>: фоновый поток оставляет только последнее значение для каждого ключа, а удаление ключа кодируется специальным сообщением-маркером <code>tombstone</code> (<code>value == null</code>).</li>
+            </ol>
+
+            <div class="formula">
+              Обычный I/O:  Disk ─DMA→ Page Cache ─CPU→ User Buffer ─CPU→ Socket Buffer ─DMA→ NIC  (4 копии, 4 context switch)<br />
+              Zero-Copy:    Disk ─DMA→ Page Cache ────────────(descriptor + DMA)─────────────→ NIC  (2 DMA, 2 context switch, 0 CPU copy)
+            </div>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Политика очистки (<code>cleanup.policy</code>)</th>
+                    <th>Механика</th>
+                    <th>Ключевые параметры</th>
+                    <th>Применение</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong><code>delete</code></strong></td>
+                    <td>Удаляет закрытые сегменты старше возраста или сверх лимита размера.</td>
+                    <td><code>retention.ms</code>, <code>retention.bytes</code>, <code>segment.bytes</code></td>
+                    <td>Потоки доменных событий (<code>OrderCreated</code>, <code>StockReserved</code>), аудит, логи.</td>
+                  </tr>
+                  <tr>
+                    <td><strong><code>compact</code></strong></td>
+                    <td>Фоновый Cleaner переписывает закрытые сегменты, оставляя последний offset для каждого <code>Key</code>.</td>
+                    <td><code>min.cleanable.dirty.ratio</code>, <code>delete.retention.ms</code> (жизнь tombstone)</td>
+                    <td><code>__consumer_offsets</code>, KTable / снимки состояния агрегатов по ID.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="callout warn">
+            <div class="callout-title">Важная оговорка на Staff-уровне: когда Zero-Copy отключается</div>
+            Если на брокере включён <strong>TLS/SSL</strong> (что является стандартом в продакшене) без поддержки Linux <strong>kTLS</strong>,
+            брокер вынужден копировать байты из Page Cache в user-space JVM для шифрования перед отправкой в сокет — Zero-Copy на уровне
+            <code>sendfile</code> перестаёт работать! Также Zero-Copy не работает, если клиент просит перекодирование формата записей старой версии
+            (message format down-conversion). Вторая частая ловушка — <strong>отстающий (lagging) consumer</strong>: когда он читает данные 6-часовой давности,
+            которых уже нет в Page Cache, чтение с диска вымывает горячие страницы Page Cache и замедляет всех онлайн-consumer-ов.
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «Почему в Kafka не рекомендуют выставлять flush.messages = 1 ради надёжности?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> думать, что без <code>fsync</code> на каждое сообщение Kafka обязательно потеряет данные при сбое.</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> принудительный <code>fsync</code> на каждое сообщение убивает пропускную способность Kafka на 2–3 порядка (упирается в latency физического диска). Архитектура Kafka сознательно заменяет локальную синхронность диска на <strong>сетевую репликацию в разных failure domains</strong> (стойках / AZ) через <code>RF = 3</code>, <code>acks = all</code> и <code>min.insync.replicas = 2</code>: даже если один брокер мгновенно потеряет питание и не сбросит Page Cache, данные уже находятся в памяти и дисках синхронных реплик в других зонах доступности.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.Kafka/Producers/ConfluentKafkaProducer.cs" target="_blank" rel="noopener">ConfluentKafkaProducer.cs</a>
+          </div>
+        </section>
+
+        <!-- 14.2 -->
+        <section class="topic" id="t14-2">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 14.2</span>
+            <h2>Топики, партиции, <code>PartitionKey</code>, гарантии порядка и проблема Hot Partition</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Как Kafka гарантирует строгий порядок событий одного заказа, что случится при увеличении числа партиций в живом топике, как работает Sticky Partitioner при <code>Key == null</code> и как бороться с Hot Partition?
+          </div>
+
+          <div class="theory-box">
+            <h4>Математика партиционирования и границы параллелизма</h4>
+            <ul>
+              <li><strong>Порядок существует ТОЛЬКО внутри одной партиции:</strong> если задан <code>Key = order_id</code>, стандартный партиционер вычисляет <code>(murmur2(key) &amp; 0x7fffffff) % num_partitions</code>. Все события одного заказа (<code>OrderCreated → StockReserved → OrderCompleted</code>) гарантированно попадают в одну партицию и читаются в строгом FIFO-порядке. Между разными партициями порядок <strong>не определён</strong>.</li>
+              <li><strong>Сообщения без ключа (<code>Key == null</code>):</strong> начиная с Kafka 2.4+ используется <strong>Sticky Partitioner</strong> — продюсер «прилипает» к одной партиции, пока не наберёт полный батч (<code>batch.size</code>) или не истечёт <code>linger.ms</code>, и только затем переключается на другую. Это резко снижает число мелких запросов и latency по сравнению со старым по-сообщенным round-robin.</li>
+              <li><strong>Потолок параллелизма Consumer Group:</strong> в рамках одной <code>ConsumerGroup</code> каждую партицию читает <strong>максимум один активный consumer</strong>. Если в топике 6 партиций, а вы подняли 10 подов Kubernetes — 4 пода будут простаивать в режиме горячего резерва (idle).</li>
+              <li><strong>Опасность изменения числа партиций:</strong> уменьшить число партиций в Kafka <strong>невозможно</strong>. Увеличить — можно, но при этом формула <code>murmur2(key) % N</code> начинает отправлять существующий <code>order_id</code> в <em>новую</em> партицию! Пока старая партиция ещё не дочитана, consumer может обработать <code>OrderCompleted</code> из новой партиции раньше <code>OrderCreated</code> из старой (нарушение порядка), а compacted-топики получат дубли одного ключа в двух партициях. Поэтому число партиций закладывают с запасом на старте (например, 12 или 24, кратно типовому числу подов).</li>
+              <li><strong>Hot Partition (перекос нагрузки):</strong> ключ с низкой кардинальностью (<code>currency = "RUB"</code>, <code>country = "RU"</code>) или один гигантский B2B-клиент кладёт 95% трафика в 1 партицию — один под задыхается и копит lag, пока остальные 11 подов стоят пустыми. Митигация: составной ключ (<code>tenant_id + ":" + order_id</code>), key salting для не требующих строгого глобального порядка метрик либо выделенный топик для enterprise-клиентов.</li>
+            </ul>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Параметр выбора</th>
+                    <th>Слишком мало партиций (например, 1–3)</th>
+                    <th>Слишком много партиций (например, 1000+ на топик)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Параллелизм</strong></td>
+                    <td>Нельзя масштабировать consumer-ов выше числа партиций.</td>
+                    <td>Высокий, но избыточный для среднего трафика.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Цена на брокере</strong></td>
+                    <td>Минимальная.</td>
+                    <td>Рост открытых файловых дескрипторов (3 файла × сегменты × партиции), больше памяти на буферы продюсера (1 буфер на партицию), дольше выборы лидера при падении брокера, хуже батчинг (трафик размазывается).</td>
+                  </tr>
+                  <tr>
+                    <td><strong>End-to-End Latency</strong></td>
+                    <td>Низкая, но упирается в throughput 1 потока.</td>
+                    <td>Выше из-за метаданных и фрагментации батчей.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «Если consumer читает 1 партицию, но внутри C#-кода распараллеливает обработку через Task.WhenAll / Parallel.ForEachAsync, сохранится ли порядок?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> пытаться обойти лимит партиций простым <code>Task.Run</code> внутри цикла <code>Consume()</code>.</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> нет — при слепом распараллеливании ломаются сразу две вещи: (1) события одного <code>order_id</code> начинают обгонять друг друга, нарушая порядок переходов; (2) <strong>ломается семантика commit offset</strong> — если offset 105 завершится и закоммитится раньше, чем упал offset 102, сообщение 102 будет навсегда потеряно! Безопасный паттерн многопоточности внутри одного пода (как Confluent Parallel Consumer): шардирование сообщений в памяти по <code>hash(key) % worker_channels</code> (очередь на виртуальный воркер) и сдвиг коммита offset строго по <strong>минимальному незавершённому offset (contiguous watermark)</strong>.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.Kafka/Serialization/KafkaMessageCodec.cs" target="_blank" rel="noopener">KafkaMessageCodec.cs</a>
+          </div>
+        </section>
+
+        <!-- 14.3 -->
+        <section class="topic" id="t14-3">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 14.3</span>
+            <h2>Надёжность Producer и репликация: <code>acks=all</code>, ISR, High Watermark, Leader Epoch и <code>EnableIdempotence</code></h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Что именно гарантирует связка <code>RF=3 + acks=all + min.insync.replicas=2</code>, чем High Watermark отличается от LEO, какую багу репликации исправил Leader Epoch (KIP-101) и как <code>EnableIdempotence</code> сохраняет порядок при <code>MaxInFlight = 5</code>?
+          </div>
+
+          <div class="theory-box">
+            <h4>Внутренняя механика репликации брокера и идемпотентного продюсера</h4>
+            <ul>
+              <li><strong>ISR (In-Sync Replicas):</strong> множество реплик партиции (лидер + фолловеры), которые успевали догнать лидера за последние <code>replica.lag.time.max.ms</code> (по умолчанию 30с). Если фолловер завис на GC или потерял сеть, контроллер исключает его из ISR.</li>
+              <li><strong>Золотая тройка прочности (<code>RF = 3</code>, <code>min.insync.replicas = 2</code>, <code>Acks = Acks.All</code>, <code>unclean.leader.election.enable = false</code>):</strong> лидер отвечает продюсеру успехом только после того, как запись подтвердили все живые реплики из ISR (причём их должно быть минимум 2). Без <code>min.insync.replicas &gt;= 2</code> при падении обоих фолловеров ISR сжимается до одного лидера, и <code>acks=all</code> незаметно вырождается в <code>acks=1</code>! При падении 2 из 3 брокеров запись честно отклоняется с <code>NotEnoughReplicasException</code> (жертвуем доступностью записи ради отсутствия потери данных — CP).</li>
+              <li><strong>LEO (Log End Offset) vs HW (High Watermark) и Leader Epoch (KIP-101):</strong>
+                <em>LEO</em> — следующий offset для записи на конкретной реплике; <em>High Watermark (HW)</em> — минимальный LEO среди всех реплик ISR (consumer-ам запрещено читать выше HW, чтобы не увидеть незакоммиченные записи). В старой Kafka фолловеры узнавали новый HW только на <em>следующем</em> <code>Fetch</code>-раунде; при быстром двойном рестарте лидера и фолловера обрезка лога по устаревшему HW приводила к <strong>потере подтверждённых данных или расхождению логов (log divergence)</strong>. Механизм <strong>Leader Epoch</strong> (монотонный номер эпохи лидера, хранимый в файле <code>leader-epoch-checkpoint</code>) позволяет фолловеру при восстановлении спросить у нового лидера точный последний offset предыдущей эпохи (<code>OffsetsForLeaderEpoch</code>) и обрезать хвост строго безопасно.</li>
+              <li><strong>Идемпотентный продюсер (<code>EnableIdempotence = true</code> + <code>MaxInFlight &lt;= 5</code>):</strong> при старте продюсер получает уникальный <code>PID (Producer ID)</code> и ведёт монотонный <code>SequenceNumber</code> для каждой партиции отдельно. Брокер хранит в памяти таблицу последних 5 батчей для каждого <code>(PID, Partition)</code>. Если сетевой ACK потерялся и продюсер переотправил батч #42 — брокер видит дубль <code>seq == 42</code> и отвечает <code>OK</code> без повторной записи; если пакет #43 пришёл раньше #42 — брокер отклоняет его с <code>OutOfOrderSequenceException</code>, заставляя продюсер выдержать строгий порядок даже при 5 параллельных in-flight запросах!</li>
+              <li><strong>Батчинг и сжатие (<code>LingerMs</code>, <code>BatchSize</code>, <code>CompressionType.Lz4</code>):</strong> продюсер накапливает сообщения в памяти до заполнения <code>BatchSize</code> или истечения <code>LingerMs</code> и сжимает <em>весь батч целиком</em> алгоритмом <code>Lz4</code> — сжатый батч летит по сети, ложится на диск брокера в сжатом виде и распаковывается только на стороне consumer-а (экономия 3–4× по сети и диску).</li>
+            </ul>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Режим <code>Acks</code></th>
+                    <th>Что ждёт продюсер</th>
+                    <th>Риск потери данных</th>
+                    <th>Latency</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong><code>Acks.None (0)</code></strong></td>
+                    <td>Ничего (fire-and-forget в TCP-буфер).</td>
+                    <td>Высокий (сеть, рестарт брокера).</td>
+                    <td>Минимальная (метры/телеметрия).</td>
+                  </tr>
+                  <tr>
+                    <td><strong><code>Acks.Leader (1)</code></strong></td>
+                    <td>Запись в Page Cache лидера партиции.</td>
+                    <td>Средний (если лидер упал до репликации на фолловеры).</td>
+                    <td>Низкая.</td>
+                  </tr>
+                  <tr>
+                    <td><strong><code>Acks.All (-1)</code> + <code>min.insync.replicas=2</code></strong></td>
+                    <td>Запись на лидера + минимум 1 синхронную реплику ISR.</td>
+                    <td>Нулевой при отказе 1 брокера (с <code>unclean.leader.election=false</code>).</td>
+                    <td>Выше на 1 RTT репликации (стандарт ProductsFlow).</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/libs/ProductsFlow.Messaging.Kafka/Configuration/KafkaConfigFactory.cs">backend/libs/ProductsFlow.Messaging.Kafka/Configuration/KafkaConfigFactory.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>return new ProducerConfig
+{
+    BootstrapServers = options.BootstrapServers,
+    Acks = Acks.All,
+    EnableIdempotence = options.EnableIdempotence,
+    MaxInFlight = options.MaxInFlightRequestsPerConnection,
+    CompressionType = CompressionType.Lz4,
+    LingerMs = options.LingerMs,
+    BatchSize = options.BatchSizeBytes,
+    SocketKeepaliveEnable = true
+};</code></pre>
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «Гарантирует ли EnableIdempotence = true отсутствие дублей, если продюсер упал и перезапустился в новом поде?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> считать, что <code>EnableIdempotence = true</code> даёт сквозной Exactly-Once между рестартами приложения.</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> нет! <code>ProducerId (PID)</code> живёт <strong>только в рамках одной сессии экземпляра продюсера</strong>. После рестарта пода OutboxWorker получит новый <code>PID</code> — и если он переотправит строку из таблицы <code>outbox_messages</code>, которую старый под уже успел записать в Kafka до падения, брокер запишет второе сообщение с новым offset. Поэтому <code>EnableIdempotence</code> защищает от сетевых ретраев <em>внутри сессии</em> и переупорядочивания батчей, а от дублей между рестартами всё равно обязателен <strong>Idempotent Consumer (Inbox / watermark)</strong> на стороне получателя.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.Kafka/Configuration/KafkaConfigFactory.cs" target="_blank" rel="noopener">KafkaConfigFactory.cs</a>
+          </div>
+        </section>
+
+        <!-- 14.4 -->
+        <section class="topic" id="t14-4">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 14.4</span>
+            <h2>Consumer Groups, Group Coordinator, <code>CooperativeSticky</code> и ловушка <code>max.poll.interval.ms</code></h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Как устроен протокол ребалансировки через Group Coordinator, чем <code>CooperativeSticky</code> устраняет Stop-the-World простой, и в чём разница между <code>session.timeout.ms</code> и <code>max.poll.interval.ms</code>?
+          </div>
+
+          <div class="theory-box">
+            <h4>Протокол координации группы и два независимых таймера живости</h4>
+            <p>
+              За каждую <code>ConsumerGroup</code> отвечает конкретный брокер — <strong>Group Coordinator</strong> (лидер той партиции
+              системного топика <code>__consumer_offsets</code>, куда попал <code>abs(hash(group.id)) % 50</code>). В классическом протоколе
+              (до KIP-848) ребалансировка идёт в 2 фазы: все участники шлют <code>JoinGroup</code> → координатор назначает первого участника
+              <strong>Group Leader</strong> (клиент!) → Group Leader вычисляет план распределения партиций и шлёт его через <code>SyncGroup</code>
+              обратно координатору, который раздаёт назначения остальным.
+            </p>
+            <ul>
+              <li><strong>Eager Rebalance (Range / RoundRobin / Sticky):</strong> при деплое или падении 1 пода <em>все</em> consumer-ы группы обязаны вызвать <code>OnPartitionsRevoked</code>, остановить чтение и сдать <strong>все</strong> партиции до завершения <code>SyncGroup</code>. На большой группе это создаёт Stop-the-World паузу на секунды.</li>
+              <li><strong>Incremental Cooperative Rebalance (<code>PartitionAssignmentStrategy.CooperativeSticky</code>):</strong> перераспределение идёт в 2 инкрементальных раунда. В 1-м раунде сдаются <em>только</em> те 1–2 партиции, которые нужно перенести на новый под; все остальные партиции продолжают читаться без остановки! Во 2-м раунде освобождённые партиции передаются новому поду.</li>
+              <li><strong>Static Group Membership (<code>group.instance.id</code>):</strong> закрепляет стабильный ID за подом (удобно в StatefulSet). При коротком рестарте быстрее <code>session.timeout.ms</code> координатор вообще не запускает rebalance!</li>
+              <li><strong><code>session.timeout.ms</code> + <code>heartbeat.interval.ms</code> vs <code>max.poll.interval.ms</code>:</strong>
+                в <code>librdkafka</code> / <code>Confluent.Kafka</code> heartbeat отправляется <em>фоновым потоком</em> каждые <code>heartbeat.interval.ms</code> (обычно 3с при <code>session.timeout.ms = 45с</code>) — он проверяет, что процесс жив и сеть не оборвана.
+                А <strong><code>max.poll.interval.ms</code></strong> (по умолчанию 5 мин) проверяет, что ваш <em>прикладной цикл обработки</em> не завис и регулярно вызывает <code>Consume()</code>. Если обработка одного сообщения (или бесконечный retry в памяти) затянулась дольше <code>max.poll.interval.ms</code>, сам клиент шлёт <code>LeaveGroup</code> (или координатор выкидывает его) → запускается rebalance → при попытке <code>Commit()</code> старый под получает <code>CommitFailedException</code>, а новый под повторно обрабатывает то же сообщение!</li>
+            </ul>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Стратегия</th>
+                    <th>Stop-the-World пауза</th>
+                    <th>Минимальное число переносов</th>
+                    <th>Комментарий для продакшена</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong><code>Range</code> / <code>RoundRobin</code></strong></td>
+                    <td>Да (все партиции отзываются)</td>
+                    <td>Нет (частая перетасовка)</td>
+                    <td>Устаревший дефолт; вызывает всплески lag на каждом rolling deploy.</td>
+                  </tr>
+                  <tr>
+                    <td><strong><code>CooperativeSticky</code></strong></td>
+                    <td><strong>Нет</strong> (только мигрирующие партиции)</td>
+                    <td><strong>Да</strong> (sticky-привязка)</td>
+                    <td><strong>Стандарт ProductsFlow</strong> (и протокол следующего поколения KIP-848 переносит расчёт на сервер).</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="callout danger">
+            <div class="callout-title">Цепочка отказа: Rebalance Storm из-за ретраев внутри обработчика</div>
+            БД Inventory временно деградировала → обработчик делает 10 синхронных ретраев с backoff в памяти на каждое сообщение, тратя 6 минут на 1 запись → превышается <code>max.poll.interval.ms = 300 000 ms</code> → consumer вылетает из группы → партиция уезжает на Под #2 → Под #2 получает то же сообщение, тоже ждёт 6 минут и вылетает → <strong>бесконечный Rebalance Storm</strong>, consumer lag растёт экспоненциально, и ни одно сообщение не коммитится. Правило: суммарное время обработки + in-memory retry всегда строго меньше <code>max.poll.interval.ms / 2</code>.
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «Почему нельзя просто увеличить max.poll.interval.ms до 1 часа, чтобы никогда не ловить rebalance?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> «залечить» медленный обработчик гигантским таймаутом <code>max.poll.interval.ms</code>.</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> если ваш прикладной поток реально поймал deadlock (например, зависший сокет без таймаута или livelock), фоновый поток <code>librdkafka</code> продолжит исправно слать heartbeat, и координатор будет считать мёртвый под «живым» целый час — вся партиция намертво встанет на 60 минут без автовосстановления! Правильное решение — ограничивать время обработки одного сообщения через <code>CancellationTokenSource</code>, выносить долгие повторы в retry-топик / DLT и держать <code>max.poll.interval.ms</code> в разумных пределах (3–5 минут).</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.Kafka/Configuration/KafkaConfigFactory.cs" target="_blank" rel="noopener">KafkaConfigFactory.cs</a>
+          </div>
+        </section>
+
+        <!-- 14.5 -->
+        <section class="topic" id="t14-5">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 14.5</span>
+            <h2>Ручной Offset Commit (<code>EnableAutoCommit = false</code>, <code>EnableAutoOffsetStore = false</code>) и <code>ReadCommitted</code></h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Почему <code>EnableAutoCommit = true</code> ведёт к потере данных, в чём скрытый подвох <code>EnableAutoOffsetStore</code> именно в <code>Confluent.Kafka</code>, и как работает <code>IsolationLevel.ReadCommitted</code> (LSO)?
+          </div>
+
+          <div class="theory-box">
+            <h4>Контроль смещений и семантика доставки в <code>Confluent.Kafka</code></h4>
+            <p>
+              Закоммиченные смещения хранятся в системном compacted-топике <code>__consumer_offsets</code> по ключу
+              <code>(group.id, topic, partition) → committed_offset</code>. Ошибки конфигурации коммита — самая частая причина
+              тихой потери данных в Kafka-клиентах на .NET:
+            </p>
+            <ul>
+              <li><strong>Почему опасен <code>EnableAutoCommit = true</code>:</strong> фоновый таймер раз в <code>auto.commit.interval.ms</code> (5с) отправляет брокеру последний offset, возвращённый из <code>Consume()</code>, даже если обработчик ещё <em>не записал</em> результат в PostgreSQL/MongoDB! Падение пода между автокоммитом и коммитом БД = <strong>необратимая потеря события (At-Most-Once)</strong>.</li>
+              <li><strong>Ловушка <code>EnableAutoOffsetStore</code> в <code>Confluent.Kafka</code> (<code>librdkafka</code>):</strong> по умолчанию <code>EnableAutoOffsetStore = true</code>! Это означает, что как только вы вызвали <code>consumer.Consume()</code>, библиотека <em>тут же</em> помещает <code>offset + 1</code> в локальный буфер готовых к коммиту смещений. Даже если вы выключили <code>EnableAutoCommit</code>, вызов <code>Commit()</code> без аргументов закоммитит уже прочитанное, но ещё не обработанное сообщение (или сообщение, которое упало с исключением)!</li>
+              <li><strong>Правильная схема в ProductsFlow (At-Least-Once + Idempotent Consumer):</strong>
+                обе настройки строго <code>false</code> (<code>EnableAutoCommit = false</code>, <code>EnableAutoOffsetStore = false</code>).
+                Цикл обработки: (1) <code>Consume()</code> → (2) идемпотентная обработка и коммит в БД (<code>Inbox</code> / MongoDB watermark <code>projection_version</code>) → (3) <code>consumer.StoreOffset(result)</code> → (4) <code>consumer.Commit(result)</code>. Если под упадёт между шагами 2 и 4, событие придёт повторно и безопасно отфильтруется идемпотентным ключом в БД (эффективный Exactly-Once!).</li>
+              <li><strong><code>IsolationLevel.ReadCommitted</code> и LSO (Last Stable Offset):</strong> если продюсер использует Kafka Transactions (<code>BeginTransaction / CommitTransaction / AbortTransaction</code>), consumer с <code>ReadUncommitted</code> (дефолт!) увидит даже <em>откаченные</em> сообщения. При <code>IsolationLevel.ReadCommitted</code> брокер отдаёт consumer-у записи только до <strong>LSO</strong> (минимального offset среди всех ещё открытых транзакций) и скрывает маркеры aborted-транзакций. Важная деталь: одна зависшая открытая транзакция продюсера замораживает LSO и останавливает чтение всей партиции для <code>ReadCommitted</code> consumer-ов до истечения <code>transaction.timeout.ms</code>!</li>
+            </ul>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Семантика</th>
+                    <th>Как получается</th>
+                    <th>Плюсы и цена</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>At-Most-Once</strong></td>
+                    <td><code>EnableAutoCommit = true</code> или commit <em>до</em> записи в БД.</td>
+                    <td>Нет дублей, но гарантированная потеря данных при краше. Недопустимо для заказов/денег.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>At-Least-Once + Idempotent Sink</strong></td>
+                    <td><code>EnableAutoCommit = false</code>, <code>EnableAutoOffsetStore = false</code> + <code>Inbox</code>/watermark в БД.</td>
+                    <td><strong>Выбор ProductsFlow:</strong> работает с любой внешней БД (PostgreSQL, MongoDB, OpenSearch), высокая скорость, нулевая потеря данных.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Kafka Transactions (EOS)</strong></td>
+                    <td><code>TransactionalId</code> + <code>SendOffsetsToTransaction</code> + <code>ReadCommitted</code>.</td>
+                    <td>Строгий EOS <strong>только внутри Kafka → Kafka</strong> потоков (Kafka Streams); не решает Dual-Write в PostgreSQL/MongoDB!</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «Если мы включим Kafka Transactions (EOS), сможем ли мы убрать таблицу Inbox в Inventory?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> думать, что транзакции Kafka магически делают атомарной запись в внешнюю СУБД (PostgreSQL / MongoDB).</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> категорически нет! Транзакции Kafka (2PC через Transaction Coordinator) распространяются <strong>только на запись в топики Kafka и <code>__consumer_offsets</code></strong>. Они не умеют участвовать в транзакции PostgreSQL или MongoDB. Как только consumer пишет бизнес-результат во внешнюю БД, остаётся окно между коммитом БД и коммитом offset в Kafka — следовательно, идемпотентность на стороне БД (Inbox / версия проекции) остаётся абсолютно обязательной.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.Kafka/Configuration/KafkaConfigFactory.cs" target="_blank" rel="noopener">KafkaConfigFactory.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Messaging.Kafka/InventoryKafkaEventProcessor.cs" target="_blank" rel="noopener">InventoryKafkaEventProcessor.cs</a>
+          </div>
+        </section>
+
+        <!-- 14.6 -->
+        <section class="topic" id="t14-6">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 14.6</span>
+            <h2>Poison Pills, Dead Letter Topic (DLT), безопасный <code>TryDecode</code> и сквозной W3C <code>traceparent</code></h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> В партицию Kafka попало сообщение с невалидным JSON (или неизвестным полем схемы). Что произойдёт, если consumer бросит <code>JsonException</code> и не закоммитит offset, и как устроена корректная стратегия обработки Poison Pills без потери порядка?
+          </div>
+
+          <div class="theory-box">
+            <h4>Head-of-Line Blocking, классификация ошибок и архитектура DLT</h4>
+            <p>
+              В отличие от RabbitMQ, где можно точечно сделать <code>Nack(requeue: false)</code> одному сообщению и продолжить читать
+              очередь, в Kafka прогресс партиции задаётся <strong>одним монотонно растущим числом <code>offset</code></strong>.
+              Вы не можете «перепрыгнуть» offset 500 и закоммитить 501, оставив 500 в партиции.
+            </p>
+            <ul>
+              <li><strong>Poison Pill Crash Loop:</strong> если обработчик при ошибке десериализации (<code>JsonException</code>) или перманентной бизнес-ошибке пробрасывает необработанное исключение без продвижения offset, под падает (или выходит из группы) → партиция переезжает на соседний под → тот читает тот же offset 500 и тоже падает → вся партиция (тысячи невиновных заказов!) парализована навсегда (Head-of-Line Blocking).</li>
+              <li><strong>Non-throwing декодирование (<code>KafkaMessageCodec.TryDecode</code>):</strong> в ProductsFlow кодек принципиально не бросает исключения наружу при битом payload или отсутствующих заголовках, а возвращает структурированный результат с <code>failureReason</code>.</li>
+              <li><strong>Разделение ошибок на Permanent vs Transient:</strong>
+                <ul>
+                  <li><em>Permanent (битый JSON, нарушение схемы, неизвестная версия контракта):</em> ретраить бессмысленно — немедленная публикация в <strong>Dead Letter Topic (<code>{topic}.dlt</code>)</strong> с подтверждением <code>Acks.All</code> и обязательным набором диагностических заголовков (<code>original-topic</code>, <code>original-partition</code>, <code>original-offset</code>, <code>error-reason</code>, <code>traceparent</code>), затем <code>StoreOffset + Commit</code> и алерт в Prometheus/Alertmanager.</li>
+                  <li><em>Transient (кратковременная недоступность БД, таймаут сети):</em> ограниченные повторы (in-memory backoff строго меньше <code>max.poll.interval.ms</code> либо неблокирующие retry-топики <code>.retry-5s</code> / <code>.retry-1m</code>), а при массовой аварии БД — <strong><code>Pause(partition)</code></strong> вместо слива всей очереди в DLT!</li>
+                </ul>
+              </li>
+              <li><strong>Сквозной трейсинг W3C <code>traceparent</code> (<code>KafkaDiagnostics</code>):</strong> продюсер инжектит текущий контекст OpenTelemetry (<code>traceparent</code>, <code>tracestate</code>) в <code>Headers</code> сообщения Kafka (включая события из Outbox), а consumer извлекает его и стартует дочерний <code>ActivityKind.Consumer</code> span (или <code>ActivityLink</code> при батчевой обработке). Это склеивает HTTP-запрос чекаута, OutboxWorker, Kafka и обработчик Inventory в единый trace в Grafana Tempo / Jaeger.</li>
+            </ul>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Ситуация</th>
+                    <th>Неправильная реакция</th>
+                    <th>Правильная реакция (Senior/Staff)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Битый JSON / неверная схема (1 сообщение)</strong></td>
+                    <td>Бесконечный retry / падение пода (блокирует всю партицию).</td>
+                    <td><code>TryDecode</code> → мгновенная отправка в DLT с метаданными → commit offset → алерт.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Вся БД Inventory упала на 5 минут</strong></td>
+                    <td>Слить 50 000 валидных событий в DLT за 10 секунд!</td>
+                    <td>Обнаружить системный отказ (Circuit Breaker / transient exception) → <code>consumer.Pause()</code> с экспоненциальным backoff, сохраняя <code>Consume()</code> для heartbeat, чтобы не потерять партиции.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>После фикса бага нужно перепроиграть DLT</strong></td>
+                    <td>Забыть про порядок и перепроиграть поверх новых версий.</td>
+                    <td>Replay-инструмент перечитывает DLT; обработчик опирается на идемпотентность и версионный watermark (<code>projection_version</code>), чтобы старое событие из DLT не перезаписало более свежее состояние.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «Если мы отправили OrderCreated в DLT и продвинули offset, что произойдёт со следующим событием OrderCancelled того же заказа?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> считать DLT идеальным решением без побочных эффектов для stateful-потоков.</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> отправка сообщения в DLT <strong>нарушает строгий порядок для конкретного <code>order_id</code></strong> (но спасает остальные 99.99% заказов в той же партиции!). Если <code>OrderCreated</code> ушло в DLT, а следом пришло <code>OrderCancelled</code>, обработчик не найдёт агрегат и либо сам уйдёт в DLT/retry, либо обязан уметь обрабатывать out-of-order (например, сохранить маркер отмены или использовать upsert с версией). Выбор «блокировать всю партицию vs изолировать 1 проблемный ключ через DLT» — всегда осознанный архитектурный trade-off; в высоконагруженном e-commerce остановка целой партиции на тысячи пользователей недопустима.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.Kafka/Serialization/KafkaMessageCodec.cs" target="_blank" rel="noopener">KafkaMessageCodec.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.Kafka/Diagnostics/KafkaDiagnostics.cs" target="_blank" rel="noopener">KafkaDiagnostics.cs</a>
+          </div>
+        </section>
+
+        <div class="chapter-footer">
+          <a class="btn" href="messaging-sagas.html">← Глава 13: Dual-Write, Outbox/Inbox и паттерн Saga</a>
+          <a class="btn btn-primary" href="rabbitmq-deep-dive.html">Глава 15: RabbitMQ 4.1 (AMQP, Confirms, Mandatory, DLQ) →</a>
+        </div>
+      </div>
+    </main>
+  </div>
+  <script src="assets/app.js"></script>
+</body>
+</html>

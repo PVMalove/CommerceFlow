@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Behavioral, Staff / Tech Lead раунд и Engineering Culture — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="interview-behavioral-leadership">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">Behavioral &amp; Staff раунд</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Трек 5 · Финальный раунд с Engineering Manager / VP · Senior → Staff</div>
+          <h1>Behavioral, Engineering Leadership и вопросы интервьюеру</h1>
+          <p class="hero-lead">
+            До 40% отказов на Senior/Staff уровне происходят не на алгоритмах, а на Behavioral-раунде: кандидат идеально
+            пишет код, но не умеет переводить техдолг на язык бизнеса, обвиняет коллег в падении прода или предлагает
+            оверинжиниринг вместо прагматичного решения.
+          </p>
+        </section>
+
+        <!-- Block 1 -->
+        <article class="topic" id="t-beh-1">
+          <div class="topic-head">
+            <span class="topic-badge">Матрица грейдов</span>
+            <h2>Что ищет интервьюер на уровне Senior vs Staff</h2>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Критерий</th>
+                  <th>Middle</th>
+                  <th>Senior</th>
+                  <th>Staff / Tech Lead</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Неопределённость (Ambiguity)</strong></td>
+                  <td>Выполняет чётко поставленную задачу</td>
+                  <td>Сам уточняет требования и закрывает edge-cases в своём сервисе</td>
+                  <td>Превращает размытую бизнес-цель в архитектуру на 3–6 команд</td>
+                </tr>
+                <tr>
+                  <td><strong>Техдолг и компромиссы</strong></td>
+                  <td>Просит «переписать всё красиво»</td>
+                  <td>Осознанно выбирает trade-off и фиксирует план погашения</td>
+                  <td>Переводит риски в деньги/SLO (Error Budget), договаривается с бизнесом</td>
+                </tr>
+                <tr>
+                  <td><strong>Инциденты и ошибки</strong></td>
+                  <td>Чинит симптом по инструкции</td>
+                  <td>Находит Root Cause и добавляет тест/алерт</td>
+                  <td>Меняет системный процесс (Guardrails, CI gate), чтобы класс ошибок исчез навсегда</td>
+                </tr>
+                <tr>
+                  <td><strong>Влияние (Influence)</strong></td>
+                  <td>Локальные PR</td>
+                  <td>Поднимает планку своей команды через ревью и менторинг</td>
+                  <td>Влияет без формальной власти через RFC/ADR, стандарты и общие библиотеки (<code>libs/</code>)</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+
+        <!-- Block 2 -->
+        <article class="topic" id="t-beh-2">
+          <div class="topic-head">
+            <span class="topic-badge">6 ключевых вопросов</span>
+            <h2>Разбор сложных Behavioral-вопросов (Сильный ответ vs Red Flag)</h2>
+          </div>
+
+          <details class="reveal-box" open>
+            <summary class="reveal-trigger">1. «Расскажите о серьёзном разногласии с коллегой или тимлидом по архитектуре»</summary>
+            <div class="reveal-body">
+              <p><strong>Сильный ответ (STAR):</strong> переводим спор из эмоций в критерии и цифры. Пример: спор «MediatR vs тонкие интерфейсы + Scrutor» или «Choreography vs Orchestration Saga». Выписали 2 варианта в короткий ADR (латентность, отладка, время онбординга, таймауты), сделали прототип за полдня, согласовали решение с командой и зафиксировали компромиссы.</p>
+              <p style="margin-bottom:0;color:var(--red);"><strong>Red Flag:</strong> «Он был упрям и не понимал паттерны, пришлось пойти к менеджеру и продавить свой вариант».</p>
+            </div>
+          </details>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">2. «Бизнес требует фичу к пятнице, а код требует рефакторинга. Ваши действия?»</summary>
+            <div class="reveal-body">
+              <p><strong>Сильный ответ:</strong> не говорю слепое «нет» и не пложу необратимый техдолг. Делю риски на <em>обратимые</em> (можно выкатить под feature flag и дочистить в следующем спринте) и <em>необратимые</em> (дыра безопасности, потеря денег без идемпотентности, ломающая миграция БД). Предлагаю PM два варианта со сроками и ценой риска: «Делаем MVP с идемпотентностью и feature flag к пятнице, а оптимизацию кэша выносим в тикет на вторник».</p>
+              <p style="margin-bottom:0;color:var(--red);"><strong>Red Flag:</strong> «Без идеального рефакторинга я код в прод не пущу» или «Молча накостыляю, лишь бы отстали».</p>
+            </div>
+          </details>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">3. «Расскажите о самом крупном факапе в продакшене по вашей вине»</summary>
+            <div class="reveal-body">
+              <p><strong>Сильный ответ:</strong> честная личная ответственность без оправданий + системный вывод. Пример: выкатил миграцию с блокирующим индексом / забыл <code>preStop</code> / не поставил лимит <code>0x4B</code> на GC → быстро откатил релиз (сначала восстановить сервис, потом разбираться!), провёл Blameless Postmortem и встроил автоматическую проверку в CI/тесты Guardrails, чтобы никто в команде больше не повторил эту ошибку.</p>
+              <p style="margin-bottom:0;color:var(--red);"><strong>Red Flag:</strong> «У меня не было серьёзных багов» (не верят) или «QA не протестировали / DevOps плохо настроили».</p>
+            </div>
+          </details>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">4. «Как вы проводите Code Review, особенно если PR очень слабый?»</summary>
+            <div class="reveal-body">
+              <p><strong>Сильный ответ:</strong> разделяю комментарии на <strong>Blocker</strong> (корректность, безопасность, гонки, утечки) и <strong>Nit / Suggestion</strong> (стиль — лучше отдать анализаторам и <code>-warnaserror</code>). Комментирую код, а не человека; объясняю <em>почему</em> (ссылаясь на риск в проде). Если замечаний больше 5–7 — иду на 10-минутный созвон вместо токсичной переписки на 40 комментариев.</p>
+              <p style="margin-bottom:0;color:var(--red);"><strong>Red Flag:</strong> «Просто переписываю PR сам» или «Ставлю Request Changes за каждую запятую».</p>
+            </div>
+          </details>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">5. «Расскажите случай, когда вы сознательно отказались от сложного решения в пользу простого»</summary>
+            <div class="reveal-body">
+              <p><strong>Сильный ответ:</strong> в <code>ProductsFlow</code> для <code>Order</code> и <code>Inventory</code> выбрали транзакционный Outbox с <code>SKIP LOCKED</code> + <code>LISTEN/NOTIFY</code> вместо разворачивания Debezium/Kafka Connect, потому что при текущем RPS это закрывало SLA без нового класса операционной сложности (слоты репликации WAL, деградация Connect-кластера), но с чётким триггером пересмотра при росте нагрузки в 10×.</p>
+              <p style="margin-bottom:0;color:var(--red);"><strong>Red Flag:</strong> внедрение Kafka, Event Sourcing и Service Mesh в проект на 5 RPS «чтобы было по-взрослому».</p>
+            </div>
+          </details>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">6. «Как вы оцениваете сроки, если задача содержит много неизвестных?»</summary>
+            <div class="reveal-body">
+              <p><strong>Сильный ответ:</strong> делю оценку на короткий <strong>Timeboxed Spike</strong> (1–2 дня на снятие главного риска и проверку интеграции) и <strong>диапазон</strong> (оптимистичный / реалистичный / пессимистичный) с явным списком допущений (внешние зависимости, миграции, ревью, нагрузочные тесты). Коммуницирую риски срыва заранее, а не в день дедлайна.</p>
+              <p style="margin-bottom:0;color:var(--red);"><strong>Red Flag:</strong> «Ну, за неделю сделаю» — без учёта тестирования, выкатки и зависимостей.</p>
+            </div>
+          </details>
+        </article>
+
+        <!-- Block 3 & 4 -->
+        <div class="grid-2">
+          <article class="topic" id="t-beh-3" style="margin:0;">
+            <div class="topic-head">
+              <span class="topic-badge">Инструмент Staff</span>
+              <h2>Структура сильного RFC / ADR</h2>
+            </div>
+            <ol style="margin-bottom:0;">
+              <li><strong>Context &amp; Problem:</strong> какую боль бизнеса/системы решаем (с цифрами).</li>
+              <li><strong>Non-Goals:</strong> что мы <em>сознательно НЕ делаем</em> в этом этапе.</li>
+              <li><strong>Options Considered:</strong> минимум 2–3 альтернативы (включая «ничего не менять») с таблицей плюсов/минусов.</li>
+              <li><strong>Decision &amp; Rollout Plan:</strong> миграция данных (Expand-Contract), feature flags, стратегия отката (Rollback).</li>
+              <li><strong>Observability &amp; Security:</strong> какие метрики/алерты докажут, что решение работает.</li>
+            </ol>
+          </article>
+
+          <article class="topic" id="t-beh-4" style="margin:0;">
+            <div class="topic-head">
+              <span class="topic-badge">Культура надёжности</span>
+              <h2>Структура Blameless Postmortem</h2>
+            </div>
+            <ol style="margin-bottom:0;">
+              <li><strong>Impact:</strong> сколько минут, какой % пользователей/денег пострадал (без поиска виновных).</li>
+              <li><strong>Timeline (UTC):</strong> обнаружение → митигация → полное восстановление.</li>
+              <li><strong>Root Cause (5 Whys):</strong> какая системная защита отсутствовала (почему человек вообще <em>смог</em> так ошибиться?).</li>
+              <li><strong>What went well / poorly:</strong> сработали ли алерты, трейсы и ранбуки.</li>
+              <li><strong>Action Items (с владельцем и датой):</strong> конкретные P0/P1 задачи (Guardrail, алерт, лимит), которые нельзя отложить в бэклог навечно.</li>
+            </ol>
+          </article>
+        </div>
+
+        <!-- Block 5 -->
+        <article class="topic" id="t-beh-5" style="margin-top: var(--space-5);">
+          <div class="topic-head">
+            <span class="topic-badge">В конце собеседования</span>
+            <h2>12 сильных вопросов интервьюеру (показывают Senior / Staff мышление)</h2>
+          </div>
+          <div class="grid-2">
+            <div class="card">
+              <h3>Про архитектуру и инженерную культуру</h3>
+              <ul style="margin-bottom:0;">
+                <li>Какой самый болезненный технический долг или узкое место в системе вы решаете прямо сейчас?</li>
+                <li>Как устроен путь коммита до продакшена: сколько времени занимает деплой, как проходят миграции БД и откаты?</li>
+                <li>Как в команде устроены дежурства (on-call), алерты и разбор инцидентов (Postmortem)?</li>
+                <li>Насколько команды автономны в выборе технических решений — есть ли практика RFC/ADR?</li>
+                <li>Как выглядит баланс между продуктовыми фичами и задачами надёжности / производительности (Error Budget)?</li>
+                <li>Какой самый сложный инцидент произошёл за последние полгода и что изменилось после него?</li>
+              </ul>
+            </div>
+            <div class="card">
+              <h3>Про ожидания от роли и рост</h3>
+              <ul style="margin-bottom:0;">
+                <li>Какие конкретные результаты за первые 90 дней покажут, что найм на эту роль оказался отличным решением?</li>
+                <li>В чём главная причина открытия позиции — рост нагрузки/продукта или замена?</li>
+                <li>С какими смежными командами придётся взаимодействовать чаще всего и где главные точки трения?</li>
+                <li>Как устроен performance review и критерии перехода на следующий грейд (Senior → Staff)?</li>
+                <li>Как сейчас распределяется время Senior-инженера между кодом, проектированием, ревью и встречами?</li>
+                <li>Есть ли что-то в моём опыте или ответах сегодня, что вызвало сомнения — я могу сразу прояснить?</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <div class="chapter-footer"></div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

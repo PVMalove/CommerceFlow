@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Многопоточность, Memory Model и Lock-Free в .NET 10 — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="concurrency-multithreading-dotnet">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">Многопоточность &amp; Lock-Free</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Трек 1 · C# и .NET 10 · 6 глубоких тем Senior / Staff</div>
+          <h1>Многопоточность, Memory Model и Lock-Free в .NET 10</h1>
+          <p class="hero-lead">
+            Асинхронность (<code>async/await</code>) решает задачу I/O-масштабируемости, но на уровне кэшей, счётчиков метрик,
+            Circuit Breaker и Single-Flight в игру вступают модель памяти CPU (x64 TSO vs ARM64 Weak), когерентность кэш-линий MESI,
+            атомарные CAS-операции, новый <code>System.Threading.Lock</code> и выбор правильного примитива синхронизации.
+          </p>
+          <div class="toc">
+            <a href="#t-conc-1">1. Memory Model, Cache Lines &amp; volatile</a>
+            <a href="#t-conc-2">2. Interlocked, CAS и ABA-проблема</a>
+            <a href="#t-conc-3">3. Матрица примитивов синхронизации</a>
+            <a href="#t-conc-4">4. ConcurrentDictionary и Single-Flight</a>
+            <a href="#t-conc-5">5. WhenAll vs ForEachAsync vs PLINQ vs Channel</a>
+            <a href="#t-conc-6">6. SynchronizationContext и 3 вида гонок</a>
+          </div>
+        </section>
+
+        <!-- Topic 1 -->
+        <article class="topic" id="t-conc-1">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 1</span>
+            <h2>.NET Memory Model, CPU Cache Lines, False Sharing и <code>volatile</code></h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Зачем нужен <code>volatile</code>, если современные CPU поддерживают когерентность кэшей (MESI)? Почему код, работавший на x86-64, ломается на ARM64, и как False Sharing замедляет счётчики в 10×?
+          </div>
+          <div class="theory-box">
+            <h4>Как это устроено под капотом</h4>
+            <p>
+              Когерентность кэшей (протокол <strong>MESI</strong>: Modified, Exclusive, Shared, Invalid) гарантирует, что все ядра в конечном итоге увидят единое значение для каждого адреса, но <strong>не</strong> гарантирует порядок видимости операций между разными адресами. Между ядром и кэшем L1 стоят аппаратные очереди — <strong>Store Buffer</strong> (буфер отложенных записей) и <strong>Invalidation Queue</strong>. Кроме того, сам процессор исполняет инструкции вне порядка (Out-of-Order Execution), а RyuJIT имеет право кэшировать обычные поля в регистрах CPU и переставлять независимые чтения/записи.
+            </p>
+            <p>
+              <strong>Иерархия задержек памяти:</strong> обращение к кэшу L1 занимает <strong>~1 нс</strong> (~4 такта), к L2 — <strong>~4 нс</strong>, к общему L3 — <strong>~15–20 нс</strong>, к RAM — <strong>~60–100 нс</strong>, а пересылка кэш-линии между сокетами NUMA — <strong>120+ нс</strong>. Минимальная единица обмена между RAM и кэшами — <strong>Cache Line размером 64 байта</strong> на x86-64 (и <strong>128 байт</strong> на Apple Silicon / пара линий у аппаратного префетчера Intel L2).
+            </p>
+            <ul>
+              <li><strong>x86-64 (TSO — Total Store Order):</strong> сильная модель памяти; аппаратно переупорядочивается только пара <strong>Store → Load</strong> (из-за Store Buffer). Записи видны другим ядрам в порядке их совершения.</li>
+              <li><strong>ARM64 (Weak Memory Model — AWS Graviton, Apple Silicon):</strong> ядро может переупорядочивать <strong>любые</strong> пары (Load-Load, Load-Store, Store-Store, Store-Load). В .NET чтение <code>volatile</code> компилируется в инструкцию <code>LDAR</code> (Load-Acquire), а запись — в <code>STLR</code> (Store-Release).</li>
+              <li><strong>Ложное разделение (False Sharing):</strong> если поток 1 инкрементирует <code>_stats.Hits</code>, а поток 2 на другом ядре — соседнее поле <code>_stats.Misses</code>, и оба поля лежат в одних 64 байтах, то при каждой записи ядро обязано отправить сигнал RFO (Request For Ownership) и перевести линию в <code>Invalid</code> на другом ядре. Вместо 1 нс (L1) каждое обновление платит ~40–80 нс за «пинг-понг» кэш-линии — падение скорости в <strong>5–15×</strong>!</li>
+            </ul>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <h3>Что гарантирует <code>volatile</code> (Acquire / Release)</h3>
+              <ul>
+                <li><strong>Чтение <code>volatile</code> (Acquire-барьер):</strong> запрещает переносить любые последующие чтения/записи <em>до</em> этой точки и запрещает RyuJIT выносить чтение поля из цикла в регистр (лечит вечный цикл <code>while (!_stop) {}</code> в Release).</li>
+                <li><strong>Запись <code>volatile</code> (Release-барьер):</strong> гарантирует, что все предшествующие записи (например, заполнение полей нового объекта) станут видны другим ядрам <em>до</em> публикации ссылки.</li>
+                <li><strong>Чего <code>volatile</code> НЕ делает:</strong> не даёт атомарности для read-modify-write (<code>_counter++</code> теряет обновления!) и не запрещает переупорядочивание <code>volatile Write → volatile Read</code>.</li>
+              </ul>
+            </div>
+            <div class="card">
+              <h3>Почему наивный код падает в продакшене</h3>
+              <ul>
+                <li><strong>Сломанный Double-Checked Locking на ARM64:</strong> без <code>volatile</code> на поле <code>_instance</code> процессор ARM64 может записать ссылку <code>_instance = ptr</code> раньше, чем завершатся записи конструктора объекта — второй поток получит неинициализированный объект с <code>null</code> внутри!</li>
+                <li><strong>Слипшиеся счётчики метрик:</strong> массив <code>long[] perCoreCounters</code> без отступа (padding) приводит к тому, что 8 соседних элементов попадают в одну 64-байтную кэш-линию и замедляют многопоточный код хуже одного мьютекса.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Операция / Барьер</th>
+                  <th>JIT-код на x86-64</th>
+                  <th>JIT-код на ARM64</th>
+                  <th>Какие переупорядочивания запрещает</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Обычное чтение / запись</td>
+                  <td><code>MOV</code> (может кэшироваться в регистре)</td>
+                  <td><code>LDR</code> / <code>STR</code></td>
+                  <td>Никаких (в пределах однопоточной семантики)</td>
+                </tr>
+                <tr>
+                  <td><code>Volatile.Read</code> / <code>Write</code></td>
+                  <td><code>MOV</code> (только запрет JIT-оптимизаций)</td>
+                  <td><code>LDAR</code> / <code>STLR</code></td>
+                  <td>Acquire / Release (кроме Store → Load!)</td>
+                </tr>
+                <tr>
+                  <td><code>Interlocked.*</code> / <code>MemoryBarrier</code></td>
+                  <td><code>LOCK ...</code> / <code>MFENCE</code></td>
+                  <td><code>CASAL</code> / <code>DMB ISH</code></td>
+                  <td><strong>Полный барьер (Full Fence)</strong> — включая Store → Load</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header"><span>C# 13 — Устранение False Sharing через явное выравнивание кэш-линий (128 байт)</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>// Размер 128 байт защищает не только от 64B cache line на x64,
+// но и от парного L2-префетчера Intel и 128B линий ARM64 (Apple Silicon):
+[StructLayout(LayoutKind.Explicit, Size = 128)]
+public struct PaddedLong
+{
+    [FieldOffset(64)] // Изолируем значение с обеих сторон буферными зонами по 64 байта
+    public long Value;
+}</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: могут ли два потока (<code>A: x = 1; r1 = y;</code> и <code>B: y = 1; r2 = x;</code>) оба получить <code>r1 == 0 &amp;&amp; r2 == 0</code>, если <code>x</code> и <code>y</code> объявлены как <code>volatile</code> на x86-64?</summary>
+            <div class="reveal-body">
+              <p>
+                <strong>Да, могут!</strong> Семантика <code>volatile</code> в C# — это <strong>Acquire/Release</strong>, а не полная последовательная согласованность (Sequential Consistency). Запись <code>x = 1</code> сначала попадает в локальный <strong>Store Buffer</strong> ядра 1, а следующее чтение <code>r1 = y</code> выполняется раньше, чем буфер сбросится в L1 (переупорядочивание Store → Load разрешено и в x86 TSO, и в модели <code>volatile</code>). Чтобы гарантировать запрет <code>r1 == 0 &amp;&amp; r2 == 0</code>, между записью и чтением требуется полный барьер: <code>Interlocked.MemoryBarrier()</code> или запись через <code>Interlocked.Exchange</code>.
+              </p>
+            </div>
+          </details>
+        </article>
+
+        <!-- Topic 2 -->
+        <article class="topic" id="t-conc-2">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 2</span>
+            <h2>Lock-Free: <code>Interlocked</code>, Compare-And-Swap (CAS), ABA-проблема и высокий Contention</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Какие инструкции CPU генерирует <code>Interlocked.CompareExchange</code>, в чём разница между Wait-Free и Lock-Free, как возникает ABA-проблема и когда CAS проигрывает обычной блокировке или шардированным счётчикам?
+          </div>
+          <div class="theory-box">
+            <h4>Как это устроено под капотом</h4>
+            <p>
+              Методы <code>System.Threading.Interlocked</code> — это интринсики JIT, компилируемые напрямую в атомарные процессорные инструкции: <code>LOCK XADD</code> / <code>LOCK CMPXCHG</code> на x86-64 и <code>LDADDAL</code> / <code>CASAL</code> (ARMv8.1 LSE) или цикл <code>LDXR/STXR</code> на ARM64. Вопреки старому мифу, современный префикс <code>LOCK</code> на x86-64 <strong>не</strong> блокирует всю системную шину — процессор захватывает целевую 64-байтную кэш-линию в состояние <code>Exclusive/Modified</code> (Cache Locking), если только адрес не пересекает границу кэш-линии (split lock — катастрофически медленно!). Все методы <code>Interlocked</code> несут <strong>полный барьер памяти</strong>.
+            </p>
+            <ul>
+              <li><strong>Иерархия гарантий прогресса:</strong> <code>Interlocked.Increment</code> / <code>Add</code> / <code>Exchange</code> являются <strong>Wait-Free</strong> — каждый поток завершает операцию за фиксированное число шагов (1 инструкция CPU). Цикл поверх <code>CompareExchange</code> (CAS-loop) является <strong>Lock-Free</strong> — система в целом гарантированно продвигается вперёд (хотя бы один поток преуспеет), но конкретный поток может несколько раз повторить цикл при конкуренции.</li>
+              <li><strong>Почему поток не засыпает:</strong> в отличие от <code>Monitor</code>/<code>Lock</code>, при конкуренции на CAS поток остаётся в пользовательском режиме (user-space) без системных вызовов ядра (<code>futex</code>) и переключения контекста ОС (~1–5 мкс).</li>
+              <li><strong>ABA-проблема:</strong> поток 1 прочитал указатель/значение <code>A</code> и был вытеснен ОС; поток 2 изменил структуру <code>A → B → A</code>; поток 1 проснулся, выполнил <code>CompareExchange(ref head, newVal, A)</code> — сравнение прошло успешно, хотя внутреннее состояние уже изменилось (например, <code>A.Next</code> теперь указывает на удалённый узел). В .NET GC защищает от переиспользования адреса памяти, пока на <code>A</code> есть ссылка в регистре/стеке потока 1, <strong>но</strong> ABA немедленно возвращается при использовании <strong>пулов объектов</strong> (<code>ObjectPool</code>) или числовых индексов массива! Лечение: упаковка монотонного счётчика версий в то же 64-битное слово (<code>(version &lt;&lt; 32) | index</code>) или 128-битный CAS.</li>
+            </ul>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header"><span>C# 13 — Lock-Free обновление скользящего максимума / квоты через CAS-цикл</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>// Потокобезопасное обновление скользящего максимума без lock:
+public static void UpdateMax(ref long target, long candidate)
+{
+    long current = Volatile.Read(ref target);
+    while (candidate &gt; current)
+    {
+        // Атомарно: если target всё ещё == current, записать candidate.
+        // Возвращает ПРЕДЫДУЩЕЕ значение target (не требуется лишний Volatile.Read на повторе!).
+        long previous = Interlocked.CompareExchange(ref target, candidate, current);
+        if (previous == current)
+            return; // Успех — ровно один поток зафиксировал новый максимум
+
+        current = previous; // Другой поток успел обновить раньше — повторяем с актуальным значением
+    }
+}</code></pre>
+          </div>
+
+          <div class="callout warn">
+            <strong>Подвох на Staff-интервью: ABA-проблема и CAS-шторм при высоком contention</strong>
+            <p>
+              1) <strong>ABA:</strong> если lock-free структура возвращает узлы в пул, узел <code>A</code> может вернуться на вершину стека с другим <code>Next</code> — CAS пройдёт и разрушит список.<br/>
+              2) <strong>CAS-шторм (Cache-Line Bouncing):</strong> если 32 ядра одновременно бьют в <code>Interlocked.CompareExchange</code> одной переменной, 31 ядро на каждой итерации терпит неудачу, инвалидируя кэш-линию друг у друга. При высокой конкуренции единый CAS деградирует хуже блокировки — решение для счётчиков/метрик: шардирование на массив <code>PaddedLong[stripes]</code> с индексацией по <code>Thread.GetCurrentProcessorId() &amp; (stripes - 1)</code> (как делает <code>System.Diagnostics.Metrics</code>).
+            </p>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Стратегия обновления счётчика</th>
+                  <th>1 поток</th>
+                  <th>8 потоков (средний contention)</th>
+                  <th>32+ потока (высокий contention)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>Interlocked.Increment</code> (1 переменная)</td>
+                  <td>~5–7 нс (Wait-Free)</td>
+                  <td>~40–70 нс (MESI bouncing)</td>
+                  <td>~200–400 нс (узкое горлышко L3/NUMA)</td>
+                </tr>
+                <tr>
+                  <td>CAS-цикл (<code>CompareExchange</code>)</td>
+                  <td>~6–8 нс</td>
+                  <td>~80–150 нс (повторные ретраи)</td>
+                  <td>&gt; 1000 нс (CAS-шторм, пустая загрузка CPU)</td>
+                </tr>
+                <tr>
+                  <td>Шардированный <code>PaddedLong[]</code> по ядрам</td>
+                  <td>~7–9 нс</td>
+                  <td>~7–9 нс (нет конкуренции)</td>
+                  <td><strong>~8–12 нс</strong> (линейное масштабирование; сумма читается проходом по полосам)</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: зачем в .NET существует <code>Interlocked.Read(ref long)</code> и гарантирует ли спецификация C# атомарность обычного чтения <code>long</code>?</summary>
+            <div class="reveal-body">
+              <p>
+                По спецификации C# / ECMA-335 атомарность обычного чтения и записи гарантируется <strong>только для типов размером не больше машинного слова</strong> (до 4 байт — <code>int</code>, <code>float</code>, и ссылок). На 32-битном процессе (x86/ARM32) чтение 64-битного <code>long</code> или <code>double</code> выполняется двумя 32-битными инструкциями и подвержено <strong>Word Tearing</strong> (можно прочитать верхние 32 бита нового значения и нижние 32 бита старого!). <code>Interlocked.Read</code> использует 64-битную атомарную операцию (<code>CMPXCHG8B</code> на x86) и на 64-битных системах сводится к обычному чтению с барьером, гарантируя переносимость кода.
+              </p>
+            </div>
+          </details>
+        </article>
+
+        <!-- Topic 3 -->
+        <article class="topic" id="t-conc-3">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 3</span>
+            <h2>Матрица примитивов синхронизации .NET 10: <code>System.Threading.Lock</code>, <code>SemaphoreSlim</code> и <code>TCS</code></h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Чем новый <code>System.Threading.Lock</code> в C# 13/.NET 9–10 лучше классического <code>lock(object)</code>, почему нельзя держать <code>Lock</code> через <code>await</code> и где скрыта опасная ошибка в <code>SemaphoreSlim.WaitAsync</code>?
+          </div>
+          <div class="theory-box">
+            <h4>Как это устроено под капотом</h4>
+            <p>
+              <strong><code>System.Threading.Lock</code> (.NET 9 / 10, C# 13) vs <code>Monitor</code>:</strong> классический <code>lock (new object())</code> использует встроенный механизм <code>Monitor</code>: при отсутствии конкуренции CLR записывает ID потока в 4-байтный SyncBlock Index в заголовке объекта (<em>Thin Lock</em>), но при первом же столкновении двух потоков (или вызове <code>GetHashCode()</code> на объекте-замке!) CLR «раздувает» заголовок, выделяя тяжеловесную запись в глобальной таблице <code>SyncBlock</code> и связывая с ней событие ОС. Новый тип <code>System.Threading.Lock</code> хранит всё состояние прямо в своих полях (<code>uint _state</code> + waiter queue), никогда не раздувает SyncBlock, поддерживает C# 13 <code>lock (_lock)</code> через <code>using (_lock.EnterScope())</code> (структура <code>ref struct Scope</code> без аллокаций в куче) и работает на <strong>20–40% быстрее</strong> под конкуренцией.
+            </p>
+            <p>
+              <strong><code>SemaphoreSlim(initial, max)</code>:</strong> гибридный примитив. При вызове <code>WaitAsync(ct)</code>, если счётчик <code>&gt; 0</code>, поток атомарно декрементирует его и получает уже завершённый <code>Task.CompletedTask</code> (0 аллокаций). Если слотов нет, создаётся легковесный узел <code>TaskNode</code>, который добавляется в связанный список ожидающих; поток ThreadPool немедленно освобождается и возвращается в пул для обслуживания других HTTP-запросов! Когда другой поток вызывает <code>Release()</code>, он завершает первый <code>TaskNode</code> в очереди.
+            </p>
+            <p>
+              <strong><code>ReaderWriterLockSlim</code> vs Immutable Snapshot:</strong> вопреки интуиции, <code>ReaderWriterLockSlim</code> на коротких чтениях (&lt; 1 мкс) работает в 2–4× <strong>медленнее</strong> обычного <code>Lock</code>, потому что для отслеживания рекурсивных читателей вынужден обновлять внутренний spinlock и thread-local счётчики. Для конфигураций и справочников с 99% чтений гораздо быстрее использовать паттерн <strong>RCU (Immutable Snapshot)</strong>: читатели делают <code>Volatile.Read(ref _snapshot)</code> (1 нс, полностью lock-free), а редкий писатель собирает новый <code>FrozenDictionary</code> и атомарно подменяет ссылку через <code>Volatile.Write</code>.
+            </p>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Примитив</th>
+                  <th>Поддерживает <code>await</code>?</th>
+                  <th>Реентерабельность</th>
+                  <th>Когда использовать</th>
+                  <th>Главная ловушка</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>System.Threading.Lock</code> (C# 13)</td>
+                  <td>Нет (compile error)</td>
+                  <td>Да (тот же поток)</td>
+                  <td>Короткие CPU-секции (&lt; 1 мс), замена <code>object</code> + <code>Monitor</code></td>
+                  <td>Нельзя держать во время I/O; не кастуйте <code>Lock</code> в <code>object</code> (потеряете оптимизацию, CS9216!)</td>
+                </tr>
+                <tr>
+                  <td><code>SemaphoreSlim(n, n)</code></td>
+                  <td>Да (<code>WaitAsync(ct)</code>)</td>
+                  <td><strong>Нет!</strong> (deadlock)</td>
+                  <td>Ограничение параллелизма (Bulkhead), async-mutex <code>(1, 1)</code></td>
+                  <td>Вызывайте <code>WaitAsync</code> <em>до</em> блока <code>try</code>, иначе отмена токена вызовет лишний <code>Release()</code>!</td>
+                </tr>
+                <tr>
+                  <td><code>ReaderWriterLockSlim</code></td>
+                  <td>Нет</td>
+                  <td>Опционально (дороже)</td>
+                  <td>Очень частое чтение (&gt; 95%) и редкая длинная запись in-memory</td>
+                  <td>Дороже обычного <code>Lock</code> при коротких чтениях; часто лучше immutable snapshot + <code>Volatile.Write</code></td>
+                </tr>
+                <tr>
+                  <td><code>SpinLock</code></td>
+                  <td>Нет</td>
+                  <td>Нет</td>
+                  <td>Ультракороткие секции (наносекунды) в low-level коде</td>
+                  <td>Сжигает 100% ядра при вытеснении владельца (priority inversion) — почти никогда не нужен в бизнес-коде</td>
+                </tr>
+                <tr>
+                  <td><code>ManualResetEventSlim</code> / <code>TaskCompletionSource</code></td>
+                  <td>TCS — да</td>
+                  <td>Не применимо</td>
+                  <td>Сигнал «событие произошло» для многих ожидающих потоков</td>
+                  <td>Для <code>TaskCompletionSource</code> всегда передавайте <code>TaskCreationOptions.RunContinuationsAsynchronously</code>!</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout info">
+            <strong>Почему <code>RunContinuationsAsynchronously</code> в <code>TaskCompletionSource</code> обязателен?</strong>
+            <p>
+              Без этого флага вызов <code>tcs.SetResult(...)</code> синхронно исполнит весь код после <code>await tcs.Task</code>
+              прямо <strong>внутри потока, вызвавшего SetResult</strong> (например, внутри удерживаемого <code>lock</code> или на сетевом <code>epoll</code>-потоке Kestrel).
+              Если продолжение попытается взять тот же замок (в случае <code>SemaphoreSlim</code>) или другой замок в обратном порядке — вы получите мгновенный deadlock, а длинная обработка заблокирует приём сетевых пакетов всего сервера.
+            </p>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header"><span>C# 13 — Безопасное использование System.Threading.Lock и SemaphoreSlim</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>// 1. Синхронная CPU-секция на C# 13 System.Threading.Lock (компилируется в EnterScope / Dispose):
+private readonly Lock _stateLock = new();
+public void RecordFailure()
+{
+    lock (_stateLock) // Если поле объявлено как object, компилятор тихо откатится на Monitor!
+    {
+        _failures++;
+    }
+}
+
+// 2. Асинхронный Bulkhead: WaitAsync ОБЯЗАН быть ДО try!
+private readonly SemaphoreSlim _gate = new(initialCount: 8, maxCount: 8);
+public async Task ExecuteBoundedAsync(Func&lt;CancellationToken, Task&gt; work, CancellationToken ct)
+{
+    await _gate.WaitAsync(ct); // Если ct отменён здесь, слот НЕ захвачен — finally не должен звать Release!
+    try
+    {
+        await work(ct);
+    }
+    finally
+    {
+        _gate.Release();
+    }
+}</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: почему <code>try { await _gate.WaitAsync(ct); ... } finally { _gate.Release(); }</code> — критическая ошибка, приводящая к тихой поломке лимита?</summary>
+            <div class="reveal-body">
+              <p>
+                Если <code>ct</code> отменится во время ожидания в <code>WaitAsync(ct)</code>, метод выбросит <code>OperationCanceledException</code> <strong>не захватив слот семафора</strong>. Попав в <code>finally</code>, код вызовет лишний <code>_gate.Release()</code>! Если в этот момент все слоты свободны, упадёт <code>SemaphoreFullException</code>; а если часть слотов занята другими запросами — семафор <strong>молча увеличит число свободных слотов</strong>, позволяя превысить заданный лимит параллелизма или отпустив чужую блокировку в mutex <code>(1, 1)</code>! Поэтому <code>WaitAsync(ct)</code> всегда пишется <em>строго перед</em> <code>try</code>.
+              </p>
+            </div>
+          </details>
+        </article>
+
+        <!-- Topic 4 -->
+        <article class="topic" id="t-conc-4">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 4</span>
+            <h2><code>ConcurrentDictionary</code> и ловушка двойного вызова <code>valueFactory</code> в <code>GetOrAdd</code></h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Почему <code>ConcurrentDictionary.GetOrAdd</code> запускает фабрику несколько раз в гонке, как паттерн Single-Flight через <code>Lazy&lt;Task&lt;T&gt;&gt;</code> решает проблему и какие 3 тонких бага часто допускают при его реализации?
+          </div>
+          <div class="theory-box">
+            <h4>Как это устроено под капотом</h4>
+            <p>
+              <code>ConcurrentDictionary&lt;TKey, TValue&gt;</code> достигает высокой пропускной способности благодаря двум принципам: <strong>Lock Striping</strong> (массив полосовых замков <code>_locks</code>, по умолчанию равный <code>Environment.ProcessorCount</code>) и полностью <strong>lock-free чтению</strong> (<code>TryGetValue</code>).
+            </p>
+            <p>
+              Почему Microsoft намеренно выполняет делегат <code>valueFactory</code> в <code>GetOrAdd(key, valueFactory)</code> <strong>вне блокировки полосы</strong>? Если бы словарь удерживал внутренний замок во время выполнения пользовательского делегата, то любой I/O-вызов внутри фабрики заблокировал бы <code>1/N</code> всех записей в таблицу, а вложенное обращение к другому ключу или словарю мгновенно вызвало бы deadlock. Цена этой безопасности — отсутствие гарантии однократного вызова: при одновременном промахе 50 потоков все 50 запустят <code>valueFactory</code>, 49 результатов будут отброшены (Cache Stampede / Thundering Herd), а 50 запросов обрушатся на Keycloak, Redis или PostgreSQL.
+            </p>
+            <p>
+              <strong>3 критических детали промышленного Single-Flight:</strong>
+            </p>
+            <ol>
+              <li><strong><code>LazyThreadSafetyMode.ExecutionAndPublication</code>:</strong> гарантирует, что фабрика внутри победившего <code>Lazy&lt;Task&lt;T&gt;&gt;</code> выполнится строго один раз (создаст ровно один <code>Task</code>), даже если 50 потоков одновременно обратятся к <code>lazy.Value</code>.</li>
+              <li><strong>Развязанная отмена (Decoupled Cancellation — <code>WaitAsync(ct)</code>):</strong> никогда не передавайте <code>CancellationToken</code> первого клиента напрямую в <code>RequestKeycloakAsync</code>! Если первый клиент закрыл вкладку браузера через 20 мс, он отменит общий <code>Task</code> и уронит запросы остальных 49 пользователей. Вместо этого каждый ожидающий ждёт общий <code>Task</code> со своим токеном через <code>.WaitAsync(ct)</code> (а сам общий запрос ограничен внутренним таймаутом).</li>
+              <li><strong>Атомарная очистка по паре <code>(key, lazy)</code>:</strong> вызов <code>_inFlight.TryRemove(new KeyValuePair&lt;...&gt;(cacheKey, lazy))</code> проверяет ссылочное равенство значения под замком полосы — это гарантирует, что завершающийся запрос не удалит <em>следующий</em> свежий Single-Flight, уже стартовавший под тем же ключом, и что упавший <code>Task</code> не останется «отравлять» словарь навсегда.</li>
+            </ol>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header"><span>backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Auth/KeycloakBffTokenExchangeClient.cs — Паттерн Single-Flight через Lazy / ConcurrentDictionary</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>// Паттерн защиты от многократного запуска дорогого I/O в ConcurrentDictionary:
+private readonly ConcurrentDictionary&lt;string, Lazy&lt;Task&lt;TokenResult&gt;&gt;&gt; _inFlight = new();
+
+public async Task&lt;TokenResult&gt; ExchangeSingleFlightAsync(string cacheKey, CancellationToken ct)
+{
+    // Lazy с ExecutionAndPublication гарантирует, что фабрика выполнится РОВНО 1 раз
+    var lazy = _inFlight.GetOrAdd(
+        cacheKey,
+        _ =&gt; new Lazy&lt;Task&lt;TokenResult&gt;&gt;(
+            () =&gt; RequestKeycloakAsync(cacheKey),
+            LazyThreadSafetyMode.ExecutionAndPublication));
+    try
+    {
+        // WaitAsync(ct) отменяет ожидание ТОЛЬКО текущего вызывающего, не убивая общий полёт
+        return await lazy.Value.WaitAsync(ct);
+    }
+    finally
+    {
+        // Удаляем ТОЛЬКО наш экземпляр (атомарная проверка ссылки через KeyValuePair)
+        _inFlight.TryRemove(new KeyValuePair&lt;string, Lazy&lt;Task&lt;TokenResult&gt;&gt;&gt;(cacheKey, lazy));
+    }
+}</code></pre>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <h3>Антипаттерн: «отравленный кэш» (Faulted Task)</h3>
+              <p style="margin-bottom:0;">
+                Если хранить <code>Lazy&lt;Task&lt;T&gt;&gt;</code> в долгоживущем кэше без удаления при сбое (или без <code>finally</code>), то единственный сетевой таймаут Keycloak закэширует <code>Task</code> в состоянии <code>Faulted</code> — и сервис будет возвращать 500 на каждый запрос до рестарта пода!
+              </p>
+            </div>
+            <div class="card">
+              <h3>Продакшен-решение: разделяйте in-flight и cache</h3>
+              <p style="margin-bottom:0;">
+                Словарь <code>_inFlight</code> держит только <em>выполняемые прямо сейчас</em> запросы и всегда очищается в <code>finally</code> (удаляя как успешные, так и упавшие полёты). Успешный результат кладётся в отдельный кэш с TTL (<code>Redis</code> / <code>IMemoryCache</code>).
+              </p>
+            </div>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: что произойдёт в коде выше, если Поток 1 отменил свой <code>ct</code> за 10 мс, вышел в <code>finally</code> и удалил <code>lazy</code> из <code>_inFlight</code>, пока <code>RequestKeycloakAsync</code> ещё идёт?</summary>
+            <div class="reveal-body">
+              <p>
+                Это тонкий edge-case: Поток 1 удалит запись из <code>_inFlight</code> раньше завершения I/O, и Поток 2, пришедший через 15 мс, запустит второй параллельный запрос (снижение дедупликации при ранних отменах, хотя и без поломки корректности). Чтобы полностью избежать преждевременного удаления, в высоконагруженных системах очистку <code>TryRemove</code> вешают на завершение <strong>самой задачи</strong> (внутри <code>RequestKeycloakAsync</code> или через <code>finally</code> внутри обёртки <code>RunAndCleanupAsync</code>), а не на <code>finally</code> конкретного ожидающего клиента.
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <strong>Код в репозитории:</strong>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Auth/KeycloakBffTokenExchangeClient.cs" target="_blank" rel="noopener">KeycloakBffTokenExchangeClient.cs</a>
+          </div>
+        </article>
+
+        <!-- Topic 5 -->
+        <article class="topic" id="t-conc-5">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 5</span>
+            <h2><code>Task.WhenAll</code> vs <code>Parallel.ForEachAsync</code> vs <code>PLINQ</code> vs <code>Channel&lt;T&gt;</code></h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Почему <code>Task.WhenAll(items.Select(CallApiAsync))</code> опасен на списках из 5 000 элементов, как внутри устроен <code>Parallel.ForEachAsync</code> и когда вместо него нужен <code>Channel&lt;T&gt;</code>?
+          </div>
+          <div class="theory-box">
+            <h4>Как это устроено под капотом</h4>
+            <p>
+              Выбор инструмента параллелизма в .NET определяется двумя осями: характер нагрузки (<strong>I/O-bound</strong> против <strong>CPU-bound</strong>) и необходимость <strong>ограничения параллелизма / backpressure</strong>.
+            </p>
+            <ul>
+              <li><strong><code>Task.WhenAll</code> (Неограниченный fan-out):</strong> материализует коллекцию и запускает <strong>все</strong> задачи одновременно до первого <code>await</code>. При 5 000 SKU это мгновенно создаёт 5 000 state-machine объектов, открывает 5 000 одновременных HTTP/DB-запросов, исчерпывает пул соединений Npgsql (по умолчанию 100), забивает очередь Kestrel и ловит <code>429 Too Many Requests</code> / таймауты. Подходит только для малого фиксированного fan-out (2–10 независимых вызовов в BFF: каталог + корзина + профиль).</li>
+              <li><strong><code>Parallel.ForEachAsync</code> (.NET 6+):</strong> запускает ровно <code>MaxDegreeOfParallelism</code> асинхронных воркеров, которые по мере завершения забирают следующий элемент из <code>IEnumerable</code> или <code>IAsyncEnumerable</code> под минимальной блокировкой. Память и нагрузка на downstream строго ограничены <code>O(DOP)</code>. При первой необработанной ошибке или отмене <code>CancellationToken</code> новые элементы перестают выдаваться воркерам.</li>
+              <li><strong><code>PLINQ (.AsParallel())</code>:</strong> разбивает in-memory коллекцию на партиции (Range / Chunk / Striped partitioning) и обрабатывает их синхронно на потоках ThreadPool. Идеален для тяжёлых CPU-вычислений в памяти; использование <code>.Wait()</code>/<code>.Result</code> для I/O внутри PLINQ гарантированно вызывает <strong>ThreadPool Starvation</strong>.</li>
+              <li><strong><code>Channel&lt;T&gt;</code>:</strong> когда задачи приходят непрерывно (не из готового списка), а скорость продюсеров и консьюмеров различается. <code>BoundedChannelOptions</code> обеспечивает честный асинхронный backpressure и независимое масштабирование числа читателей.</li>
+            </ul>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Инструмент</th>
+                  <th>Тип нагрузки</th>
+                  <th>Ограничение параллелизма</th>
+                  <th>Стриминг <code>IAsyncEnumerable</code></th>
+                  <th>Потребление памяти</th>
+                  <th>Типовой сценарий</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>Task.WhenAll</code></td>
+                  <td>I/O-bound</td>
+                  <td>Нет (все сразу)</td>
+                  <td>Нет</td>
+                  <td><code>O(N)</code> задач сразу</td>
+                  <td>Параллельный вызов 3–5 микросервисов в BFF</td>
+                </tr>
+                <tr>
+                  <td><code>Parallel.ForEachAsync</code></td>
+                  <td>I/O-bound (и смешанная)</td>
+                  <td><code>MaxDegreeOfParallelism</code></td>
+                  <td>Да</td>
+                  <td><code>O(DOP)</code></td>
+                  <td>Батч-прогрев кэша, массовый вызов API/БД, миграции</td>
+                </tr>
+                <tr>
+                  <td><code>PLINQ</code> / <code>Parallel.For</code></td>
+                  <td>Строго CPU-bound</td>
+                  <td><code>WithDegreeOfParallelism</code></td>
+                  <td>Нет</td>
+                  <td><code>O(N)</code> / чанки</td>
+                  <td>Тяжёлый парсинг, расчёт цен/аналитики по массивам в RAM</td>
+                </tr>
+                <tr>
+                  <td><code>Channel&lt;T&gt;</code></td>
+                  <td>I/O + CPU конвейеры</td>
+                  <td>Число consumer-ов + <code>Capacity</code></td>
+                  <td>Да (<code>ReadAllAsync</code>)</td>
+                  <td><code>O(Capacity)</code></td>
+                  <td>Фоновые очереди событий, агрегация метрик, вебхуки</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header"><span>C# 13 — Безопасное ограничение параллелизма через Parallel.ForEachAsync</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>// Золотой стандарт ограниченного I/O fan-out: не более 8 одновременных запросов к Catalog API
+await Parallel.ForEachAsync(
+    productIds, // Может быть IAsyncEnumerable&lt;Guid&gt; — элементы читаются лениво!
+    new ParallelOptions
+    {
+        MaxDegreeOfParallelism = 8, // Обязательно задавайте явно для I/O (по умолчанию == ProcessorCount)
+        CancellationToken = ct
+    },
+    async (productId, token) =&gt;
+    {
+        // token объединяет внешний ct и внутренний токен отмены при ошибке другого воркера
+        await _catalogClient.WarmupQuoteAsync(productId, token);
+    });</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: если в <code>await Task.WhenAll(t1, t2, t3)</code> упали сразу две задачи (<code>t1</code> и <code>t2</code>), какое исключение попадёт в блок <code>catch (Exception ex)</code>?</summary>
+            <div class="reveal-body">
+              <p>
+                Оператор <code>await</code> распаковывает <code>AggregateException</code> и пробрасывает <strong>только первое исключение</strong> (<code>t1</code>), а исключение из <code>t2</code> будет тихо потеряно при обычном <code>catch (Exception ex)</code>! Чтобы получить все ошибки, сохраните задачу <code>var allTask = Task.WhenAll(t1, t2, t3);</code>, сделайте <code>await allTask;</code>, а в <code>catch</code> инспектируйте <code>allTask.Exception!.InnerExceptions</code>. В .NET 8+ для этого также появился метод <code>Task.WhenAll</code> + <code>ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing)</code>.
+              </p>
+            </div>
+          </details>
+        </article>
+
+        <!-- Topic 6 -->
+        <article class="topic" id="t-conc-6">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 6</span>
+            <h2><code>SynchronizationContext</code>, <code>ExecutionContext</code>, <code>ConfigureAwait(false)</code> и 3 вида гонок</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> В чём принципиальная разница между <code>SynchronizationContext</code> и <code>ExecutionContext</code>, нужен ли <code>ConfigureAwait(false)</code> в ASP.NET Core 10 и как диагностировать Deadlock vs Livelock?
+          </div>
+          <div class="theory-box">
+            <h4>Как это устроено под капотом</h4>
+            <p>
+              На собеседованиях кандидаты часто путают два разных контекста CLR, работающих во время <code>await</code>:
+            </p>
+            <ul>
+              <li><strong><code>SynchronizationContext</code> (ГДЕ продолжать выполнение):</strong> планировщик, определяющий, на какой поток вернуть продолжение после <code>await</code>. В WPF/WinForms это единственный UI-поток; в старом ASP.NET Framework — однопоточный контекст запроса (источник знаменитого deadlock при <code>.Result</code>); в <strong>ASP.NET Core <code>SynchronizationContext.Current == null</code></strong> — продолжения всегда возвращаются на любой свободный поток ThreadPool. Вызов <code>ConfigureAwait(false)</code> отключает возврат именно в <code>SynchronizationContext</code> / <code>TaskScheduler</code>.</li>
+              <li><strong><code>ExecutionContext</code> (С КАКИМИ данными продолжать):</strong> неизменяемый контейнер для <code>AsyncLocal&lt;T&gt;</code> — именно через него между потоками автоматически «перетекают» OpenTelemetry <code>Activity.Current</code> (TraceId/SpanId), <code>CultureInfo.CurrentCulture</code>, <code>ILogger</code> scopes и <code>IHttpContextAccessor</code>. <strong><code>ConfigureAwait(false)</code> НЕ отключает передачу <code>ExecutionContext</code>!</strong></li>
+            </ul>
+            <p>
+              В конечном коде контроллеров и Minimal API ASP.NET Core <code>ConfigureAwait(false)</code> избыточен и зашумляет код. Но в переиспользуемых библиотеках (<code>backend/libs/*</code>) он остаётся хорошей практикой: если библиотеку подключат в десктоп-утилиту или тест-раннер с ограниченным <code>SynchronizationContext</code> (например, xUnit <code>MaxConcurrencySyncContext</code>), <code>ConfigureAwait(false)</code> спасёт от deadlock и сэкономит стоимость захвата контекста. В .NET 8–10 доступны расширенные <code>ConfigureAwaitOptions</code> (<code>SuppressThrowing</code>, <code>ForceYielding</code>).
+            </p>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Свойство</th>
+                  <th><code>SynchronizationContext</code></th>
+                  <th><code>ExecutionContext</code></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Назначение</td>
+                  <td>Маршрутизация продолжения на конкретный поток/очередь</td>
+                  <td>Перенос контекстных данных (<code>AsyncLocal&lt;T&gt;</code>) между потоками</td>
+                </tr>
+                <tr>
+                  <td>Есть ли в ASP.NET Core?</td>
+                  <td>Нет (<code>null</code>)</td>
+                  <td>Да (всегда активен)</td>
+                </tr>
+                <tr>
+                  <td>Влияет ли <code>ConfigureAwait(false)</code>?</td>
+                  <td>Да — отключает возврат в захваченный контекст</td>
+                  <td><strong>Нет</strong> — <code>Activity.Current</code> и <code>AsyncLocal</code> сохраняются</td>
+                </tr>
+                <tr>
+                  <td>Как отключить поток контекста?</td>
+                  <td><code>ConfigureAwait(false)</code></td>
+                  <td><code>ExecutionContext.SuppressFlow()</code> (например, для фоновых таймеров)</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="grid-3">
+            <div class="card">
+              <h3>Race Condition (TOCTOU)</h3>
+              <p>
+                Результат зависит от случайного порядка планирования потоков ОС (классика: <em>Check-Then-Act</em> — проверили баланс, потом списали без блокировки).
+              </p>
+              <p style="margin-bottom:0;">
+                <strong>Лечение:</strong> атомарные операции (<code>Interlocked</code> / CAS), <code>UNIQUE</code>-ограничения и оптимистичная блокировка (<code>xmin</code> / <code>version</code>) в БД.
+              </p>
+            </div>
+            <div class="card">
+              <h3>Deadlock (Взаимная блокировка)</h3>
+              <p>
+                Возникает при одновременном выполнении 4 условий Коффмана (взаимное исключение, удержание и ожидание, невытесняемость, циклическое ожидание): Поток A держит Lock 1 и ждёт Lock 2, Поток B — наоборот.
+              </p>
+              <p style="margin-bottom:0;">
+                <strong>Лечение:</strong> строгий канонический порядок захвата ресурсов (например, сортировка <code>skuIds</code> по возрастанию перед <code>FOR UPDATE</code>) и запрет sync-over-async.
+              </p>
+            </div>
+            <div class="card">
+              <h3>Livelock (Активное зависание)</h3>
+              <p>
+                Потоки не спят (CPU может быть 100%), но бесконечно и синхронно откатывают/перезапускают операции при конфликте, не совершая полезной работы.
+              </p>
+              <p style="margin-bottom:0;">
+                <strong>Лечение:</strong> асимметричная задержка — экспоненциальный backoff со случайным <strong>Jitter</strong> (<code>Full Jitter</code>) и ограничение числа попыток.
+              </p>
+            </div>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: почему <code>AsyncLocal&lt;T&gt;</code>, изменённый <em>внутри</em> дочернего <code>async</code>-метода, не виден вызывающему методу после <code>await</code>?</summary>
+            <div class="reveal-body">
+              <p>
+                <code>ExecutionContext</code> работает по принципу <strong>Copy-on-Write (COW)</strong> и передаётся <strong>только вниз</strong> по дереву асинхронных вызовов. При входе в <code>async</code>-метод компилятор сохраняет копию текущего <code>ExecutionContext</code>, а при выходе/возврате из <code>await</code> восстанавливает исходный контекст родителя. Поэтому запись <code>_traceTag.Value = "child"</code> внутри дочернего <code>async</code>-метода видна всем его вложенным вызовам, но <strong>не</strong> просачивается обратно в родительский метод (что защищает параллельные ветки <code>Task.WhenAll</code> от взаимного перезаписывания!). Если мутация должна быть видна родителю, храните в <code>AsyncLocal</code> изменяемый объект-контейнер (holder), созданный родителем.
+              </p>
+            </div>
+          </details>
+        </article>
+
+        <div class="chapter-footer"></div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

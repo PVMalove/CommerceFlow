@@ -1,0 +1,568 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Code Review, Инциденты, STAR и Экзамен — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="interview-livecoding">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">16 · Практика</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Глава 16 · Боевые форматы Senior / Staff собеседований</div>
+          <h1>Code Review, Incident Troubleshooting, STAR и Mock Exam</h1>
+          <p class="hero-lead">
+            Четыре практических формата, которые чаще всего решают исход собеседования: поиск дефектов в коде,
+            разбор продакшен-инцидентов, структурированные истории STAR и сценарный экзамен из 15 вопросов.
+          </p>
+          <div class="toc">
+            <a href="#codereview">6 задач на Code Review</a>
+            <a href="#incidents">5 инцидентов «Прод горит»</a>
+            <a href="#star">5 STAR-историй</a>
+            <a href="#mock-exam">Mock Exam (15 вопросов)</a>
+          </div>
+        </section>
+
+        <!-- ==================== SECTION 1: CODE REVIEW ==================== -->
+        <h2 id="codereview">1. Code Review на собеседовании: найди все highload и security баги (6 задач)</h2>
+        <p class="muted">Сначала внимательно прочитай код и перечисли вслух все найденные проблемы (обычно 3–5 багов на фрагмент), затем нажми «Показать разбор».</p>
+
+        <!-- CR 1 -->
+        <div class="reveal-box">
+          <span class="pill pill-red">Code Review #1 · Транзакции &amp; Concurrency</span>
+          <h3 style="margin-top:6px;">Оформление заказа в ASP.NET Core</h3>
+          <div class="code-block">
+            <div class="code-header"><span>CheckoutService.cs (найди 5 проблем)</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>public class CheckoutService(OrderDbContext db, IHttpContextAccessor http, ICatalogClient catalog)
+{
+    public async Task&lt;Guid&gt; CheckoutAsync(CheckoutDto dto)
+    {
+        var userId = Guid.Parse(http.HttpContext!.User.FindFirst("sub")!.Value);
+        await using var tx = await db.Database.BeginTransactionAsync();
+
+        var cart = await db.Carts.Include(c =&gt; c.Items).FirstAsync(c =&gt; c.UserId == userId);
+        var prices = await catalog.GetPricesAsync(cart.Items.Select(i =&gt; i.ProductId));
+
+        var order = Order.Create(userId, cart.Items, prices);
+        db.Orders.Add(order);
+        await db.SaveChangesAsync();
+
+        await _kafkaProducer.PublishAsync("orders.created", order);
+        await tx.CommitAsync();
+        return order.Id;
+    }
+}</code></pre>
+          </div>
+          <details class="reveal-details">
+            <summary>Показать разбор (5 багов)</summary>
+            <div class="reveal-body">
+              <ol>
+                <li><strong>Сетевой вызов внутри транзакции БД:</strong> <code>catalog.GetPricesAsync</code> держит соединение пула PostgreSQL и блокировки на время всего сетевого I/O. Нужна 3-фазная схема вне транзакции.</li>
+                <li><strong>Dual-Write (Kafka до Commit):</strong> если <code>PublishAsync</code> прошёл, а <code>tx.CommitAsync()</code> упал (deadlock/сеть), в Kafka улетело событие о несуществующем заказе! Нужен <strong>Transactional Outbox</strong> в той же транзакции.</li>
+                <li><strong>Нет идемпотентности и <code>cart_version</code>:</strong> двойной клик создаст 2 заказа; изменение корзины/цены во время checkout пройдёт незамеченным.</li>
+                <li><strong><code>IHttpContextAccessor</code> + отсутствие <code>CancellationToken</code>:</strong> скрытая привязка к HTTP, возможный NRE в фоне, нет проброса <code>ct</code> в БД и HTTP.</li>
+                <li><strong>Нет <code>sealed</code> и бросок <code>FirstAsync</code> вместо <code>Result&lt;T, DomainError&gt;</code>:</strong> пустая корзина даст <code>InvalidOperationException</code> (500) вместо <code>404/409</code>.</li>
+              </ol>
+            </div>
+          </details>
+        </div>
+
+        <!-- CR 2 -->
+        <div class="reveal-box">
+          <span class="pill pill-amber">Code Review #2 · Middleware &amp; Security</span>
+          <h3 style="margin-top:6px;">Конвейер безопасности ASP.NET Core за NGINX Ingress</h3>
+          <div class="code-block">
+            <div class="code-header"><span>Program.cs (найди 4 проблемы)</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>builder.Services.Configure&lt;ForwardedHeadersOptions&gt;(o =&gt;
+{
+    o.ForwardedHeaders = ForwardedHeaders.All;
+    o.KnownNetworks.Clear();
+    o.KnownProxies.Clear();
+});
+
+var app = builder.Build();
+app.UseRateLimiter();
+app.UseForwardedHeaders();
+app.MapPost("/api/web/v1/checkout", async (HttpContext ctx) =&gt; { /* ... */ })
+   .AllowAnonymous();</code></pre>
+          </div>
+          <details class="reveal-details">
+            <summary>Показать разбор (4 бага)</summary>
+            <div class="reveal-body">
+              <ol>
+                <li><strong>Неверный порядок middleware:</strong> <code>UseRateLimiter()</code> вызван ДО <code>UseForwardedHeaders()</code> — лимитер видит один IP Ingress-контроллера вместо IP пользователей.</li>
+                <li><strong>X-Forwarded-For Spoofing:</strong> очистка <code>KnownNetworks</code> и <code>KnownProxies</code> при <code>ForwardedHeaders.All</code> позволяет любому клиенту подделать заголовок <code>X-Forwarded-For</code> и обойти Rate Limiting (и подменить <code>X-Forwarded-Host</code>!). Нужны явные доверенные CIDR и <code>ForwardLimit</code>.</li>
+                <li><strong><code>.AllowAnonymous()</code> на мутации checkout</strong> + отсутствие проверки <code>Origin</code> и <code>X-CSRF-Token</code> для cookie-канала <code>/api/web/v1</code>.</li>
+                <li><strong>Не включены <code>ValidateScopes</code> / <code>ValidateOnBuild</code></strong> на хосте — ошибки DI вскроются только в рантайме.</li>
+              </ol>
+            </div>
+          </details>
+        </div>
+
+        <!-- CR 3 -->
+        <div class="reveal-box">
+          <span class="pill pill-blue">Code Review #3 · Highload SQL &amp; EF Core</span>
+          <h3 style="margin-top:6px;">Витрина каталога и воркер очистки Outbox</h3>
+          <div class="code-block">
+            <div class="code-header"><span>CatalogQueries.cs &amp; OutboxCleaner.cs (найди 5 проблем)</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>// 1. Витрина каталога:
+public async Task&lt;List&lt;Product&gt;&gt; GetPageAsync(int page, int size)
+{
+    return await _db.Products
+        .OrderByDescending(p =&gt; p.CreatedAt)
+        .Skip((page - 1) * size).Take(size)
+        .ToListAsync();
+}
+
+// 2. Воркер очистки (запущен на 3 репликах):
+protected override async Task ExecuteAsync(CancellationToken ct)
+{
+    while (!ct.IsCancellationRequested)
+    {
+        var old = await _db.OutboxMessages
+            .Where(x =&gt; x.ProcessedAt &lt; DateTime.UtcNow.AddDays(-7))
+            .ToListAsync(ct);
+        _db.OutboxMessages.RemoveRange(old);
+        await _db.SaveChangesAsync(ct);
+        await Task.Delay(TimeSpan.FromHours(1), ct);
+    }
+}</code></pre>
+          </div>
+          <details class="reveal-details">
+            <summary>Показать разбор (5 багов)</summary>
+            <div class="reveal-body">
+              <ol>
+                <li><strong>Captive Dependency в <code>BackgroundService</code>:</strong> <code>OutboxCleaner</code> — это Singleton, а <code>_db</code> (DbContext) — Scoped! Нужен <code>IServiceScopeFactory.CreateAsyncScope()</code> на каждую итерацию.</li>
+                <li><strong><code>Skip/Take</code> (OFFSET) без <code>AsNoTracking()</code> и без tie-breaker:</strong> деградация <code>O(N)</code> на глубоких страницах, Change Tracker тратит RAM на каждую сущность витрины, а одинаковый <code>CreatedAt</code> без <code>ThenBy(p =&gt; p.Id)</code> даёт плавающий порядок. Нужен Keyset cursor + Dapper/<code>AsNoTracking().Select(...)</code>.</li>
+                <li><strong>OOM + table lock при очистке Outbox:</strong> <code>ToListAsync()</code> загрузит миллионы строк в оперативную память и попытается удалить их в одной гигантской транзакции.</li>
+                <li><strong>Конкуренция 3 реплик воркера:</strong> все 3 реплики одновременно попытаются удалить одни и те же строки → <code>DbUpdateConcurrencyException</code> и дедлоки. Нужен батчевый SQL <code>DELETE ... WHERE id IN (SELECT id ... LIMIT 500 FOR UPDATE SKIP LOCKED)</code>.</li>
+                <li><strong>Нет <code>try/catch</code> внутри <code>while</code>:</strong> одно временное моргание БД убьёт <code>BackgroundService</code> навсегда (в .NET 6+ необработанное исключение в BackgroundService останавливает весь хост!).</li>
+              </ol>
+            </div>
+          </details>
+        </div>
+
+        <!-- CR 4 -->
+        <div class="reveal-box">
+          <span class="pill pill-purple">Code Review #4 · Async, Caching &amp; HttpClient</span>
+          <h3 style="margin-top:6px;">Кэширование витрины и обмен токенов в BFF</h3>
+          <div class="code-block">
+            <div class="code-header"><span>StorefrontClient.cs (найди 4 проблемы)</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>public async Task&lt;string&gt; GetCatalogJsonAsync(string key)
+{
+    var cached = _redis.GetDatabase().StringGet(key);
+    if (cached.HasValue) return cached.ToString();
+
+    using var http = new HttpClient();
+    var json = await http.GetStringAsync("http://catalog-api:8080/products");
+    _redis.GetDatabase().StringSet(key, json, TimeSpan.FromMinutes(5));
+    return json;
+}</code></pre>
+          </div>
+          <details class="reveal-details">
+            <summary>Показать разбор (4 бага)</summary>
+            <div class="reveal-body">
+              <ol>
+                <li><strong>Sync-over-async (<code>StringGet</code> / <code>StringSet</code>):</strong> блокирует потоки ThreadPool ASP.NET Core на сетевом I/O к Redis → ThreadPool Starvation! Нужны <code>StringGetAsync</code> / <code>StringSetAsync</code>.</li>
+                <li><strong><code>using var http = new HttpClient()</code> на каждый cache miss:</strong> Socket Exhaustion (порты в <code>TIME_WAIT</code>) и отсутствие таймаутов/Circuit Breaker/Retry Budget.</li>
+                <li><strong>Cache Stampede + падение без Fail-Open:</strong> при протухании ключа 1000 запросов одновременно ударят в Catalog (нет <strong>Single-Flight</strong> и TTL Jitter); а если Redis недоступен — метод кинет <code>RedisConnectionException</code> (500) вместо fail-open чтения каталога.</li>
+                <li><strong>Нет <code>CancellationToken</code></strong> и используется REST вместо внутреннего gRPC <code>:8081</code>.</li>
+              </ol>
+            </div>
+          </details>
+        </div>
+
+        <!-- CR 5 -->
+        <div class="reveal-box">
+          <span class="pill pill-cyan">Code Review #5 · gRPC Error Boundary &amp; Security</span>
+          <h3 style="margin-top:6px;">Перевод ошибок gRPC в HTTP в Storefront</h3>
+          <div class="code-block">
+            <div class="code-header"><span>OrderEndpoint.cs (найди 3 проблемы)</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>try
+{
+    var resp = await grpcClient.CheckoutAsync(req);
+    return Results.Ok(resp);
+}
+catch (RpcException ex)
+{
+    return Results.Problem(
+        statusCode: ex.StatusCode == StatusCode.InvalidArgument ? 400 : 500,
+        title: ex.StatusCode.ToString(),
+        detail: ex.Status.Detail);
+}</code></pre>
+          </div>
+          <details class="reveal-details">
+            <summary>Показать разбор (3 бага)</summary>
+            <div class="reveal-body">
+              <ol>
+                <li><strong>Утечка внутренних деталей (<code>detail: ex.Status.Detail</code>):</strong> наружу в браузер могут утечь внутренние ошибки SQL, имена сервисов и stack traces.</li>
+                <li><strong>Нет парсинга <code>google.rpc.Status</code> (<code>ErrorInfo</code> + <code>BadRequest</code>) и белого списка:</strong> все доменные конфликты (<code>cart_version_conflict</code>, <code>price_changed</code>, <code>idempotency_key_reused</code>) свалятся в <code>500</code>, а неизвестные ошибки нужно закрывать безопасным <code>502 bad_gateway</code>.</li>
+                <li><strong>Нет gRPC deadline (<code>CallOptions(deadline: ...)</code>) и <code>CancellationToken</code>:</strong> зависший апстрим будет держать соединение бесконечно.</li>
+              </ol>
+            </div>
+          </details>
+        </div>
+
+        <!-- CR 6 -->
+        <div class="reveal-box">
+          <span class="pill pill-green">Code Review #6 · Distributed Lock / Inventory Oversell</span>
+          <h3 style="margin-top:6px;">Резервирование остатка на складе</h3>
+          <div class="code-block">
+            <div class="code-header"><span>InventoryRepository.cs (найди 3 проблемы)</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>public async Task&lt;bool&gt; ReserveAsync(Guid productId, int qty, CancellationToken ct)
+{
+    var stock = await _db.Stocks.FirstOrDefaultAsync(x =&gt; x.ProductId == productId, ct);
+    if (stock is null || stock.Available &lt; qty) return false;
+
+    stock.Available -= qty;
+    stock.Reserved += qty;
+    await _db.SaveChangesAsync(ct);
+    return true;
+}</code></pre>
+          </div>
+          <details class="reveal-details">
+            <summary>Показать разбор (3 бага)</summary>
+            <div class="reveal-body">
+              <ol>
+                <li><strong>Классический Lost Update / Overselling (TOCTOU):</strong> два параллельных запроса читают <code>Available = 1</code>, оба проходят <code>if</code>, оба вычитают <code>1</code> и оба возвращают <code>true</code> — продали один товар дважды!</li>
+                <li><strong>Правильное решение:</strong> либо атомарный условный SQL <code>UPDATE stocks SET available = available - @qty, reserved = reserved + @qty WHERE product_id = @id AND available &gt;= @qty</code> (проверяем <code>rowsAffected == 1</code>), либо <code>SELECT ... FOR UPDATE</code>, либо Optimistic Concurrency (<code>xmin</code>/<code>Version</code> + retry).</li>
+                <li><strong>Нет идемпотентности по <code>order_id</code>:</strong> при повторной доставке сообщения из Kafka (At-Least-Once) сток спишется дважды! Нужна таблица резервов с <code>UNIQUE (order_id, product_id)</code> в той же транзакции.</li>
+              </ol>
+            </div>
+          </details>
+        </div>
+
+        <!-- ==================== SECTION 2: INCIDENTS ==================== -->
+        <h2 id="incidents">2. Incident Troubleshooting: 5 сценариев «Прод горит, твои действия?»</h2>
+        <p class="muted">Интервьюер оценивает системность мышления: <strong>(1) Смягчить удар / локализовать blast radius → (2) Диагностика по метрикам/трейсам/логам → (3) Root cause → (4) Долгосрочный фикс + guardrail</strong>.</p>
+
+        <div class="reveal-box">
+          <span class="pill pill-red">Инцидент #1</span>
+          <h3 style="margin-top:6px;">В 14:00 (распродажа) P99 Checkout вырос с 90 мс до 8 секунд, в логах Order — <code>TimeoutException: The connection pool has been exhausted</code></h3>
+          <details class="reveal-details">
+            <summary>Показать план расследования</summary>
+            <div class="reveal-body">
+            <ol>
+              <li><strong>Метрики и трейсы (1–2 мин):</strong> смотрю Grafana (RED/USE): вырос ли RPS или время ответа одного из апстримов (Catalog)? Открываю медленный trace по <code>traceparent</code> — вижу, что внутри спана БД-транзакции Order висит долгий вызов или lock wait.</li>
+              <li><strong>Проверка PostgreSQL:</strong> запрос к <code>pg_stat_activity</code> (сколько соединений в состоянии <code>idle in transaction</code> или <code>active</code> + <code>wait_event_type = Lock</code>).</li>
+              <li><strong>Типичные причины:</strong> (а) сетевой вызов просочился внутрь транзакции БД (нарушен 3-фазный паттерн), (б) забыли индекс и начался Seq Scan под блокировкой, (в) <code>MaxPoolSize</code> слишком мал или воркеры съели пул API.</li>
+              <li><strong>Смягчение и фикс:</strong> включить/ужесточить <code>BffConcurrencyLimiter</code> и Rate Limit <code>strict-write</code>, вынести I/O из транзакции, разделить пулы API/Workers и Primary/ReadReplica, добавить <code>statement_timeout</code> и <code>idle_in_transaction_session_timeout</code> в PostgreSQL.</li>
+            </ol>
+            </div>
+          </details>
+        </div>
+
+        <div class="reveal-box">
+          <span class="pill pill-amber">Инцидент #2</span>
+          <h3 style="margin-top:6px;">В продакшене полностью упал кластер Redis. Что должно произойти и как понять, что всё настроено правильно?</h3>
+          <details class="reveal-details">
+            <summary>Показать план расследования</summary>
+            <div class="reveal-body">
+            <ol>
+              <li><strong>Ожидаемое поведение в ProductsFlow:</strong>
+                <ul>
+                  <li><code>/api/web/v1</code> (авторизованные Web-сессии) отдают честный <code>503 Service Unavailable</code>.</li>
+                  <li><code>/api/ios/v1</code> продолжает работать на 100% (Bearer JWT проверяется локально по кэшированному JWKS).</li>
+                  <li>Публичный каталог работает <strong>fail-open</strong> (обходит Redis, но защищён Single-Flight + Bulkhead).</li>
+                  <li><code>/health/ready</code> отдаёт <code>200 OK</code> (<code>degraded</code>), Kubernetes <strong>НЕ</strong> убивает и <strong>НЕ</strong> выводит поды <code>Storefront</code> из балансировки!</li>
+                </ul>
+              </li>
+              <li><strong>На что смотреть срочно:</strong> нагрузка на <code>Catalog</code> выросла (нет L2-кэша) — слежу за CPU/P99 Catalog, срабатыванием <code>BffConcurrencyLimiter</code> и HPA. Параллельно поднимаю Redis (failover Sentinel/Cluster).</li>
+            </ol>
+            </div>
+          </details>
+        </div>
+
+        <div class="reveal-box">
+          <span class="pill pill-purple">Инцидент #3</span>
+          <h3 style="margin-top:6px;">После релиза поды <code>Catalog.ProjectionWorker</code> получают <code>OOMKilled (Exit Code 137)</code> каждые 20 минут</h3>
+          <details class="reveal-details">
+            <summary>Показать план расследования</summary>
+            <div class="reveal-body">
+            <ol>
+              <li><strong>Проверяю графики памяти (Grafana / OTel):</strong> растёт ли managed heap (Gen2 / LOH) или нативная память (RSS &gt;&gt; GC Heap)?</li>
+              <li><strong>Проверяю настройки GC в контейнере:</strong> заданы ли <code>DOTNET_GCHeapHardLimitPercent=0x4B</code> (75% в hex!) и <code>DOTNET_GCDynamicAdaptationMode=1</code> (DATAS)? Без них Server GC на многоядерной ноде легко пробивает cgroup limit.</li>
+              <li><strong>Диагностика утечки:</strong> снимаю два снапшота через <code>dotnet-gcdump collect</code> с интервалом 5 минут и сравниваю дифф — ищу неограниченный <code>ConcurrentDictionary</code>/кэш, забытый <code>AsNoTracking()</code> в EF Core (Change Tracker пухнет в длинном скоупе), огромные массивы в LOH или утечку <code>MemoryStream</code>/<code>DbContext</code>.</li>
+              <li><strong>Фикс:</strong> ограничить размер батча проекций, создавать <code>CreateAsyncScope()</code> на каждый батч, добавить guardrail-тест на GC env vars.</li>
+            </ol>
+            </div>
+          </details>
+        </div>
+
+        <div class="reveal-box">
+          <span class="pill pill-cyan">Инцидент #4</span>
+          <h3 style="margin-top:6px;">Сотруднику сняли роль <code>Admin</code> в Identity, но он ещё 4 минуты мог редактировать товары в Catalog</h3>
+          <details class="reveal-details">
+            <summary>Показать план расследования</summary>
+            <div class="reveal-body">
+            <ol>
+              <li><strong>Две вероятные причины:</strong> (а) JWT Access Token живёт 5 минут, и сервис доверял только claims внутри JWT без проверки статуса деактивации/кэша; (б) сломался канал кросс-под инвалидации L1-кэша (PostgreSQL <code>LISTEN/NOTIFY</code> отвалился на части подов после сетевого моргания и не сбросил локальный кэш при реконнекте).</li>
+              <li><strong>Диагностика:</strong> проверяю метрики и логи фонового слушателя <code>LISTEN/NOTIFY</code>, наличие <code>pg_notify</code> в транзакции смены роли, и отзыв сессий в Keycloak.</li>
+              <li><strong>Фикс:</strong> при переподключении <code>LISTEN</code> обязательно делать полный <code>Clear()</code> локального L1-кэша, держать короткий fallback TTL (например, 30–60с) и для критичных админ-операций использовать барьерную деактивацию + отзыв refresh/web-сессий.</li>
+            </ol>
+            </div>
+          </details>
+        </div>
+
+        <div class="reveal-box">
+          <span class="pill pill-green">Инцидент #5</span>
+          <h3 style="margin-top:6px;">Задержка в <code>Catalog</code> вызвала лавину 503 на всём <code>Storefront</code>, а таблица <code>outbox_messages</code> выросла до 120 ГБ</h3>
+          <details class="reveal-details">
+            <summary>Показать план расследования</summary>
+            <div class="reveal-body">
+            <ol>
+              <li><strong>Причина каскада:</strong> неограниченные ретраи создали Retry Storm, а отсутствие Bulkhead-изоляции позволило медленному Catalog забить все потоки Storefront. Фикс: <code>BffRetryBudget (5%)</code> + <code>Circuit Breaker</code> + отдельный <code>BffConcurrencyLimiter</code> на каждый апстрим.</li>
+              <li><strong>Почему нельзя делать <code>DELETE FROM outbox_messages</code> на 120 ГБ:</strong> заблокирует таблицу, забьёт WAL/репликацию и положит прод.</li>
+              <li><strong>Правильная чистка 120 ГБ:</strong> (1) проверить, работает ли <code>OutboxRetentionCleanupService</code> и почему он встал; (2) чистить малыми батчами (<code>LIMIT 1000 FOR UPDATE SKIP LOCKED</code>) с троттлингом; (3) чтобы реально вернуть место на диск ОС без долгого <code>VACUUM FULL</code> (который берёт <code>ACCESS EXCLUSIVE LOCK</code>!), использовать <code>pg_repack</code> или переключиться на новую партиционированную таблицу.</li>
+            </ol>
+            </div>
+          </details>
+        </div>
+
+        <!-- ==================== SECTION 3: STAR ==================== -->
+        <h2 id="star">3. Behavioral &amp; Architecture Review: 5 готовых STAR-историй из ProductsFlow</h2>
+        <p class="muted">Метод <strong>STAR</strong> (Situation → Task → Action → Result) позволяет отвечать на поведенческие вопросы чётко за 2 минуты без «воды».</p>
+
+        <div class="card">
+          <span class="pill pill-purple">STAR #1 · «Расскажите про самую сложную оптимизацию производительности»</span>
+          <div class="star-grid">
+            <div class="star-cell"><strong>Situation</strong>В <code>Order</code> Checkout держал PostgreSQL-транзакцию открытой на время сетевого запроса цен в <code>Catalog</code>, а витрина использовала <code>OFFSET</code> и один пул БД.</div>
+            <div class="star-cell"><strong>Task</strong>Подготовить платформу к высоким нагрузкам (Highload P0–P4) без исчерпания пулов БД и деградации P99.</div>
+            <div class="star-cell"><strong>Action</strong>Перевёл Checkout на 3-фазную схему вне транзакции с <code>cart_version</code> + HMAC идемпотентностью, внедрил Keyset-пагинацию, R/W split на Read-Replica и <code>SKIP LOCKED</code> для очередей.</div>
+            <div class="star-cell"><strong>Result</strong>Время удержания БД-транзакции упало с сотен мс до ~3–5 мс, пул соединений освободился в десятки раз, а <code>k6</code>-гейты подтвердили стабильный P99.</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <span class="pill pill-blue">STAR #2 · «Как вы обеспечивали безопасность и отказоустойчивость на публичном API?»</span>
+          <div class="star-grid">
+            <div class="star-cell"><strong>Situation</strong>Нужно было вывести Web SPA и iOS-приложение на единый периметр, не передавая OAuth-токены в браузер и не допуская атаки Confused Deputy.</div>
+            <div class="star-cell"><strong>Task</strong>Спроектировать <code>Storefront</code> по строгой спецификации с изоляцией каналов Web/iOS и защитой от отказа Redis.</div>
+            <div class="star-cell"><strong>Action</strong>Разделил <code>/api/web/v1</code> (AES-256-GCM Redis + <code>__Host-</code> cookie + CSRF) и <code>/api/ios/v1</code> (Bearer JWT), внедрил Keycloak Token Exchange V2, белый список <code>google.rpc.Status</code> и 5% Retry Budget.</div>
+            <div class="star-cell"><strong>Result</strong>При полном падении Redis Web честно отдаёт 503, а iOS и публичный каталог продолжают работать без рестартов подов (проверено Testcontainers).</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <span class="pill pill-green">STAR #3 · «Как вы предотвращаете деградацию архитектуры и техдолг в большой кодовой базе?»</span>
+          <div class="star-grid">
+            <div class="star-cell"><strong>Situation</strong>В решении 95 проектов и 20+ хостов — вручную на ревью легко пропустить Captive Dependency, порядок middleware или забытые настройки GC в Dockerfile.</div>
+            <div class="star-cell"><strong>Task</strong>Сделать архитектурные и highload-требования автоматически проверяемыми на каждом коммите.</div>
+            <div class="star-cell"><strong>Action</strong>Внедрил Architecture Guardrails (рефлексия зависимостей слоёв, <code>ValidateOnBuild</code> всех хостов, проверки Helm/Dockerfile/Keycloak/ReadReplica) и строгую сборку <code>-warnaserror</code>.</div>
+            <div class="star-cell"><strong>Result</strong>461 быстрый тест без Docker за секунды ловит любые регрессии архитектуры и конфигов ещё до этапа Staging; сборка стабильно проходит с 0 warnings.</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <span class="pill pill-amber">STAR #4 · «Расскажите про сложный баг при масштабировании в 2+ реплики»</span>
+          <div class="star-grid">
+            <div class="star-cell"><strong>Situation</strong>В сервисе <code>Support</code> приём сообщений Telegram работал через long-polling (<code>getUpdates</code>), что жёстко ограничивало сервис одной репликой (иначе 409 Conflict).</div>
+            <div class="star-cell"><strong>Task</strong>Обеспечить горизонтальное масштабирование и zero-downtime деплой для Telegram-интеграции.</div>
+            <div class="star-cell"><strong>Action</strong>Перевёл приём на Webhook + идемпотентную таблицу-очередь <code>support.telegram_webhook_updates</code> с <code>UNIQUE(update_id)</code> и параллельный разбор воркерами через <code>FOR UPDATE SKIP LOCKED</code>.</div>
+            <div class="star-cell"><strong>Result</strong><code>Support</code> теперь безопасно масштабируется на 2+ реплики с HPA/PDB без потери и дублирования обращений пользователей.</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <span class="pill pill-cyan">STAR #5 · «Пример осознанного компромисса / отказа от оверинжиниринга»</span>
+          <div class="star-grid">
+            <div class="star-cell"><strong>Situation</strong>Для кросс-под инвалидации кэша прав <code>Identity</code> в <code>Catalog</code> обсуждалось внедрение отдельной шины синхронизации кэшей.</div>
+            <div class="star-cell"><strong>Task</strong>Получить миллисекундную инвалидацию L1-кэша на всех подах без усложнения инфраструктуры.</div>
+            <div class="star-cell"><strong>Action</strong>Использовал встроенный PostgreSQL <code>LISTEN/NOTIFY</code> в той же транзакции обновления прав + короткий fallback TTL и сброс L1 при реконнекте.</div>
+            <div class="star-cell"><strong>Result</strong>Микросекундные локальные чтения, мгновенный отзыв прав на всех подах и ноль лишних зависимостей в кластере.</div>
+          </div>
+        </div>
+
+        <!-- ==================== SECTION 4: MOCK INTERVIEW EXAM (15 Qs) ==================== -->
+        <h2 id="mock-exam">4. Mock Interview Exam: 15 сценарных вопросов уровня Senior / Staff</h2>
+        <p class="muted">Пройди этот экзамен без подсказок. Цель для уверенного Senior-интервью — минимум <strong>13 из 15</strong>.</p>
+        <div class="quiz-header-row">
+          <div class="callout tabular" id="quizScore" style="font-weight:640;margin:0;flex:1;">Результат: ответьте на вопросы ниже (0 из 15)</div>
+          <button type="button" class="btn" id="quizReset">Сбросить экзамен</button>
+        </div>
+
+        <div class="quiz-q">
+          <strong>1. В <code>Order</code> при 400 Checkout RPS средняя длительность БД-транзакции — 250 мс (внутри затесался HTTP-вызов). Сколько примерно активных соединений БД нужно по закону Литтла?</strong>
+          <div class="quiz-options">
+            <button type="button" class="quiz-opt" data-correct="false">Около 10 соединений</button>
+            <button type="button" class="quiz-opt" data-correct="true">Около 100 соединений (<code>400 × 0.25 = 100</code>)</button>
+            <button type="button" class="quiz-opt" data-correct="false">Около 1600 соединений</button>
+          </div>
+          <div class="quiz-explain"><strong>Верно:</strong> По закону Литтла <code>L = λ · W = 400 × 0.25 = 100</code>. Стоит апстриму замедлиться до 1 сек — потребуется 400 соединений, и пул рухнет. В 3-фазной схеме (4 мс транзакции) нужно всего <code>400 × 0.004 ≈ 2</code> соединения!</div>
+        </div>
+
+        <div class="quiz-q">
+          <strong>2. В Kubernetes стандартный <code>Service (ClusterIP)</code> проксирует внутренний gRPC (HTTP/2) от 2 подов <code>Storefront</code> к 6 подам <code>Catalog</code>. Почему нагрузка может лечь только на 2 из 6 подов Catalog?</strong>
+          <div class="quiz-options">
+            <button type="button" class="quiz-opt" data-correct="true">Потому что ClusterIP балансирует на L4 (TCP), а HTTP/2 мультиплексирует все RPC в одно долгоживущее TCP-соединение.</button>
+            <button type="button" class="quiz-opt" data-correct="false">Потому что Protobuf не поддерживает более 2 подов.</button>
+            <button type="button" class="quiz-opt" data-correct="false">Потому что Kubernetes HPA не работает с портом 8081.</button>
+          </div>
+          <div class="quiz-explain"><strong>Верно:</strong> Классический Senior-вопрос! Решается через L7 proxy (Envoy/service mesh), клиентскую балансировку поверх Headless Service (<code>dns:///</code> round-robin) или периодическую ротацию <code>PooledConnectionLifetime</code> + <code>EnableMultipleHttp2Connections</code>.</div>
+        </div>
+
+        <div class="quiz-q">
+          <strong>3. В <code>BackgroundService</code> (Singleton) напрямую заинжектили <code>OrderDbContext</code> (Scoped). Что произойдёт при включённом <code>ValidateScopes = true</code>?</strong>
+          <div class="quiz-options">
+            <button type="button" class="quiz-opt" data-correct="false">ASP.NET Core молча сделает DbContext Singleton-ом.</button>
+            <button type="button" class="quiz-opt" data-correct="true">Приложение упадёт fail-fast при старте с <code>InvalidOperationException</code> (Cannot consume scoped service from singleton).</button>
+            <button type="button" class="quiz-opt" data-correct="false">Будет работать без ошибок, но медленнее.</button>
+          </div>
+          <div class="quiz-explain"><strong>Верно:</strong> <code>ValidateScopes + ValidateOnBuild</code> гарантируют обнаружение Captive Dependency ещё на этапе запуска (и в DI-тестах), до попадания в продакшен.</div>
+        </div>
+
+        <div class="quiz-q">
+          <strong>4. Зачем при шифровании Web-сессии AES-256-GCM в Redis передавать <code>session_id</code> в качестве AAD (Associated Authenticated Data)?</strong>
+          <div class="quiz-options">
+            <button type="button" class="quiz-opt" data-correct="false">Чтобы уменьшить размер шифротекста в 2 раза.</button>
+            <button type="button" class="quiz-opt" data-correct="true">Чтобы криптографически привязать шифротекст к конкретному ключу сессии и не дать злоумышленнику в Redis подменить значение одной сессии шифротекстом другой.</button>
+            <button type="button" class="quiz-opt" data-correct="false">Чтобы не генерировать случайный Nonce.</button>
+          </div>
+          <div class="quiz-explain"><strong>Верно:</strong> AAD включается в расчёт auth tag GCM. Попытка скопировать зашифрованную сессию админа под свой <code>session_id</code> приведёт к ошибке аутентификации тега.</div>
+        </div>
+
+        <div class="quiz-q">
+          <strong>5. Какой SQL-запрос корректно защищает от Overselling (гонки двух покупателей за последний товар) на уровне <code>Read Committed</code>?</strong>
+          <div class="quiz-options">
+            <button type="button" class="quiz-opt" data-correct="false"><code>SELECT available FROM stocks WHERE id=@id</code>, проверка в C#, затем <code>UPDATE stocks SET available = @newVal WHERE id=@id</code>.</button>
+            <button type="button" class="quiz-opt" data-correct="true"><code>UPDATE stocks SET available = available - @qty WHERE id=@id AND available &gt;= @qty</code> с проверкой <code>rowsAffected == 1</code>.</button>
+            <button type="button" class="quiz-opt" data-correct="false">Добавить <code>AsNoTracking()</code> в EF Core.</button>
+          </div>
+          <div class="quiz-explain"><strong>Верно:</strong> Атомарный условный <code>UPDATE</code> берёт row-level lock и перепроверяет предикат <code>available &gt;= @qty</code> уже на актуальной версии строки (PostgreSQL EPQ), исключая lost update.</div>
+        </div>
+
+        <div class="quiz-q">
+          <strong>6. Почему добавление проверки доступности PostgreSQL в <code>livenessProbe</code> Kubernetes — опасный антипаттерн?</strong>
+          <div class="quiz-options">
+            <button type="button" class="quiz-opt" data-correct="true">Кратковременное моргание БД вызовет массовый рестарт всех подов (CrashLoopBackOff) и холодную прогревку, усугубив аварию.</button>
+            <button type="button" class="quiz-opt" data-correct="false">Потому что <code>livenessProbe</code> не поддерживает HTTP.</button>
+            <button type="button" class="quiz-opt" data-correct="false">Потому что Kubernetes запускает liveness только 1 раз при старте.</button>
+          </div>
+          <div class="quiz-explain"><strong>Верно:</strong> <code>liveness</code> проверяет только «живость» самого процесса; зависимость от БД/внешних сервисов относится к <code>readiness</code> (а опциональный Redis — вообще <code>200 degraded</code>).</div>
+        </div>
+
+        <div class="quiz-q">
+          <strong>7. При очистке таблицы Outbox в PostgreSQL выполнили <code>DELETE FROM outbox WHERE created_at &lt; now() - interval '7 days'</code> на 20 млн строк. Что пойдёт не так?</strong>
+          <div class="quiz-options">
+            <button type="button" class="quiz-opt" data-correct="false">PostgreSQL сам разобьёт запрос на батчи по 500 строк.</button>
+            <button type="button" class="quiz-opt" data-correct="true">Долгая транзакция с массовыми блокировками, огромный всплеск WAL/replication lag и сильный table/index bloat.</button>
+            <button type="button" class="quiz-opt" data-correct="false">Ничего страшного, DELETE в PostgreSQL мгновенный.</button>
+          </div>
+          <div class="quiz-explain"><strong>Верно:</strong> Очистку нужно делать либо короткими батчами через <code>FOR UPDATE SKIP LOCKED</code> (как в P4.1), либо удалением партиций (<code>DROP TABLE</code>).</div>
+        </div>
+
+        <div class="quiz-q">
+          <strong>8. В чём критическая разница между <code>pg_notify()</code> внутри транзакции PostgreSQL и <code>PUBLISH</code> в Redis Pub/Sub?</strong>
+          <div class="quiz-options">
+            <button type="button" class="quiz-opt" data-correct="true"><code>pg_notify()</code> доставляется подписчикам строго после успешного <code>COMMIT</code> (при <code>ROLLBACK</code> оно отменяется), а Redis <code>PUBLISH</code> уходит немедленно.</button>
+            <button type="button" class="quiz-opt" data-correct="false"><code>pg_notify()</code> хранит историю сообщений 30 дней.</button>
+            <button type="button" class="quiz-opt" data-correct="false">Разницы нет.</button>
+          </div>
+          <div class="quiz-explain"><strong>Верно:</strong> Транзакционная привязка <code>pg_notify</code> исключает гонку, когда подписчик получил уведомление до коммита и успел закэшировать старые данные обратно.</div>
+        </div>
+
+        <div class="quiz-q">
+          <strong>9. В MassTransit Order Saga шаг <code>AllocateStock</code> является точкой невозврата (Pivot Transaction). Что делать, если последующий шаг <code>CapturePayment</code> упал из-за таймаута шлюза?</strong>
+          <div class="quiz-options">
+            <button type="button" class="quiz-opt" data-correct="false">Удалить заказ из базы данных.</button>
+            <button type="button" class="quiz-opt" data-correct="true">Повторять идемпотентный <code>CapturePayment</code> (retriable шаг с backoff/DLQ и алертом оператора), а не откатывать уже зафиксированную отгрузку молча.</button>
+            <button type="button" class="quiz-opt" data-correct="false">Ответить пользователю 200 OK и забыть про оплату.</button>
+          </div>
+          <div class="quiz-explain"><strong>Верно:</strong> По теории саг все шаги ДО Pivot Transaction компенсируемые, а шаги ПОСЛЕ Pivot — строго retriable (должны быть дожаты до успеха с идемпотентным ключом).</div>
+        </div>
+
+        <div class="quiz-q">
+          <strong>10. Что произойдёт, если в <code>ForwardedHeadersOptions</code> вызвать <code>KnownNetworks.Clear()</code> и <code>KnownProxies.Clear()</code> на публичном API?</strong>
+          <div class="quiz-options">
+            <button type="button" class="quiz-opt" data-correct="false">Заголовки прокси перестанут обрабатываться.</button>
+            <button type="button" class="quiz-opt" data-correct="true">API начнёт доверять <code>X-Forwarded-For</code> от любого клиента в интернете — атакующий сможет спуфить IP и обходить Rate Limiting.</button>
+            <button type="button" class="quiz-opt" data-correct="false">Включится автоматический mTLS.</button>
+          </div>
+          <div class="quiz-explain"><strong>Верно:</strong> Очищать списки доверенных прокси в продакшене нельзя! Нужно явно указывать CIDR подсети балансировщика/Ingress и <code>ForwardLimit</code>.</div>
+        </div>
+
+        <div class="quiz-q">
+          <strong>11. В Kafka-топике <code>orders.events</code> 6 партиций, а в consumer group подняли 10 подов. Сколько подов будут реально обрабатывать сообщения?</strong>
+          <div class="quiz-options">
+            <button type="button" class="quiz-opt" data-correct="false">Все 10 равномерно.</button>
+            <button type="button" class="quiz-opt" data-correct="true">Ровно 6 подов; оставшиеся 4 будут простаивать в горячем резерве (idle).</button>
+            <button type="button" class="quiz-opt" data-correct="false">Только 1 лидер-под.</button>
+          </div>
+          <div class="quiz-explain"><strong>Верно:</strong> Одну партицию в рамках одной Consumer Group читает не более одного consumer-а. Поэтому число партиций задаёт верхний предел горизонтального параллелизма группы.</div>
+        </div>
+
+        <div class="quiz-q">
+          <strong>12. Почему в <code>ProductsFlow</code> для вызова <code>Catalog</code> из <code>Order</code> используется Token Exchange V2 (<code>order-api → catalog-checkout</code>), а не просто прокидывается исходный JWT пользователя?</strong>
+          <div class="quiz-options">
+            <button type="button" class="quiz-opt" data-correct="true">Чтобы ограничить аудиторию (<code>aud</code>) каждого токена и исключить атаку Confused Deputy при компрометации промежуточного сервиса.</button>
+            <button type="button" class="quiz-opt" data-correct="false">Потому что gRPC не умеет передавать заголовок <code>Authorization</code>.</button>
+            <button type="button" class="quiz-opt" data-correct="false">Потому что JWT шифруется разными ключами в каждом сервисе.</button>
+          </div>
+          <div class="quiz-explain"><strong>Верно:</strong> Zero-Trust принцип наименьших привилегий: токен с <code>aud: order-api</code> не будет принят в <code>Catalog</code>, пока <code>Order</code> не обменяет его на узкий токен <code>aud: catalog-checkout</code>.</div>
+        </div>
+
+        <div class="quiz-q">
+          <strong>13. Почему нельзя использовать <code>CREATE INDEX idx_foo ON big_table(col)</code> (без <code>CONCURRENTLY</code>) в Zero-Downtime миграции PostgreSQL?</strong>
+          <div class="quiz-options">
+            <button type="button" class="quiz-opt" data-correct="false">Без <code>CONCURRENTLY</code> индекс получится невалидным.</button>
+            <button type="button" class="quiz-opt" data-correct="true">Обычный <code>CREATE INDEX</code> берёт <code>SHARE</code> lock и блокирует все <code>INSERT/UPDATE/DELETE</code> в таблицу на всё время построения индекса.</button>
+            <button type="button" class="quiz-opt" data-correct="false">Обычный <code>CREATE INDEX</code> работает только на пустых таблицах.</button>
+          </div>
+          <div class="quiz-explain"><strong>Верно:</strong> <code>CREATE INDEX CONCURRENTLY</code> строит индекс в 2 прохода без блокировки записей (нюанс: его нельзя запускать внутри блока <code>BEGIN ... COMMIT</code>).</div>
+        </div>
+
+        <div class="quiz-q">
+          <strong>14. В контейнере с лимитом 1 ГБ RAM администратор по ошибке указал <code>DOTNET_GCHeapHardLimitPercent=75</code> (в десятичной, а не <code>0x4B</code>). Что произойдёт?</strong>
+          <div class="quiz-options">
+            <button type="button" class="quiz-opt" data-correct="false">.NET ограничит кучу 75% (750 МБ).</button>
+            <button type="button" class="quiz-opt" data-correct="true">.NET проинтерпретирует <code>75</code> как hex <code>0x75 = 117%</code> (некорректный процент &gt; 100%) и проигнорирует/отклонит лимит.</button>
+            <button type="button" class="quiz-opt" data-correct="false">.NET ограничит кучу 75 МБ.</button>
+          </div>
+          <div class="quiz-explain"><strong>Верно:</strong> Все числовые переменные <code>DOTNET_GCHeapHardLimit*</code> читаются в <strong>hex</strong>: <code>0x4B = 75%</code>, <code>0x50 = 80%</code>. Именно поэтому в ProductsFlow это проверяется тестом!</div>
+        </div>
+
+        <div class="quiz-q">
+          <strong>15. Клиент 5 секунд назад создал заказ (<code>POST /checkout</code> → 201) и сразу открыл страницу заказа (<code>GET /orders/{id}</code>), но получил <code>404 Not Found</code>. Какая самая частая причина в highload-архитектуре с Read-Replica?</strong>
+          <div class="quiz-options">
+            <button type="button" class="quiz-opt" data-correct="true"><code>GET</code> пошёл на асинхронную Read-Replica, которая отстала от Primary (Replication Lag — нарушен Read-Your-Writes).</button>
+            <button type="button" class="quiz-opt" data-correct="false">Сработал <code>BffRetryBudget</code>.</button>
+            <button type="button" class="quiz-opt" data-correct="false">Keyset-пагинация скрыла заказ.</button>
+          </div>
+          <div class="quiz-explain"><strong>Верно:</strong> Критичные чтения сразу после мутации (как <code>GET /checkout-result</code>) нужно направлять на Primary или возвращать нужный DTO прямо в ответе команды.</div>
+        </div>
+
+        <div class="chapter-footer">
+          <a class="btn" href="interview-system-design.html">← Глава 15: System Design и Pitch</a>
+          <a class="btn btn-primary" href="index.html">На главную</a>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

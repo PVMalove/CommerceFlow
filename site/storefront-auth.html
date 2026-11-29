@@ -3,26 +3,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Storefront API, gRPC Rich Errors и Keycloak — ProductsFlow Academy</title>
+  <meta name="color-scheme" content="dark light" />
+  <title>Storefront API, gRPC Rich Errors и Keycloak — ProductsFlow</title>
   <link rel="stylesheet" href="assets/styles.css" />
 </head>
 <body data-page="storefront-auth">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:10px;">
-      <button type="button" class="btn menu-toggle" id="menuToggle">☰ Меню</button>
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
       <a class="brand" href="index.html">
         <span class="brand-logo">PF</span>
-        <span>ProductsFlow Academy</span>
-        <span class="brand-sub">Глава 5</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">19 · Storefront</span>
       </a>
     </div>
     <div class="topbar-actions">
       <div class="search-box">
-        <span class="search-icon">⌕</span>
-        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по темам (Ctrl+K)..." autocomplete="off" />
-        <div class="search-results" id="searchResults"></div>
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
       </div>
-      <button type="button" class="btn" id="themeToggle">◐ Тема</button>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
     </div>
   </header>
 
@@ -31,12 +30,12 @@
       <nav id="sidebarNav"></nav>
     </aside>
 
-    <main class="main">
+    <main class="main" id="main-content">
       <div class="content">
         <section class="hero">
-          <div class="hero-eyebrow">Глава 5 · Клиентский периметр, безопасность и gRPC</div>
+          <div class="hero-eyebrow">Глава 09 · Клиентский периметр, безопасность и gRPC</div>
           <h1>Storefront API, OIDC PKCE, Token Exchange V2, gRPC Rich Errors и Checkout v2</h1>
-          <p class="muted">
+          <p class="hero-lead">
             Как безопасно обслуживать браузер и мобильное приложение из одного сервиса <code>storefront-api</code>,
             почему токены нельзя хранить в <code>localStorage</code>, как изолировать аудитории через RFC 8693
             и как защитить оформление заказа от гонок цены и повторных списаний.
@@ -50,7 +49,21 @@
           </div>
         </section>
 
-        <h2 id="channels">1. Два канала в одном сервисе: Web vs iOS</h2>
+        <h2 id="channels">1. Теория BFF и два изолированных канала: Web vs iOS</h2>
+        <div class="theory-box">
+          <h4>Почему браузеру нельзя отдавать OAuth-токены (IETF OAuth 2.0 for Browser-Based Apps BCP)</h4>
+          <p>
+            Исторически SPA-приложения сохраняли Access/Refresh JWT в <code>localStorage</code> или <code>sessionStorage</code>.
+            Проблема в модели угроз браузера: <strong>любой JavaScript на странице</strong> (включая стороннюю библиотеку аналитики, рекламный скрипт или любую XSS-уязвимость)
+            имеет полный доступ к <code>localStorage</code> и может за 1 миллисекунду украсть Refresh Token, получив доступ к аккаунту пользователя на недели.
+          </p>
+          <ul>
+            <li><strong>BFF-паттерн (<code>Storefront</code>):</strong> OAuth-токены <em>вообще никогда не покидают серверный контур</em> — они хранятся зашифрованными в Redis. Браузер получает только непрозрачный идентификатор сессии в cookie <code>__Host-pf_session</code>.</li>
+            <li><strong>Префикс <code>__Host-</code> (RFC 6265bis):</strong> заставляет браузер принудительно требовать <code>Secure</code> (только HTTPS), <code>Path=/</code> и <strong>отсутствие атрибута <code>Domain</code></strong>. Это полностью блокирует атаку <em>Cookie Tossing</em> со скомпрометированного поддомена (например, <code>blog.example.com</code> не может подбросить cookie для <code>shop.example.com</code>).</li>
+            <li><strong>Defense-in-Depth от CSRF:</strong> <code>HttpOnly</code> защищает от XSS, но cookie браузер отправляет автоматически при запросах — поэтому на всех мутациях <code>/api/web/v1</code> действуют <em>три</em> рубежа защиты: <code>SameSite=Lax</code> + строгий белый список заголовка <code>Origin</code> + кастомный заголовок <code>X-CSRF-Token</code> (проверяемый через <code>FixedTimeEquals</code>).</li>
+            <li><strong>Почему iOS идёт другим каналом:</strong> нативное мобильное приложение хранит токены в аппаратном <strong>iOS Keychain</strong>, не подвержено браузерному XSS/CSRF и отправляет <code>Authorization: Bearer &lt;JWT&gt;</code> напрямую. Благодаря этому iOS валидируется локально по кэшированному JWKS <strong>вообще без обращения к Redis</strong>!</li>
+          </ul>
+        </div>
         <p>
           Вместо создания двух разных репозиториев или смешивания cookie и Bearer на одном URL, <strong>Storefront</strong>
           публикует два изолированных префикса с общим набором 13 клиентских маршрутов:
@@ -95,11 +108,21 @@
         </div>
 
         <h2 id="token-exchange">2. OIDC PKCE S256 и Keycloak Standard Token Exchange V2 (RFC 8693)</h2>
-        <p>
-          <strong>Почему нельзя пробрасывать один «супер-токен» во все микросервисы?</strong> Если токен покупателя содержит
-          сразу все аудитории (<code>order-api</code>, <code>catalog-api</code>, <code>identity-profile</code>), компрометация
-          одного сервиса позволяет ему вызывать все остальные от имени пользователя (проблема <em>Confused Deputy</em>).
-        </p>
+        <div class="theory-box">
+          <h4>Пошаговая механика Authorization Code + PKCE (S256)</h4>
+          <ol>
+            <li>На <code>GET /api/web/v1/auth/login</code> <code>Storefront</code> генерирует криптостойкие случайные значения: <code>state</code> (защита от Login CSRF), <code>nonce</code> (привязка <code>id_token</code> к сессии) и <code>code_verifier</code> (43–128 символов высокой энтропии), сохраняет их в зашифрованной временной записи в Redis и вычисляет <code>code_challenge = BASE64URL(SHA256(code_verifier))</code>.</li>
+            <li>Браузер перенаправляется в Keycloak <code>/authorize</code> с <code>code_challenge</code> и <code>code_challenge_method=S256</code>.</li>
+            <li>После входа Keycloak возвращает одноразовый короткоживущий <code>code</code> на <code>/auth/callback</code>. <code>Storefront</code> проверяет <code>state</code>, отправляет сервер-сервер запрос на <code>/token</code> с <code>code</code> + <code>code_verifier</code> + <code>client_secret</code>.</li>
+            <li>Keycloak пересчитывает <code>SHA256(code_verifier)</code> и сверяет с сохранённым <code>code_challenge</code>. Даже если <code>code</code> был перехвачен по пути, обменять его без <code>code_verifier</code> математически невозможно.</li>
+          </ol>
+          <h4>Атака Confused Deputy и Zero-Trust делегирование (RFC 8693)</h4>
+          <p>
+            Если пробрасывать один «широкий» пользовательский JWT через все микросервисы (<em>token passthrough</em>), то любой скомпрометированный сервис (например, Support или уведомления)
+            получает возможность вызвать от имени пользователя критичные операции в <code>Order</code> или <code>Identity</code>.
+            В Zero-Trust каждый сервис валидирует строгие claims: <code>iss</code> (издатель), <code>exp</code> (срок), <strong><code>aud</code> (целевая аудитория)</strong> и <strong><code>azp</code> (авторизованный клиент)</strong>.
+          </p>
+        </div>
         <p>
           В ProductsFlow реализована строгая <strong>цепочка делегирования с узкими аудиториями</strong> (Keycloak Standard Token Exchange V2):
         </p>
@@ -156,31 +179,46 @@
           делают ровно 1 сетевой вызов) и временем жизни <code>min(sourceExp, targetExp) - 15s</code>.
         </p>
 
-        <h2 id="redis-cipher">3. Шифрование Web-сессий в Redis (AES-256-GCM) и деградация обогащения</h2>
+        <h2 id="redis-cipher">3. AEAD-криптография (AES-256-GCM), ротация ключей и Graceful Degradation</h2>
+        <div class="theory-box">
+          <h4>Почему именно AES-256-GCM (AEAD), а не AES-CBC, и зачем нужен AAD</h4>
+          <ul>
+            <li><strong>Уязвимость AES-CBC без MAC:</strong> режим CBC обеспечивает только конфиденциальность, но не целостность — атакующий может модифицировать байты шифротекста и провести атаку <em>Padding Oracle</em>.</li>
+            <li><strong>AES-256-GCM (Galois/Counter Mode):</strong> аппаратно ускоренный (AES-NI на CPU) алгоритм аутентифицированного шифрования (<strong>AEAD</strong>). На каждую запись генерируется случайный <strong>12-байтный Nonce (IV)</strong> (критическое правило GCM: <em>никогда</em> не переиспользовать одну пару Key + Nonce!) и вычисляется <strong>16-байтный Authentication Tag</strong> — изменение даже 1 бита в Redis немедленно отклоняется при расшифровке.</li>
+            <li><strong>AAD (Associated Authenticated Data):</strong> идентификатор ключа сессии в Redis привязывается к криптографическому тегу — злоумышленник с доступом к Redis не сможет скопировать зашифрованную сессию администратора под чужой <code>session_id</code>.</li>
+            <li><strong>Zero-downtime ротация ключей:</strong> каждая запись хранит версию ключа (<code>v1:nonce:tag:cipher</code>). При смене ключа новый ключ <code>v2</code> становится активным для шифрования, а старый <code>v1</code> остаётся в <code>PreviousSessionEncryptionKeys</code> только для чтения до естественного истечения TTL старых сессий. Ни один пользователь не разлогинивается!</li>
+          </ul>
+        </div>
         <p>
-          Даже при компрометации дампа Redis злоумышленник не получит access/refresh токены покупателей:
-          <code>BffSessionCipher</code> шифрует каждую сессию и OIDC-состояние алгоритмом <strong>AES-256-GCM</strong>
-          с 12-байтным случайным nonce, 16-байтным тегом аутентификации и префиксом версии ключа (<code>v1:nonce:tag:cipher</code>).
-          Поле <code>PreviousSessionEncryptionKeys</code> позволяет без даунтайма ротировать ключи шифрования.
+          В <code>Storefront</code> это реализовано в классе <code>BffSessionCipher</code> и проверено реальным контейнером Redis 8.2
+          (<code>StorefrontRedisIntegrationTests</code> подтверждает, что сырое значение в Redis начинается с <code>v1:</code> и не содержит plaintext-токенов).
         </p>
         <p>
           <strong>Graceful Degradation на <code>GET /cart</code>:</strong> при чтении корзины <code>Storefront</code> пакетно
           обогащает строки названиями и картинками через <code>CatalogReadService.BatchGetCartProducts</code>. Если <code>Catalog</code>
-          временно недоступен, покупатель всё равно видит свою корзину: каждая строка получает <code>"product": null</code>,
+          временно недоступен, покупатель всё равно видит свою корзину и может удалить/изменить позиции: каждая строка получает <code>"product": null</code>,
           а в <code>meta</code> добавляется <code>"product_details_status": "unavailable"</code>.
         </p>
 
-        <h2 id="grpc-errors">4. gRPC Rich Error Model (<code>google.rpc.Status</code>)</h2>
+        <h2 id="grpc-errors">4. gRPC поверх HTTP/2 и Rich Error Model (<code>google.rpc.Status</code>)</h2>
+        <div class="theory-box">
+          <h4>Как работает внутренний gRPC поверх HTTP/2 (h2c) и главный подвох в Kubernetes</h4>
+          <ul>
+            <li><strong>Почему gRPC быстрее REST/JSON на внутренних хопах:</strong> бинарная сериализация Protobuf (в 3–5× компактнее JSON и в разы меньше аллокаций GC), мультиплексирование сотен параллельных запросов по одному TCP-соединению (HTTP/2 streams), бинарное сжатие повторяющихся заголовков (HPACK) и строгая генерация контрактов из <code>.proto</code>.</li>
+            <li><strong>Двухпортовая изоляция:</strong> внешние REST/health-запросы идут на <code>:8080</code> (HTTP/1.1), а внутренний gRPC (HTTP/2 cleartext — <code>h2c</code>) вынесен на отдельный порт <code>:8081</code>, закрытый от Ingress с помощью <code>NetworkPolicy</code>.</li>
+            <li><strong>Подвох L4-балансировки в Kubernetes:</strong> стандартный K8s <code>Service (ClusterIP)</code> балансирует на уровне TCP (L4). Поскольку HTTP/2 держит одно долгоживущее TCP-соединение, без специальных мер весь трафик может прилипнуть к 1 поду апстрима! Решается через L7 proxy (Envoy/service mesh), клиентский DNS round-robin по Headless Service или ограниченный <code>PooledConnectionLifetime</code> + <code>EnableMultipleHttp2Connections = true</code>.</li>
+          </ul>
+        </div>
         <p>
-          Стандартные коды gRPC (<code>NotFound</code>, <code>Aborted</code>, <code>FailedPrecondition</code>) слишком грубые,
+          Стандартные 16 кодов gRPC (<code>NotFound</code>, <code>Aborted</code>, <code>FailedPrecondition</code>) слишком грубые,
           чтобы отличить <code>cart_version_conflict</code> от <code>checkout_total_changed</code> или <code>line_locked</code>.
-          При этом парсить человекочитаемые строки <code>Status.Detail</code> — антипаттерн!
+          При этом парсить человекочитаемые строки <code>Status.Detail</code> — антипаттерн и дыра безопасности (утечка внутренних текстов БД/стектрейсов).
         </p>
         <p>
-          В <code>ProductsFlow.Contracts.Grpc/GrpcRichStatus.cs</code> реализован wire-совместимый кодек
+          В <code>ProductsFlow.Contracts.Grpc/GrpcRichStatus.cs</code> реализован wire-совместимый кодек стандарта <strong>Google AIP-193</strong>:
           <strong><code>google.rpc.Status</code> + <code>google.rpc.ErrorInfo</code> + <code>google.rpc.BadRequest</code></strong>
           в бинарном трейлере <code>grpc-status-details-bin</code>. Переводчик <code>BffGrpcErrorTranslator</code> сопоставляет
-          только <em>известные</em> пары <code>(domain, reason)</code> в публичный HTTP-контракт, а любую неизвестную ошибку
+          только <em>белый список</em> пар <code>(domain, reason)</code> в публичный HTTP-контракт, а любую неизвестную ошибку
           апстрима безопасно закрывает кодом <code>502 bad_gateway</code> без утечки внутренних деталей.
         </p>
 
@@ -205,9 +243,17 @@ if (GrpcRichStatus.TryReadError(rpcException, out var rich) &amp;&amp; rich is n
         </div>
 
         <h2 id="checkout-v2">5. Checkout v2: <code>cart_version</code>, HMAC-SHA256 и 7d/90d идемпотентность</h2>
+        <div class="theory-box">
+          <h4>Почему «простого Idempotency-Key» недостаточно в реальном e-commerce</h4>
+          <ul>
+            <li><strong>Защита от повторного использования ключа с другим телом (Payload Mismatch):</strong> если мобильный клиент по ошибке переиспользовал старый UUID для <em>другой</em> корзины или адреса, нельзя молча вернуть старый заказ. Сервер считает канонический <strong>HMAC-SHA256</strong> отпечаток (<code>user_id + cart_version + expected_total + shipping</code>) с секретным ключом и сравнивает его с сохранённым: при несовпадении возвращает <code>409 idempotency_key_reused</code>.</li>
+            <li><strong>Гонка двух одновременных POST (Double-Click Race):</strong> если 2 запроса с одним <code>Idempotency-Key</code> пришли в одну миллисекунду, оба пройдут Фазу 1. Арбитром выступает уникальное ограничение PostgreSQL <code>UNIQUE (user_id, key_uuid)</code> в Фазе 3 — проигравший перехватывает SQLSTATE <code>23505</code> и возвращает результат победителя!</li>
+            <li><strong>Экономика хранения (7d compaction + 90d purge):</strong> хранить тяжёлые отпечатки вечно дорого, но удалять связку <code>key_uuid → order_id</code> через 7 дней опасно (мобильное приложение в офлайне может спросить статус через 2 недели). Двухступенчатый <code>PostgresOrderIdempotencyRetentionPruner</code> через 7 дней зануляет <code>request_fingerprint_v2</code> (закрывая POST replay), а через 90 дней удаляет архивную строку целиком через <code>SKIP LOCKED</code>.</li>
+          </ul>
+        </div>
         <p>
-          Чтобы покупатель не оплатил случайно изменившуюся цену и чтобы мобильный клиент мог безопасно переотправить запрос
-          после обрыва связи в метро, реализован двухшаговый протокол <code>GET /orders/checkout-quote</code> → <code>POST /orders/checkout</code>:
+          Двухшаговый протокол <code>GET /orders/checkout-quote</code> → <code>POST /orders/checkout</code> защищает покупателя от скрытого изменения цены
+          и гарантирует безопасное восстановление результата после обрыва связи:
         </p>
 
         <div class="diagram-card">
@@ -254,9 +300,17 @@ if (GrpcRichStatus.TryReadError(rpcException, out var rich) &amp;&amp; rich is n
           получил бы ложный <code>409 empty_cart</code> вместо возврата созданного заказа.
         </div>
 
+        <div class="topic-sources">
+          <span class="topic-sources-label">Код в репозитории:</span>
+          <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Auth/KeycloakBffTokenExchangeClient.cs" target="_blank" rel="noopener">KeycloakBffTokenExchangeClient.cs</a>
+          <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/BffSessionCipher.cs" target="_blank" rel="noopener">BffSessionCipher.cs</a>
+          <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Contracts.Grpc/GrpcRichStatus.cs" target="_blank" rel="noopener">GrpcRichStatus.cs</a>
+          <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Core/ProductsFlow.Storefront.Application/Errors/BffGrpcErrorTranslator.cs" target="_blank" rel="noopener">BffGrpcErrorTranslator.cs</a>
+        </div>
+
         <div class="chapter-footer">
-          <a class="btn" href="messaging-sagas.html">← Глава 4: Outbox, Inbox и Саги</a>
-          <a class="btn btn-primary" href="highload-p0-p4.html">Глава 6: Highload P0–P4: Кэш, БД, Resilience, GC →</a>
+          <a class="btn" href="security-auth-cryptography.html">← Глава 18: Безопасность, Криптография и OAuth2/OIDC</a>
+          <a class="btn btn-primary" href="highload-p0-p4.html">Глава 20: Highload P0–P4: Кэш, БД, Resilience →</a>
         </div>
       </div>
     </main>

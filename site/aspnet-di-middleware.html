@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>ASP.NET Core 10, DI, Middleware и Hardening — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="aspnet-di-middleware">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">05 · ASP.NET Core</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Глава 04 · Веб-платформа ASP.NET Core 10 и Kestrel</div>
+          <h1>ASP.NET Core 10: DI-контейнер, Middleware, Minimal API, Options и Web Hardening</h1>
+          <p class="hero-lead">
+            6 глубоких тем об устройстве HTTP-конвейера ASP.NET Core 10 и Kestrel: внутренности <code>ServiceProviderEngine</code>, компиляция <code>CallSite</code>, Captive Dependency и Keyed Services,
+            матрёшка <code>RequestDelegate</code> и short-circuiting, <code>HttpContext.Features</code> против <code>AsyncLocal</code>,
+            механика <code>IChangeToken</code> и <code>IValidateOptions</code>, алгоритмы Rate Limiting с защитой от <code>X-Forwarded-For</code> спуфинга и HTTP-кэширование (<code>ETag</code>/<code>no-store</code>/<code>Vary</code>).
+          </p>
+          <div class="toc">
+            <a href="#t4-1">4.1 DI, Scopes и Captive Dependency</a>
+            <a href="#t4-2">4.2 Конвейер Middleware и порядок</a>
+            <a href="#t4-3">4.3 Minimal API и HttpContext.Features</a>
+            <a href="#t4-4">4.4 IOptions* и ValidateOnStart</a>
+            <a href="#t4-5">4.5 Rate Limiting и KnownIPNetworks</a>
+            <a href="#t4-6">4.6 Error Middleware, RequestId, ETag</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 4.1 ==================== -->
+        <section class="topic" id="t4-1">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 4.1</span>
+            <h2>DI-контейнер: <code>ServiceProviderEngine</code>, компиляция <code>CallSite</code>, Captive Dependency и Keyed Services</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Как <code>Microsoft.Extensions.DependencyInjection</code> компилирует граф зависимостей внутри, почему <code>Transient + IDisposable</code> может устроить утечку памяти, что такое Captive Dependency, и когда нужны Keyed Services?
+          </div>
+
+          <div class="theory-box">
+            <h4>Внутреннее устройство <code>ServiceProviderEngine</code> и граф <code>ServiceCallSite</code></h4>
+            <ul>
+              <li><strong>Двухступенчатая компиляция (<code>DynamicServiceProviderEngine</code>):</strong> при вызове <code>BuildServiceProvider()</code> контейнер строит граф описателей <code>ServiceCallSite</code> (<code>ConstructorCallSite</code>, <code>FactoryCallSite</code>, <code>ConstantCallSite</code>, <code>IEnumerableCallSite</code>) с политикой кэширования <code>ResultCache</code> (<code>Root</code> / <code>Scope</code> / <code>Dispose</code> / <code>None</code>). Чтобы ускорить холодный старт пода, первые 2 резолва сервиса выполняются через интерпретатор <code>CallSiteRuntimeResolver</code>, а параллельно на фоновом потоке <code>ILEmitResolverBuilder</code> генерирует нативный <strong>IL-делегат</strong> (прямой вызов <code>newobj</code> без рефлексии!). На платформах без dynamic codegen (NativeAOT) используются Expression Trees или интерпретатор.</li>
+              <li><strong>Ловушка <code>Transient</code> + <code>IDisposable</code> / <code>IAsyncDisposable</code>:</strong> контейнер обязан освободить каждый созданный им <code>IDisposable</code>. Поэтому все <code>Transient</code>-экземпляры, реализующие <code>IDisposable</code>, складываются во внутренний список <code>_disposables</code> текущего <code>ServiceProviderEngineScope</code> и живут <strong>до конца этого scope</strong>. Если такой <code>Transient</code> заинжектили в <code>Singleton</code> или создавали в цикле из root-провайдера — ссылки удерживаются до остановки процесса (классическая утечка памяти в Gen2!).</li>
+              <li><strong>Captive Dependency (пленённая зависимость):</strong> инжект более короткоживущего <code>Scoped</code> (например, <code>OrderDbContext</code>) в <code>Singleton</code> (например, <code>BackgroundService</code> или кастомный Middleware-конструктор). <code>DbContext</code> превращается в фактический Singleton: его <code>ChangeTracker</code> бесконечно раздувается, читаются устаревшие данные из identity map, а параллельные потоки роняют сервис с <code>InvalidOperationException: A second operation was started on this context</code>. Внутри <code>BackgroundService</code> всегда инжектят <code>IServiceScopeFactory</code> и открывают <code>await using var scope = scopeFactory.CreateAsyncScope()</code> на каждую итерацию/сообщение.</li>
+              <li><strong><code>ValidateScopes</code> и <code>ValidateOnBuild</code>:</strong> по умолчанию <code>WebApplication.CreateBuilder()</code> включает их <em>только</em> при <code>IsDevelopment()</code>. В ProductsFlow оба флага проверяются и в продакшене, и в интеграционных/DI-тестах всех 20+ хостов — отсутствующая регистрация или Captive Dependency ловятся на этапе CI/старта, а не в рантайме на первом чекауте.</li>
+              <li><strong>Keyed Services (.NET 8–10):</strong> <code>services.AddKeyedSingleton&lt;ICache, RedisCache&gt;("redis")</code> + атрибут <code>[FromKeyedServices("redis")]</code> в конструкторе или параметре Minimal API позволяют типобезопасно инжектить конкретную реализацию интерфейса без костыльных маркерных интерфейсов и anti-pattern Service Locator.</li>
+            </ul>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Lifetime</th>
+                  <th>Где хранится экземпляр</th>
+                  <th>Освобождение <code>IDisposable</code></th>
+                  <th>Типичные примеры в ProductsFlow</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong><code>Singleton</code></strong></td>
+                  <td><code>RootScope.ResolvedServices</code></td>
+                  <td>При остановке <code>IHost</code></td>
+                  <td><code>NpgsqlDataSource</code>, <code>GrpcChannel</code>, <code>IValidator&lt;T&gt;</code>, <code>BffSessionCipher</code></td>
+                </tr>
+                <tr>
+                  <td><strong><code>Scoped</code></strong></td>
+                  <td><code>RequestScope.ResolvedServices</code></td>
+                  <td>В конце HTTP/gRPC-запроса или <code>CreateAsyncScope()</code></td>
+                  <td><code>OrderDbContext</code>, <code>ICheckoutUnitOfWork</code>, <code>ICommandHandler</code></td>
+                </tr>
+                <tr>
+                  <td><strong><code>Transient</code></strong></td>
+                  <td>Не кэшируется (кроме <code>_disposables</code>!)</td>
+                  <td>В конце <strong>текущего scope</strong> (риск утечки в Root!)</td>
+                  <td>Лёгкие stateless-адаптеры без <code>IDisposable</code></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/services/Order/src/Core/ProductsFlow.Order.Application/Inject.cs">backend/services/Order/src/Core/ProductsFlow.Order.Application/Inject.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>// Валидаторы stateless -&gt; Singleton (Expression Trees компилируются 1 раз за жизнь процесса):
+services.Scan(scan =&gt; scan
+    .FromAssemblies(typeof(Inject).Assembly)
+    .AddClasses(classes =&gt; classes.AssignableTo(typeof(IValidator&lt;&gt;)), publicOnly: false)
+    .AsImplementedInterfaces()
+    .WithSingletonLifetime());
+
+// Обработчики команд работают с Scoped UnitOfWork -&gt; Scoped + Scrutor Decorators:
+services.Decorate&lt;ICommandHandler&lt;TCommand, TResponse&gt;, ValidationCommandHandlerDecorator&lt;TCommand, TResponse&gt;&gt;();
+services.Decorate&lt;ICommandHandler&lt;TCommand, TResponse&gt;, MetricsCommandHandlerDecorator&lt;TCommand, TResponse&gt;&gt;();
+services.Decorate&lt;ICommandHandler&lt;TCommand, TResponse&gt;, LoggingCommandHandlerDecorator&lt;TCommand, TResponse&gt;&gt;();</code></pre>
+          </div>
+
+          <div class="callout danger">
+            <div class="callout-title">Цепочка отказа: Captive Dependency через фабрику-лямбду</div>
+            Даже при включённом <code>ValidateScopes = true</code> разработчик пишет <code>services.AddSingleton&lt;IMySvc&gt;(sp =&gt; new MySvc(sp.GetRequiredService&lt;OrderDbContext&gt;()))</code> — и <code>ValidateOnBuild</code> <em>не может статически проанализировать</em> код внутри лямбды до её вызова! Под стартует успешно, а при первом обращении к <code>IMySvc</code> либо бросит <code>InvalidOperationException</code> (если <code>ValidateScopes=true</code>), либо (если выключен) навсегда захватит <code>DbContext</code> в Singleton. Правило: избегайте ручных фабрик с <code>GetRequiredService</code> для Scoped-зависимостей и прогоняйте DI-резолв всех сервисов в smoke-тесте.
+          </div>
+
+          <details class="reveal-box">
+            <summary style="cursor:pointer; font-weight:640; color:var(--text);">Разбор для собеседования: Почему <code>IAsyncDisposable</code> требует <code>CreateAsyncScope()</code> вместо <code>CreateScope()</code>?</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> использовать <code>using var scope = scopeFactory.CreateScope();</code> в <code>BackgroundService</code>, работающем с EF Core / Npgsql.</p>
+              <p><strong>Ответ Senior/Staff:</strong> если сервис внутри scope реализует <em>только</em> <code>IAsyncDisposable</code> (без синхронного <code>IDisposable</code>), синхронный <code>scope.Dispose()</code> бросит <code>InvalidOperationException: Type only implements IAsyncDisposable</code>! А если реализует оба (как <code>DbContext</code>), синхронный <code>Dispose()</code> вызовет блокирующий сетевой сброс на потоке пула (sync-over-async). Всегда используйте <code>await using var scope = scopeFactory.CreateAsyncScope()</code>.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Application/Inject.cs" target="_blank" rel="noopener">Order.Application/Inject.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Inject.cs" target="_blank" rel="noopener">Storefront.Host.Api/Inject.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Hosts/ProductsFlow.Order.Host.Api/Program.cs" target="_blank" rel="noopener">Order.Host.Api/Program.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 4.2 ==================== -->
+        <section class="topic" id="t4-2">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 4.2</span>
+            <h2>Конвейер Middleware (<code>RequestDelegate</code> Russian-Doll), Short-Circuiting и Порядок</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Как <code>ApplicationBuilder.Build()</code> собирает цепочку <code>RequestDelegate</code>, чем Convention-based Middleware отличается от <code>IMiddleware</code>, и что сломается при перестановке <code>UseForwardedHeaders</code>, <code>UseRateLimiter</code> и <code>UseExceptionHandler</code>?
+          </div>
+
+          <div class="theory-box">
+            <h4>Механика Russian-Doll Pipeline, Short-Circuiting и типы Middleware</h4>
+            <ul>
+              <li><strong>Сборка конвейера (<code>ApplicationBuilder.Build()</code>):</strong> каждое <code>app.Use(...)</code> добавляет в список функцию <code>Func&lt;RequestDelegate, RequestDelegate&gt;</code>. На этапе старта приложения список сворачивается <strong>в обратном порядке</strong> поверх терминального делегата (возвращающего <code>404</code>), образуя «матрёшку» вложенных замыканий. Запрос проходит каждый слой <em>вниз</em> до <code>await next(context)</code> и возвращается <em>вверх</em> после него.</li>
+              <li><strong>Short-Circuiting и правило <code>Response.HasStarted</code>:</strong> любой middleware может завершить запрос досрочно, просто не вызвав <code>next(context)</code> (например, <code>UseRateLimiter</code> сразу отдаёт <code>429</code>, экономя CPU и соединения БД). Критическое правило на обратном проходе (после <code>next</code>): <strong>никогда не модифицируйте <code>Response.Headers</code> или <code>StatusCode</code> без проверки <code>if (!context.Response.HasStarted)</code></strong> — как только первый чанк тела ушёл в сокет Kestrel, заголовки уже отправлены, и любая попытка их изменить бросит <code>InvalidOperationException</code>. Для добавления заголовков прямо перед отправкой используйте <code>context.Response.OnStarting(...)</code>.</li>
+              <li><strong>Convention-based vs Factory-based (<code>IMiddleware</code>):</strong>
+                <ul>
+                  <li><em>Convention-based</em> (<code>UseMiddleware&lt;T&gt;</code>): экземпляр класса создаётся <strong>1 раз при старте как Singleton</strong>! Инжектить <code>Scoped</code> (<code>DbContext</code>) в конструктор — гарантированный Captive Dependency; Scoped-сервисы передают только параметрами метода <code>InvokeAsync(HttpContext ctx, IScopedService svc)</code>.</li>
+                  <li><em>Factory-based (<code>IMiddleware</code>):</em> класс регистрируется в DI явно (может быть <code>Scoped</code>/<code>Transient</code>), создаётся через <code>IMiddlewareFactory</code> на каждый запрос и поддерживает <code>Scoped</code> прямо в конструкторе + строгую проверку сигнатуры компилятором.</li>
+                </ul>
+              </li>
+            </ul>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Порядок</th>
+                  <th>Middleware в ProductsFlow</th>
+                  <th>Что сломается, если поставить не на своё место</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>1</strong></td>
+                  <td><code>UseForwardedHeaders()</code></td>
+                  <td>Если ниже RateLimiter/Auth/Логирования — все клиенты получат IP пода NGINX Ingress, а <code>Scheme</code> останется <code>http</code> (сломаются <code>__Host-</code> cookies и OIDC redirect URI)</td>
+                </tr>
+                <tr>
+                  <td><strong>2</strong></td>
+                  <td><code>BffRequestIdMiddleware</code> / <code>RequestContextMiddleware</code></td>
+                  <td>Если ниже Exception/RateLimiter — ответы <code>429</code> и <code>500</code> уйдут без <code>X-Request-Id</code> и не попадут в структурированный access-лог</td>
+                </tr>
+                <tr>
+                  <td><strong>3</strong></td>
+                  <td><code>BffExceptionMiddleware</code> / <code>OrderExceptionMiddleware</code></td>
+                  <td>Если ниже бизнес-middleware — необработанные исключения утекут клиенту как сырой <code>500</code> без RFC 9457</td>
+                </tr>
+                <tr>
+                  <td><strong>4</strong></td>
+                  <td><code>UseResponseCompression()</code> (Brotli/Gzip Fastest)</td>
+                  <td>Помните об атаке <strong>BREACH</strong>: сжатие HTTPS-ответов, содержащих одновременно пользовательский ввод и секреты/CSRF-токены, раскрывает секрет через длину ответа. Отключайте сжатие на чувствительных ответах или применяйте рандомизированные CSRF-токены</td>
+                </tr>
+                <tr>
+                  <td><strong>5</strong></td>
+                  <td><code>UseRateLimiter()</code></td>
+                  <td>Должен стоять <em>после</em> <code>ForwardedHeaders</code> (реальный IP), но <em>до</em> тяжёлой БД/gRPC-логики, пропуская <code>/health/*</code> и <code>/metrics</code></td>
+                </tr>
+                <tr>
+                  <td><strong>6</strong></td>
+                  <td>Auth, CSRF/Origin, Endpoint</td>
+                  <td>До бизнес-обработчиков доходят только аутентифицированные запросы в пределах квот</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Program.cs">backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Program.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>// Канонический порядок middleware в Storefront:
+app.UseProductsFlowWebHardening(); // Внутри: ForwardedHeaders -&gt; ResponseCompression -&gt; RateLimiter
+app.UseMiddleware&lt;BffRequestIdMiddleware&gt;();
+app.UseMiddleware&lt;BffExceptionMiddleware&gt;();
+app.MapBffWebAuthEndpoints();
+app.MapBffCustomerEndpoints();</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary style="cursor:pointer; font-weight:640; color:var(--text);">Разбор для собеседования: Чем отличается <code>app.UseRouting()</code> + <code>app.UseEndpoints()</code> от неявного роутинга в Minimal API, и где срабатывает <code>UseCors()</code>?</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> поставить <code>UseAuthorization()</code> до <code>UseRouting()</code> или <code>UseCors()</code> после <code>UseAuthorization()</code>.</p>
+              <p><strong>Ответ Senior/Staff:</strong> <code>UseRouting()</code> сопоставляет URL с конкретным <code>Endpoint</code> и прикрепляет его метаданные (атрибуты <code>[Authorize]</code>, политики Rate Limit, CORS) к <code>HttpContext.GetEndpoint()</code>, но ещё <em>не</em> запускает обработчик. Поэтому <code>UseCors()</code>, <code>UseAuthentication()</code>, <code>UseAuthorization()</code> и endpoint-aware <code>UseRateLimiter()</code> обязаны выполняться <strong>между <code>UseRouting()</code> и выполнением Endpoint</strong>. Кроме того, <code>UseCors()</code> обязан стоять <strong>до</strong> <code>UseAuthorization()</code>, иначе браузерный preflight <code>OPTIONS</code> (который не несёт <code>Authorization</code>/cookies) будет отбит с <code>401</code>!</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowWebHardeningExtensions.cs" target="_blank" rel="noopener">ProductsFlowWebHardeningExtensions.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Program.cs" target="_blank" rel="noopener">Storefront/Program.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs" target="_blank" rel="noopener">RequestContextMiddleware.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 4.3 ==================== -->
+        <section class="topic" id="t4-3">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 4.3</span>
+            <h2>Minimal API vs MVC, <code>HttpContext.Features</code> Struct vs <code>AsyncLocal</code> и <code>IEndpoint</code></h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Почему Minimal API быстрее MVC по аллокациям и старту, как устроен <code>HttpContext.Features</code> внутри Kestrel, и почему <code>IHttpContextAccessor</code> (<code>AsyncLocal</code>) вреден на горячем пути и опасен в фоновых задачах?
+          </div>
+
+          <div class="theory-box">
+            <h4>Minimal API, Request Delegate Generator и внутренняя механика <code>HttpContext.Features</code></h4>
+            <ul>
+              <li><strong>Minimal API vs MVC Controllers:</strong> классический MVC прогоняет многоступенчатый конвейер фильтров (Authorization → Resource → ModelBinding/ModelState → Action → Exception → Result filters), <code>IControllerActivator</code> и рефлексию атрибутов. Minimal API в .NET 8–10 использует <strong>Request Delegate Generator (RDG)</strong> — Roslyn Source Generator компилирует биндинг параметров, DI-резолв и сериализацию ответа прямо в специализированный <code>RequestDelegate</code> на этапе сборки. Это убирает рефлексию, сокращает аллокации на запрос и открывает путь к NativeAOT.</li>
+              <li><strong><code>HttpContext.Features</code> (Kestrel Fast-Path Struct) vs <code>HttpContext.Items</code> vs <code>AsyncLocal</code>:</strong>
+                <ul>
+                  <li><strong><code>HttpContext.Features</code>:</strong> внутри Kestrel класс <code>HttpProtocol</code> реализует встроенные фичи напрямую в полях структуры (<code>FastPath</code> — обращение без хеш-таблицы и без аллокаций!), а пользовательские интерфейсы вроде <code>IOrderActorFeature</code> хранит в компактном массиве/словаре с переиспользованием <code>HttpContext</code> между запросами (pooling). Чтение типизированной фичи <code>context.Features.Get&lt;IOrderActorFeature&gt;()</code> выполняется за наносекунды без боксинга.</li>
+                  <li><strong><code>HttpContext.Items</code>:</strong> <code>IDictionary&lt;object, object?&gt;</code> лениво аллоцирует словарь на каждый запрос, требует хеширования строковых ключей и боксинга value types.</li>
+                  <li><strong><code>IHttpContextAccessor</code> (<code>AsyncLocal&lt;HttpContextHolder&gt;</code>):</strong> регистрация <code>AddHttpContextAccessor()</code> добавляет скрытый overhead на <strong>каждый</strong> запрос и каждое <code>await</code>/<code>Task.Run</code> (копирование <code>ExecutionContext</code> с <code>AsyncLocal</code>). Ещё хуже — <code>HttpContext</code> не потокобезопасен и переиспользуется пулом Kestrel после завершения запроса: если фоновая задача (<code>Task.Run</code>) обратится к <code>HttpContextAccessor.HttpContext</code>, она либо словит <code>ObjectDisposedException</code>, либо прочтёт заголовки <strong>чужого пользователя</strong>!</li>
+                </ul>
+              </li>
+              <li><strong>Масштабирование через <code>IEndpoint</code> (Vertical Slice):</strong> чтобы <code>Program.cs</code> не разрастался, каждый маршрут в <code>Order</code>, <code>Catalog</code> и <code>Identity</code> оформляется как отдельный <code>sealed</code> класс с интерфейсом <code>IEndpoint</code> (1 файл = маршрут + DTO + маппинг), а сквозные проверки вешаются на <code>RouteGroupBuilder</code> через <code>IEndpointFilter</code>. В <code>Storefront</code> общие хендлеры монтируются сразу на оба префикса <code>/api/web/v1</code> и <code>/api/ios/v1</code>.</li>
+            </ul>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Механизм передачи контекста запроса</th>
+                  <th>Аллокации на запрос</th>
+                  <th>Типобезопасность</th>
+                  <th>Потокобезопасность / Риски</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong><code>HttpContext.Features</code></strong></td>
+                  <td>Нулевые (встроенные) / минимальные</td>
+                  <td>Строгая (по типу интерфейса)</td>
+                  <td>Явный доступ через <code>HttpContext</code>, легко тестировать</td>
+                </tr>
+                <tr>
+                  <td><strong><code>HttpContext.Items</code></strong></td>
+                  <td>Словарь + boxing value types</td>
+                  <td>Слабая (<code>object</code> + cast)</td>
+                  <td>Коллизии строковых ключей, лишняя нагрузка на GC</td>
+                </tr>
+                <tr>
+                  <td><strong><code>IHttpContextAccessor</code> (<code>AsyncLocal</code>)</strong></td>
+                  <td>Overhead на каждый <code>ExecutionContext</code></td>
+                  <td>Неявная скрытая зависимость</td>
+                  <td><strong>Опасно в <code>Task.Run</code></strong> (гонки, пулинг чужого <code>HttpContext</code>)</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/services/Order/src/Hosts/ProductsFlow.Order.Host.Api/Endpoints/Orders/Checkout/CheckoutEndpoint.cs">backend/services/Order/src/Hosts/ProductsFlow.Order.Host.Api/Endpoints/Orders/Checkout/CheckoutEndpoint.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>// Каждый endpoint — тонкий адаптер: извлекает Actor из HttpContext.Features,
+// проверяет Idempotency-Key и делегирует в типизированный ICommandHandler (без бизнес-логики в HTTP-слое!)
+group.MapPost("/checkout", HandleAsync)
+     .RequireRateLimiting(ProductsFlowRateLimitPolicies.StrictWrite);</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary style="cursor:pointer; font-weight:640; color:var(--text);">Разбор для собеседования: Чем <code>TypedResults.Ok(...)</code> лучше <code>Results.Ok(...)</code> в Minimal API?</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> считать их полными синонимами.</p>
+              <p><strong>Ответ Senior/Staff:</strong> <code>Results.Ok</code> возвращает нетипизированный <code>IResult</code> — для генерации OpenAPI приходится дублировать <code>.Produces&lt;T&gt;(200)</code> вручную, а в unit-тестах приходится кастовать приватные типы. <code>TypedResults.Ok&lt;T&gt;</code> возвращает конкретный публичный тип (в паре с объединением <code>Results&lt;Ok&lt;OrderDto&gt;, Conflict&lt;ProblemDetails&gt;, ValidationProblem&gt;</code>): ASP.NET Core <strong>автоматически</strong> выводит все возможные коды ответа и схемы в OpenAPI прямо из сигнатуры метода, а компилятор проверяет, что хендлер не вернёт недокументированный статус.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Endpoints/BffCustomerEndpoints.cs" target="_blank" rel="noopener">BffCustomerEndpoints.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Hosts/ProductsFlow.Order.Host.Api/Endpoints/Orders/Checkout/CheckoutEndpoint.cs" target="_blank" rel="noopener">CheckoutEndpoint.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffHttpResults.cs" target="_blank" rel="noopener">BffHttpResults.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 4.4 ==================== -->
+        <section class="topic" id="t4-4">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 4.4</span>
+            <h2>Паттерн Options: <code>IOptions*</code>, <code>IChangeToken</code> Reload, <code>IValidateOptions&lt;T&gt;</code> и <code>ValidateOnStart</code></h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Как устроен hot-reload через <code>IChangeToken</code>, почему <code>IOptionsSnapshot</code> создаёт скрытую нагрузку на CPU/GC, и как связка <code>IValidateOptions&lt;T&gt;</code> + <code>ValidateOnStart()</code> спасает Kubernetes RollingUpdate?
+          </div>
+
+          <div class="theory-box">
+            <h4>Сравнение интерфейсов и внутренний цикл перезагрузки (<code>IChangeToken</code>)</h4>
+            <p>
+              При изменении примонтированного ConfigMap / <code>appsettings.json</code> провайдер конфигурации (<code>FileConfigurationProvider</code>) переводит свой <code>IChangeToken</code> в сработавшее состояние.
+              Подписка <code>ChangeToken.OnChange</code> сбрасывает <code>OptionsMonitorCache&lt;T&gt;</code>, заново прогоняет цепочку <code>IConfigureOptions&lt;T&gt;</code> → <code>IPostConfigureOptions&lt;T&gt;</code> → <code>IValidateOptions&lt;T&gt;</code> и вызывает коллбеки <code>IOptionsMonitor.OnChange</code> (например, для бесшовной ротации ключей шифрования в <code>BffSessionCipher</code>).
+            </p>
+            <div class="table-wrap" style="margin:12px 0 12px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Интерфейс</th>
+                    <th>Lifetime</th>
+                    <th>Hot-reload</th>
+                    <th>Стоимость на запрос</th>
+                    <th>Когда использовать</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><code>IOptions&lt;T&gt;</code></td>
+                    <td>Singleton</td>
+                    <td>Нет (читается 1 раз)</td>
+                    <td>O(1) чтение поля</td>
+                    <td>Статические параметры старта (порты, имена пулов)</td>
+                  </tr>
+                  <tr>
+                    <td><code>IOptionsSnapshot&lt;T&gt;</code></td>
+                    <td><strong>Scoped</strong></td>
+                    <td>Да (снимок на запрос)</td>
+                    <td><strong>Перебиндинг конфига на каждый HTTP-запрос!</strong></td>
+                    <td>Scoped-обработчики, где важен неизменный снимок конфига в рамках запроса (НЕЛЬЗЯ в Singleton!)</td>
+                  </tr>
+                  <tr>
+                    <td><code>IOptionsMonitor&lt;T&gt;</code></td>
+                    <td><strong>Singleton</strong></td>
+                    <td>Да (<code>.CurrentValue</code> + <code>OnChange</code>)</td>
+                    <td>O(1) чтение из кэша (пересчёт только при <code>IChangeToken</code>!)</td>
+                    <td>Singleton-сервисы и highload hot-path (<code>BffOriginCsrfValidator</code>, <code>BffSessionCipher</code>)</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <ul>
+              <li><strong>Конвейер валидации (<code>IValidateOptions&lt;T&gt;</code> + <code>[OptionsValidator]</code>):</strong> атрибуты <code>DataAnnotations</code> хороши для базовых проверок, но используют рефлексию и не умеют проверять кросс-полевые инварианты (например, <code>TimeoutMs &lt; RetryBudgetWindowMs</code> или валидность CIDR в <code>KnownProxyNetworks</code>). В .NET 8–10 реализуют <code>IValidateOptions&lt;T&gt;</code> (или source-generated <code>[OptionsValidator]</code> без рефлексии) и обязательно завершают цепочку вызовом <strong><code>.ValidateOnStart()</code></strong>.</li>
+              <li><strong>Fail-Fast при старте:</strong> без <code>ValidateOnStart()</code> валидация ленивая — она сработает только при первом чтении <code>.Value</code>. С <code>ValidateOnStart()</code> фреймворк регистрирует ранний <code>IHostedService</code>, который проверяет все опции <em>до</em> открытия порта Kestrel: при битом ConfigMap новый под мгновенно падает, не проходит <code>ReadinessProbe</code>, и Kubernetes автоматически замораживает <code>RollingUpdate</code>, сохраняя 100% старых подов в работе.</li>
+            </ul>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowWebHardeningExtensions.cs">backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowWebHardeningExtensions.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>services.AddOptions&lt;ProductsFlowWebHardeningOptions&gt;()
+    .Bind(configuration.GetSection(ProductsFlowWebHardeningOptions.SectionName))
+    .ValidateDataAnnotations()
+    .ValidateOnStart(); // Fail-fast при старте хоста до открытия трафика!</code></pre>
+          </div>
+
+          <div class="callout warn">
+            <div class="callout-title">Цепочка отказа: утечка памяти из-за неотписки от <code>IOptionsMonitor.OnChange</code></div>
+            Метод <code>optionsMonitor.OnChange(callback)</code> возвращает <code>IDisposable</code>-регистрацию, удерживаемую сильной ссылкой внутри Singleton <code>OptionsMonitor</code>. Если подписаться на <code>OnChange</code> внутри <code>Scoped</code> или <code>Transient</code> сервиса без вызова <code>Dispose()</code>, каждый HTTP-запрос оставит живую ссылку на весь граф объекта в Gen2 — гарантированный OOMKill пода через несколько часов. В Scoped-сервисах читайте <code>CurrentValue</code> напрямую, а <code>OnChange</code> используйте только в Singleton с освобождением в <code>Dispose()</code>.
+          </div>
+
+          <details class="reveal-box">
+            <summary style="cursor:pointer; font-weight:640; color:var(--text);">Разбор для собеседования: Почему <code>IOptionsMonitor.OnChange</code> может сработать дважды подряд при сохранении файла, и как с этим работать?</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> предполагать строго однократный вызов <code>OnChange</code> и делать в нём неидемпотентные тяжёлые переподключения.</p>
+              <p><strong>Ответ Senior/Staff:</strong> <code>FileSystemWatcher</code> в Linux/Windows часто генерирует несколько событий ОС на одну атомарную запись (или symlink swap в Kubernetes ConfigMap). Обработчик <code>OnChange</code> обязан быть <strong>идемпотентным</strong>: сравнивать хеш/содержимое нового конфига с текущим и перестраивать внутренние структуры (например, key ring шифратора) атомарной заменой immutable-ссылки (<code>Interlocked.Exchange</code> / <code>volatile</code>), только если значения реально изменились.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/BffApiOptions.cs" target="_blank" rel="noopener">BffApiOptions.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.CatalogClient/OrderCatalogTokenExchangeOptions.cs" target="_blank" rel="noopener">OrderCatalogTokenExchangeOptions.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowWebHardeningOptions.cs" target="_blank" rel="noopener">ProductsFlowWebHardeningOptions.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 4.5 ==================== -->
+        <section class="topic" id="t4-5">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 4.5</span>
+            <h2>Rate Limiting (4 алгоритма) и Защита от <code>X-Forwarded-For</code> Spoofing через <code>KnownIPNetworks</code> (.NET 10)</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Чем отличаются 4 алгоритма <code>System.Threading.RateLimiting</code> (проблема границы Fixed Window, Token Bucket, Concurrency), почему встроенный лимитер — только per-pod, и как закрыть <code>X-Forwarded-For</code> Spoofing в .NET 10?
+          </div>
+
+          <div class="theory-box">
+            <h4>Сравнение 4 алгоритмов Rate Limiting в <code>System.Threading.RateLimiting</code></h4>
+            <div class="table-wrap" style="margin:10px 0 12px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Алгоритм</th>
+                    <th>Принцип работы</th>
+                    <th>Сильные стороны</th>
+                    <th>Ограничения / Ловушки</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Fixed Window</strong></td>
+                    <td>Счётчик запросов на дискретный интервал (например, 100 req / 60с)</td>
+                    <td>Минимальная память O(1) и CPU</td>
+                    <td><strong>Boundary Burst Problem:</strong> 100 запросов на 59-й сек + 100 на 61-й сек = <strong>200 запросов за 2 секунды</strong> (двойной пробой!)</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Sliding Window</strong></td>
+                    <td>Делит окно на <code>SegmentsPerWindow</code> (например, 6 сегментов по 10с) и плавно сдвигает границу</td>
+                    <td>Устраняет резкий двойной всплеск на стыке окон</td>
+                    <td>Хранит массив счётчиков сегментов на каждый partition key (IP/user)</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Token Bucket</strong></td>
+                    <td>Корзина ёмкостью <code>TokenLimit</code> пополняется по <code>TokensPerPeriod</code>; запрос тратит 1 токен</td>
+                    <td>Допускает контролируемые короткие burst-всплески (загрузка страницы) при строгом среднем RPS</td>
+                    <td>Требует настройки баланса между <code>TokenLimit</code> и скоростью пополнения</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Concurrency Limiter</strong></td>
+                    <td>Ограничивает число <em>одновременно выполняющихся</em> запросов (in-flight), а не RPS</td>
+                    <td>Лучшая защита БД и downstream gRPC, когда RPS нормальный, но latency вырос в 10× (slowloris / деградация SQL)</td>
+                    <td>Не защищает от быстрого перебора паролей (brute-force), если ответы приходят за 2 мс</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p>
+              <strong>Важный нюанс Kubernetes:</strong> встроенный <code>System.Threading.RateLimiting</code> хранит состояние <strong>в памяти каждого пода</strong>. При 10 репликах <code>Storefront</code> фактический глобальный лимит составит <code>10 × limit</code>. Per-pod лимитер отлично защищает сам контейнер от CPU/RAM starvation и пул БД (особенно в режиме Concurrency), а для строгих глобальных бизнес-квот (например, 5 SMS в час на номер) используют распределённый Redis Lua (atomic sliding window / GCRA) или Envoy Global Rate Limit.
+            </p>
+          </div>
+
+          <div class="theory-box">
+            <h4>Анатомия атаки <code>X-Forwarded-For</code> Spoofing и защита через <code>KnownIPNetworks</code> (.NET 10)</h4>
+            <p>
+              Атакующий посылает запрос со сфабрикованным заголовком <code>X-Forwarded-For: 9.9.9.9</code> (меняя его на случайный IP в каждом запросе).
+              NGINX Ingress (находящийся в RFC 1918 подсети кластера <code>10.244.0.5</code>) дописывает в конец списка реальный TCP-адрес атакующего <code>203.0.113.5</code>.
+              В Kestrel приходит строка:
+            </p>
+            <div class="formula">TCP RemoteIp: 10.244.0.5 (NGINX) &nbsp;|&nbsp; Header: X-Forwarded-For: 9.9.9.9, 203.0.113.5</div>
+            <ul>
+              <li><strong>Алгоритм ASP.NET Core (строго справа налево):</strong> middleware проверяет, входит ли текущий <code>RemoteIpAddress</code> (<code>10.244.0.5</code>) в <code>KnownIPNetworks</code> / <code>KnownProxies</code>. Если да — делает 1 шаг влево и берёт <code>203.0.113.5</code>. Поскольку задан <strong><code>ForwardLimit = 1</code></strong> (или <code>203.0.113.5</code> не является доверенным прокси), парсинг останавливается — поддельный <code>9.9.9.9</code> полностью игнорируется!</li>
+              <li><strong>Нюанс .NET 10:</strong> устаревшее свойство <code>KnownNetworks</code> (<code>Microsoft.AspNetCore.HttpOverrides.IPNetwork</code>) заменено системным типом <code>System.Net.IPNetwork</code> и коллекцией <strong><code>KnownIPNetworks</code></strong>.</li>
+            </ul>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowWebHardeningExtensions.cs">backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowWebHardeningExtensions.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>services.Configure&lt;ForwardedHeadersOptions&gt;(forwarded =&gt;
+{
+    forwarded.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    forwarded.ForwardLimit = options.ForwardLimit; // По умолчанию 1 (NGINX Ingress)
+    forwarded.KnownIPNetworks.Clear();
+    forwarded.KnownProxies.Clear();
+
+    foreach (var entry in options.KnownProxyNetworks ?? [])
+    {
+        if (System.Net.IPNetwork.TryParse(entry.Trim(), out var network))
+            forwarded.KnownIPNetworks.Add(network);
+        else if (IPAddress.TryParse(entry.Trim(), out var address))
+            forwarded.KnownProxies.Add(address);
+    }
+});</code></pre>
+          </div>
+
+          <div class="callout danger">
+            <div class="callout-title">Две смертельные ошибки конфигурации <code>ForwardedHeaders</code></div>
+            <strong>Ошибка 1 (полный обход Rate Limiter):</strong> оставить <code>KnownIPNetworks.Clear()</code> + <code>ForwardLimit = null</code> или доверять <code>0.0.0.0/0</code> → атакующий подставляет случайный IP в <code>X-Forwarded-For</code> на каждый запрос, обходит per-IP лимитер и дополнительно устраивает <strong>Memory DoS</strong>, плодя миллионы новых partition keys в памяти <code>PartitionedRateLimiter</code>!<br/>
+            <strong>Ошибка 2 (само-DDoS всего сайта):</strong> забыть внести CIDR подсети NGINX Ingress в <code>KnownIPNetworks</code> → ASP.NET Core игнорирует XFF и видит IP пода Ingress как клиента для 100% пользователей → первый же активный покупатель кладёт сайт с <code>429 Too Many Requests</code> для всех.
+          </div>
+
+          <details class="reveal-box">
+            <summary style="cursor:pointer; font-weight:640; color:var(--text);">Разбор для собеседования: Почему <code>QueueLimit</code> в Rate Limiter на публичном API чаще всего должен быть равен <code>0</code>?</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> выставить большой <code>QueueLimit = 500</code> «чтобы клиенты не получали 429».</p>
+              <p><strong>Ответ Senior/Staff:</strong> постановка перегрузки в очередь внутри памяти процесса (buffering) резко увеличивает хвостовую латентность (p99), удерживает открытые TCP-соединения и буферы памяти Kestrel, и вызывает <strong>Load Shedding collapse</strong>: к моменту выхода запроса из очереди клиент уже отвалился по таймауту и прислал ретрай. На периметре правильнее немедленно отказывать (<strong>fail-fast</strong>, <code>QueueLimit = 0</code>) с честным <code>429 Too Many Requests</code> и заголовком <code>Retry-After</code>.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowWebHardeningExtensions.cs" target="_blank" rel="noopener">ProductsFlowWebHardeningExtensions.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowRateLimitPolicies.cs" target="_blank" rel="noopener">ProductsFlowRateLimitPolicies.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 4.6 ==================== -->
+        <section class="topic" id="t4-6">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 4.6</span>
+            <h2>Перехват исключений, Корреляция (<code>X-Request-Id</code> / <code>traceparent</code>) и HTTP-кэширование (<code>ETag</code> / <code>Vary</code>)</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Как правильно обработать <code>OperationCanceledException</code> при обрыве клиента, чем <code>Cache-Control: no-cache</code> опасно отличается от <code>no-store</code>, и зачем нужен заголовок <code>Vary</code>?
+          </div>
+
+          <div class="theory-box">
+            <h4>Единая обработка исключений, защита корреляции и точная семантика HTTP-кэша</h4>
+            <ul>
+              <li><strong><code>IExceptionHandler</code> (.NET 8–10) vs кастомный Exception Middleware:</strong> <code>IExceptionHandler</code> позволяет регистрировать цепочку специализированных обработчиков (возвращают <code>ValueTask&lt;bool&gt;</code>), поверх встроенного <code>UseExceptionHandler()</code>. Независимо от подхода обязательны два инварианта: (1) проверка <code>if (context.Response.HasStarted)</code> перед записью тела ошибки; (2) отдельная обработка <code>OperationCanceledException</code> при <code>context.RequestAborted.IsCancellationRequested == true</code> — клиент сам закрыл вкладку или истёк его клиентский таймаут; это <strong>не</strong> серверная ошибка <code>500</code>, её логируют на уровне <code>Information</code>/<code>Debug</code> со статусом <code>499 Client Closed Request</code>, чтобы не сжигать SLO Error Budget!</li>
+              <li><strong>Безопасная корреляция (<code>X-Request-Id</code> + W3C <code>traceparent</code>):</strong> <code>BffRequestIdMiddleware</code> связывает входящий <code>X-Request-Id</code> с <code>Activity.Current.TraceId</code> (W3C <code>traceparent: 00-&lt;traceId&gt;-&lt;spanId&gt;-01</code>) и возвращает <code>request_id</code> в каждом ответе об ошибке. Важно: входящий <code>X-Request-Id</code> обязан проходить валидацию по длине и алфавиту (например, <code>[A-Za-z0-9._-]</code> до 64 символов) — иначе злоумышленник передаст символы <code>\r\n</code> и устроит <strong>Log Forging / CRLF Injection</strong>!</li>
+              <li><strong>Сильный vs слабый <code>ETag</code> и <code>If-None-Match</code>:</strong> сильный <code>ETag</code> (<code>"sha256..."</code>) гарантирует побайтовую идентичность (обязателен для <code>Range</code> и <code>If-Match</code> при записи). Слабый валидатор <strong><code>W/"sha256..."</code></strong> означает семантическую эквивалентность и совместим с динамическим Brotli/Gzip сжатием (которое меняет побайтовое представление). При совпадении <code>If-None-Match</code> сервер возвращает <code>304 Not Modified</code> с пустым телом, экономя трафик и CPU сериализации.</li>
+            </ul>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Директива <code>Cache-Control</code> / Заголовок</th>
+                  <th>Поведение браузера и CDN/прокси</th>
+                  <th>Где применять в ProductsFlow</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong><code>no-store</code></strong></td>
+                  <td>Категорический запрет <em>сохранять</em> ответ где-либо (ни в RAM, ни на диске, ни в CDN)</td>
+                  <td><strong>Обязательно</strong> для приватных маршрутов: <code>/cart</code>, <code>/profile</code>, <code>/checkout</code>, <code>/auth/*</code></td>
+                </tr>
+                <tr>
+                  <td><strong><code>no-cache</code></strong> (частая ловушка!)</td>
+                  <td><strong>Разрешает сохранять</strong> ответ в кэш, но обязывает каждый раз ревалидировать его на сервере через <code>ETag</code> / <code>If-None-Match</code></td>
+                  <td>Публичные данные, которые должны быть всегда свежими, но экономить трафик через <code>304</code></td>
+                </tr>
+                <tr>
+                  <td><strong><code>private, max-age=30</code></strong></td>
+                  <td>Кэшируется только в браузере пользователя; разделяемым CDN/прокси сохранять запрещено</td>
+                  <td>Нечувствительные персонализированные справочники (без PII)</td>
+                </tr>
+                <tr>
+                  <td><strong><code>public, max-age=60, stale-while-revalidate=30</code></strong></td>
+                  <td>Кэшируется в CDN; после 60с CDN мгновенно отдаёт stale-копию и обновляет её в фоне</td>
+                  <td>Публичный каталог товаров и справочник категорий</td>
+                </tr>
+                <tr>
+                  <td><strong><code>Vary: Accept-Encoding</code></strong></td>
+                  <td>Включает заголовок в ключ кэша (раздельные версии для Brotli, Gzip и identity)</td>
+                  <td>Обязателен при <code>UseResponseCompression()</code>; без него клиент без Brotli получит бинарный мусор</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout danger">
+            <div class="callout-title">Цепочка отказа: утечка чужого профиля из-за путаницы <code>no-cache</code> и <code>no-store</code></div>
+            Разработчик поставил на <code>GET /api/web/v1/profile</code> заголовок <code>Cache-Control: no-cache</code>, решив, что «no-cache запрещает кэширование». Промежуточный корпоративный прокси или CDN законно сохранил ответ на диск, а при ошибке ревалидации (или misconfiguration без <code>Vary: Cookie</code> / <code>private</code>) отдал закэшированный профиль пользователя А пользователю Б (Web Cache Deception). Для любых персональных и аутентифицированных данных допустим только <code>Cache-Control: no-store</code> (плюс <code>Pragma: no-cache</code> для legacy-прокси).
+          </div>
+
+          <details class="reveal-box">
+            <summary style="cursor:pointer; font-weight:640; color:var(--text);">Разбор для собеседования: Как <code>HttpCacheHeaders</code> в .NET корректно комбинировать с динамическим сжатием Brotli/Gzip, чтобы не сломать <code>304 Not Modified</code>?</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> вычислять сильный <code>ETag</code> от несжатого JSON, а потом пропускать ответ через <code>UseResponseCompression()</code>.</p>
+              <p><strong>Ответ Senior/Staff:</strong> по RFC 9110 разное кодирование контента (<code>br</code>, <code>gzip</code>, несжатый) даёт побайтово разные представления, поэтому <em>сильный</em> <code>ETag</code> обязан отличаться для каждой кодировки (или пересчитываться после сжатия). Использование <strong>слабого</strong> валидатора <code>W/"..."</code> (как в <code>HttpCacheHeaders.cs</code>) в паре с <code>Vary: Accept-Encoding</code> полностью соответствует спецификации: оно позволяет проверять <code>If-None-Match</code> ещё <em>до</em> сжатия, отдавая пустой <code>304 Not Modified</code> с минимальными затратами CPU.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Hardening/HttpCacheHeaders.cs" target="_blank" rel="noopener">HttpCacheHeaders.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffExceptionMiddleware.cs" target="_blank" rel="noopener">BffExceptionMiddleware.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffRequestIdMiddleware.cs" target="_blank" rel="noopener">BffRequestIdMiddleware.cs</a>
+          </div>
+        </section>
+
+        <div class="chapter-footer">
+          <a class="btn" href="csharp-linq-collections-generics.html">← Глава 04: Коллекции, Generics, LINQ и JSON</a>
+          <a class="btn btn-primary" href="databases-sql.html">Глава 06: PostgreSQL 18, SQL, EF Core и Dapper →</a>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

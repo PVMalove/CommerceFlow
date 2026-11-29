@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Калькулятор System Design (Capacity Estimation) — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="sd-calculator">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">Калькулятор System Design</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Интерактивный тренажёр · Back-of-the-Envelope Capacity Planning</div>
+          <h1>Интерактивный калькулятор System Design</h1>
+          <p class="hero-lead">
+            На раунде System Design от Senior/Staff ожидают быстрых оценок нагрузки за 3 минуты без калькулятора.
+            Поэкспериментируйте с пресетами и параметрами, чтобы натренировать интуицию: как DAU превращается в Peak RPS,
+            Concurrency по закону Литтла, размер пула PostgreSQL, RAM для Redis, диски и партиции Kafka.
+          </p>
+        </section>
+
+        <section class="sim-panel" id="sdCalcRoot">
+          <div class="sim-controls-row" style="align-items:center;">
+            <div class="sim-control-group">
+              <span class="sim-label">Быстрые пресеты</span>
+              <div class="filter-group" id="sdPresetGroup">
+                <button type="button" class="filter-btn active" data-preset="checkout">Checkout E-Commerce</button>
+                <button type="button" class="filter-btn" data-preset="catalog">Витрина 10k RPS</button>
+                <button type="button" class="filter-btn" data-preset="webhooks">Webhooks / Чат</button>
+                <button type="button" class="filter-btn" data-preset="b2b">B2B SaaS API</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="calc-inputs-grid">
+            <label class="calc-field">
+              <span>DAU (активных пользователей/день)</span>
+              <input type="number" id="calcDau" value="500000" min="100" step="10000" />
+            </label>
+            <label class="calc-field">
+              <span>Запросов на пользователя в день</span>
+              <input type="number" id="calcReqPerUser" value="20" min="1" step="1" />
+            </label>
+            <label class="calc-field">
+              <span>Пиковый множитель (Peak / Avg)</span>
+              <input type="number" id="calcPeakFactor" value="4" min="1" max="50" step="0.5" />
+            </label>
+            <label class="calc-field">
+              <span>Доля записей (Write %)</span>
+              <input type="number" id="calcWritePct" value="15" min="1" max="100" step="1" />
+            </label>
+            <label class="calc-field">
+              <span>Средняя латентность (мс)</span>
+              <input type="number" id="calcLatencyMs" value="80" min="1" max="10000" step="5" />
+            </label>
+            <label class="calc-field">
+              <span>Средний размер записи/ответа (КБ)</span>
+              <input type="number" id="calcPayloadKb" value="4" min="0.1" max="10000" step="0.5" />
+            </label>
+            <label class="calc-field">
+              <span>Срок хранения данных (лет)</span>
+              <input type="number" id="calcYears" value="3" min="0.5" max="20" step="0.5" />
+            </label>
+            <label class="calc-field">
+              <span>Фактор репликации БД (RF)</span>
+              <input type="number" id="calcRf" value="3" min="1" max="5" step="1" />
+            </label>
+          </div>
+        </section>
+
+        <div class="stats-grid" id="sdCalcKpis">
+          <div class="stat-card">
+            <div class="stat-value tabular" id="outPeakRps">—</div>
+            <div class="stat-label" id="outAvgRps">Avg RPS · Read / Write</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-value tabular" id="outConcurrency">—</div>
+            <div class="stat-label" id="outPoolHint">Concurrency (Закон Литтла)</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-value tabular" id="outBandwidth">—</div>
+            <div class="stat-label">Пиковый сетевой трафик</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-value tabular" id="outStorage">—</div>
+            <div class="stat-label" id="outStorageSub">Хранилище (с индексами и RF)</div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <h3>Рекомендации по инфраструктуре</h3>
+            <ul id="sdInfraList" class="tabular" style="margin-bottom:0;"></ul>
+          </div>
+          <div class="card">
+            <h3>Пошаговые формулы (как проговаривать у доски)</h3>
+            <div id="sdFormulas" class="formula-list"></div>
+          </div>
+        </div>
+
+        <div class="callout info">
+          <strong>Удобные округления для устного счёта на собеседовании</strong>
+          <p>
+            • <strong>1 день</strong> = <code>86 400 сек ≈ 10⁵ сек</code> (1 млн req/day ≈ <code>12 RPS</code>).<br/>
+            • <strong>1 год</strong> ≈ <code>365 дней</code> · <strong>1 млн × 1 КБ</strong> = <code>1 ГБ</code> · <strong>1 млрд × 1 КБ</strong> = <code>1 ТБ</code>.<br/>
+            • <strong>Правило 80/20 для Redis:</strong> кэшируем 20% горячих суточных чтений + закладываем ×1.3 на накладные расходы структур Redis.
+          </p>
+        </div>
+
+        <div class="chapter-footer"></div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

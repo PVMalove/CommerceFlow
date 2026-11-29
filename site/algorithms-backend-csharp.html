@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Алгоритмы и Структуры данных для Backend-лайвкодинга (C# 13) — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="algorithms-backend-csharp">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">Алгоритмы C# 13</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Трек 5 · Live-coding · 10 боевых алгоритмических паттернов на C# 13</div>
+          <h1>Алгоритмы и структуры данных для Backend-собеседований</h1>
+          <p class="hero-lead">
+            Бэкенд-инженерам редко нужно зубрить 500 задач с LeetCode — на реальных интервью в 90% случаев всплывают
+            <strong>10 классических паттернов</strong>, напрямую связанных с кэшами, окнами метрик, очередями приоритетов и графами зависимостей.
+            Для каждой задачи указаны сложность Big-O, ключевой инвариант и идиоматическое решение на C# 13.
+          </p>
+        </section>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Паттерн</th>
+                <th>Структура в .NET 10</th>
+                <th>Время / Память</th>
+                <th>Где встречается в бэкенде</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td>1</td><td><strong>LRU Cache</strong></td><td><code>Dictionary</code> + <code>LinkedList</code></td><td><code>O(1)</code> / <code>O(C)</code></td><td>Локальный L1-кэш витрины, eviction</td></tr>
+              <tr><td>2</td><td><strong>Sliding Window</strong></td><td>Два индекса / <code>Queue</code></td><td><code>O(N)</code> / <code>O(K)</code></td><td>Rate Limiter, агрегация событий за T сек</td></tr>
+              <tr><td>3</td><td><strong>Two Pointers</strong></td><td>Индексы <code>l, r</code></td><td><code>O(N + M)</code> / <code>O(1)</code></td><td>Слияние отсортированных списков ID / инвертированный индекс</td></tr>
+              <tr><td>4</td><td><strong>Prefix Sum + HashMap</strong></td><td><code>Dictionary&lt;long, int&gt;</code></td><td><code>O(N)</code> / <code>O(N)</code></td><td>Поиск интервалов с заданной суммой / балансировка</td></tr>
+              <tr><td>5</td><td><strong>Top-K (Min-Heap)</strong></td><td><code>PriorityQueue&lt;T, P&gt;</code></td><td><code>O(N log K)</code> / <code>O(K)</code></td><td>Топ-10 самых медленных эндпоинтов / товаров</td></tr>
+              <tr><td>6</td><td><strong>Merge Intervals</strong></td><td><code>Sort</code> + линейный проход</td><td><code>O(N log N)</code> / <code>O(N)</code></td><td>Окна доставки, объединение SLA-простоев</td></tr>
+              <tr><td>7</td><td><strong>Binary Search по ответу</strong></td><td>Монотонная функция <code>Ok(x)</code></td><td><code>O(N log M)</code> / <code>O(1)</code></td><td>Расчёт минимального числа воркеров / размера батча</td></tr>
+              <tr><td>8</td><td><strong>Topological Sort (Kahn)</strong></td><td><code>Queue</code> + массив <code>inDegree</code></td><td><code>O(V + E)</code> / <code>O(V + E)</code></td><td>Порядок запуска миграций, проверка циклов DI / микросервисов</td></tr>
+              <tr><td>9</td><td><strong>Trie (Prefix Tree)</strong></td><td>Узлы с <code>Dictionary&lt;char, Node&gt;</code></td><td><code>O(L)</code> / <code>O(Σ·L)</code></td><td>Автодополнение поиска SKU, маршрутизация URL</td></tr>
+              <tr><td>10</td><td><strong>Monotonic Deque/Stack</strong></td><td><code>LinkedList</code> / <code>Stack</code></td><td><code>O(N)</code> / <code>O(K)</code></td><td>Скользящий максимум латентности P99 в окне</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- 1. LRU Cache -->
+        <article class="topic" id="alg-1">
+          <div class="topic-head">
+            <span class="topic-badge">Паттерн 1 · O(1)</span>
+            <h2>LRU Cache (Least Recently Used)</h2>
+          </div>
+          <p>
+            <strong>Задача:</strong> реализовать кэш фиксированной ёмкости <code>capacity</code> с методами <code>Get(key)</code> и <code>Put(key, value)</code>
+            за строгое <strong>O(1)</strong>. При переполнении вытесняется элемент, к которому дольше всего не обращались.
+          </p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Показать решение на C# 13 (Dictionary + LinkedList)</summary>
+            <div class="reveal-body">
+              <div class="code-block" style="margin:0;">
+                <div class="code-header"><span>C# 13 — LRU Cache O(1)</span><button type="button" class="copy-btn">Копировать</button></div>
+                <pre><code>public sealed class LruCache&lt;TKey, TValue&gt;(int capacity) where TKey : notnull
+{
+    private readonly Dictionary&lt;TKey, LinkedListNode&lt;(TKey Key, TValue Value)&gt;&gt; _map = new(capacity);
+    private readonly LinkedList&lt;(TKey Key, TValue Value)&gt; _order = new();
+
+    public bool TryGet(TKey key, out TValue value)
+    {
+        if (!_map.TryGetValue(key, out var node))
+        {
+            value = default!;
+            return false;
+        }
+        _order.Remove(node);
+        _order.AddFirst(node); // Самый свежий — в голове списка
+        value = node.Value.Value;
+        return true;
+    }
+
+    public void Put(TKey key, TValue value)
+    {
+        if (_map.TryGetValue(key, out var existing))
+        {
+            _order.Remove(existing);
+            existing.Value = (key, value);
+            _order.AddFirst(existing);
+            return;
+        }
+        if (_map.Count == capacity)
+        {
+            var lru = _order.Last!; // Хвост — самый старый элемент
+            _order.RemoveLast();
+            _map.Remove(lru.Value.Key);
+        }
+        var node = _order.AddFirst((key, value));
+        _map[key] = node;
+    }
+}</code></pre>
+              </div>
+              <p class="mt-2 mb-0"><strong>Подвох интервьюера:</strong> «Как сделать его потокобезопасным?» — обернуть критические секции в C# 13 <code>System.Threading.Lock</code> (или шардировать на 16 независимых LRU-сегментов по <code>key.GetHashCode() &amp; 15</code> для снижения contention).</p>
+            </div>
+          </details>
+        </article>
+
+        <!-- 2. Sliding Window -->
+        <article class="topic" id="alg-2">
+          <div class="topic-head">
+            <span class="topic-badge">Паттерн 2 · O(N)</span>
+            <h2>Sliding Window (Скользящее окно: максимальная уникальная подстрока / Rate Limiter)</h2>
+          </div>
+          <p>
+            <strong>Инвариант:</strong> правая граница <code>r</code> расширяет окно, а когда условие нарушается — левая граница <code>l</code>
+            сдвигается вправо, пока инвариант снова не выполнится. Каждый элемент входит и выходит из окна максимум 1 раз → линейное <code>O(N)</code>.
+          </p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Показать решение на C# 13</summary>
+            <div class="reveal-body">
+              <div class="code-block" style="margin:0;">
+                <div class="code-header"><span>C# 13 — Самая длинная подстрока без повторяющихся символов</span><button type="button" class="copy-btn">Копировать</button></div>
+                <pre><code>public static int LengthOfLongestUniqueSubstring(ReadOnlySpan&lt;char&gt; s)
+{
+    var lastIndex = new Dictionary&lt;char, int&gt;();
+    int left = 0, best = 0;
+
+    for (int right = 0; right &lt; s.Length; right++)
+    {
+        char ch = s[right];
+        if (lastIndex.TryGetValue(ch, out int prev) &amp;&amp; prev &gt;= left)
+            left = prev + 1;
+
+        lastIndex[ch] = right;
+        best = Math.Max(best, right - left + 1);
+    }
+    return best;
+}</code></pre>
+              </div>
+            </div>
+          </details>
+        </article>
+
+        <!-- 3. Two Pointers & 4. Prefix Sum -->
+        <div class="grid-2">
+          <article class="topic" id="alg-3" style="margin:0;">
+            <div class="topic-head">
+              <span class="topic-badge">Паттерн 3 · O(N+M)</span>
+              <h2>Two Pointers (Пересечение отсортированных ID)</h2>
+            </div>
+            <p>Классика поисковых движков (Lucene/OpenSearch): пересечение двух posting lists без лишней памяти.</p>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Показать решение</summary>
+              <div class="reveal-body">
+                <div class="code-block" style="margin:0;">
+                  <pre><code>public static List&lt;int&gt; IntersectSorted(ReadOnlySpan&lt;int&gt; a, ReadOnlySpan&lt;int&gt; b)
+{
+    var res = new List&lt;int&gt;();
+    int i = 0, j = 0;
+    while (i &lt; a.Length &amp;&amp; j &lt; b.Length)
+    {
+        if (a[i] == b[j]) { res.Add(a[i]); i++; j++; }
+        else if (a[i] &lt; b[j]) i++;
+        else j++;
+    }
+    return res;
+}</code></pre>
+                </div>
+              </div>
+            </details>
+          </article>
+
+          <article class="topic" id="alg-4" style="margin:0;">
+            <div class="topic-head">
+              <span class="topic-badge">Паттерн 4 · O(N)</span>
+              <h2>Prefix Sum + HashMap (Подмассивы с суммой K)</h2>
+            </div>
+            <p>Сумма отрезка <code>[l..r]</code> равна <code>pref[r] - pref[l-1]</code>. Ищем в словаре, сколько раз встречался <code>sum - k</code>.</p>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Показать решение</summary>
+              <div class="reveal-body">
+                <div class="code-block" style="margin:0;">
+                  <pre><code>public static int CountSubarraysWithSum(ReadOnlySpan&lt;int&gt; nums, int k)
+{
+    var freq = new Dictionary&lt;long, int&gt; { [0] = 1 };
+    long sum = 0;
+    int count = 0;
+    foreach (int x in nums)
+    {
+        sum += x;
+        if (freq.TryGetValue(sum - k, out int c)) count += c;
+        freq[sum] = freq.GetValueOrDefault(sum) + 1;
+    }
+    return count;
+}</code></pre>
+                </div>
+              </div>
+            </details>
+          </article>
+        </div>
+
+        <!-- 5. Top-K & 6. Merge Intervals -->
+        <div class="grid-2" style="margin-top: var(--space-5);">
+          <article class="topic" id="alg-5" style="margin:0;">
+            <div class="topic-head">
+              <span class="topic-badge">Паттерн 5 · O(N log K)</span>
+              <h2>Top-K через PriorityQueue (Min-Heap)</h2>
+            </div>
+            <p>Найти K самых частых товаров или самых медленных запросов из потока без полной сортировки <code>O(N log N)</code>.</p>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Показать решение (.NET PriorityQueue)</summary>
+              <div class="reveal-body">
+                <div class="code-block" style="margin:0;">
+                  <pre><code>public static List&lt;string&gt; TopKFrequent(IEnumerable&lt;string&gt; items, int k)
+{
+    var counts = new Dictionary&lt;string, int&gt;();
+    foreach (var id in items) counts[id] = counts.GetValueOrDefault(id) + 1;
+
+    var minHeap = new PriorityQueue&lt;string, int&gt;(k + 1);
+    foreach (var (id, cnt) in counts)
+    {
+        minHeap.Enqueue(id, cnt);
+        if (minHeap.Count &gt; k) minHeap.Dequeue(); // Выбрасываем наименьший
+    }
+    var result = new List&lt;string&gt;(minHeap.Count);
+    while (minHeap.TryDequeue(out var id, out _)) result.Add(id);
+    result.Reverse();
+    return result;
+}</code></pre>
+                </div>
+              </div>
+            </details>
+          </article>
+
+          <article class="topic" id="alg-6" style="margin:0;">
+            <div class="topic-head">
+              <span class="topic-badge">Паттерн 6 · O(N log N)</span>
+              <h2>Merge Intervals (Слияние интервалов)</h2>
+            </div>
+            <p>Объединить перекрывающиеся временные интервалы (окна доставки, интервалы деградации SLO).</p>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Показать решение</summary>
+              <div class="reveal-body">
+                <div class="code-block" style="margin:0;">
+                  <pre><code>public static List&lt;(int Start, int End)&gt; MergeIntervals((int Start, int End)[] intervals)
+{
+    if (intervals.Length == 0) return [];
+    Array.Sort(intervals, (a, b) =&gt; a.Start.CompareTo(b.Start));
+    var merged = new List&lt;(int Start, int End)&gt; { intervals[0] };
+
+    for (int i = 1; i &lt; intervals.Length; i++)
+    {
+        var last = merged[^1];
+        if (intervals[i].Start &lt;= last.End)
+            merged[^1] = (last.Start, Math.Max(last.End, intervals[i].End));
+        else
+            merged.Add(intervals[i]);
+    }
+    return merged;
+}</code></pre>
+                </div>
+              </div>
+            </details>
+          </article>
+        </div>
+
+        <!-- 7. Binary Search on Answer & 8. Topological Sort -->
+        <div class="grid-2" style="margin-top: var(--space-5);">
+          <article class="topic" id="alg-7" style="margin:0;">
+            <div class="topic-head">
+              <span class="topic-badge">Паттерн 7 · O(N log M)</span>
+              <h2>Binary Search по ответу</h2>
+            </div>
+            <p>Найти минимальную скорость обработки воркера <code>v</code>, чтобы разгрести все батчи за <code>H</code> часов.</p>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Показать решение</summary>
+              <div class="reveal-body">
+                <div class="code-block" style="margin:0;">
+                  <pre><code>public static int MinWorkerSpeed(int[] batches, int maxHours)
+{
+    int lo = 1, hi = batches.Max();
+    while (lo &lt; hi)
+    {
+        int mid = lo + (hi - lo) / 2;
+        long hours = 0;
+        foreach (int b in batches) hours += (b + mid - 1) / mid;
+        if (hours &lt;= maxHours) hi = mid;
+        else lo = mid + 1;
+    }
+    return lo;
+}</code></pre>
+                </div>
+              </div>
+            </details>
+          </article>
+
+          <article class="topic" id="alg-8" style="margin:0;">
+            <div class="topic-head">
+              <span class="topic-badge">Паттерн 8 · O(V+E)</span>
+              <h2>Топологическая сортировка (Kahn BFS)</h2>
+            </div>
+            <p>Определить порядок запуска сервисов/миграций и детектировать циклические зависимости (если <code>order.Count &lt; n</code> — есть цикл!).</p>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Показать решение</summary>
+              <div class="reveal-body">
+                <div class="code-block" style="margin:0;">
+                  <pre><code>public static List&lt;int&gt;? TopoSort(int n, (int From, int To)[] edges)
+{
+    var adj = Enumerable.Range(0, n).Select(_ =&gt; new List&lt;int&gt;()).ToArray();
+    var inDeg = new int[n];
+    foreach (var (u, v) in edges) { adj[u].Add(v); inDeg[v]++; }
+
+    var q = new Queue&lt;int&gt;();
+    for (int i = 0; i &lt; n; i++) if (inDeg[i] == 0) q.Enqueue(i);
+
+    var order = new List&lt;int&gt;(n);
+    while (q.TryDequeue(out int u))
+    {
+        order.Add(u);
+        foreach (int v in adj[u])
+            if (--inDeg[v] == 0) q.Enqueue(v);
+    }
+    return order.Count == n ? order : null; // null = цикл в графе
+}</code></pre>
+                </div>
+              </div>
+            </details>
+          </article>
+        </div>
+
+        <!-- 9. Trie & 10. Monotonic Queue -->
+        <div class="grid-2" style="margin-top: var(--space-5);">
+          <article class="topic" id="alg-9" style="margin:0;">
+            <div class="topic-head">
+              <span class="topic-badge">Паттерн 9 · O(L)</span>
+              <h2>Trie (Префиксное дерево для автокомплита)</h2>
+            </div>
+            <p>Поиск по префиксу за длину слова <code>O(L)</code> независимо от того, 1000 или 10 млн слов в словаре.</p>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Показать решение</summary>
+              <div class="reveal-body">
+                <div class="code-block" style="margin:0;">
+                  <pre><code>public sealed class PrefixTrie
+{
+    private sealed class Node { public Dictionary&lt;char, Node&gt; Next = new(); public bool IsWord; }
+    private readonly Node _root = new();
+
+    public void Insert(ReadOnlySpan&lt;char&gt; word)
+    {
+        var cur = _root;
+        foreach (char c in word)
+            cur = cur.Next.TryGetValue(c, out var n) ? n : cur.Next[c] = new Node();
+        cur.IsWord = true;
+    }
+
+    public bool StartsWith(ReadOnlySpan&lt;char&gt; prefix)
+    {
+        var cur = _root;
+        foreach (char c in prefix)
+            if (!cur.Next.TryGetValue(c, out cur)) return false;
+        return true;
+    }
+}</code></pre>
+                </div>
+              </div>
+            </details>
+          </article>
+
+          <article class="topic" id="alg-10" style="margin:0;">
+            <div class="topic-head">
+              <span class="topic-badge">Паттерн 10 · O(N)</span>
+              <h2>Monotonic Deque (Максимум в скользящем окне)</h2>
+            </div>
+            <p>Поддерживаем убывающую очередь индексов: старые и меньшие элементы выбрасываются, максимум всегда в голове за <code>O(1)</code>.</p>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Показать решение</summary>
+              <div class="reveal-body">
+                <div class="code-block" style="margin:0;">
+                  <pre><code>public static int[] SlidingWindowMax(int[] nums, int k)
+{
+    var dq = new LinkedList&lt;int&gt;(); // храним индексы
+    var res = new int[nums.Length - k + 1];
+    for (int i = 0; i &lt; nums.Length; i++)
+    {
+        while (dq.First is not null &amp;&amp; dq.First.Value &lt;= i - k) dq.RemoveFirst();
+        while (dq.Last is not null &amp;&amp; nums[dq.Last.Value] &lt;= nums[i]) dq.RemoveLast();
+        dq.AddLast(i);
+        if (i &gt;= k - 1) res[i - k + 1] = nums[dq.First!.Value];
+    }
+    return res;
+}</code></pre>
+                </div>
+              </div>
+            </details>
+          </article>
+        </div>
+
+        <div class="chapter-footer"></div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

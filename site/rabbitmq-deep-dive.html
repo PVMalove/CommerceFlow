@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>RabbitMQ 4.1: AMQP, Publisher Confirms, Mandatory и DLQ — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="rabbitmq-deep-dive">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">15 · RabbitMQ 4.1</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Глава 15 · AMQP-брокер команд, проекций и интеграций (Catalog, Identity, Support)</div>
+          <h1>RabbitMQ 4.1: AMQP Framing, Exchanges, Quorum Queues (Raft), Publisher Confirms, <code>mandatory</code> и DLX/DLQ</h1>
+          <p class="hero-lead">
+            6 подробных тем по RabbitMQ 4.1 и полностью асинхронному <code>RabbitMQ.Client 7.x</code> в ProductsFlow:
+            бинарный фрейминг AMQP 0-9-1 и маршрутизация через Exchanges, Quorum Queues (Raft WAL) vs Classic vs Streams,
+            Publisher Confirms + <code>mandatory: true</code> + <code>Persistent</code>, backpressure через <code>prefetch_count</code> (QoS)
+            и <code>BasicAck/Nack/Reject</code>, retry-лестница + ловушки петель DLX и мультиплексирование каналов <code>IChannel</code>.
+          </p>
+          <div class="toc">
+            <a href="#t15-1">15.1 AMQP 0-9-1 Framing, Exchanges и Bindings</a>
+            <a href="#t15-2">15.2 Quorum Queues (Raft WAL) vs Classic</a>
+            <a href="#t15-3">15.3 Publisher Confirms, mandatory и Persistent</a>
+            <a href="#t15-4">15.4 Consumer ACK/NACK/Reject и prefetch_count</a>
+            <a href="#t15-5">15.5 Retry-лестница, DLX Loop Hazards и Inbox</a>
+            <a href="#t15-6">15.6 Channel Multiplexing, IChannel и Tracing</a>
+          </div>
+        </section>
+
+        <!-- 15.1 -->
+        <section class="topic" id="t15-1">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 15.1</span>
+            <h2>AMQP 0-9-1: бинарный фрейминг, модель маршрутизации и 4 типа Exchanges</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Как устроен протокол AMQP 0-9-1 на уровне TCP-фреймов, почему продюсер никогда не публикует сообщение напрямую в очередь, и как внутри брокера маршрутизируются <code>direct</code>, <code>topic</code>, <code>fanout</code> и <code>headers</code> exchanges?
+          </div>
+
+          <div class="theory-box">
+            <h4>Проводной протокол AMQP 0-9-1 и развязывание через Exchanges</h4>
+            <p>
+              AMQP 0-9-1 — бинарный протокол поверх TCP, разбивающий весь поток данных на <strong>фреймы (frames)</strong>:
+              <code>[1 байт Type][2 байта ChannelId][4 байта Size][Payload ...][1 байт Frame-End 0xCE]</code>.
+              Критическая деталь, о которой редко знают: одна операция <code>BasicPublish</code> передаёт по проводу
+              <strong>минимум 3 отдельных фрейма</strong> — <code>Method Frame</code> (<code>basic.publish</code> с exchange и routing key),
+              <code>Content Header Frame</code> (свойства <code>BasicProperties</code>, <code>MessageId</code>, <code>Headers</code>, размер тела)
+              и 1 или несколько <code>Content Body Frames</code> (нарезанных по <code>frame_max</code>, по умолчанию 128 КБ).
+              Плюс по каналу <code>0</code> ходят <code>Heartbeat Frames</code> для обнаружения полуоткрытых TCP-соединений.
+            </p>
+            <p>
+              На логическом уровне продюсер ничего не знает об очередях и получателях — он отправляет сообщение в <strong>Exchange</strong>
+              с <code>routing_key</code>, а брокер применяет таблицу правил <strong>Bindings</strong>:
+            </p>
+            <div class="table-wrap" style="margin:10px 0 0;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Тип Exchange</th>
+                    <th>Алгоритм маршрутизации</th>
+                    <th>Сложность / Производительность</th>
+                    <th>Типовой сценарий</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong><code>direct</code></strong></td>
+                    <td>Точное побайтовое совпадение <code>routing_key == binding_key</code> (хеш-таблица).</td>
+                    <td><code>O(1)</code>, максимально быстрый.</td>
+                    <td>Адресные команды конкретному сервису, очереди ретраев, Default Exchange <code>""</code> (неявно привязывает каждую очередь по её имени).</td>
+                  </tr>
+                  <tr>
+                    <td><strong><code>topic</code></strong></td>
+                    <td>Сопоставление по префиксному дереву (trie) слов через точку: <code>*</code> = ровно 1 слово, <code>#</code> = 0..N слов (например, <code>catalog.product.#</code>).</td>
+                    <td>Быстрый trie-lookup (медленнее <code>direct</code> при тысячах масок).</td>
+                    <td>Pub/Sub доменных событий: добавление <code>ReadModelWorker</code> и <code>SearchWorker</code> без правки отправителя.</td>
+                  </tr>
+                  <tr>
+                    <td><strong><code>fanout</code></strong></td>
+                    <td>Игнорирует <code>routing_key</code> и копирует ссылку на сообщение во все привязанные очереди.</td>
+                    <td><code>O(M)</code> по числу привязанных очередей (максимально быстрый broadcast).</td>
+                    <td>Широковещательные события, инвалидация кэшей, базовая топология типов в MassTransit.</td>
+                  </tr>
+                  <tr>
+                    <td><strong><code>headers</code></strong></td>
+                    <td>Сопоставление по таблице заголовков AMQP с режимом <code>x-match = all | any</code> (игнорирует <code>routing_key</code>).</td>
+                    <td>Самый медленный (перебор аргументов).</td>
+                    <td>Сложная фильтрация по многомерным метаданным, когда строки <code>routing_key</code> недостаточно.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p style="margin-top:12px;">
+              <strong>Дополнительные механизмы топологии:</strong> RabbitMQ поддерживает <strong>Exchange-to-Exchange (E2E) bindings</strong>
+              (иерархия событий) и <strong>Alternate Exchange (<code>alternate-exchange</code>)</strong> — резервный exchange, куда брокер
+              автоматически перенаправляет сообщения, не подошедшие ни под один binding (альтернатива или дополнение к <code>mandatory: true</code>).
+            </p>
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «Если к одному Fanout Exchange привязаны 5 очередей и публикуется сообщение на 1 МБ, потратит ли RabbitMQ 5 МБ RAM/диска?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> считать, что каждая очередь копирует полное тело сообщения.</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> в Classic-очередях RabbitMQ использует общий message store (reference counting) — тело сообщения хранится 1 раз на узел, а очереди держат ссылки, пока все 5 очередей не подтвердят удаление. А вот в <strong>Quorum Queues</strong> каждая очередь — это независимый Raft-лог со своим WAL и репликацией, поэтому публикация 1 МБ в 5 Quorum-очередей действительно запишет 5 независимых копий × фактор репликации! Поэтому крупные бинарные payload в RabbitMQ нельзя гонять напрямую — используйте Claim Check Pattern (MinIO S3 + ссылка в сообщении).</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.RabbitMq/Topology/RabbitMqTopologyChannel.cs" target="_blank" rel="noopener">RabbitMqTopologyChannel.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Messaging/Topology.cs" target="_blank" rel="noopener">Topology.cs</a>
+          </div>
+        </section>
+
+        <!-- 15.2 -->
+        <section class="topic" id="t15-2">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 15.2</span>
+            <h2>Quorum Queues (Raft WAL) vs Classic Queues vs Streams в RabbitMQ 4.1</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Почему Classic Mirrored Queues были полностью удалены в RabbitMQ 4.0+, как внутренне устроен Raft WAL в Quorum Queues и какие ограничения нужно учитывать при переходе на Quorum Queues?
+          </div>
+
+          <div class="theory-box">
+            <h4>Внутренняя механика Quorum Queues на базе Erlang <code>ra</code> (Raft)</h4>
+            <p>
+              Старые Classic Mirrored Queues (CMQ) использовали самописный алгоритм репликации, который страдал от тяжёлых
+              инцидентов в продакшене: при возвращении упавшей ноды в кластер синхронизация очереди шла в режиме <strong>Stop-the-World</strong>
+              (блокируя чтение и запись на минуты), а сетевые расколы регулярно приводили к Split-Brain и тихой потере подтверждённых сообщений.
+              В RabbitMQ 4.x CMQ удалены полностью — стандартом высокой доступности стали <strong>Quorum Queues</strong>:
+            </p>
+            <ul>
+              <li><strong>Shared WAL + Raft Segment Files:</strong> все Quorum-очереди на одном узле RabbitMQ сначала последовательно дописывают команды в общий <strong>Write-Ahead Log (WAL)</strong> с <code>fsync</code> батчами, а затем фоново раскладывают их в сегментные файлы конкретной очереди. Лидер подтверждает публикацию (Publisher Confirm) только после репликации на кворум <code>⌊N/2⌋ + 1</code> (обычно 2 из 3 или 3 из 5 узлов).</li>
+              <li><strong>Предсказуемая память:</strong> начиная с RabbitMQ 3.12+/4.x, Quorum-очереди держат в оперативной памяти только компактный индекс метаданных; тела сообщений читаются с диска (из OS Page Cache) по мере доставки — это устраняет классические OOM-падения брокера при росте глубины очереди.</li>
+              <li><strong>Встроенная защита от Poison Messages (<code>x-delivery-limit</code>):</strong> счётчик неудачных доставок (<code>x-delivery-count</code>) реплицируется через Raft-лог (значит, переживает смену лидера!). Как только число <code>nack/requeue</code> превышает <code>x-delivery-limit</code>, сама очередь автоматически удаляет ядовитое сообщение или отправляет его в Dead-Letter Exchange (причём в RabbitMQ 4.x поддерживается <code>x-dead-letter-strategy: at-least-once</code> для надёжного dead-lettering без потери сообщений).</li>
+            </ul>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Характеристика</th>
+                    <th>Classic Queue (v2)</th>
+                    <th>Quorum Queue (Raft)</th>
+                    <th>RabbitMQ Stream</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Отказоустойчивость</strong></td>
+                    <td>Нет (живёт на 1 узле; потеря узла = недоступность/потеря).</td>
+                    <td><strong>Высокая (Raft кворум 3/5 нод)</strong>, без Split-Brain.</td>
+                    <td>Высокая (реплицируемый append-only лог, как Kafka).</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Потребление и удаление</strong></td>
+                    <td>Деструктивное чтение (удаляется после ACK).</td>
+                    <td>Деструктивное чтение после ACK.</td>
+                    <td>Недеструктивное чтение по offset (replay, fan-out).</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Poison Pill защита</strong></td>
+                    <td>Нет встроенного счётчика.</td>
+                    <td>Встроенный реплицируемый <code>x-delivery-limit</code>.</td>
+                    <td>Ответственность consumer-а (как в Kafka).</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Ограничения</strong></td>
+                    <td>Нет HA в RabbitMQ 4.x.</td>
+                    <td>Только <code>durable</code>, без <code>exclusive</code>, нет <code>global: true</code> QoS, выше latency на запись.</td>
+                    <td>Нет сложной AMQP-маршрутизации на уровне отдельного сообщения.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «Можно ли конвертировать существующую Classic-очередь в Quorum Queue, просто поменяв x-queue-type в коде?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> поменять <code>x-queue-type = quorum</code> в конфиге и выкатить релиз поверх существующего брокера.</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> нет — <code>QueueDeclare</code> упадёт с ошибкой протокола <strong><code>PRECONDITION_FAILED (406)</code></strong>, потому что тип существующей очереди в RabbitMQ неизменяем (immutable). Безопасная миграция без потери сообщений: поднять новую Quorum-очередь с новым именем (или vhost/blue-green кластер), переключить биндинги и новых consumer-ов (либо перекачать остаток через плагин <strong>Shovel</strong>) и удалить старую Classic-очередь только после полного дренирования.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.RabbitMq/DependencyInjection.cs" target="_blank" rel="noopener">Messaging.RabbitMq/DependencyInjection.cs</a>
+          </div>
+        </section>
+
+        <!-- 15.3 -->
+        <section class="topic" id="t15-3">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 15.3</span>
+            <h2>Publisher Confirms, флаг <code>mandatory: true</code> и <code>DeliveryModes.Persistent</code></h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Почему одного <code>DeliveryModes.Persistent</code> недостаточно для сохранности сообщений, что тихо произойдёт при <code>mandatory: false</code> если опечататься в <code>routing_key</code>, и как в <code>RabbitMQ.Client 7.x</code> работают асинхронные Publisher Confirms?
+          </div>
+
+          <div class="theory-box">
+            <h4>4 обязательных условия нулевой потери сообщений при публикации</h4>
+            <p>
+              По умолчанию протокол AMQP 0-9-1 работает в режиме <strong>fire-and-forget</strong>: успешный возврат из TCP write
+              означает лишь то, что байты легли в буфер сокета ОС. Чтобы гарантировать доставку в RabbitMQ без Dual-Write дыр,
+              должны одновременно соблюдаться 4 условия:
+            </p>
+            <ol>
+              <li><strong><code>durable: true</code> на Exchange и Queue:</strong> метаданные топологии сохраняются на диск и переживают рестарт узла.</li>
+              <li><strong><code>DeliveryModes.Persistent</code> (код <code>2</code>) в <code>BasicProperties</code>:</strong> указывает брокеру записать сообщение на диск (в Raft WAL для Quorum Queue). Без него даже в durable-очереди transient-сообщения пропадут при перезапуске брокера.</li>
+              <li><strong>Publisher Confirms (<code>confirm.select</code>):</strong> легковесное расширение RabbitMQ (в ~100× быстрее тяжёлых AMQP-транзакций <code>tx.select/tx.commit</code>). Каждому опубликованному сообщению на канале выдаётся монотонный <code>DeliveryTag</code>; брокер присылает асинхронный <code>basic.ack</code> только <em>после</em> записи в WAL/диск всех реплик кворума (или <code>basic.nack</code> при внутреннем сбое). В <code>RabbitMQ.Client 7.x</code> при создании канала с <code>publisherConfirmationsEnabled: true</code> и <code>publisherConfirmationTrackingEnabled: true</code> сам <code>await channel.BasicPublishAsync(...)</code> ждёт подтверждения брокера и бросает исключение при NACK! Только после этого наш <code>OutboxWorker</code> проставляет <code>published_at = now()</code>.</li>
+              <li><strong>Флаг <code>mandatory: true</code>:</strong> если Exchange существует, но к нему не привязана ни одна очередь, подходящая под <code>routing_key</code> (опечатка в ключе, не раскатилась топология нового сервиса), то при <code>mandatory: false</code> RabbitMQ <strong>молча уничтожит сообщение и пришлёт успешный Publisher Confirm (<code>basic.ack</code>)</strong>! При <code>mandatory: true</code> брокер обязан вернуть сообщение отправителю фреймом <strong><code>basic.return</code></strong> (причём по спецификации <code>basic.return</code> всегда приходит <em>до</em> <code>basic.ack</code>), что позволяет <code>RabbitMqOutboxTransport</code> зафиксировать ошибку маршрутизации и оставить событие в Outbox до починки топологии.</li>
+            </ol>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Настройка отсутствует</th>
+                    <th>Сценарий сбоя</th>
+                    <th>Последствие</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Нет <code>durable: true</code></td>
+                    <td>Рестарт брокера</td>
+                    <td>Очередь и все её сообщения исчезают полностью.</td>
+                  </tr>
+                  <tr>
+                    <td>Нет <code>DeliveryModes.Persistent</code></td>
+                    <td>Рестарт брокера (Classic Queue)</td>
+                    <td>Очередь выживает, но оказывается пустой.</td>
+                  </tr>
+                  <tr>
+                    <td>Нет Publisher Confirms</td>
+                    <td>Сетевой обрыв / OOM брокера сразу после send</td>
+                    <td>Outbox помечает событие отправленным, хотя брокер его не сохранил.</td>
+                  </tr>
+                  <tr>
+                    <td><code>mandatory: false</code></td>
+                    <td>Ошибка в <code>routing_key</code> или удалён binding</td>
+                    <td>Брокер возвращает <code>basic.ack</code>, но сообщение улетает в чёрную дыру (тихая потеря).</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/libs/ProductsFlow.Messaging.RabbitMq/Outbox/RabbitMqOutboxTransport.cs">backend/libs/ProductsFlow.Messaging.RabbitMq/Outbox/RabbitMqOutboxTransport.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>var properties = new BasicProperties
+{
+    MessageId = message.Id.ToString(CultureInfo.InvariantCulture),
+    Type = message.EventType,
+    ContentType = "application/json",
+    DeliveryMode = DeliveryModes.Persistent,
+    Headers = headers // Включает W3C traceparent из таблицы outbox_messages!
+};
+// mandatory: true + publisher confirms в RabbitMQ.Client 7.x гарантируют,
+// что немаршрутизируемое событие НЕ потеряется молча:
+await this.channel.BasicPublishAsync(
+    exchange, key, mandatory: true, properties,
+    JsonSerializer.SerializeToUtf8Bytes(message.Payload), cancellationToken);</code></pre>
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «Если мы ждём await BasicPublishAsync с Publisher Confirms по одному сообщению, не упадёт ли пропускная способность OutboxWorker до 100 msg/s?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> не знать разницу между синхронным ожиданием каждого сообщения (1 RTT на сообщение) и пайплайнингом подтверждений.</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> да, при сетевом RTT 2 мс + fsync WAL 3 мс ожидание строго по 1 сообщению даёт потолок <code>1000 / 5 = 200 msg/s</code> на канал. В высоконагруженном Outbox применяют <strong>pipelined batch confirms</strong>: публикуют батч из 50–100 сообщений, накапливая задачи подтверждений (<code>Task</code>) с ограничением <code>outstandingPublisherConfirmationsRateLimiter</code> в <code>RabbitMQ.Client 7.x</code>, и ждут <code>Task.WhenAll</code> за 1 общий RTT — это поднимает throughput до десятков тысяч сообщений/сек при сохранении полной гарантии подтверждения каждого сообщения батча.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.RabbitMq/Outbox/RabbitMqOutboxTransport.cs" target="_blank" rel="noopener">RabbitMqOutboxTransport.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.RabbitMq/Publishers/RabbitMqCommandPublisher.cs" target="_blank" rel="noopener">RabbitMqCommandPublisher.cs</a>
+          </div>
+        </section>
+
+        <!-- 15.4 -->
+        <section class="topic" id="t15-4">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 15.4</span>
+            <h2>Consumer Prefetch (QoS), Backpressure, <code>BasicAck</code> / <code>BasicNack</code> / <code>BasicReject</code> и <code>consumer_timeout</code></h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Что случится с .NET-воркером, если оставить <code>prefetchCount = 0</code>, чем <code>BasicNack</code> отличается от <code>BasicReject</code>, почему <code>global: true</code> запрещён в Quorum Queues и что такое <code>consumer_timeout</code> в RabbitMQ 4.x?
+          </div>
+
+          <div class="theory-box">
+            <h4>Backpressure в Push-брокере и семантика подтверждений</h4>
+            <p>
+              В отличие от pull-модели Apache Kafka, RabbitMQ использует <strong>push-модель</strong> (<code>basic.consume</code>):
+              брокер сам непрерывно толкает сообщения в TCP-сокет consumer-а, пока не упрётся в лимит неподтверждённых сообщений
+              (unacked) или TCP backpressure.
+            </p>
+            <ul>
+              <li><strong><code>prefetchCount = 0</code> (unlimited) → OOMKill и перекос нагрузки:</strong> если в очереди накопилось 200 000 сообщений и запускается Под #1, RabbitMQ немедленно заливает десятки тысяч сообщений в локальный буфер RAM этого одного пода. Последствия: (1) Под #1 умирает с <code>OOMKill (Exit 137)</code>; (2) Под #2 и Под #3 сидят без работы (starvation); (3) после гибели Пода #1 брокер вынужден массово перемаркировать все unacked-сообщения обратно в <code>Ready</code> (всплеск CPU брокера и массовые дубли).</li>
+              <li><strong>Настройка <code>BasicQosAsync(prefetchSize: 0, prefetchCount: N, global: false)</code>:</strong> значение <code>prefetchCount</code> (обычно 16–64 для I/O-обработчиков, 1–4 для тяжёлых CPU/PDF-задач) ограничивает скользящее окно unacked-сообщений. Параметр <strong><code>global: false</code></strong> задаёт лимит <em>на каждого consumer-а</em> (единственно поддерживаемый режим для Quorum Queues; <code>global: true</code> делит лимит на весь канал и в Quorum Queues отклоняется).</li>
+              <li><strong>Точная семантика ACK / NACK / REJECT (при <code>autoAck: false</code>):</strong>
+                <ul>
+                  <li><strong><code>BasicAckAsync(deliveryTag, multiple)</code>:</strong> подтверждает успешную обработку строго <em>после</em> коммита в БД (<code>Inbox</code> + бизнес-эффект). При <code>multiple: true</code> подтверждает все сообщения на канале с <code>tag &lt;= deliveryTag</code> (опасно при параллельной асинхронной обработке!).</li>
+                  <li><strong><code>BasicNackAsync(deliveryTag, multiple, requeue)</code>:</strong> расширение RabbitMQ; умеет отклонять как одно сообщение, так и батч (<code>multiple</code>), с выбором вернуть в голову очереди (<code>requeue: true</code>) или удалить / отправить в DLX (<code>requeue: false</code>).</li>
+                  <li><strong><code>BasicRejectAsync(deliveryTag, requeue)</code>:</strong> стандартный AMQP-метод, функционально идентичен <code>BasicNack</code> с <code>multiple: false</code> (отклоняет строго 1 сообщение).</li>
+                </ul>
+              </li>
+              <li><strong>Ловушка <code>consumer_timeout</code> (по умолчанию 30 минут в RabbitMQ 3.8+/4.x):</strong> если consumer забрал сообщение и не прислал <code>Ack/Nack</code> в течение 30 минут (например, зависшая задача или слишком большой <code>prefetchCount</code>, когда хвост буфера ждёт своей очереди 35 минут!), брокер <strong>принудительно закрывает канал с ошибкой <code>PRECONDITION_FAILED (406)</code></strong> и переотправляет все unacked-сообщения канала другим воркерам!</li>
+            </ul>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Метод</th>
+                    <th>Поддержка <code>multiple</code></th>
+                    <th>Поведение при <code>requeue: false</code></th>
+                    <th>Типовая ошибка</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong><code>autoAck: true</code></strong></td>
+                    <td>N/A</td>
+                    <td>Сообщение удаляется с брокера сразу при отправке в сокет.</td>
+                    <td>Потеря сообщений при любом падении воркера или исключении.</td>
+                  </tr>
+                  <tr>
+                    <td><strong><code>BasicAck</code></strong></td>
+                    <td>Да</td>
+                    <td>Удаляет сообщение из очереди.</td>
+                    <td>Вызов <code>multiple: true</code> при out-of-order завершении async-задач подтверждает необработанные сообщения!</td>
+                  </tr>
+                  <tr>
+                    <td><strong><code>BasicNack</code></strong></td>
+                    <td>Да (RabbitMQ ext)</td>
+                    <td>Отправляет в DLX (если настроен) или удаляет.</td>
+                    <td><code>requeue: true</code> при детерминированной ошибке → бесконечный tight loop.</td>
+                  </tr>
+                  <tr>
+                    <td><strong><code>BasicReject</code></strong></td>
+                    <td>Нет (только 1 msg)</td>
+                    <td>Отправляет в DLX (если настроен) или удаляет.</td>
+                    <td>То же самое при <code>requeue: true</code> без ограничения попыток.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «Как рассчитать оптимальный prefetchCount для .NET-воркера, обрабатывающего сообщения за 50 мс при сетевом RTT 2 мс?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> поставить <code>prefetchCount = 1</code> («чтобы надёжно») или <code>prefetchCount = 5000</code> («чтобы быстрее»).</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> по формуле пропускной способности конвейера (Bandwidth-Delay Product), при <code>prefetchCount = 1</code> воркер простаивает во время сетевого RTT, но для 50 мс обработки и 2 мс RTT это лишь 4% простоя. Если воркер обрабатывает сообщения параллельно с <code>concurrency = C</code> (например, <code>C = 8</code>), то оптимальный <code>prefetchCount</code> обычно равен <strong><code>2 × C .. 4 × C</code></strong> (16–32): этого достаточно, чтобы скрыть сетевой RTT и держать все 8 слотов загруженными без раздувания RAM и риска словить <code>consumer_timeout</code>. Для задач по 2 минуты ставьте <code>prefetchCount = C</code> (например, 1–2).</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.RabbitMq/Consumers/RabbitMqCommandConsumer.cs" target="_blank" rel="noopener">RabbitMqCommandConsumer.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.RabbitMq/Consumers/RabbitMqDelivery.cs" target="_blank" rel="noopener">RabbitMqDelivery.cs</a>
+          </div>
+        </section>
+
+        <!-- 15.5 -->
+        <section class="topic" id="t15-5">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 15.5</span>
+            <h2>Retry-лестница (TTL + DLX), ловушки петель Dead-Letter Exchange и Idempotent Inbox</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Почему <code>BasicNack(requeue: true)</code> в цикле опасен, почему нельзя класть сообщения с разным per-message TTL в одну delay-очередь, и как возникает бесконечная петля (DLX Loop) в RabbitMQ?
+          </div>
+
+          <div class="theory-box">
+            <h4>Паттерн многоступенчатой Retry-лестницы и 3 критические ловушки DLX</h4>
+            <p>
+              <code>BasicNack(requeue: true)</code> мгновенно возвращает сообщение в голову очереди. Если целевая БД временно недоступна
+              или сообщение битое, воркер перемалывает его тысячи раз в секунду, сжигая 100% CPU, забивая диск логами и блокируя
+              валидные сообщения. В <code>ProductsFlow</code> (<code>ConsumerRetry</code> + <code>RabbitMqRetryPublisher</code>) используется
+              <strong>Retry-лестница (Delay Queues)</strong> с экспоненциальной задержкой и терминальной DLQ:
+            </p>
+            <div class="formula">
+              work.queue ─(transient fail)→ retry.5s (TTL=5s, DLX→work) ─→ work.queue<br />
+              &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;─(attempt 2 fail)→ retry.30s (TTL=30s, DLX→work) ─→ work.queue<br />
+              &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;─(attempt 3 fail)→ retry.5m  (TTL=5m,  DLX→work) ─→ work.queue<br />
+              &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;─(exhausted / permanent fail)→ work.dlq (алерты + ручной разбор)
+            </div>
+            <p>
+              <strong>3 опаснейших подводных камня DLX/TTL, на которых сыплются даже опытные инженеры:</strong>
+            </p>
+            <ol>
+              <li><strong>Head-of-Line Blocking у per-message TTL (<code>BasicProperties.Expiration</code>):</strong> RabbitMQ проверяет истечение TTL <strong>только у сообщения в самой голове очереди</strong>! Если в одну общую delay-очередь сначала попало сообщение с TTL 10 минут, а следом — 5000 сообщений с TTL 5 секунд, все 5000 сообщений будут заблокированы на 10 минут, пока не протухнет первое! <em>Решение:</em> отдельная очередь на каждый фиксированный интервал задержки с <strong>queue-level <code>x-message-ttl</code></strong> (<code>retry-5s</code>, <code>retry-30s</code>, <code>retry-5m</code>), где все сообщения в очереди имеют одинаковый TTL и протухают строго в FIFO-порядке.</li>
+              <li><strong>Dead-Letter Exchange Infinite Loop Hazard:</strong> если рабочая очередь <code>Q_work</code> настроена с <code>x-dead-letter-exchange → E_retry</code>, а очередь <code>Q_retry</code> по истечении TTL возвращает сообщение обратно в <code>Q_work</code> — это <strong>цикл</strong>! По правилам RabbitMQ брокер разрывает (дропает) сообщение <em>только</em> если цикл состоит исключительно из автоматического dead-lettering по TTL (без участия consumer-ов). Но в связке <code>Q_work ─(consumer BasicNack requeue=false)→ Q_retry ─(TTL)→ Q_work</code> цикл включает ручной <code>Nack</code>, поэтому <strong>RabbitMQ НЕ разорвёт его никогда</strong> — без явной проверки счётчика попыток (заголовок <code>x-retry-count</code> или массив <code>x-death[0].count</code>) и перевода в терминальную <code>DLQ</code> сообщение будет вечно гулять по кругу!</li>
+              <li><strong>Раздувание заголовка <code>x-death</code> и потеря порядка:</strong> каждый проход через DLX дописывает метаданные в <code>x-death</code>, а отложенный повтор нарушает строгий порядок относительно новых сообщений в рабочей очереди — следовательно, обработчик обязан опираться на <strong>Idempotent Inbox</strong> и версионную проверку (<code>projection_version &lt; incoming</code>), чтобы запоздалый retry не откатил более свежее состояние.</li>
+            </ol>
+          </div>
+
+          <div class="callout danger">
+            <div class="callout-title">Цепочка отказа: публикация в Retry Queue + ACK без атомарности</div>
+            Воркер поймал ошибку, сначала сделал <code>BasicAck</code> исходному сообщению, а затем попытался опубликовать его в <code>retry.30s</code> — и в этот момент под получил <code>SIGKILL</code> → сообщение потеряно! Правильный порядок в <code>RabbitMqRetryPublisher</code>: <strong>(1)</strong> опубликовать копию в retry-очередь/DLQ с <strong>Publisher Confirm + <code>mandatory: true</code></strong>, <strong>(2)</strong> и только после подтверждения брокера вызвать <code>BasicAck</code> на исходной доставке. В худшем случае краша между шагами 1 и 2 возникнет дубль, который отсечётся таблицей Inbox.
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «Почему нельзя использовать плагин rabbitmq-delayed-message-exchange вместо отдельных retry-очередей для миллионов отложенных сообщений?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> поставить сторонний плагин <code>x-delayed-message</code> и свалить туда сотни тысяч отложенных задач.</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> <code>rabbitmq-delayed-message-exchange</code> хранит все отложенные сообщения в локальной таблице <strong>Mnesia одного узла</strong> (без репликации Raft!), не поддерживает большие объёмы (резкий рост RAM и деградация Erlang VM уже на сотнях тысяч записей), имеет потолок задержки ~49 дней (<code>uint32</code> миллисекунд) и часто тормозит обновления мажорных версий RabbitMQ. Для retry-лестницы на 3–4 ступени нативные TTL+DLX Quorum-очереди намного надёжнее; для произвольных бизнес-таймаутов (15 мин, 7 дней) лучше персистентный воркер поверх БД (как <code>OrderSagaTimeoutWorker</code>).</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.RabbitMq/Consumers/RabbitMqRetryPublisher.cs" target="_blank" rel="noopener">RabbitMqRetryPublisher.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Messaging/ConsumerRetry.cs" target="_blank" rel="noopener">ConsumerRetry.cs</a>
+          </div>
+        </section>
+
+        <!-- 15.6 -->
+        <section class="topic" id="t15-6">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 15.6</span>
+            <h2>Мультиплексирование каналов AMQP: <code>IConnection</code> vs <code>IChannel</code> (потокобезопасность!) и W3C Tracing</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Зачем в AMQP придуманы каналы поверх одного TCP-соединения, что именно сломается на уровне байтов, если шарить один <code>IChannel</code> между потоками .NET, и как правильно управлять пулом каналов в <code>RabbitMQ.Client 7.x</code>?
+          </div>
+
+          <div class="theory-box">
+            <h4>AMQP Channel Multiplexing и жёсткие правила потокобезопасности</h4>
+            <ul>
+              <li><strong><code>IConnection</code> (Singleton на процесс, потокобезопасен):</strong> тяжёлое TCP-соединение (+ TLS handshake + AMQP аутентификация + выделенный процесс-читатель на стороне Erlang VM). Открывать новое TCP-соединение на каждый HTTP-запрос — грубейший антипаттерн, быстро выбивающий лимит файловых дескрипторов и RAM брокера. Хорошая практика — разделять <strong>2 долгоживущих соединения на сервис</strong>: одно для Publishers, второе для Consumers (почему: если продюсеры загонят брокер в TCP flow-control / memory alarm, брокер заблокирует чтение из их TCP-сокета; если consumer-ы сидят на том же <code>IConnection</code>, они не смогут отправлять <code>BasicAck</code>, и кластер встанет в deadlock!).</li>
+              <li><strong><code>IChannel</code> (бывший <code>IModel</code> — НЕ потокобезопасен!):</strong> легковесный виртуальный канал, мультиплексируемый внутри одного TCP-соединения по полю <code>ChannelId</code> в заголовке каждого фрейма. Поскольку один <code>BasicPublishAsync</code> состоит из последовательности 3+ фреймов (<code>Method → Header → Body</code>), конкурентный вызов публикации из двух потоков на одном <code>IChannel</code> <strong>перемешает фреймы двух сообщений на проводе</strong> (<code>Method1 → Method2 → Header1 → Body2</code>)! Брокер мгновенно диагностирует нарушение протокола <strong><code>UNEXPECTED_FRAME (505)</code></strong> и принудительно рвёт <em>всё TCP-соединение</em>.</li>
+              <li><strong>Правильный lifecycle в <code>RabbitMQ.Client 7.x</code>:</strong> каждому фоновому воркеру/транспорту выдаётся выделенный <code>IChannel</code> (создаваемый через <code>RabbitMqOutboxTransportFactory</code>), а для конкурентных HTTP-запросов используется пул каналов (<code>ObjectPool&lt;IChannel&gt;</code>) либо сериализация доступа через <code>SemaphoreSlim(1, 1)</code> / <code>System.Threading.Channels</code>, с обязательным освобождением через <code>await using</code> (<code>IAsyncDisposable</code>).</li>
+              <li><strong>Сквозной W3C трейсинг (<code>RabbitMqEventTracing</code>):</strong> при публикации <code>traceparent</code> и <code>tracestate</code> записываются в <code>BasicProperties.Headers</code> (в UTF-8 байтах — важно помнить, что <code>RabbitMQ.Client</code> возвращает строковые заголовки на стороне consumer-а как <code>byte[]</code>, а не <code>string</code>!). Consumer декодирует их и связывает <code>Activity</code> с родительским спаном.</li>
+            </ul>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Объект</th>
+                    <th>Стоимость создания</th>
+                    <th>Потокобезопасность</th>
+                    <th>Рекомендуемый скоуп</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong><code>IConnection</code></strong></td>
+                    <td>Высокая (TCP + TLS + AMQP handshake)</td>
+                    <td>Да (потокобезопасен для создания каналов)</td>
+                    <td>Singleton на процесс (лучше отдельно для Publisher и Consumer).</td>
+                  </tr>
+                  <tr>
+                    <td><strong><code>IChannel</code></strong></td>
+                    <td>Низкая (1 RPC <code>channel.open</code>)</td>
+                    <td><strong>Нет</strong> (конкурентный publish ломает фрейминг 505)</td>
+                    <td>1 канал на 1 воркер / 1 consumer-цикл, либо <code>ObjectPool&lt;IChannel&gt;</code>.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «Почему разделение IConnection для Publisher и Consumer критично именно при перегрузке RabbitMQ?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> сказать «экономим один TCP-сокет, посадим всех на один общий IConnection».</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> когда у брокера заканчивается память (<code>vm_memory_high_watermark</code>) или место на диске, RabbitMQ активирует <strong>connection flow control</strong> — он перестаёт читать входящие байты из сокетов всех соединений, которые <em>публикуют</em> сообщения! Если ваши consumer-ы разделяют то же самое TCP-соединение с продюсером, их исходящие фреймы <code>BasicAck</code> тоже перестают доходить до брокера → очереди не могут разгрузиться и освободить память → <strong>кластерный deadlock</strong> до ручного перезапуска. Два отдельных <code>IConnection</code> полностью устраняют эту взаимную блокировку.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.RabbitMq/Outbox/RabbitMqOutboxTransportFactory.cs" target="_blank" rel="noopener">RabbitMqOutboxTransportFactory.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.RabbitMq/Events/RabbitMqEventTracing.cs" target="_blank" rel="noopener">RabbitMqEventTracing.cs</a>
+          </div>
+        </section>
+
+        <div class="chapter-footer">
+          <a class="btn" href="kafka-deep-dive.html">← Глава 14: Apache Kafka</a>
+          <a class="btn btn-primary" href="masstransit-deep-dive.html">Глава 16: MassTransit (State Machine, Саги и Таймауты) →</a>
+        </div>
+      </div>
+    </main>
+  </div>
+  <script src="assets/app.js"></script>
+</body>
+</html>

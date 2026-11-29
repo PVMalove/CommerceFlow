@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Профилирование и диагностика .NET 10 в продакшене — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="profiling-diagnostics">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">Профилирование .NET</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Диагностика, Performance Engineering и поиск утечек в .NET 10</div>
+          <h1>Профилирование и диагностика .NET в продакшене: <code>dotnet-counters</code>, <code>trace</code>, <code>gcdump</code>, <code>dump</code> и BenchmarkDotNet</h1>
+          <p class="hero-lead">
+            6 практических тем, которые отделяют Senior/Staff-инженера от теоретика: как за 5 минут классифицировать инцидент
+            по живым счётчикам CLR, снять On-CPU FlameGraph через EventPipe, дифференциально поймать утечку памяти без дампа PII,
+            разобрать async-зависания через SOS <code>dumpasync</code>/<code>parallelstacks</code>, написать честный микробенчмарк
+            и безопасно профилировать hardened ReadOnly-поды в Kubernetes.
+          </p>
+          <div class="toc">
+            <a href="#tp-1">1. dotnet-counters (живые метрики CLR)</a>
+            <a href="#tp-2">2. dotnet-trace и CPU FlameGraph</a>
+            <a href="#tp-3">3. dotnet-gcdump и поиск утечек памяти</a>
+            <a href="#tp-4">4. dotnet-dump: ThreadPool Starvation и Deadlocks</a>
+            <a href="#tp-5">5. BenchmarkDotNet и ловушки микробенчмарков</a>
+            <a href="#tp-6">6. Диагностика в Kubernetes (ephemeral debug container)</a>
+          </div>
+        </section>
+
+        <!-- 1 -->
+        <section class="topic" id="tp-1">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 1</span>
+            <h2><code>dotnet-counters</code>: первичный триаж CPU, GC, аллокаций и <code>ThreadPool</code> в реальном времени</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Сервис в продакшене тормозит (P99 вырос в 10×). Какие ключевые счётчики CLR вы проверите в первую минуту через <code>dotnet-counters</code> и как по их сочетанию отличить утечку памяти, CPU-нагрузку и ThreadPool Starvation?
+          </div>
+          <div class="theory-box">
+            <h4>Как это устроено под капотом</h4>
+            <p>
+              Внутри каждого процесса .NET 10 работает фоновый <strong>Diagnostic Server</strong>, который при старте CoreCLR открывает IPC-сокет (на Linux — Unix Domain Socket по пути <code>$TMPDIR/dotnet-diagnostic-&lt;PID&gt;-&lt;disambiguation&gt;-socket</code> с правами <code>0600</code>, на Windows — Named Pipe). Утилита <code>dotnet-counters</code> подключается к этому сокету по протоколу <strong>EventPipe</strong> и подписывается на встроенные провайдеры <code>System.Runtime</code>, <code>Microsoft.AspNetCore.Hosting</code>, <code>System.Net.Http</code> и <code>Npgsql</code>. Метрики агрегируются прямо внутри процесса (<code>EventCounter</code> / <code>System.Diagnostics.Metrics</code>) и отправляются раз в <code>--refresh-interval</code> (по умолчанию 1 с) с накладными расходами <strong>&lt; 1% CPU</strong> — безопасно для продакшена под пиковой нагрузкой.
+            </p>
+            <p>
+              <strong>Главное правило триажа — корреляция, а не одиночные цифры:</strong> один счётчик редко даёт диагноз, но связка из 2–3 счётчиков локализует класс проблемы за 30 секунд:
+            </p>
+            <ul>
+              <li><strong>Высокий <code>threadpool-queue-length</code> (&gt; 20) + низкий <code>cpu-usage</code> (&lt; 30%) + рост <code>threadpool-thread-count</code> со скоростью ~1–2 потока/с</strong> (скорость алгоритма Hill-Climbing) → классический <strong>ThreadPool Starvation</strong> (блокирующие вызовы <code>.Result</code> / <code>.Wait()</code> / синхронный I/O).</li>
+              <li><strong>Высокий <code>allocation-rate</code> (сотни МБ/с) + высокий <code>time-in-gc</code> (&gt; 15%) + частые <code>gen-0-gc-count</code></strong> при стабильном <code>gen-2-size</code> → шторм короткоживущих аллокаций (лишние строки, замыкания, боксинг, <code>new JsonSerializerOptions()</code>).</li>
+              <li><strong>Постоянный рост <code>gen-2-size</code> / <code>loh-size</code> после каждой Gen2-сборки</strong> → <strong>утечка управляемой памяти</strong> или буферы ≥ 85 000 байт.</li>
+              <li><strong><code>working-set</code> (RSS) неуклонно растёт, а <code>gc-heap-size</code> стоит на месте</strong> → <strong>нативная (unmanaged) утечка</strong> (P/Invoke, SkiaSharp, незакрытые <code>Socket</code>/SSL/файловые хендлы или фрагментация арен <code>glibc malloc</code>).</li>
+            </ul>
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr><th>Счётчик (<code>System.Runtime</code>)</th><th>Норма</th><th>Тревога и корневая причина</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><code>allocation-rate</code> (MB/s)</td><td>Стабильный, линейно зависит от RPS</td><td>Сотни МБ/с → лишние аллокации (строки, <code>new JsonSerializerOptions()</code>, боксинг, замыкания).</td></tr>
+                  <tr><td><code>time-in-gc</code> (%)</td><td>&lt; 5%</td><td>&gt; 15–20% → процесс тратит CPU на сборку мусора и Stop-The-World паузы вместо обработки запросов.</td></tr>
+                  <tr><td><code>gen-2-gc-count</code> &amp; <code>loh-size</code></td><td>Редкие Gen2, стабильный LOH</td><td>Постоянный рост Gen2/LOH после каждой сборки → <strong>утечка памяти</strong> или буферы ≥ 85 КБ без <code>ArrayPool</code>.</td></tr>
+                  <tr><td><code>working-set</code> vs <code>gc-heap-size</code></td><td><code>working-set ≈ 1.3–1.8× gc-heap</code></td><td>Разрыв растёт каждый час → нативная утечка, неуправляемые буферы, утечка потоков (стек 1 МБ/поток).</td></tr>
+                  <tr><td><code>threadpool-queue-length</code></td><td>0–5</td><td>Растёт до десятков/сотен при низком CPU → <strong>ThreadPool Starvation</strong> (sync-over-async).</td></tr>
+                  <tr><td><code>monitor-lock-contention-count</code></td><td>Близок к 0</td><td>Тысячи/с → горячая критическая секция <code>lock</code>/<code>Monitor</code> сериализует все потоки ядра.</td></tr>
+                  <tr><td><code>exception-count</code> (/sec)</td><td>Близок к 0</td><td>Сотни/с → исключения используются для бизнес-ветвлений вместо <code>Result&lt;T, DomainError&gt;</code> (дорогой stack walk!).</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header"><span>CLI — мониторинг живого процесса .NET 10 и запись CSV-телеметрии</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code># 1. Интерактивный триаж ключевых подсистем (Runtime + Kestrel/ASP.NET + пул PostgreSQL Npgsql):
+dotnet-counters monitor -p &lt;PID&gt; --refresh-interval 1 \
+  --counters System.Runtime,Microsoft.AspNetCore.Hosting,System.Net.Http,Npgsql
+
+# 2. Фоновая запись в CSV на 5 минут для корреляции с графиками p99 во время нагрузочного теста:
+dotnet-counters collect -p &lt;PID&gt; --format csv -o counters.csv --counters System.Runtime</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: <code>working-set</code> пода в Kubernetes вырос с 300 МБ до 1.4 ГБ и приближается к OOMKill, но <code>gc-heap-size</code> в <code>dotnet-counters</code> держится ровно на 180 МБ. Что течёт и как проверить?</summary>
+            <div class="reveal-body">
+              <p>
+                Управляемая куча GC здорова — память уходит в <strong>unmanaged / native слой</strong>. Три самые частые причины в .NET на Linux: (1) утечка неуправляемых ресурсов (нативные библиотеки вроде SkiaSharp/ImageSharp/libgdiplus, незакрытые <code>SafeHandle</code>, <code>Marshal.AllocHGlobal</code>, динамические сборки/<code>AssemblyLoadContext</code>); (2) утечка числа потоков (каждый поток Linux резервирует стек и TLS); (3) фрагментация арен <code>glibc malloc</code> при многопоточных нативных аллокациях (лечится <code>MALLOC_ARENA_MAX=2</code> или переходом на <code>jemalloc</code>). Диагностика: проверьте <code>/proc/&lt;PID&gt;/smaps_rollup</code> и <code>pmap -x &lt;PID&gt;</code> (покажет конкретные анонимные сегменты и <code>.so</code>-библиотеки), а число дескрипторов и потоков — через <code>/proc/&lt;PID&gt;/status</code> (<code>Threads</code>, <code>VmRSS</code>).
+              </p>
+            </div>
+          </details>
+        </section>
+
+        <!-- 2 -->
+        <section class="topic" id="tp-2">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 2</span>
+            <h2><code>dotnet-trace</code> и CPU FlameGraph: как найти горячую функцию без остановки прода</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> CPU пода держится на 100%, но логи чистые. Как безопасно снять CPU-профиль в продакшене, в чём разница между Sampling и Instrumentation и как правильно читать FlameGraph?
+          </div>
+          <div class="theory-box">
+            <h4>Как это устроено под капотом</h4>
+            <p>
+              <code>dotnet-trace</code> подключается к Diagnostic Server по EventPipe и активирует <strong>Sampling-профилировщик (<code>SampleProfiler</code>)</strong>. Приблизительно каждую <strong>1 миллисекунду (1 000 Гц)</strong> профилировщик прерывает управляемые потоки, снимает текущий стек вызовов по JIT unwind-таблицам и складывает события в кольцевой буфер памяти, который асинхронно сливается в файл <code>.nettrace</code>. Поскольку не происходит модификации IL-кода методов (в отличие от <em>Instrumentation</em>-профилирования, которое вставляет таймеры в каждый вход/выход метода и замедляет продакшен в 5–20×, искажая инлайнинг!), накладные расходы <code>dotnet-trace</code> составляют всего <strong>~2–5% CPU</strong> и не вызывают пауз приложения.
+            </p>
+            <p>
+              <strong>Как безошибочно читать CPU FlameGraph (в Speedscope / PerfView):</strong>
+            </p>
+            <ul>
+              <li><strong>Ось Y (вертикаль):</strong> глубина стека вызовов (кто кого вызвал). В режиме <em>Left Heavy</em> одинаковые ветки стека склеиваются для оценки суммарного вклада.</li>
+              <li><strong>Ось X (горизонталь):</strong> <strong>НЕ время</strong>, а <strong>доля CPU-сэмплов</strong> (пропорциональна потреблённому CPU). Чем шире прямоугольник, тем больше процессорного времени съел метод и его потомки (<em>Total Time</em>).</li>
+              <li><strong>Широкое плоское «плато» на вершине:</strong> это <strong>Self Time</strong> — конкретная листовая функция, которая прямо сейчас жжёт ядро (например, backtracking в <code>Regex</code> без <code>[GeneratedRegex]</code>, построение <code>JsonTypeInfo</code> на каждом вызове, LINQ-сортировка внутри вложенного цикла или криптография).</li>
+              <li><strong>Высокая узкая «игла»:</strong> глубокий стек DI/Middleware/EF, который почти не потребляет CPU — оптимизировать её бессмысленно.</li>
+            </ul>
+            <p>
+              <strong>Критическое ограничение CPU Sampling:</strong> сэмплируются только потоки, <strong>исполняющиеся на CPU (On-CPU)</strong>! Если запрос выполняется 2 секунды, из которых 1 990 мс ждёт ответа PostgreSQL, захвата <code>lock</code> или ответа внешнего HTTP-сервиса (<strong>Off-CPU</strong>), то на CPU FlameGraph этот метод почти не появится. Для Off-CPU-диагностики нужны OpenTelemetry-трейсы или провайдеры событий ожидания (<code>Contention</code> / <code>ThreadPool</code> / <code>GC</code>).
+            </p>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Профиль / Провайдер <code>dotnet-trace</code></th>
+                  <th>Что записывает</th>
+                  <th>Оверхед в проде</th>
+                  <th>Когда применять</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>--profile cpu-sampling</code></td>
+                  <td>Стеки всех потоков @ 1000 Гц</td>
+                  <td>Низкий (~2–5% CPU)</td>
+                  <td>Высокий CPU, медленный парсинг/сериализация/Regex</td>
+                </tr>
+                <tr>
+                  <td><code>--profile gc-collect</code></td>
+                  <td>Только события GC и пауз (без аллокаций)</td>
+                  <td>Минимальный (&lt; 1%)</td>
+                  <td>Диагностика длинных пауз Gen2 / LOH / BGC</td>
+                </tr>
+                <tr>
+                  <td><code>--profile gc-verbose</code></td>
+                  <td><code>GCAllocationTick</code> (каждые ~100 КБ аллокаций со стеком!)</td>
+                  <td>Средний (~5–10%)</td>
+                  <td>Поиск точного метода, генерирующего 300 МБ/с мусора</td>
+                </tr>
+                <tr>
+                  <td><code>--providers Microsoft-Windows-DotNETRuntime:0x4000:4</code></td>
+                  <td>События <code>ContentionStart/Stop</code> (ожидание на <code>lock</code>)</td>
+                  <td>Низкий</td>
+                  <td>Поиск горячих <code>Monitor</code>/<code>Lock</code> при низком CPU</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header"><span>CLI — запись 30-секундного CPU-профиля и поиск горячих аллокаций</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code># 1. Снять 30-секундный CPU FlameGraph напрямую в формате speedscope.app:
+dotnet-trace collect -p &lt;PID&gt; --duration 00:00:30 --profile cpu-sampling --format speedscope -o cpu.json
+
+# 2. Снять стек-трейсы аллокаций (AllocationTick каждые ~100 КБ) для анализа в PerfView / Rider:
+dotnet-trace collect -p &lt;PID&gt; --duration 00:00:20 --profile gc-verbose -o allocs.nettrace</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: вы оптимизировали метод по CPU FlameGraph (ускорили парсинг на 40%), но P99 HTTP-запроса остался ровно 850 мс. Почему FlameGraph вас обманул?</summary>
+            <div class="reveal-body">
+              <p>
+                Потому что <code>cpu-sampling</code> показывает <strong>относительную долю</strong> времени на процессоре (всегда суммируется к 100% активного CPU), а не вклад в настенное время (wall-clock latency)! Если сам CPU-расчёт занимал 15 мс из 850 мс (а остальные 835 мс поток спал в ожидании SQL-запроса, Redis или <code>SemaphoreSlim</code>), то даже 40%-е ускорение горячей функции сократит P99 всего на 6 мс. Перед запуском CPU-профилировщика всегда сверяйте общую загрузку CPU и OpenTelemetry Span Breakdown: сначала определяйте, где тратится wall-clock время (On-CPU vs Off-CPU I/O vs Lock wait).
+              </p>
+            </div>
+          </details>
+        </section>
+
+        <!-- 3 -->
+        <section class="topic" id="tp-3">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 3</span>
+            <h2><code>dotnet-gcdump</code>: дифференциальный поиск утечек управляемой памяти (Gen2 / LOH / Event)</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Память пода растёт на 50 МБ каждый час и падает по OOMKill (Exit 137). Как методично доказать и локализовать утечку через <code>dotnet-gcdump</code>, не выгружая персональные данные пользователей?
+          </div>
+          <div class="theory-box">
+            <h4>Как это устроено под капотом</h4>
+            <p>
+              При запуске <code>dotnet-gcdump collect</code> CoreCLR инициирует <strong>полную сборку мусора Gen2</strong> (<code>GC.Collect(2)</code>) и во время фазы маркировки графа транслирует по EventPipe события <code>GCBulkNode</code> и <code>GCBulkEdge</code>. В итоговый файл <code>.gcdump</code> записываются <strong>только метаданные графа</strong>: имена типов, размеры объектов и рёбра ссылок между ними. <strong>Содержимое полей, строк, токенов и PII в <code>.gcdump</code> НЕ попадает</strong> — файл весит 5–30 МБ (вместо 1–4 ГБ полного дампа) и безопасен для выгрузки с PCI/GDPR-окружений.
+            </p>
+            <p>
+              <strong>Методика трёх снапшотов (Baseline vs +15 мин vs +30 мин):</strong> два снапшота на холодном поде часто вводят в заблуждение, потому что кэши EF Core, <code>JsonSerializerOptions</code> и JIT-структуры естественно растут при прогреве и затем выходят на плато.
+            </p>
+            <ol>
+              <li>Прогрейте сервис под реальным трафиком 5–10 минут и снимите базовый снимок <code>t1.gcdump</code>.</li>
+              <li>Через 15 минут снимите <code>t2.gcdump</code>, а ещё через 15 минут — <code>t3.gcdump</code>. Истинная утечка показывает <strong>монотонный прирост</strong> числа экземпляров одного и того же типа и на диффе <code>t2 - t1</code>, и на <code>t3 - t2</code>.</li>
+              <li>Откройте дифф в Visual Studio / PerfView / JetBrains dotMemory: отсортируйте по <strong>Delta Inclusive (Retained) Size</strong> и раскройте <strong>Retention Path (Paths to GC Roots)</strong>.</li>
+              <li><strong>Shallow Size vs Retained Size:</strong> объект <code>EventHandler</code> имеет Shallow Size всего 64 байта, но его <strong>Retained Size</strong> (сколько памяти освободится при его удалении) может составлять 200 МБ, если он держит ссылку на Scoped-сервис и кэш буферов.</li>
+            </ol>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <h3>Топ-5 причин управляемых утечек в .NET 10</h3>
+              <ol style="margin-bottom:0;">
+                <li><strong>Подписка на <code>event</code> Singleton-а без отписки:</strong> <code>IOptionsMonitor.OnChange</code> или статические события удерживают Scoped-объекты навечно.</li>
+                <li><strong>Безразмерный кэш:</strong> <code>ConcurrentDictionary</code> или <code>IMemoryCache</code> без <code>SizeLimit</code> и скользящего/абсолютного TTL.</li>
+                <li><strong>Captive Dependency:</strong> Scoped <code>DbContext</code> (с ChangeTracker) случайно захвачен в поле Singleton-сервиса.</li>
+                <li><strong><code>CancellationToken.Register</code> на долгоживущем токене</strong> (например, <code>IHostApplicationLifetime.ApplicationStopping</code>) без <code>using var reg = ...</code>.</li>
+                <li><strong>Динамическая генерация без кэша:</strong> <code>new JsonSerializerOptions()</code>, <code>new Regex(..., RegexOptions.Compiled)</code> или <code>XmlSerializer</code> на каждый запрос.</li>
+              </ol>
+            </div>
+            <div class="card">
+              <h3><code>dotnet-gcdump</code> vs <code>dotnet-dump</code></h3>
+              <div class="table-wrap" style="margin:8px 0 0;">
+                <table>
+                  <thead><tr><th>Параметр</th><th><code>gcdump</code></th><th><code>dump</code></th></tr></thead>
+                  <tbody>
+                    <tr><td>Размер файла</td><td>5–40 МБ</td><td>500 МБ – 8 ГБ</td></tr>
+                    <tr><td>Содержит строки / PII?</td><td>Нет (безопасно)</td><td>Да (вся RAM!)</td></tr>
+                    <tr><td>Стеки потоков / locks?</td><td>Нет</td><td>Да (<code>parallelstacks</code>)</td></tr>
+                    <tr><td>Нативная память?</td><td>Нет</td><td>Да (при <code>--type Full</code>)</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header"><span>CLI — снятие серии снапшотов и текстовый отчёт прямо в терминале</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code># 1. Снимаем три снапшота с интервалом 15 минут:
+dotnet-gcdump collect -p &lt;PID&gt; -o t1.gcdump
+# ... спустя 15 минут под трафиком ...
+dotnet-gcdump collect -p &lt;PID&gt; -o t2.gcdump
+
+# 2. Быстрый просмотр топ-типов в куче прямо из консоли (без Visual Studio / Windows):
+dotnet-gcdump report t2.gcdump | head -n 35</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: почему вызов <code>dotnet-gcdump collect</code> на поде, занятом памятью на 85%, может сам вызвать кратковременный скачок P99 или даже OOMKill?</summary>
+            <div class="reveal-body">
+              <p>
+                Во-первых, <code>dotnet-gcdump</code> принудительно запускает <strong>синхронную полную Gen2-сборку</strong> (Stop-The-World пауза на десятки-сотни миллисекунд при многогигабайтной куче), чтобы зафиксировать консистентный граф ссылок. Во-вторых, сам процесс сериализации графа ссылок (<code>GCBulkNode</code>/<code>GCBulkEdge</code>) выделяет буферы EventPipe внутри целевого процесса и в самой утилите <code>dotnet-gcdump</code> в том же cgroup-лимите! Если до лимита <code>memory.max</code> осталось меньше 100–150 МБ, дополнительный буфер способен добить под до <strong>Exit 137</strong>. Поэтому в проде всегда снимайте <code>gcdump</code> заблаговременно (на 50–70% памяти) или с отдельного канареечного пода.
+              </p>
+            </div>
+          </details>
+        </section>
+
+        <!-- 4 -->
+        <section class="topic" id="tp-4">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 4</span>
+            <h2><code>dotnet-dump</code>: посмертный анализ ThreadPool Starvation, Deadlocks, LOH и async-зависаний</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Под «завис» (перестал отвечать на HTTP, CPU = 0%, readiness probe падает). Какие команды SOS внутри <code>dotnet-dump analyze</code> покажут точную причину — синхронный Deadlock, ThreadPool Starvation или зависший <code>async</code>-код?
+          </div>
+          <div class="theory-box">
+            <h4>Как это устроено под капотом</h4>
+            <p>
+              <code>dotnet-dump collect</code> вызывает встроенную в рантайм утилиту <code>createdump</code>, которая кратковременно приостанавливает процесс ОС (<code>ptrace</code>/сигналы) и сохраняет срез виртуальной памяти и регистров всех потоков в формате ELF Core Dump (на Linux). Важно выбирать правильный тип дампа: <code>--type Mini</code> сохраняет только стеки потоков и модули (десятки МБ, быстро), <code>--type Heap</code> (по умолчанию) добавляет всю управляемую кучу GC (достаточно для 95% расследований), а <code>--type Full</code> пишет всё адресное пространство процесса (нужен при поиске нативных утечек).
+            </p>
+            <p>
+              Внутри <code>dotnet-dump analyze</code> подключается расширение отладки <strong>SOS (Son of Strike)</strong>, понимающее внутренние структуры CoreCLR (<code>MethodTable</code>, <code>SyncBlock</code>, сегменты GC, state machines <code>IAsyncStateMachine</code>). Ключевые команды:
+            </p>
+            <ul>
+              <li><strong><code>parallelstacks</code> (или <code>pstacks</code>):</strong> главная команда первичного разбора — объединяет идентичные стеки десятков потоков в единое дерево. Мгновенно показывает, что 64 потока стоят в <code>Task.InternalWait</code> / <code>Monitor.Enter</code> / <code>NpgsqlConnector.ReadMessage</code> в одном и том же методе.</li>
+              <li><strong><code>syncblk</code>:</strong> выводит таблицу активных блокировок <code>Monitor</code> (<code>lock(object)</code>), поток-владелец, счётчик рекурсии и число ожидающих потоков. Если Поток A держит блок 1 и ждёт блок 2, а Поток B — наоборот, deadlock доказан за 10 секунд.</li>
+              <li><strong><code>dumpasync</code> (критично для .NET 8–10!):</strong> если сервис завис на <code>await SemaphoreSlim.WaitAsync()</code> или незавершённом <code>TaskCompletionSource</code>, потоки ThreadPool <strong>свободны</strong> (спят без стеков!), а <code>syncblk</code> пуст! Команда <code>dumpasync</code> сканирует кучу, находит все незавершённые <code>IAsyncStateMachine</code> и восстанавливает <strong>логические цепочки <code>await</code></strong>!</li>
+              <li><strong><code>threadpool</code> и <code>clrthreads</code>:</strong> показывают загрузку CPU, число worker-потоков и длину очереди задач ThreadPool.</li>
+              <li><strong><code>eeheap -gc</code>, <code>dumpheap -stat</code>, <code>do &lt;addr&gt;</code>, <code>gcroot &lt;addr&gt;</code>:</strong> показывают границы поколений Gen0/1/2/LOH/POH, процент фрагментации LOH (<code>Free</code>-блоки), реальные значения строк и цепочку GC-корней.</li>
+            </ul>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Симптом инцидента</th>
+                  <th>Первые команды SOS</th>
+                  <th>Что именно ищем в выводе</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>ThreadPool Starvation (CPU ≈ 0%, очередь растёт)</td>
+                  <td><code>threadpool</code> → <code>parallelstacks</code></td>
+                  <td>Десятки потоков в <code>Task.GetResult()</code> / <code>Monitor.Enter</code> / <code>SemaphoreSlim.Wait()</code></td>
+                </tr>
+                <tr>
+                  <td>Синхронный Deadlock (<code>lock</code>)</td>
+                  <td><code>syncblk</code> → <code>clrstack -a</code></td>
+                  <td>Два потока взаимно удерживают чужие SyncBlock-и; <code>-a</code> покажет аргументы методов</td>
+                </tr>
+                <tr>
+                  <td>Асинхронный Hang (<code>WaitAsync</code> / HTTP)</td>
+                  <td><code>dumpasync --stacks</code></td>
+                  <td>Сотни незавершённых state machines, стоящих на одном <code>SemaphoreSlim</code> или <code>SocketsHttpHandler</code></td>
+                </tr>
+                <tr>
+                  <td>Утечка / фрагментация LOH</td>
+                  <td><code>eeheap -gc</code> → <code>dumpheap -stat -min 85000</code></td>
+                  <td>Большой объём <code>Free</code> в LOH или тысячи <code>System.Byte[]</code> ≥ 85 КБ → <code>gcroot &lt;addr&gt;</code></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header"><span>CLI — сбор и пошаговый SOS-разбор дампа зависшего процесса</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code># 1. Сбор дампа управляемой кучи и потоков:
+dotnet-dump collect -p &lt;PID&gt; --type Heap -o hang.dmp
+
+# 2. Интерактивный анализ (можно выполнять на Linux/macOS/Windows машине разработчика):
+dotnet-dump analyze hang.dmp
+&gt; threadpool                     # Проверить очередь ThreadPool и число worker-потоков
+&gt; parallelstacks                 # Сгруппированное дерево всех потоков — мгновенный диагноз sync-зависаний
+&gt; dumpasync --stacks             # Восстановить цепочки зависших async/await state machines в куче!
+&gt; syncblk                        # Найти владельцев захваченных Monitor/lock
+&gt; dumpheap -stat -min 85000      # Найти все объекты, попавшие в Large Object Heap (LOH)
+&gt; gcroot &lt;object_address&gt;        # Увидеть, какой static/event/кэш удерживает объект от сборки</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: ваш сервис намертво завис на реентерабельном вызове <code>await _semaphore.WaitAsync()</code>, поэтому <code>syncblk</code> пуст, а <code>parallelstacks</code> показывает пустые спящие потоки. Как доказать причину в дампе?</summary>
+            <div class="reveal-body">
+              <p>
+                <code>SemaphoreSlim</code> (как и новый C# 13 <code>System.Threading.Lock</code>!) <strong>не использует</strong> механизм <code>Monitor</code> SyncBlock, поэтому команда <code>syncblk</code> ничего не покажет. А при <code>await WaitAsync()</code> поток возвращается в ThreadPool, поэтому <code>parallelstacks</code> видит потоки свободными. Единственный надёжный инструмент — команда <strong><code>dumpasync</code></strong> (или <code>dumpheap -type SemaphoreSlim</code> + <code>do &lt;addr&gt;</code> для проверки полей <code>m_currentCount == 0</code> и очереди <code>m_asyncHead</code>): <code>dumpasync</code> раскрутит цепочку <code>MoveNextRunner</code> → <code>AsyncTaskMethodBuilder</code> в куче и покажет точную строку асинхронного метода, застрявшего на повторном входе в один и тот же <code>SemaphoreSlim(1, 1)</code>.
+              </p>
+            </div>
+          </details>
+        </section>
+
+        <!-- 5 -->
+        <section class="topic" id="tp-5">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 5</span>
+            <h2><code>BenchmarkDotNet</code>: как мерить производительность правильно (и 6 ловушек <code>Stopwatch</code>)</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Почему замер через <code>Stopwatch</code> в цикле <code>for</code> в <code>Main()</code> почти всегда даёт ложные результаты, как устроен жизненный цикл <code>BenchmarkDotNet</code> и почему без <code>[MemoryDiagnoser]</code> оптимизация бывает вредной?
+          </div>
+          <div class="theory-box">
+            <h4>Как это устроено под капотом</h4>
+            <p>
+              Измерение наносекундного кода в управляемом рантайме с динамическим JIT-компилятором — сложная экспериментальная задача. <code>BenchmarkDotNet</code> запускает каждый бенчмарк в <strong>отдельном изолированном процессе ОС</strong> (чтобы кэши JIT, статические поля и состояние кучи GC одного метода не загрязняли другой) и проводит 4 строгие фазы:
+            </p>
+            <ol>
+              <li><strong>Pilot-фаза:</strong> подбирает число вызовов в итерации (<code>InvocationCount</code>) и разворот цикла (<code>UnrollFactor</code>), чтобы длительность одной итерации была ~0.5–1 с (погрешность системного таймера &lt; 0.1%).</li>
+              <li><strong>Overhead-фаза:</strong> измеряет стоимость самого пустого цикла и вычитает её из результата.</li>
+              <li><strong>Warmup-фаза (Прогрев):</strong> прогоняет метод десятки раз до стабилизации <strong>Tiered Compilation (Tier0 → Tier1)</strong> и <strong>Dynamic PGO</strong> (профилируемая девиртуализация интерфейсов и агрессивный инлайнинг в .NET 8–10).</li>
+              <li><strong>Workload-фаза:</strong> собирает серию замеров, отсекает статистические выбросы и считает <code>Mean</code>, <code>Error</code>, <code>StdDev</code>, <code>Median</code> и <code>Ratio</code> относительно <code>[Benchmark(Baseline = true)]</code>.</li>
+            </ol>
+            <p>
+              <strong>6 смертельных ловушек наивного <code>Stopwatch</code>:</strong> (1) запуск в конфигурации <code>Debug</code> без JIT-оптимизаций; (2) замер холодного Tier0-кода до срабатывания Dynamic PGO; (3) <strong>Dead Code Elimination (DCE)</strong> — если результат вызова никуда не возвращается, RyuJIT имеет право полностью <em>выкинуть вызов функции</em>; (4) <strong>Constant Folding</strong> — константные аргументы внутри цикла JIT предвычисляет на этапе компиляции (нужны поля или <code>[Params]</code>); (5) случайная пауза Gen2 GC от предыдущего теста внутри замера; (6) игнорирование аллокаций памяти.
+            </p>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <h3>Антипаттерн: наивный цикл <code>Stopwatch</code></h3>
+              <ul>
+                <li>Один процесс, нет прогрева Tier1/PGO.</li>
+                <li>Результат метода отброшен → JIT выкинул код (DCE).</li>
+                <li>Не видны аллокации (<code>Allocated Bytes/op</code>) и скрытая нагрузка на GC.</li>
+                <li>Часто запускают с подключённым отладчиком (отладчик отключает часть JIT-оптимизаций!).</li>
+              </ul>
+            </div>
+            <div class="card">
+              <h3>Продакшен-стандарт: <code>BenchmarkDotNet</code></h3>
+              <ul>
+                <li>Всегда запускайте в <code>Release</code> без отладчика: <code>dotnet run -c Release</code>.</li>
+                <li>Всегда возвращайте результат из <code>[Benchmark]</code> (или передавайте в <code>Consumer</code>) для защиты от DCE.</li>
+                <li>Обязательно добавляйте <code>[MemoryDiagnoser]</code> — проверяйте <code>Allocated = 0 B</code> для <code>Span</code>, <code>[LoggerMessage]</code> и <code>readonly record struct</code>.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header"><span>C# 13 — Эталонный бенчмарк с защитой от DCE, [Params] и [MemoryDiagnoser]</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>[MemoryDiagnoser]                      // Выводит Gen0/Gen1/Gen2 на 1000 оп. и Allocated Bytes/op
+[HideColumns("Error", "StdDev")]
+public class HexEncodeBenchmarks
+{
+    private byte[] _hash = null!;
+
+    [Params(32, 64)]                   // Защита от Constant Folding + проверка разных размеров буфера
+    public int Length { get; set; }
+
+    [GlobalSetup]                      // Подготовка данных ВНЕ измеряемого цикла
+    public void Setup() =&gt; _hash = RandomNumberGenerator.GetBytes(Length);
+
+    [Benchmark(Baseline = true)]
+    public string LegacyToLower()      // Возврат string запрещает RyuJIT выкинуть вызов (anti-DCE)
+        =&gt; Convert.ToHexString(_hash).ToLowerInvariant();
+
+    [Benchmark]
+    public string Net10ToHexLower()    // 1 аллокация вместо 2, SIMD-кодирование
+        =&gt; Convert.ToHexStringLower(_hash);
+}</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: вариант B в однопоточном BenchmarkDotNet оказался на 15% медленнее по <code>Mean</code> (85 нс против 74 нс), но выделил <code>0 B</code> вместо <code>480 B</code>. Какой вариант выбрать для сервиса на 10 000 RPS?</summary>
+            <div class="reveal-body">
+              <p>
+                Почти всегда <strong>вариант B (0 B)</strong>! Однопоточный микробенчмарк почти не чувствует цену аллокаций в Gen0, потому что вся работа укладывается в локальный L1-кэш одного ядра. В реальном сервисе на 10 000 RPS вариант A будет выделять <code>480 B × 10 000 = 4.8 МБ/с</code> только на этой одной операции (и сотни МБ/с в сумме по пайплайну), вытесняя полезные данные из кэша L2/L3, повышая частоту сборок GC и деградируя <strong>P99 tail latency</strong> на всех 16 ядрах. Разница в 11 нс CPU-времени незаметна, а устранение GC-давления часто даёт кратный выигрыш в продакшене.
+              </p>
+            </div>
+          </details>
+        </section>
+
+        <!-- 6 -->
+        <section class="topic" id="tp-6">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 6</span>
+            <h2>Как снять профиль с ReadOnly non-root контейнера в Kubernetes (<code>kubectl debug</code> и <code>dotnet-monitor</code>)</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> В продакшен-образе ProductsFlow (chiseled/distroless) нет <code>bash</code>, нет <code>dotnet-dump</code>, работает non-root UID и включён <code>readOnlyRootFilesystem: true</code>. Как снять профиль без пересборки образа и не уронить под по OOMKill?
+          </div>
+          <div class="theory-box">
+            <h4>Как это устроено под капотом</h4>
+            <p>
+              Харденинг-образы .NET (<code>aspnet:10.0-noble-chiseled</code>) намеренно не содержат пакетных менеджеров, shell и диагностических утилит (минимальная поверхность атаки CVE). В Kubernetes 1.25+ задачу решает механизм <strong>Ephemeral Debug Containers</strong> (<code>kubectl debug --target=api</code>):
+            </p>
+            <ul>
+              <li><strong>Общий PID namespace (<code>--target=api</code>):</strong> ядро Linux запускает временный контейнер с установленными <code>dotnet-trace</code> / <code>dotnet-gcdump</code> / <code>dotnet-dump</code> в том же пространстве PID, что и целевой контейнер приложения (процесс .NET виден как PID 1 или через <code>/proc/&lt;pid&gt;</code>).</li>
+              <li><strong>Общий IPC-сокет в <code>/tmp</code>:</strong> при <code>readOnlyRootFilesystem: true</code> в манифесте Deployment обязательно монтируется записываемый том <code>emptyDir</code> в <code>/tmp</code> — иначе CoreCLR не сможет создать сокет <code>/tmp/dotnet-diagnostic-&lt;pid&gt;</code> (или диагностика упадёт при старте). Из debug-контейнера сокет доступен либо напрямую через общий том, либо через <code>TMPDIR=/proc/1/root/tmp</code>!</li>
+              <li><strong>Совпадение прав (UID):</strong> сокет CoreCLR имеет права <code>0600</code> и принадлежит UID приложения (например, <code>1654</code> для образа <code>app</code> в .NET 8–10). Чтобы подключиться без root-привилегий, запускайте debug-контейнер под тем же UID или с профилем <code>--profile=restricted</code>/<code>general</code>.</li>
+              <li><strong>Автоматизация через <code>dotnet-monitor</code> sidecar:</strong> для критических сервисов рядом в тот же Pod (с общим <code>/tmp</code> и <code>shareProcessNamespace: true</code>) кладут sidecar <code>mcr.microsoft.com/dotnet/monitor</code>, который по HTTP-триггеру (например, <code>gc-heap-size &gt; 80%</code> в течение 60 с) сам снимает <code>gcdump</code>/<code>trace</code> и выгружает его в S3/MinIO — вообще без ручного доступа людей в прод!</li>
+            </ul>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <h3>Опасные ошибки в проде</h3>
+              <ul style="margin-bottom:0;">
+                <li><strong>Запись <code>.dmp</code> в <code>emptyDir: { medium: Memory }</code>:</strong> том в RAM (<code>tmpfs</code>) списывается из cgroup-лимита памяти пода — дамп размером 600 МБ мгновенно убивает прод с <strong>OOMKill (Exit 137)</strong>!</li>
+                <li><strong>Отсутствие <code>sizeLimit</code> на disk <code>emptyDir</code>:</strong> забытый многогигабайтный дамп забивает эфемерный диск ноды → Kubelet эвиктит под (<code>Evicted: ephemeral-storage</code>).</li>
+              </ul>
+            </div>
+            <div class="card">
+              <h3>Безопасный регламент диагностики</h3>
+              <ul style="margin-bottom:0;">
+                <li>Монтируйте <code>/tmp</code> как дисковый <code>emptyDir</code> (без <code>medium: Memory</code>) с разумным <code>sizeLimit</code> (например, <code>2Gi</code>).</li>
+                <li>Идите по лестнице риска: <code>dotnet-counters</code> → <code>dotnet-trace</code> → <code>dotnet-gcdump</code> → и только в крайнем случае <code>dotnet-dump</code> (желательно сначала вывести под из балансировки Service, сняв label).</li>
+                <li>После копирования через <code>kubectl cp</code> обязательно удаляйте артефакты из <code>/tmp</code>.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header"><span>CLI — безопасная диагностика ReadOnly-пода в Kubernetes без пересборки образа</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code># 1. Подключаем временный debug-контейнер в PID namespace целевого контейнера api:
+kubectl debug -it pod/order-api-7f9b4c \
+  --image=mcr.microsoft.com/dotnet/sdk:10.0 \
+  --target=api
+
+# 2. Внутри debug-контейнера указываем путь к IPC-сокету процесса PID 1 и ставим утилиту:
+export TMPDIR=/proc/1/root/tmp
+dotnet tool install --tool-path /tools dotnet-trace dotnet-gcdump
+/tools/dotnet-trace collect -p 1 --duration 00:00:30 --profile cpu-sampling --format speedscope -o /tmp/cpu.json
+
+# 3. Забираем профиль локально с машины инженера (debug-контейнер можно указать через -c):
+kubectl cp default/order-api-7f9b4c:/tmp/cpu.json ./cpu.json -c debugger-xxxxx</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: инженер подключился через <code>kubectl debug</code> к поду с <code>memory limit: 1Gi</code>, где <code>/tmp</code> смонтирован как <code>emptyDir: { medium: Memory }</code>, и запустил <code>dotnet-dump collect -p 1 -o /tmp/hang.dmp</code>. Что случится через 3 секунды?</summary>
+            <div class="reveal-body">
+              <p>
+                <strong>Мгновенный OOMKill (Exit 137) всего пода!</strong> В Linux <code>emptyDir</code> с <code>medium: Memory</code> — это файловая система <strong><code>tmpfs</code></strong>, хранящая файлы в оперативной памяти (page cache / shmem), которая целиком засчитывается в <code>memory.current</code> cgroup данного пода. Если процесс .NET уже занимал 650 МБ, то запись дампа памяти (ещё ~600 МБ) прямо в <code>/tmp</code> немедленно пробьёт лимит <code>1Gi</code>, ядро Linux вызовет OOM Killer и уничтожит контейнер, причём сам файл дампа в <code>tmpfs</code> исчезнет вместе с подом. Для дампов <code>emptyDir</code> должен быть дисковым (по умолчанию) с контролем свободного места.
+              </p>
+            </div>
+          </details>
+        </section>
+
+        <div class="chapter-footer"></div>
+      </div>
+    </main>
+  </div>
+  <script src="assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Шпаргалка «За 30 минут до собеседования» — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="interview-cheatsheet">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">Шпаргалка 30 мин</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Конспект высокой плотности · Быстрое повторение + Печать в PDF</div>
+          <h1>Шпаргалка «За 30 минут до собеседования»</h1>
+          <p class="hero-lead">
+            Все главные цифры, формулы, коды ошибок, уровни изоляции, настройки .NET 10 GC и CLI-команды на одной странице.
+            Нажмите «Печать / PDF», чтобы сохранить чистую версию без сайдбара и шапки.
+          </p>
+          <div class="hero-actions">
+            <button type="button" class="btn btn-primary" onclick="window.print()">Печать / Сохранить в PDF</button>
+            <a class="btn" href="interview-simulator.html">Запустить симулятор 45 мин →</a>
+          </div>
+        </section>
+
+        <div class="grid-2">
+          <div class="card">
+            <h3>1. Главные формулы и цифры System Design</h3>
+            <ul>
+              <li><strong>1 млн req/day</strong> ≈ 12 RPS avg · 40–60 RPS peak (×3–5)</li>
+              <li><strong>Закон Литтла:</strong> <code>Concurrency = RPS × Latency(sec)</code></li>
+              <li><strong>Пул БД PG:</strong> активных соединений ≈ <code>(2..4) × DB_vCPU</code></li>
+              <li><strong>Tail Latency:</strong> <code>1 − 0.99^10 = 9.56%</code> на 10 подзапросах</li>
+              <li><strong>SLO 99.9%</strong> = 8.76 ч/год (43 мин/мес) · <strong>99.99%</strong> = 52 мин/год</li>
+              <li><strong>Латентности:</strong> L1 RAM <code>1 мкс</code> · Redis <code>1 мс</code> · PG Index <code>2–5 мс</code> · gRPC <code>3–10 мс</code> · Kafka <code>5–15 мс</code> · Keycloak <code>30–80 мс</code></li>
+              <li><strong>Кворум Raft:</strong> <code>⌊N/2⌋ + 1</code> (3→2, 5→3; чётные N не дают плюса)</li>
+            </ul>
+          </div>
+
+          <div class="card">
+            <h3>2. .NET 10 CLR, Память и GC в контейнерах</h3>
+            <ul>
+              <li><code>DOTNET_gcServer=1</code> — Server GC для API/Workers; <code>=0</code> — для Migrator Job</li>
+              <li><code>DOTNET_GCDynamicAdaptationMode=1</code> — DATAS (динамическое сжатие кучи)</li>
+              <li><code>DOTNET_GCHeapHardLimitPercent=0x4B</code> — <strong>75% в HEX!</strong> (25% нативная память против Exit 137 OOMKill)</li>
+              <li><strong>LOH:</strong> объекты ≥ <code>85 000 байт</code> → используй <code>ArrayPool&lt;byte&gt;.Shared</code></li>
+              <li><strong><code>sealed</code>:</strong> безусловная девиртуализация + inlining RyuJIT</li>
+              <li><strong>Запрет <code>IHttpContextAccessor</code>:</strong> <code>AsyncLocal</code> на каждый <code>await</code> → <code>HttpContext.Features</code> O(1)</li>
+              <li><strong>Время:</strong> <code>TimeProvider.GetTimestamp()</code> (монотонные) vs <code>UtcNow</code> (NTP может прыгнуть назад)</li>
+            </ul>
+          </div>
+
+          <div class="card">
+            <h3>3. Коды ошибок, которые обязан знать Senior</h3>
+            <ul>
+              <li><strong>HTTP:</strong> <code>304</code> ETag · <code>400</code> синтаксис · <code>401</code> нет auth · <code>403</code> нет прав/CSRF · <code>409</code> конфликт (cart_version/price/idempotency) · <code>422</code> валидация полей · <code>429</code> rate limit · <code>502</code> bad upstream · <code>503</code> circuit open / Redis down · <code>504</code> deadline</li>
+              <li><strong>PostgreSQL SQLSTATE:</strong> <code>23505</code> unique_violation · <code>40001</code> serialization_failure · <code>40P01</code> deadlock_detected</li>
+              <li><strong>MS SQL Number:</strong> <code>2627</code> PK/UQ · <code>2601</code> unique index · <code>1205</code> deadlock</li>
+              <li><strong>MongoDB Code:</strong> <code>11000</code> DuplicateKey (watermark-upsert skip!)</li>
+              <li><strong>Linux Exit:</strong> <code>137</code> = SIGKILL (OOMKill) · <code>143</code> = SIGTERM</li>
+            </ul>
+          </div>
+
+          <div class="card">
+            <h3>4. Сравнение БД и Брокеров в 1 строку</h3>
+            <ul>
+              <li><strong>PostgreSQL:</strong> MVCC <code>xmin/xmax</code>, Heap, <code>FOR UPDATE SKIP LOCKED</code>, <code>LISTEN/NOTIFY</code> (после COMMIT), <code>CONCURRENTLY</code>.</li>
+              <li><strong>MS SQL:</strong> Clustered B-Tree, Pessimistic RC (включай RCSI!), <code>WITH (UPDLOCK, ROWLOCK, READPAST)</code>, Lock Escalation при ~5000 locks.</li>
+              <li><strong>MongoDB:</strong> BSON (≤16 МБ), WiredTiger, <code>w:"majority"</code>, watermark-upsert, Singleton <code>IMongoClient</code>.</li>
+              <li><strong>Redis:</strong> 1 поток команд (запрет <code>KEYS *</code>!), <code>noeviction</code> (сессии) vs <code>allkeys-lru</code> (кэш), 16384 slots, <code>AbortOnConnectFail=false</code>.</li>
+              <li><strong>Kafka:</strong> Commit Log, zero-copy, порядок в партиции по Key, <code>acks=all + EnableIdempotence + CooperativeSticky + EnableAutoCommit=false</code>.</li>
+              <li><strong>RabbitMQ:</strong> Exchanges, Quorum Queues (Raft), Publisher Confirms + <code>mandatory:true</code> + <code>prefetch_count</code>, 1 <code>IChannel</code> ≠ multi-thread!</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>5. Боевая шпаргалка CLI-команд (Диагностика, БД, Kubernetes, Нагрузка)</h3>
+          <div class="code-block" style="margin-bottom:0;">
+            <div class="code-header"><span>bash — команды для продакшена и инцидентов</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code># .NET 10 сборка (0 warnings) и диагностика:
+dotnet build ProductsFlow.sln -c Release -p:GenerateDocumentationFile=true -warnaserror
+dotnet-counters monitor -p &lt;PID&gt; --counters System.Runtime,Microsoft.AspNetCore.Hosting,Npgsql
+dotnet-gcdump collect -p &lt;PID&gt; -o t1.gcdump &amp;&amp; dotnet-dump collect -p &lt;PID&gt; -o hang.dmp
+
+# PostgreSQL (найти долгие транзакции и блокировки):
+SELECT pid, state, now()-xact_start AS dur, wait_event_type, left(query,80) FROM pg_stat_activity WHERE state &lt;&gt; 'idle';
+EXPLAIN (ANALYZE, BUFFERS) SELECT ...;
+
+# Kubernetes &amp; Helm:
+kubectl top pods -n productsflow
+kubectl describe pod &lt;pod&gt; | grep -E "OOMKilled|Exit Code|Unhealthy"
+kubectl debug -it pod/&lt;pod&gt; --image=mcr.microsoft.com/dotnet/sdk:10.0 --target=api
+helm lint backend/services/Order/helm/order
+
+# k6 нагрузочный SLO Gate:
+k6 run -e BASE_URL=http://localhost:8080 -e PROFILE=load backend/loadtests/k6/storefront.js</code></pre>
+          </div>
+        </div>
+
+        <div class="chapter-footer"></div>
+      </div>
+    </main>
+  </div>
+  <script src="assets/app.js"></script>
+</body>
+</html>

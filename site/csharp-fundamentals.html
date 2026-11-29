@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Язык C# 13/14 и типовая система — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="csharp-fundamentals">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">02 · Язык C#</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Глава 02 · Фундамент языка C# 13/14 (.NET 10)</div>
+          <h1>Язык C# 13/14 в продакшене: типы, память, RyuJIT, NRT и Zero-Allocation</h1>
+          <p class="hero-lead">
+            6 самостоятельных тем — в каждой подробно разбирается один ключевой вопрос языка C# «под капотом»
+            (стек/куча, vtable, девиртуализация, nullability, стоимость исключений, `Span` и `IAsyncDisposable`)
+            с реальными фрагментами из кодовой базы <strong>ProductsFlow</strong> и прямыми ссылками на файлы в репозитории.
+          </p>
+          <div class="toc">
+            <a href="#t2-1">2.1 Value Objects и record struct</a>
+            <a href="#t2-2">2.2 sealed, vtable и RyuJIT</a>
+            <a href="#t2-3">2.3 NRT, required, init и паттерны</a>
+            <a href="#t2-4">2.4 Result vs Exceptions</a>
+            <a href="#t2-5">2.5 Span, FixedTimeEquals, [LoggerMessage]</a>
+            <a href="#t2-6">2.6 IDisposable и IAsyncDisposable</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 2.1 ==================== -->
+        <section class="topic" id="t2-1">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 2.1</span>
+            <h2><code>class</code> vs <code>struct</code> vs <code>readonly record struct</code> и борьба с Primitive Obsession</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Чем на уровне памяти и CPU отличаются <code>class</code>, <code>record class</code> и <code>readonly record struct</code>? Почему для денег нельзя использовать <code>double</code>, а для ID сущностей — голый <code>Guid</code>?
+          </div>
+
+          <div class="theory-box">
+            <h4>Теория под капотом: стек, куча, boxing и точность чисел</h4>
+            <ul>
+              <li><strong>Reference type (<code>class</code> / <code>record class</code>):</strong> объект всегда аллоцируется в управляемой куче (GC Heap) и несёт накладные расходы заголовка — <strong>16 байт на x64</strong> (8 байт Object Header / SyncBlock + 8 байт указатель <code>MethodTable*</code>) плюс выравнивание. Сравнение <code>class</code> по умолчанию ссылочное, а <code>record class</code> генерирует структурное <code>Equals</code>/<code>GetHashCode</code> и поддержку <code>with</code>-выражений.</li>
+              <li><strong>Value type (<code>readonly record struct</code>):</strong> живёт <strong>на стеке</strong> (или встроенно внутри поля родительского объекта/массива — 0 лишних аллокаций и 0 давления на GC!). Модификатор <code>readonly</code> критичен: без него при передаче структуры по <code>in</code>-ссылке или вызове метода на <code>readonly</code>-поле компилятор создаёт скрытую <strong>defensive copy</strong> (защитную копию всей структуры).</li>
+              <li><strong>Опасность Boxing:</strong> если передать <code>struct</code> туда, где ожидается <code>object</code> или не-generic интерфейс (<code>IComparable</code> вместо <code>IComparable&lt;Money&gt;</code>), CLR аллоцирует обёртку в куче. Поэтому <code>Money</code> реализует именно generic <code>IComparable&lt;Money&gt;</code>.</li>
+              <li><strong>Почему <code>decimal</code>, а не <code>double</code> для денег:</strong> <code>double</code> (IEEE-754 binary64) не может точно представить <code>0.1 + 0.2</code> (получается <code>0.30000000000000004</code>). 128-битный <code>decimal</code> хранит мантиссу в десятичной системе (28–29 значащих цифр), а при переводе в целые копейки для gRPC/PostgreSQL нужен <code>checked</code>-блок (защита от тихого integer overflow) и явный <code>MidpointRounding.AwayFromZero</code> (коммерческое округление вместо банковского <code>ToEven</code>).</li>
+              <li><strong>Борьба с Primitive Obsession:</strong> если сигнатура метода <code>Cancel(Guid userId, Guid orderId)</code>, перепутать аргументы местами легко и компилятор промолчит. С типизированными <code>readonly record struct</code> (<code>CustomerId</code>, <code>OrderId</code>, <code>CartId</code>, <code>Money</code>) перепутать параметры невозможно на этапе компиляции при нулевой цене в рантайме!</li>
+            </ul>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Тип</th><th>Где хранится</th><th>Заголовок объекта (x64)</th><th>Равенство по умолчанию</th><th>Когда применять</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><code>class</code></td><td>GC Heap</td><td>16 байт + поля</td><td>По ссылке</td><td>Доменные агрегаты с идентичностью (<code>Cart</code>, <code>Order</code>), сервисы DI.</td></tr>
+                <tr><td><code>record class</code></td><td>GC Heap</td><td>16 байт + поля</td><td>По значению всех свойств</td><td>Неизменяемые DTO, команды/запросы CQRS, <code>DomainError</code>, события.</td></tr>
+                <tr><td><code>readonly record struct</code></td><td>Стек / inline в массиве</td><td>0 байт</td><td>По значению (без рефлексии)</td><td>Маленькие Value Objects (≤ 16–24 байт): <code>Money</code>, <code>OrderId</code>, <code>CartId</code>, <code>LineQuantity</code>.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/services/Order/src/Core/ProductsFlow.Order.Domain/ValueObjects/Money.cs">backend/services/Order/src/Core/ProductsFlow.Order.Domain/ValueObjects/Money.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>public readonly record struct Money : IComparable&lt;Money&gt;
+{
+    public const decimal KopecksPerRuble = 100m;
+    public static readonly Money Zero = new(0m);
+
+    private Money(decimal value) =&gt; Value = value;
+    public decimal Value { get; }
+
+    public static Result&lt;Money, DomainError&gt; Create(decimal amount) =&gt;
+        amount &lt; 0m
+            ? Result.Failure&lt;Money, DomainError&gt;(OrderErrors.InvalidMoney())
+            : Result.Success&lt;Money, DomainError&gt;(new Money(amount));
+
+    public Result&lt;long, DomainError&gt; ToKopecks()
+    {
+        if (Value &lt; 0m) return Result.Failure&lt;long, DomainError&gt;(OrderErrors.InvalidMoney());
+        try
+        {
+            var rounded = decimal.Round(Value * KopecksPerRuble, 0, MidpointRounding.AwayFromZero);
+            return Result.Success&lt;long, DomainError&gt;(checked((long)rounded));
+        }
+        catch (OverflowException)
+        {
+            return Result.Failure&lt;long, DomainError&gt;(OrderErrors.MoneyOverflow());
+        }
+    }
+}</code></pre>
+          </div>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Domain/ValueObjects/Money.cs" target="_blank" rel="noopener">Money.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Domain/ValueObjects/CartId.cs" target="_blank" rel="noopener">CartId.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Domain/ValueObjects/LineQuantity.cs" target="_blank" rel="noopener">LineQuantity.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 2.2 ==================== -->
+        <section class="topic" id="t2-2">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 2.2</span>
+            <h2>Зачем классы помечают <code>sealed</code>: vtable, девиртуализация и Dynamic PGO в RyuJIT</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Что именно делает RyuJIT с модификатором <code>sealed</code> и правда ли, что Dynamic PGO в .NET 8–10 делает <code>sealed</code> ненужным?
+          </div>
+
+          <div class="theory-box">
+            <h4>Механика виртуальных вызовов и девиртуализации в .NET 10</h4>
+            <ul>
+              <li><strong>Как работает виртуальный / интерфейсный вызов:</strong> у каждого объекта в куче первые 8 байт указывают на его <code>MethodTable</code> (описание типа и его таблицу виртуальных методов — <code>vtable</code>). При вызове <code>handler.HandleAsync(...)</code> на незапечатанном классе CPU делает косвенный переход по адресу из <code>vtable</code> (или через Virtual Stub Dispatch для интерфейсов), что мешает предсказателю ветвлений и <strong>запрещает компилятору заинлайнить метод</strong>.</li>
+              <li><strong>Что даёт <code>sealed</code>:</strong> компилятор JIT математически уверен, что наследников не существует. Поэтому он: (1) заменяет косвенный вызов на прямой (<strong>static devirtualization</strong>) и открывает дорогу к <strong>inlining</strong>; (2) превращает проверки <code>obj is MySealedType</code> в одно машинное сравнение <code>cmp [rax], MethodTablePtr</code> вместо обхода иерархии типов; (3) ускоряет запись в ковариантные массивы (<code>MySealed[]</code> — JIT не вызывает дорогой хелпер <code>CORINFO_HELP_ARRADDR_ST</code>).</li>
+              <li><strong>Миф про Dynamic PGO:</strong> Dynamic PGO в .NET 8–10 умеет делать <em>guarded devirtualization</em> (собирает статистику в Tier0 и в Tier1 вставляет ветку <code>if (obj.MethodTable == X) inline(); else vtable_call();</code>). Но это требует времени на прогрев и оставляет ветвление в машинном коде; <code>sealed</code> даёт безусловную девиртуализацию сразу и без проверки.</li>
+            </ul>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Resilience/BffRetryBudget.cs">backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Resilience/BffRetryBudget.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>// В ProductsFlow все обработчики, сервисы, валидаторы, декораторы, endpoint-ы и options — sealed.
+// Это дополнительно проверяется архитектурными тестами по рефлексии!
+public sealed class BffRetryBudget
+{
+    private readonly Lock sync = new(); // C# 13 System.Threading.Lock — быстрее Monitor!
+    // ...
+}</code></pre>
+          </div>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Resilience/BffRetryBudget.cs" target="_blank" rel="noopener">BffRetryBudget.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs" target="_blank" rel="noopener">CheckoutCommandHandler.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/BffSessionCipher.cs" target="_blank" rel="noopener">BffSessionCipher.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 2.3 ==================== -->
+        <section class="topic" id="t2-3">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 2.3</span>
+            <h2>Nullable Reference Types (NRT), <code>required</code>, <code>init</code>, Primary Constructors и Pattern Matching</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Является ли <code>string?</code> отдельным типом в рантайме (в отличие от <code>int?</code>)? Как <code>required</code>, <code>init</code> и property patterns защищают код от <code>NullReferenceException</code>?
+          </div>
+
+          <div class="theory-box">
+            <h4>Что компилятор делает с <code>string?</code> vs <code>int?</code></h4>
+            <ul>
+              <li><strong><code>int?</code> (Nullable Value Type):</strong> это реальная структура рантайма <code>System.Nullable&lt;int&gt;</code> (флаг <code>bool hasValue</code> + <code>int value</code>).</li>
+              <li><strong><code>string?</code> (Nullable Reference Type):</strong> в IL и рантайме это всё тот же <code>System.String</code>! NRT — это <strong>статический анализатор потока данных</strong> компилятора Roslyn + метаданные-атрибуты <code>[Nullable]</code>. В паре с <code>-warnaserror</code> он превращает потенциальный <code>NullReferenceException</code> в ошибку компиляции.</li>
+              <li><strong>Но на публичных границах рантайм-проверки всё равно нужны!</strong> Внешний код или десериализатор JSON может передать <code>null</code>, поэтому на входе методов используются <code>ArgumentNullException.ThrowIfNull(request)</code> и <code>ArgumentException.ThrowIfNullOrWhiteSpace(key)</code> (не аллоцируют строку сообщения при успехе и легко инлайнятся).</li>
+              <li><strong><code>init</code> и <code>required</code> (C# 11+):</strong> позволяют делать объекты иммутабельными после создания (<code>init</code> задаётся только в конструкторе/инициализаторе), а <code>required</code> заставляет компилятор проверить, что все обязательные поля DTO/Options действительно заполнены.</li>
+              <li><strong>Pattern Matching (<code>is { Length: &gt; 0 }</code>, <code>is { } feature</code>, <code>switch</code> expressions):</strong> компактно и безопасно совмещает проверку на <code>null</code>, проверку типа и деконструкцию свойств без риска забыть ветку.</li>
+            </ul>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Auth/BffOriginCsrfValidator.cs">backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Auth/BffOriginCsrfValidator.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>// Primary constructor (C# 12+) + property pattern для безопасной проверки массива без NRE:
+public sealed class BffOriginCsrfValidator(IOptionsMonitor&lt;BffApiOptions&gt; optionsMonitor)
+{
+    public BffError? Validate(HttpRequest request, string expectedCsrfToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var allowed = optionsMonitor.CurrentValue.AllowedWebOrigins;
+        // allowed is { Length: &gt; 0 } одновременно проверяет allowed != null и allowed.Length &gt; 0!
+        var originMatched = allowed is { Length: &gt; 0 }
+                            &amp;&amp; allowed.Any(candidate =&gt;
+                                string.Equals(candidate?.Trim().TrimEnd('/'), originHeader.TrimEnd('/'), StringComparison.OrdinalIgnoreCase));
+        // ...
+    }
+}</code></pre>
+          </div>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Auth/BffOriginCsrfValidator.cs" target="_blank" rel="noopener">BffOriginCsrfValidator.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Core/ProductsFlow.Storefront.Application/Errors/BffGrpcErrorTranslator.cs" target="_blank" rel="noopener">BffGrpcErrorTranslator.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Domain/Errors/DomainError.cs" target="_blank" rel="noopener">DomainError.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 2.4 ==================== -->
+        <section class="topic" id="t2-4">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 2.4</span>
+            <h2>Обработка ошибок: Railway-Oriented <code>Result&lt;T, DomainError&gt;</code> против <code>throw Exception</code></h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Почему в высоконагруженных .NET-сервисах нельзя использовать исключения для бизнес-логики (Control Flow) и когда <code>throw</code> всё же правильный выбор?
+          </div>
+
+          <div class="theory-box">
+            <h4>Цена исключения в CLR vs возврат значения <code>Result</code></h4>
+            <ul>
+              <li><strong>Что происходит при <code>throw</code> в CLR:</strong> (1) аллоцируется объект исключения в куче; (2) CLR запускает двухпроходный поиск <code>catch</code>-блоков (Windows SEH / Linux libunwind), проходя все фреймы стека; (3) собирается <code>StackTrace</code> (метаданные методов + адреса инструкций). Итого: <strong>10–50 микросекунд CPU</strong> на один бросок (при 10 000 ошибочных запросов валидации/сек это съедает до целого ядра CPU только на раскрутку стека!).</li>
+              <li><strong>Возврат <code>Result&lt;T, DomainError&gt;</code>:</strong> это обычная <code>readonly struct</code> (CSharpFunctionalExtensions) — стоимость <strong>~2–5 наносекунд</strong> (в ~5 000× быстрее), и при этом тип возврата явно документирует возможность ошибки в контракте метода.</li>
+              <li><strong>Где <code>throw</code> обязателен:</strong> настоящие <em>исключительные</em> ситуации, которые бизнес-код не может штатно обработать — обрыв БД/сети, невалидный конфиг при старте (<code>ValidateOnStart</code>), нарушение контракта программистом (<code>ArgumentNullException</code>), отмена токена (<code>OperationCanceledException</code>).</li>
+            </ul>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/libs/ProductsFlow.Kernel.Domain/Errors/DomainError.cs">backend/libs/ProductsFlow.Kernel.Domain/Errors/DomainError.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>public record DomainError
+{
+    public string Code { get; init; }          // Стабильный машиночитаемый код (например "cart_version_conflict")
+    public string Description { get; init; }   // Человекочитаемое описание
+    public ErrorType Type { get; init; }       // Validation | NotFound | Conflict | Forbidden | Failure
+    public string? InvalidField { get; init; } // Поле формы (для google.rpc.BadRequest и ProblemDetails)
+
+    public static DomainError Validation(string code, string description, string? invalidField = null) =&gt;
+        new(code, description, ErrorType.Validation, invalidField);
+
+    public static DomainError NotFound(string code, string description, string? invalidField = null) =&gt;
+        new(code, description, ErrorType.NotFound, invalidField);
+
+    public static DomainError Conflict(string code, string description, string? invalidField = null) =&gt;
+        new(code, description, ErrorType.Conflict, invalidField);
+}</code></pre>
+          </div>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Domain/Errors/DomainError.cs" target="_blank" rel="noopener">DomainError.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutErrors.cs" target="_blank" rel="noopener">CheckoutErrors.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Domain/Errors/CartErrors.cs" target="_blank" rel="noopener">CartErrors.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 2.5 ==================== -->
+        <section class="topic" id="t2-5">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 2.5</span>
+            <h2><code>Span&lt;T&gt;</code>, <code>FixedTimeEquals</code> и Source-Generated <code>[LoggerMessage]</code> (Zero-Allocation)</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Что такое <code>ref struct</code> (<code>Span&lt;T&gt;</code>), почему его нельзя использовать в <code>async</code>-методе через <code>await</code>, и как <code>[LoggerMessage]</code> экономит гигабайты памяти в Gen0?
+          </div>
+
+          <div class="theory-box">
+            <h4>Zero-Allocation техники в современном C#</h4>
+            <ul>
+              <li><strong><code>Span&lt;T&gt;</code> / <code>ReadOnlySpan&lt;T&gt;</code> (<code>ref struct</code>):</strong> безопасное «окно» поверх непрерывного участка памяти (массив, <code>string</code>, <code>stackalloc</code> на стеке или неуправляемый буфер) без единого копирования и аллокации в куче! Поскольку <code>Span</code> содержит managed-указатель внутрь объекта (interior pointer), он обязан жить <strong>только на стеке</strong> и не может попасть в кучу (нельзя сделать полем обычного класса или пережить границу <code>await</code> в state machine — для асинхронных границ используют <code>Memory&lt;T&gt;</code>).</li>
+              <li><strong><code>CryptographicOperations.FixedTimeEquals(ReadOnlySpan&lt;byte&gt;, ReadOnlySpan&lt;byte&gt;)</code>:</strong> сравнивает CSRF-токены, секреты вебхуков и HMAC-подписи за <strong>постоянное время</strong> (не выходит на первом несовпавшем байте), закрывая side-channel Timing Attacks.</li>
+              <li><strong>Почему обычный <code>logger.LogInformation("Done {Ms}", ms)</code> создаёт мусор в Gen0:</strong> при каждом вызове (даже когда уровень <code>Debug</code> выключен!) CLR боксит <code>double ms</code> в <code>object</code>, аллоцирует массив <code>params object[]</code> и парсит шаблон строки. Генератор кода <strong><code>[LoggerMessage]</code></strong> на этапе компиляции создаёт типизированный метод с предварительной проверкой <code>logger.IsEnabled(level)</code> и нулевым боксингом!</li>
+            </ul>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/services/Order/src/Core/ProductsFlow.Order.Application/Decorators/OrderApplicationLog.cs">backend/services/Order/src/Core/ProductsFlow.Order.Application/Decorators/OrderApplicationLog.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>internal static partial class OrderApplicationLog
+{
+    [LoggerMessage(
+        EventId = 4101,
+        Level = LogLevel.Debug,
+        Message = "Order CQRS {Kind} {Handler} started")]
+    internal static partial void Started(ILogger logger, string kind, string handler);
+
+    [LoggerMessage(
+        EventId = 4102,
+        Level = LogLevel.Information,
+        Message = "Order CQRS {Kind} {Handler} succeeded in {ElapsedMs:F2} ms")]
+    internal static partial void Succeeded(ILogger logger, string kind, string handler, double elapsedMs);
+}</code></pre>
+          </div>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Application/Decorators/OrderApplicationLog.cs" target="_blank" rel="noopener">OrderApplicationLog.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Auth/BffOriginCsrfValidator.cs" target="_blank" rel="noopener">BffOriginCsrfValidator.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Middleware/RequestContextLog.cs" target="_blank" rel="noopener">RequestContextLog.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 2.6 ==================== -->
+        <section class="topic" id="t2-6">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 2.6</span>
+            <h2>Управление ресурсами: <code>IDisposable</code>, <code>IAsyncDisposable</code> и <code>await using</code></h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Зачем появился <code>IAsyncDisposable</code>, что будет если забыть <code>await using</code> на транзакции PostgreSQL / <code>NpgsqlConnection</code>, и почему финализаторы (<code>~Class()</code>) почти никогда не пишут в бизнес-коде?
+          </div>
+
+          <div class="theory-box">
+            <h4>Детерминированное освобождение ресурсов и ловушка финализатора</h4>
+            <ul>
+              <li><strong>GC управляет только памятью, но НЕ сокетами и соединениями БД:</strong> если не вызвать <code>Dispose()</code> / <code>DisposeAsync()</code> у <code>NpgsqlConnection</code> или <code>NpgsqlTransaction</code>, соединение не вернётся в пул (Pool Exhaustion через секунды!), а открытая транзакция повиснет в <code>idle in transaction</code>.</li>
+              <li><strong>Зачем нужен <code>IAsyncDisposable</code> (<code>await using</code>):</strong> откат незакоммиченной транзакции БД, сброс сетевого буфера (<code>FlushAsync</code>) или освобождение распределённой блокировки требуют <strong>сетевого I/O</strong>. Синхронный <code>Dispose()</code> вынужден был бы блокировать поток ThreadPool (sync-over-async)! <code>await using</code> компилируется в <code>try { ... } finally { await resource.DisposeAsync(); }</code>.</li>
+              <li><strong>Почему не полагаться на финализатор (<code>~MyClass()</code>):</strong> объект с финализатором переживает лишнее поколение GC (продвигается в Gen1/Gen2 через очередь <code>Finalization Queue</code> → <code>fReachable</code>) и обрабатывается единственным потоком финализатора в непредсказуемый момент.</li>
+            </ul>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/services/Order/src/Hosts/ProductsFlow.Order.Host.Migrator/OrderMigrationRunner.cs">backend/services/Order/src/Hosts/ProductsFlow.Order.Host.Migrator/OrderMigrationRunner.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>// Все I/O-ресурсы (соединение, транзакция, команда, DbContext) освобождаются строго через await using:
+await using var connection = await orderDataSource.OpenConnectionAsync(cancellationToken);
+await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+await using (var checkCommand = connection.CreateCommand())
+{
+    checkCommand.Transaction = transaction;
+    checkCommand.CommandText = "SELECT to_regclass('public.carts') IS NULL;";
+    var result = await checkCommand.ExecuteScalarAsync(cancellationToken);
+    baseSchemaMissing = result is true;
+}
+// Если до CommitAsync случится исключение — await using transaction асинхронно выполнит ROLLBACK
+// и гарантированно вернёт физическое соединение в пул Npgsql!</code></pre>
+          </div>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Hosts/ProductsFlow.Order.Host.Migrator/OrderMigrationRunner.cs" target="_blank" rel="noopener">OrderMigrationRunner.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Transactions/PostgresCheckoutUnitOfWork.cs" target="_blank" rel="noopener">PostgresCheckoutUnitOfWork.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs" target="_blank" rel="noopener">BffConcurrencyLimiter.cs</a>
+          </div>
+        </section>
+
+        <div class="chapter-footer">
+          <a class="btn" href="index.html">← Глава 01: Обзор и карта платформы</a>
+          <a class="btn btn-primary" href="dotnet-runtime-async.html">Глава 03: CLR, Память, GC и async/await →</a>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Linux, Контейнеры, Kestrel и System.Threading.Channels — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="linux-os-internals">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">Linux &amp; Kestrel</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">ОС Linux, контейнеризация и высокопроизводительный I/O в .NET 10</div>
+          <h1>Linux под капотом контейнеров, <code>cgroups v2</code>, <code>epoll</code> в Kestrel и <code>System.Threading.Channels</code></h1>
+          <p class="hero-lead">
+            6 фундаментальных тем на стыке ядра Linux и .NET 10: системные вызовы и изоляция Docker-контейнера,
+            математика CFS CPU Throttling и <code>OOMKilled (Exit 137)</code>, архитектура Kestrel поверх <code>epoll</code>
+            и zero-copy <code>System.IO.Pipelines</code>, лимиты <code>ulimit</code>/<code>inotify</code>/эфемерных портов,
+            асинхронный backpressure в <code>Channel&lt;T&gt;</code> и TLS-пулинг буферов <code>ArrayPool&lt;T&gt;</code>.
+          </p>
+          <div class="toc">
+            <a href="#tl-1">1. Namespaces и cgroups v2 (что такое контейнер)</a>
+            <a href="#tl-2">2. CPU Throttling (CFS) vs OOMKill (Exit 137)</a>
+            <a href="#tl-3">3. Kestrel, epoll и System.IO.Pipelines</a>
+            <a href="#tl-4">4. Файловые дескрипторы (ulimit) и лимит inotify</a>
+            <a href="#tl-5">5. System.Threading.Channels (Backpressure)</a>
+            <a href="#tl-6">6. ArrayPool&lt;T&gt; и защита от фрагментации LOH</a>
+          </div>
+        </section>
+
+        <!-- 1 -->
+        <section class="topic" id="tl-1">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 1</span>
+            <h2>Что такое Docker-контейнер на уровне ядра Linux: <code>namespaces</code>, <code>cgroups v2</code> и OverlayFS</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Является ли контейнер лёгкой виртуальной машиной? Какие конкретно механизмы ядра Linux его создают, как .NET 10 узнаёт лимиты контейнера и почему форма <code>ENTRYPOINT</code> влияет на Graceful Shutdown?
+          </div>
+          <div class="theory-box">
+            <h4>Как это устроено под капотом</h4>
+            <p>
+              Контейнер — <strong>не</strong> виртуальная машина: у него нет гипервизора и собственного гостевого ядра. Для ОС хоста это обычный Linux-процесс, запущенный рантаймом <code>runc</code>/<code>containerd</code> через системный вызов <code>clone()</code> (или <code>unshare()</code>) с комбинацией пяти механизмов ядра:
+            </p>
+            <ul>
+              <li><strong><code>namespaces</code> (Изоляция видимости — «что процесс видит»):</strong> <code>pid</code> (изолированное дерево процессов, где главный процесс получает PID 1), <code>net</code> (собственный сетевой стек: <code>eth0</code>, таблица маршрутизации, порты и <code>iptables</code>/<code>nftables</code>), <code>mnt</code> (изолированная таблица точек монтирования через <code>pivot_root</code>), <code>uts</code> (hostname), <code>ipc</code> (очереди сообщений и shared memory), <code>user</code> (маппинг UID/GID) и <code>cgroup</code>.</li>
+              <li><strong><code>cgroups v2</code> (Контроль ресурсов — «сколько процесс может потребить»):</strong> единая иерархия файлов в <code>/sys/fs/cgroup/</code> задаёт жёсткие лимиты CPU (<code>cpu.max</code>), памяти (<code>memory.max</code>, <code>memory.high</code>), I/O (<code>io.max</code>) и числа потоков/процессов (<code>pids.max</code>). Среда исполнения <strong>.NET 10</strong> при старте напрямую читает <code>/sys/fs/cgroup/memory.max</code> и <code>cpu.max</code>, автоматически выставляя <code>Environment.ProcessorCount</code> (с округлением вверх для дробных квот) и жёсткий потолок кучи GC (<code>max(75% от memory.max, memory.max - 20 МБ)</code>).</li>
+              <li><strong>OverlayFS (Union Filesystem):</strong> склеивает неизменяемые слои образа (<code>lowerdir</code>: базовый Linux + <code>aspnet:10.0</code> + <code>/app</code>) с тонким записываемым слоем Copy-on-Write (<code>upperdir</code>) в единое дерево <code>merged</code>. В продакшене ProductsFlow запись в корневую ФС полностью заблокирована через <code>readOnlyRootFilesystem: true</code>, а для временных данных монтируется явный <code>emptyDir</code>.</li>
+              <li><strong>Capabilities + <code>seccomp-bpf</code>:</strong> сбрасывают привилегии ядра (<code>ALL</code>, оставляя только минимум или ничего) и фильтруют опасные системные вызовы (<code>ptrace</code>, <code>mount</code>, <code>reboot</code>) на границе ядра.</li>
+            </ul>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Критерий</th>
+                  <th>Виртуальная машина (KVM)</th>
+                  <th>Linux-контейнер (runc)</th>
+                  <th>Песочница (gVisor / Kata)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Ядро ОС</td>
+                  <td>Отдельное гостевое ядро</td>
+                  <td>Общее ядро хоста</td>
+                  <td>Перехватчик syscalls / микро-VM</td>
+                </tr>
+                <tr>
+                  <td>Время старта</td>
+                  <td>5–30 секунд</td>
+                  <td>50–300 миллисекунд</td>
+                  <td>200 мс – 1.5 с</td>
+                </tr>
+                <tr>
+                  <td>Накладные расходы RAM</td>
+                  <td>Сотни МБ на ОС</td>
+                  <td>Единицы МБ (только процесс)</td>
+                  <td>20–80 МБ</td>
+                </tr>
+                <tr>
+                  <td>Граница безопасности</td>
+                  <td>Аппаратная (VT-x / AMD-V)</td>
+                  <td>Ядро Linux (namespaces + seccomp)</td>
+                  <td>Усиленная (для untrusted-кода)</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header"><span>Dockerfile — Exec-форма ENTRYPOINT обязательна для Graceful Shutdown (SIGTERM)</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code># АНТИПАТТЕРН (shell-форма): запускает /bin/sh -c "dotnet Order.Api.dll".
+# PID 1 становится /bin/sh, который НЕ пересылает SIGTERM дочернему dotnet -> 30s hang + SIGKILL!
+# ENTRYPOINT dotnet ProductsFlow.Order.Api.dll
+
+# ПРОДАКШЕН (exec-форма): сам процесс dotnet получает PID 1 и нативно ловит SIGTERM от Kubelet,
+# запуская IHostApplicationLifetime.ApplicationStopping и дренируя активные HTTP/gRPC-запросы:
+ENTRYPOINT ["dotnet", "ProductsFlow.Order.Api.dll"]</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: почему в Linux процесс с <code>PID 1</code> игнорирует <code>SIGTERM</code> по умолчанию, если не установил явный обработчик сигнала, и как это ломает деплой в Kubernetes?</summary>
+            <div class="reveal-body">
+              <p>
+                В ядре Linux для <code>PID 1</code> (исторически — системный <code>init</code>/<code>systemd</code>) действует особое правило: сигналы <code>SIGTERM</code> и <code>SIGINT</code> без явно зарегистрированного пользователем обработчика <strong>игнорируются</strong>, чтобы случайно не убить систему. Если в Dockerfile использован обёрточный скрипт <code>entrypoint.sh</code> без <code>exec dotnet ...</code>, то PID 1 — это оболочка <code>sh</code>, которая не форвардит <code>SIGTERM</code> дочернему процессу .NET. В результате при <code>kubectl rollout restart</code> под висит весь <code>terminationGracePeriodSeconds</code> (30 секунд), роняя in-flight запросы, после чего Kubelet принудительно убивает его через <code>SIGKILL (Exit 137)</code>.
+              </p>
+            </div>
+          </details>
+        </section>
+
+        <!-- 2 -->
+        <section class="topic" id="tl-2">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 2</span>
+            <h2>CFS CPU Throttling (невидимый убийца P99) и анатомия <code>OOMKilled (Exit 137)</code></h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Почему в Kubernetes для пода с <code>limits.cpu: 500m</code> и 4 потоками P99 подскакивает на 80–100 мс, даже если средняя загрузка CPU всего 30%? И из чего точно складывается память, приводящая к <code>Exit 137</code>?
+          </div>
+          <div class="theory-box">
+            <h4>Как это устроено под капотом</h4>
+            <p>
+              <strong>Механика квот Linux CFS Bandwidth Control:</strong> в <code>cgroups v2</code> файл <code>/sys/fs/cgroup/cpu.max</code> задаёт пару <code>quota period</code> (в Kubernetes период по умолчанию равен <code>100 000 мкс = 100 мс</code>). Лимит <code>500m</code> (0.5 ядра) означает <code>50 000 100 000</code> — то есть все потоки контейнера <strong>суммарно</strong> имеют право потребить не более <strong>50 мс процессорного времени</strong> внутри каждого 100-миллисекундного окна.
+            </p>
+            <div class="formula">WallTimeBeforeThrottle = Quota / ActiveThreads  |  FrozenTime = Period - WallTimeBeforeThrottle</div>
+            <p>
+              Если 4 потока .NET одновременно проснулись (пик входящих запросов, JIT-компиляция или параллельный Server GC), они сжигают всю квоту 50 мс за <code>50 / 4 = 12.5 мс</code> настенного времени! Оставшиеся <strong>87.5 мс</strong> планировщик ядра полностью <strong>замораживает</strong> все потоки контейнера до начала следующего окна — живой HTTP-запрос ждёт 87 мс просто в очереди планировщика. В .NET 9/10 включён режим <strong>GC DATAS</strong> (<code>DOTNET_GCDynamicAdaptationMode=1</code>), который динамически масштабирует число куч Server GC под реальную нагрузку, радикально снижая пиковые всплески троттлинга на дробных CPU-лимитах.
+            </p>
+            <p>
+              <strong>Анатомия <code>OOMKilled (Exit 137)</code>:</strong> когда <code>memory.current</code> достигает <code>memory.max</code> и ядро не может освободить вытесняемый файловый кэш (Page Cache), срабатывает cgroup OOM Killer и шлёт процессу неперехватываемый сигнал <code>SIGKILL (9)</code> → код завершения <code>128 + 9 = 137</code> (для сравнения: graceful <code>SIGTERM (15)</code> даёт <code>128 + 15 = 143</code>). В <code>memory.current</code> входят <strong>не только объекты GC</strong>, а сумма:
+            </p>
+            <div class="formula">cgroup memory.current = Managed GC Heap + JIT/Runtime (~50-80 MB) + Thread Stacks + Native/SSL/Npgsql Buffers + tmpfs (/tmp) + Active Page Cache</div>
+            <p>
+              Именно поэтому сервис с <code>limits.memory: 512Mi</code> регулярно падает с <code>Exit 137</code>, даже когда его GC-куча составляет всего 340 МБ: суммарный нативный оверхед пробивает 512 МиБ раньше, чем сработает жёсткий порог GC. В таких случаях явно задают <code>DOTNET_GCHeapHardLimitPercent=70</code> (или <code>0x4B</code> = 75%).
+            </p>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Событие ядра</th>
+                  <th>Код / Метрика cgroup v2</th>
+                  <th>Симптом в продакшене</th>
+                  <th>Инженерное лечение</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>CFS CPU Throttling</td>
+                  <td><code>cpu.stat</code> → <code>nr_throttled</code>, <code>throttled_usec</code></td>
+                  <td>Пилообразные скачки P99 на 50–90 мс при низком среднем CPU</td>
+                  <td>Увеличить <code>limits.cpu</code> (или убрать CPU limit на latency-критичных подах при строгих <code>requests.cpu</code>), включить GC DATAS</td>
+                </tr>
+                <tr>
+                  <td>OOMKill (cgroup)</td>
+                  <td><code>Exit 137</code>; <code>memory.events</code> → <code>oom_kill</code></td>
+                  <td>Мгновенный рестарт пода без лога исключения и без graceful shutdown</td>
+                  <td><code>requests.memory == limits.memory</code> (Guaranteed QoS), <code>DOTNET_GCHeapHardLimitPercent</code>, поиск утечек (<code>gcdump</code>)</td>
+                </tr>
+                <tr>
+                  <td>Graceful Shutdown</td>
+                  <td><code>Exit 0</code> или <code>143</code> (<code>128 + 15</code>)</td>
+                  <td>Плавное завершение после <code>preStop</code> и дренирования соединений</td>
+                  <td>Exec-форма <code>ENTRYPOINT</code> + обработка <code>CancellationToken</code></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header"><span>Linux CLI — проверка троттлинга CPU и памяти прямо из cgroups v2 внутри контейнера</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code># 1. Проверить долю затроттленных 100-мс периодов CFS:
+cat /sys/fs/cgroup/cpu.max          # Напр.: "50000 100000" (500m)
+cat /sys/fs/cgroup/cpu.stat         # Смотреть nr_throttled / nr_periods (&gt; 5-10% уже бьёт по P99!)
+
+# 2. Проверить текущее потребление памяти и лимит cgroup:
+cat /sys/fs/cgroup/memory.max       # Потолок памяти в байтах
+cat /sys/fs/cgroup/memory.stat      # Разбивка: anon (куча+стек) vs file (Page Cache) vs shmem (tmpfs)</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: у пода <code>limits.cpu: 1000m</code>, средний график CPU в Grafana за минуту равен 22%, но 35% периодов CFS затроттлены и P99 просел на 80 мс. Как возможен троттлинг при 22% CPU?</summary>
+            <div class="reveal-body">
+              <p>
+                Prometheus/Grafana с шагом сбора 15–30 секунд показывает <strong>усреднённую</strong> загрузку CPU за 15 000 мс, полностью сглаживая микро-всплески внутри <strong>100-миллисекундных</strong> окон CFS! Если раз в секунду приходит пакет из 8 параллельных запросов (или запускается фоновая сборка GC на 4 ядрах), контейнер сжигает 100 мс квоты за 25 мс реального времени и замораживается на 75 мс, а следующие 900 мс простаивает — в среднем за секунду загрузка составит ~10–22%, но каждый всплеск получает +75 мс искусственной задержки. Именно поэтому в Grafana нужно мониторить не только <code>cpu_usage</code>, но и <code>rate(container_cpu_cfs_throttled_periods_total[5m]) / rate(container_cpu_cfs_periods_total[5m])</code>.
+              </p>
+            </div>
+          </details>
+        </section>
+
+        <!-- 3 -->
+        <section class="topic" id="tl-3">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 3</span>
+            <h2>Как Kestrel держит 100 000+ соединений: <code>epoll</code>, <code>SocketTransport</code> и <code>System.IO.Pipelines</code></h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Сколько потоков ОС нужно Kestrel для 50 000 открытых HTTP/2 или WebSocket-соединений, почему <code>epoll</code> масштабируется в <code>O(1)</code> и зачем Microsoft создала <code>System.IO.Pipelines</code> вместо обычного <code>NetworkStream</code>?
+          </div>
+          <div class="theory-box">
+            <h4>Как это устроено под капотом</h4>
+            <p>
+              <strong>Эволюция сетевого I/O (проблема C10K / C100K):</strong> в наивной блокирующей модели «1 поток на сокет» 50 000 соединений требуют 50 000 потоков ОС × 1–8 МБ стека = <strong>50+ ГБ RAM</strong> только на стеки, а планировщик тратит весь CPU на переключения контекста. Старые системные вызовы <code>select()</code> (лимит 1024 FD) и <code>poll()</code> при каждом вызове копируют весь массив сокетов в ядро и сканируют их за <code>O(N)</code>.
+            </p>
+            <ul>
+              <li><strong><code>epoll</code> (Linux) / <code>IOCP</code> (Windows) в <code>SocketTransport</code>:</strong> <code>epoll_create1</code> создаёт в ядре экземпляр с красно-чёрным деревом зарегистрированных сокетов (<code>epoll_ctl</code>) и двусвязным списком <em>готовых</em> сокетов. Когда сетевая карта получает TCP-пакет, прерывание драйвера кладёт сокет в ready-list, и вызов <code>epoll_wait</code> за <strong><code>O(1)</code></strong> возвращает только активные сокеты! Kestrel использует фиксированное число I/O-очередей (<code>SocketTransportOptions.IOQueueCount = min(ProcessorCount, 16)</code>) и способен держать 100 000+ простаивающих WebSocket/gRPC-соединений на 4–8 потоках ОС, используя edge-triggered режим (<code>EPOLLET</code>).</li>
+              <li><strong><code>System.IO.Pipelines</code> (<code>PipeReader</code> / <code>PipeWriter</code>):</strong> TCP — это непрерывный поток байтов без границ сообщений: один HTTP-заголовок может прийти разорванным на 3 пакета, а 4 коротких gRPC-кадра — склеенными в один <code>recv()</code>. При работе с обычным <code>Stream.ReadAsync(byte[])</code> программист вынужден сам управлять скользящими буферами, копировать «хвосты» (<code>Buffer.BlockCopy</code>) и выделять временные массивы. <code>Pipelines</code> решает это на уровне платформы:
+                <ul>
+                  <li>Арендует 4 КБ блоки памяти из <code>PinnedBlockMemoryPool</code>, выделенного в <strong>POH (Pinned Object Heap)</strong> — GC никогда не перемещает эти блоки, поэтому ядро Linux может писать прямо в них при <code>recv()</code> без затрат на пиннинг!</li>
+                  <li>Отдаёт парсеру <code>ReadOnlySequence&lt;byte&gt;</code> (цепочку сегментов без копирования). Парсер проверяет границу сообщения и вызывает <code>reader.AdvanceTo(consumed, examined)</code>: неполный хвост остаётся в буфере до прихода следующего пакета — <strong>0 лишних копирований и 0 аллокаций <code>byte[]</code></strong>.</li>
+                  <li>Встроенный TCP Backpressure: при накоплении необработанных данных сверх <code>PauseWriterThreshold</code> (64 КБ по умолчанию) <code>PipeWriter</code> приостанавливает чтение из сокета → буфер ядра заполняется → TCP отправляет клиенту <code>Window = 0</code>, автоматически притормаживая отправителя.</li>
+                </ul>
+              </li>
+            </ul>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Архитектура I/O</th>
+                  <th>Потоки на 50k сокетов</th>
+                  <th>Сложность ожидания</th>
+                  <th>Аллокации / Копии при парсинге</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Blocking Thread-per-Socket</td>
+                  <td>50 000 потоков (невозможно)</td>
+                  <td><code>O(N)</code> context switches</td>
+                  <td>Свой <code>byte[]</code> на каждый поток</td>
+                </tr>
+                <tr>
+                  <td><code>select</code> / <code>poll</code></td>
+                  <td>1–N потоков</td>
+                  <td><code>O(N)</code> скан всех FD</td>
+                  <td>Копирование массива FD user↔kernel</td>
+                </tr>
+                <tr>
+                  <td><code>epoll</code> + <code>NetworkStream</code></td>
+                  <td>4–16 I/O-потоков</td>
+                  <td><code>O(1)</code> на готовый сокет</td>
+                  <td>Ручное склеивание и <code>Buffer.BlockCopy</code> хвостов</td>
+                </tr>
+                <tr>
+                  <td><strong>Kestrel: <code>epoll</code> + <code>System.IO.Pipelines</code></strong></td>
+                  <td><strong>4–16 I/O-потоков</strong></td>
+                  <td><strong><code>O(1)</code> (<code>EPOLLET</code>)</strong></td>
+                  <td><strong>Zero-copy (POH-слабы + <code>ReadOnlySequence&lt;byte&gt;</code>)</strong></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header"><span>C# 13 — Канонический zero-copy цикл парсинга через PipeReader (AdvanceTo)</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>while (true)
+{
+    ReadResult result = await reader.ReadAsync(ct);
+    ReadOnlySequence&lt;byte&gt; buffer = result.Buffer;
+
+    // Разбираем все полные кадры (например, разделённые '\n'), не копируя неполный хвост:
+    while (TryReadFrame(ref buffer, out ReadOnlySequence&lt;byte&gt; frame))
+    {
+        ProcessFrame(frame);
+    }
+
+    // КРИТИЧНО: consumed = buffer.Start (где остановился парсер),
+    // examined = buffer.End (мы просмотрели весь буфер — ждать НОВЫХ байтов из сокета!).
+    reader.AdvanceTo(consumed: buffer.Start, examined: buffer.End);
+
+    if (result.IsCompleted)
+        break;
+}</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: что произойдёт, если при неполном TCP-сообщении вызвать <code>reader.AdvanceTo(buffer.Start, buffer.Start)</code> вместо <code>AdvanceTo(buffer.Start, buffer.End)</code>?</summary>
+            <div class="reveal-body">
+              <p>
+                <strong>Мгновенный бесконечный цикл с загрузкой ядра CPU на 100%!</strong> Параметр <code>examined</code> сообщает <code>PipeReader</code>, до какой позиции ваш парсер уже проинспектировал данные. Передав <code>examined = buffer.Start</code>, вы говорите пайпу: «я ещё не смотрел на оставшиеся непрочитанные байты». Поэтому следующий <code>await reader.ReadAsync(ct)</code> <strong>не будет ждать</strong> прихода новых данных из TCP-сокета, а вернётся синхронно и немедленно с тем же самым неполным буфером — цикл будет крутиться миллионы раз в секунду впустую.
+              </p>
+            </div>
+          </details>
+        </section>
+
+        <!-- 4 -->
+        <section class="topic" id="tl-4">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 4</span>
+            <h2>Файловые дескрипторы (<code>ulimit -n</code>), эфемерные порты и проблема <code>inotify</code> в Linux CI</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Что такое ошибка <code>Too many open files (EMFILE)</code>, почему при избытке FD может упасть <code>EADDRNOTAVAIL</code> и почему параллельный запуск 20 интеграционных тестов ASP.NET Core на Linux падает по лимиту <code>inotify (128)</code>?
+          </div>
+          <div class="theory-box">
+            <h4>Как это устроено под капотом</h4>
+            <p>
+              В Unix/Linux действует философия «всё есть файл»: каждый открытый файл, входящий и исходящий TCP-сокет (Kestrel, Npgsql, Redis, Kafka, gRPC), Unix-сокет, канал <code>pipe</code>, экземпляр <code>epoll</code> и <code>inotify</code> занимает слот в таблице файловых дескрипторов процесса (<code>struct files_struct</code>).
+            </p>
+            <ul>
+              <li><strong><code>ulimit -n</code> (<code>RLIMIT_NOFILE</code>):</strong> потолок открытых FD на один процесс (по умолчанию в старых образах всего <code>1024</code>, в современных продакшен-контейнерах требуется <code>65 536 – 1 048 576</code>). При исчерпании <code>accept()</code> и <code>socket()</code> возвращают ошибку ядра <strong><code>EMFILE (Too many open files)</code></strong>, и сервер перестаёт принимать трафик.</li>
+              <li><strong>Исчерпание эфемерных портов (<code>EADDRNOTAVAIL</code>):</strong> даже при <code>ulimit -n = 1 000 000</code> для исходящих TCP-соединений на один целевой адрес <code>(DstIP, DstPort)</code> действует диапазон эфемерных портов <code>net.ipv4.ip_local_port_range</code> (по умолчанию <code>32768–60999</code> = 28 232 порта). Если код создаёт <code>new HttpClient()</code> на каждый запрос вместо пула <code>SocketsHttpHandler</code> / <code>IHttpClientFactory</code>, закрытые сокеты остаются в состоянии <strong><code>TIME_WAIT</code> на 60 секунд</strong> (защита от запоздалых пакетов). На 500 RPS за 60 секунд все 28 232 порта забиваются → <code>SocketException: Cannot assign requested address</code>!</li>
+              <li><strong>Реальная проблема <code>inotify</code> в .NET CI:</strong> по умолчанию <code>WebApplication.CreateBuilder()</code> подключает <code>appsettings.json</code> и <code>appsettings.{Env}.json</code> с флагом <code>reloadOnChange: true</code>. На Linux <code>PhysicalFileProvider</code> открывает системный экземпляр <code>inotify_init1()</code>. Дефолтный лимит ядра <strong><code>fs.inotify.max_user_instances = 128</code></strong> считается <strong>на одного UID по всему Linux-хосту / CI-агенту целиком</strong> (включая все контейнеры под тем же UID!). Параллельный запуск 20–30 интеграционных тестов через <code>WebApplicationFactory</code> мгновенно пробивает 128 экземпляров и падает с <code>IOException: The configured user limit (128) on the number of inotify instances has been reached</code>. Поэтому во всех <code>Jenkinsfile</code> ProductsFlow прописана переменная окружения <code>DOTNET_HOSTBUILDER__RELOADCONFIGONCHANGE=false</code>.</li>
+            </ul>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Лимит ядра Linux</th>
+                  <th>Дефолт / Где смотреть</th>
+                  <th>Ошибка в .NET</th>
+                  <th>Продакшен-решение</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>RLIMIT_NOFILE</code> (<code>ulimit -n</code>)</td>
+                  <td>1024 – 1048576 (<code>/proc/&lt;pid&gt;/limits</code>)</td>
+                  <td><code>EMFILE: Too many open files</code></td>
+                  <td>Поднять limit ≥ 65536, устранить утечки <code>HttpClient</code>/<code>FileStream</code></td>
+                </tr>
+                <tr>
+                  <td><code>fs.inotify.max_user_instances</code></td>
+                  <td>128 на UID (<code>sysctl fs.inotify</code>)</td>
+                  <td><code>user limit (128) on inotify instances reached</code></td>
+                  <td><code>DOTNET_HOSTBUILDER__RELOADCONFIGONCHANGE=false</code> в CI и контейнерах</td>
+                </tr>
+                <tr>
+                  <td><code>net.ipv4.ip_local_port_range</code></td>
+                  <td>32768–60999 (~28k портов)</td>
+                  <td><code>EADDRNOTAVAIL: Cannot assign requested address</code></td>
+                  <td>Переиспользовать <code>HttpClient</code> (<code>SocketsHttpHandler</code> + <code>PooledConnectionLifetime</code>), HTTP/2 мультиплексирование</td>
+                </tr>
+                <tr>
+                  <td><code>net.core.somaxconn</code></td>
+                  <td>4096 (в старых ядрах 128)</td>
+                  <td>Сбросы TCP SYN / таймауты на пике подключений</td>
+                  <td>Увеличить backlog сокета и проверить <code>ss -lnt</code></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header"><span>Linux CLI — диагностика открытых дескрипторов, TIME_WAIT и лимитов inotify</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code># 1. Сколько файловых дескрипторов открыто у процесса прямо сейчас и каков его лимит:
+ls /proc/&lt;PID&gt;/fd | wc -l
+grep "Max open files" /proc/&lt;PID&gt;/limits
+
+# 2. Проверить количество сокетов в TIME_WAIT (индикатор утечки HttpClient / отсутствия pooling):
+ss -s
+
+# 3. Проверить лимиты inotify на Linux-агенте CI:
+sysctl fs.inotify.max_user_instances fs.inotify.max_user_watches</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: у вашего контейнера <code>ulimit -n = 1 048 576</code> и открыто всего 400 дескрипторов, но при 600 RPS к платёжному шлюзу сыпется <code>SocketException (99): Cannot assign requested address</code>. В чём причина?</summary>
+            <div class="reveal-body">
+              <p>
+                Дело не в <code>ulimit -n</code>, а в <strong>исчерпании эфемерных портов (SNAT / TCP 4-tuple)</strong>! Каждое TCP-соединение идентифицируется четвёркой <code>(SrcIP, SrcPort, DstIP, DstPort)</code>. Когда сервис идёт на один внешний IP:443 и на каждый запрос открывает/закрывает новый сокет (например, создавая <code>new HttpClient()</code> в <code>using</code>), каждый закрытый сокет удерживает <code>SrcPort</code> в состоянии <strong><code>TIME_WAIT</code> на 60 секунд</strong>. При 600 RPS требуется <code>600 × 60 = 36 000</code> портов, что превышает стандартный диапазон Linux (~28 232 порта). Решение: постоянный пул соединений (<code>IHttpClientFactory</code> / singleton <code>SocketsHttpHandler</code> с HTTP/1.1 keep-alive или HTTP/2 мультиплексированием, где 600 RPS идут через 1–4 сокета).
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/ci/Jenkinsfile" target="_blank" rel="noopener">Order/ci/Jenkinsfile</a>
+          </div>
+        </section>
+
+        <!-- 5 -->
+        <section class="topic" id="tl-5">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 5</span>
+            <h2><code>System.Threading.Channels</code>: потокобезопасные in-process очереди и Backpressure</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Чем <code>Channel&lt;T&gt;</code> принципиально лучше <code>BlockingCollection&lt;T&gt;</code> и <code>ConcurrentQueue&lt;T&gt;</code>, как он избегает аллокаций на горячем пути и почему в продакшене почти всегда нужен <code>CreateBounded</code>?
+          </div>
+          <div class="theory-box">
+            <h4>Как это устроено под капотом</h4>
+            <p>
+              <code>System.Threading.Channels</code> — современная асинхронная реализация паттерна Producer / Consumer в .NET, пришедшая на смену блокирующей <code>BlockingCollection&lt;T&gt;</code>. Архитектурно канал разделён на две независимые стороны — <code>ChannelWriter&lt;T&gt;</code> и <code>ChannelReader&lt;T&gt;</code> (что позволяет раздавать права на запись и чтение через DI по принципу ISP).
+            </p>
+            <ul>
+              <li><strong>Zero-alloc асинхронность через <code>IValueTaskSource</code>:</strong> внутри <code>BoundedChannel&lt;T&gt;</code> лежит кольцевой буфер <code>Deque&lt;T&gt;</code> и очереди асинхронных ожидающих (<code>AsyncOperation</code>), реализующие переиспользуемый <code>IValueTaskSource</code>. Методы <code>WriteAsync</code> и <code>WaitToReadAsync</code> возвращают <code>ValueTask</code>: пока в канале есть место/данные, обмен идёт <strong>синхронно за наносекунды с 0 аллокаций</strong>; при ожидании поток ThreadPool <strong>не блокируется</strong>, а освобождается для других запросов (в отличие от <code>BlockingCollection.Take()</code>, который намертво удерживает поток ОС!).</li>
+              <li><strong>Оптимизация <code>SingleReader = true</code> / <code>SingleWriter = true</code>:</strong> при указании <code>SingleReader = true</code> фабрика подменяет реализацию на специализированный <code>SingleConsumerUnboundedChannel</code> или отключает лишние блокировки/очереди читателей, сокращая латентность почти вдвое.</li>
+              <li><strong>Backpressure (<code>CreateBounded</code> vs <code>CreateUnbounded</code>):</strong> неограниченный <code>CreateUnbounded</code> при замедлении базы данных или брокера бесконечно копит сообщения в RAM до <strong>OOMKill (Exit 137)</strong>, уничтожая весь накопленный буфер! Ограниченный <code>CreateBounded(new BoundedChannelOptions(capacity))</code> даёт 4 управляемые политики переполнения (<code>BoundedChannelFullMode</code>):
+                <ul>
+                  <li><code>Wait</code> — асинхронно тормозит продюсера (честный backpressure до входящего HTTP/Kafka);</li>
+                  <li><code>DropOldest</code> — вытесняет самый старый элемент (идеально для живых котировок и телеметрии);</li>
+                  <li><code>DropNewest</code> — вытесняет самый свежий элемент в буфере;</li>
+                  <li><code>DropWrite</code> — отбрасывает входящий элемент (для best-effort событий, когда старые важнее).</li>
+                </ul>
+              </li>
+              <li><strong>Корректное дренирование при остановке:</strong> продюсер вызывает <code>channel.Writer.Complete()</code>; цикл потребителя <code>await foreach (var item in channel.Reader.ReadAllAsync(ct))</code> <strong>гарантированно дочитывает все оставшиеся элементы</strong> в буфере и только потом штатно завершается без потери данных.</li>
+            </ul>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Структура</th>
+                  <th>Асинхронный <code>await</code></th>
+                  <th>Блокирует поток ThreadPool?</th>
+                  <th>Встроенный Backpressure</th>
+                  <th>Когда использовать</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>Channel.CreateBounded&lt;T&gt;</code></td>
+                  <td>Да (<code>ValueTask</code> / <code>IAsyncEnumerable</code>)</td>
+                  <td>Нет</td>
+                  <td>Да (<code>Wait</code> / <code>Drop*</code>)</td>
+                  <td><strong>Выбор по умолчанию</strong> для фоновых конвейеров, батчинга, аудита</td>
+                </tr>
+                <tr>
+                  <td><code>Channel.CreateUnbounded&lt;T&gt;</code></td>
+                  <td>Да</td>
+                  <td>Нет</td>
+                  <td>Нет (риск OOMKill!)</td>
+                  <td>Только если объём продюсера жёстко ограничен извне</td>
+                </tr>
+                <tr>
+                  <td><code>BlockingCollection&lt;T&gt;</code></td>
+                  <td>Нет</td>
+                  <td><strong>Да</strong> (<code>Take()</code>/<code>Add()</code>)</td>
+                  <td>Синхронный блок потока</td>
+                  <td>Legacy / выделенный dedicated OS <code>Thread</code> (не ThreadPool!)</td>
+                </tr>
+                <tr>
+                  <td><code>ConcurrentQueue&lt;T&gt;</code></td>
+                  <td>Нет (нет сигнала о новом элементе)</td>
+                  <td>Нет (нужен polling/семафор)</td>
+                  <td>Нет</td>
+                  <td>Низкоуровневый lock-free буфер внутри собственных примитивов</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header"><span>C# 13 — Ограниченный Channel с батч-чтением и graceful drain</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>// Создаём ограниченный канал: не более 1000 событий в памяти, 1 фоновый воркер-читатель
+var channel = Channel.CreateBounded&lt;AuditEvent&gt;(new BoundedChannelOptions(1000)
+{
+    FullMode = BoundedChannelFullMode.Wait, // Backpressure: продюсер ждёт асинхронно при переполнении
+    SingleReader = true,                    // Убирает лишнюю синхронизацию на стороне чтения
+    SingleWriter = false                    // Пишут параллельные HTTP-запросы
+});
+
+// Consumer: читает батчами через WaitToReadAsync + TryRead (максимальный throughput, 0 лишних await):
+while (await channel.Reader.WaitToReadAsync(ct))
+{
+    batch.Clear();
+    while (batch.Count &lt; 64 &amp;&amp; channel.Reader.TryRead(out var ev))
+    {
+        batch.Add(ev);
+    }
+    await FlushBatchToPostgresAsync(batch, ct);
+}</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: вы положили в <code>Channel.CreateBounded</code> с режимом <code>FullMode = DropOldest</code> объекты, владеющие арендованными буферами <code>ArrayPool</code> или <code>IDisposable</code>. Какая скрытая утечка возникнет при переполнении?</summary>
+            <div class="reveal-body">
+              <p>
+                Когда канал переполняется и молча выбрасывает старый элемент (<code>DropOldest</code> / <code>DropNewest</code> / <code>DropWrite</code>), потребитель <strong>никогда не получит этот элемент</strong> — значит, для него не вызовется <code>Dispose()</code> и буфер не вернётся в пул (утечка дескрипторов или деградация пула). Начиная с .NET 7, для таких случаев используйте перегрузку <code>Channel.CreateBounded&lt;T&gt;(options, Action&lt;T&gt; itemDropped)</code>: делегат <code>itemDropped</code> синхронно вызывается на каждом вытесненном элементе, позволяя безопасно освободить ресурс и инкрементировать метрику потерь <code>dropped_events_total</code>.
+              </p>
+            </div>
+          </details>
+        </section>
+
+        <!-- 6 -->
+        <section class="topic" id="tl-6">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 6</span>
+            <h2><code>ArrayPool&lt;byte&gt;.Shared</code>: TLS-бакеты и защита LOH от фрагментации</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Что происходит в CLR при многократном выделении <code>new byte[128 * 1024]</code> под загрузку файлов или gRPC-стримы, как устроен <code>ArrayPool&lt;T&gt;.Shared</code> внутри и какие 4 смертельных бага возникают при его неверном использовании?
+          </div>
+          <div class="theory-box">
+            <h4>Как это устроено под капотом</h4>
+            <p>
+              В .NET любой массив размером <strong>≥ 85 000 байт</strong> выделяется напрямую в <strong>Large Object Heap (LOH)</strong>. Частая аллокация 128 КБ буферов бьёт по сервису сразу с трёх сторон: (1) CLR обязана <strong>обнулить</strong> всю память массива при выделении (<code>memset</code> 128 КБ вымывает полезные данные из кэша L1/L2 CPU); (2) LOH собирается только при дорогой <strong>полной сборке Gen2</strong>; (3) по умолчанию GC <strong>не компактит LOH</strong> — на месте освободившихся буферов остаются «дырки» (внешняя фрагментация), из-за чего процесс требует у ОС всё новые сегменты RAM и уходит в OOMKill при небольшом объёме живых данных.
+            </p>
+            <p>
+              <strong>Как устроен <code>ArrayPool&lt;T&gt;.Shared</code> (<code>TlsOverPerCoreLockedStacksArrayPool&lt;T&gt;</code>) в .NET 10:</strong>
+            </p>
+            <ul>
+              <li><strong>27 бакетов степеней двойки:</strong> от <code>16</code> байт до <code>2³⁰</code> байт (1 ГБ). Вызов <code>Rent(100_000)</code> вернёт массив размером <strong>131 072 байта (128 КБ)</strong> — длина <em>всегда</em> ≥ запрошенной!</li>
+              <li><strong>Уровень 1 (Thread-Local Storage — ~5–10 нс, 0 блокировок):</strong> для каждого потока хранится <code>[ThreadStatic]</code> слот на 1 массив каждого бакета. Если поток арендовал и быстро вернул буфер, операция идёт без единой блокировки и атомарной инструкции.</li>
+              <li><strong>Уровень 2 (Per-Core Locked Stacks):</strong> если TLS-слот пуст, пул обращается к стеку, привязанному к текущему ядру процессора (<code>Thread.GetCurrentProcessorId()</code>), сводя конкуренцию между ядрами к минимуму.</li>
+              <li><strong>Автоматическая очистка при давлении памяти:</strong> пул регистрирует <code>Gen2GcCallback</code> — если нагрузка на память (<code>MemoryLoad</code>) превышает порог (~90%), пул сам сбрасывает залежавшиеся буферы, не давая себе стать причиной OOMKill.</li>
+            </ul>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <h3>4 смертельных бага при работе с <code>ArrayPool</code></h3>
+              <ol style="margin-bottom:0;">
+                <li><strong>Чтение по <code>buffer.Length</code> вместо <code>bytesRead</code>:</strong> <code>Rent(1000)</code> вернёт 1024 байта со <strong>старым мусором</strong> от предыдущего запроса! Всегда режьте срез <code>buffer.AsSpan(0, bytesRead)</code>.</li>
+                <li><strong>Use-After-Return (тихая порча данных):</strong> сохранили ссылку/<code>Memory&lt;byte&gt;</code> и вернули буфер в пул → другой HTTP-запрос арендует тот же массив и перезапишет чужой ответ!</li>
+                <li><strong>Забытый <code>clearArray: true</code>:</strong> для <code>byte[]</code> с токенами/ключами это утечка секретов между пользователями; для ссылочных массивов (<code>Order[]</code>) — <strong>утечка памяти</strong> (пул держит сильные ссылки на старые объекты!).</li>
+                <li><strong>Двойной возврат (Double Return):</strong> два вызова <code>Return(buf)</code> кладут один и тот же массив в пул дважды → два потока одновременно получают один массив!</li>
+              </ol>
+            </div>
+            <div class="card">
+              <h3>Матрица выбора буфера в .NET 10</h3>
+              <div class="table-wrap" style="margin:8px 0 0;">
+                <table>
+                  <thead><tr><th>Размер / Сценарий</th><th>Оптимальный инструмент</th></tr></thead>
+                  <tbody>
+                    <tr><td>≤ 512–1024 Б, синхронно</td><td><code>stackalloc byte[N]</code> (0 байт в куче, стек)</td></tr>
+                    <tr><td>1 КБ – 1 МБ, временно</td><td><code>ArrayPool&lt;byte&gt;.Shared.Rent(n)</code></td></tr>
+                    <tr><td>Растущий поток байтов</td><td><code>ArrayBufferWriter&lt;byte&gt;</code> / <code>RecyclableMemoryStream</code></td></tr>
+                    <tr><td>Сетевой парсинг сокета</td><td><code>System.IO.Pipelines</code> (POH-пул)</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header"><span>C# 13 — Безопасная аренда буфера с защитой от утечки секретов и LOH-аллокаций</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>// Потоковая хэш-проверка загружаемого файла (128 КБ чанки, 0 LOH-аллокаций на запрос):
+byte[] buffer = ArrayPool&lt;byte&gt;.Shared.Rent(128 * 1024);
+try
+{
+    int bytesRead;
+    // Передаём строго Memory нужного размера, а читаем строго bytesRead!
+    while ((bytesRead = await sourceStream.ReadAsync(buffer.AsMemory(0, 128 * 1024), ct)) &gt; 0)
+    {
+        hasher.AppendData(buffer.AsSpan(0, bytesRead)); // Никогда не передавайте buffer целиком!
+    }
+}
+finally
+{
+    // clearArray: true ОБЯЗАТЕЛЕН для чувствительных данных (токены, ключи, PII) и для T[] со ссылками!
+    ArrayPool&lt;byte&gt;.Shared.Return(buffer, clearArray: true);
+}</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: если в методе произошло исключение до блока <code>finally</code> и буфер из <code>ArrayPool&lt;byte&gt;.Shared</code> не был возвращён через <code>Return()</code> — возникнет ли утечка памяти?</summary>
+            <div class="reveal-body">
+              <p>
+                <strong>Нет, классической утечки памяти не будет!</strong> <code>ArrayPool&lt;T&gt;.Shared</code> <strong>не хранит</strong> ссылок на выданные в аренду массивы (он передаёт владение вызывающему). Если вы «потеряли» массив и не вызвали <code>Return()</code>, он станет обычным недостижимым объектом и будет освобождён GC (вы просто потеряете выгоду от пулинга и заплатите за новую LOH-аллокацию). А вот обратная ошибка — <strong>вызвать <code>Return()</code> дважды</strong> или продолжить писать в буфер после возврата — приводит к катастрофической тихой порче данных между разными пользователями в продакшене.
+              </p>
+            </div>
+          </details>
+        </section>
+
+        <div class="chapter-footer"></div>
+      </div>
+    </main>
+  </div>
+  <script src="assets/app.js"></script>
+</body>
+</html>

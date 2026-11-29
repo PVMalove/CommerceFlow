@@ -3,26 +3,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Чистая архитектура и Bulkhead-хосты — ProductsFlow Academy</title>
+  <meta name="color-scheme" content="dark light" />
+  <title>Чистая архитектура и Bulkhead-хосты — ProductsFlow</title>
   <link rel="stylesheet" href="assets/styles.css" />
 </head>
 <body data-page="architecture">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:10px;">
-      <button type="button" class="btn menu-toggle" id="menuToggle">☰ Меню</button>
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
       <a class="brand" href="index.html">
         <span class="brand-logo">PF</span>
-        <span>ProductsFlow Academy</span>
-        <span class="brand-sub">Глава 2</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">11 · Архитектура</span>
       </a>
     </div>
     <div class="topbar-actions">
       <div class="search-box">
-        <span class="search-icon">⌕</span>
-        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по темам (Ctrl+K)..." autocomplete="off" />
-        <div class="search-results" id="searchResults"></div>
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
       </div>
-      <button type="button" class="btn" id="themeToggle">◐ Тема</button>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
     </div>
   </header>
 
@@ -31,12 +30,12 @@
       <nav id="sidebarNav"></nav>
     </aside>
 
-    <main class="main">
+    <main class="main" id="main-content">
       <div class="content">
         <section class="hero">
-          <div class="hero-eyebrow">Глава 2 · Фундамент кода и процессов</div>
+          <div class="hero-eyebrow">Глава 06 · Фундамент кода и процессов</div>
           <h1>Чистая архитектура, 3-зонная структура, Bulkhead-хосты и DI</h1>
-          <p class="muted">
+          <p class="hero-lead">
             Почему каждый микросервис ProductsFlow разделён на <code>Core</code>, <code>Infrastructure</code> и независимые <code>Hosts</code>,
             как Dependency Inversion защищает бизнес-логику от деградации и как компилятор + автотесты гарантируют эти границы.
           </p>
@@ -48,21 +47,73 @@
           </div>
         </section>
 
-        <h2 id="zones">1. Теория: 3-зонная структура и Dependency Inversion</h2>
+        <h2 id="zones">1. Теория: 3-зонная структура, Dependency Inversion и границы доменов</h2>
         <p>
-          В типовом enterprise-проекте главная причина «гниения» кодовой базы — протекание инфраструктурных деталей
-          (EF Core, HTTP-контекста, атрибутов JSON, клиентов Kafka/RabbitMQ) в бизнес-правила. Через полгода
-          невозможно ни протестировать домен без базы данных, ни сменить брокер или ORM, ни вынести воркер в отдельный контейнер.
+          В типовом enterprise-проекте главная причина «гниения» кодовой базы (Architectural Erosion) — постепенное протекание инфраструктурных деталей
+          (атрибутов EF Core, <code>HttpContext</code>, сериализаторов JSON, клиентов Kafka/RabbitMQ, SQL-диалекта) прямо в бизнес-правила.
+          Через полгода такой сервис превращается в <strong>Big Ball of Mud</strong>: доменную логику невозможно протестировать без поднятого PostgreSQL,
+          смена ORM или разделение БД на Primary/Read-Replica требует переписывания десятков сервисов, а вынесение фонового воркера в отдельный контейнер
+          становится невозможным, потому что всё завязано на ASP.NET Core.
         </p>
+
+        <div class="theory-box">
+          <h4>Как работает Dependency Inversion Principle (DIP) на уровне компилятора .NET</h4>
+          <p>
+            Классическая слоистая архитектура (<em>UI → BLL → DAL</em>) направляет зависимости <strong>вниз</strong>: бизнес-логика ссылается на базу данных.
+            Чистая / гексагональная архитектура (<strong>Ports &amp; Adapters</strong>) разворачивает стрелку зависимости на 180° с помощью интерфейсов-портов:
+          </p>
+          <ul>
+            <li><strong>Порт (интерфейс)</strong> объявляется в <code>Application</code> — в терминах бизнеса (например, <code>IOrderUnitOfWork</code>, <code>ICatalogCheckoutClient</code>, <code>IIdempotencyKeyRepository</code>), а не в терминах Npgsql или EF Core.</li>
+            <li><strong>Адаптер (реализация)</strong> живёт в отдельном проекте <code>Infrastructure.*</code>, который ссылается на <code>Application</code> и реализует его интерфейсы.</li>
+            <li><strong>Composition Root (<code>Hosts/*</code>)</strong> — единственное место, которое видит и <code>Core</code>, и нужные ему адаптеры <code>Infrastructure</code>, связывая их в DI-контейнере при старте.</li>
+          </ul>
+          <p>
+            Ключевое преимущество в .NET — <strong>физическая изоляция через <code>.csproj</code></strong>: если <code>Domain.csproj</code> не имеет <code>&lt;ProjectReference&gt;</code> на <code>Infrastructure</code> и NuGet-пакетов EF Core, компилятор физически не даст разработчику нарушить границу.
+          </p>
+        </div>
+
         <p>
           В <strong>ProductsFlow</strong> каждый микросервис (эталон — <code>Catalog</code>, а также <code>Order</code>,
           <code>Inventory</code>, <code>Identity</code>, <code>Support</code>, <code>Storefront</code>) строго разделён на <strong>3 зоны</strong>:
         </p>
         <ul>
-          <li><strong><code>Core/</code></strong> — <code>Domain</code> (агрегаты, Value Objects, инварианты, 0 инфраструктурных пакетов), <code>Contracts</code> (внешние wire-схемы `.proto` и события без ссылки на `Domain`) и <code>Application</code> (CQRS-обработчики, порты-интерфейсы, FluentValidation).</li>
-          <li><strong><code>Infrastructure/</code></strong> — независимые адаптеры к внешнему миру: <code>Persistence.Postgres</code>, <code>Persistence.SqlServer</code>, <code>ReadModel.*</code>, <code>Messaging.Kafka</code>, <code>Search</code>, <code>Storage</code>, <code>CatalogClient</code>. Каждый адаптер реализует порты из <code>Application</code>.</li>
-          <li><strong><code>Hosts/</code></strong> — Composition Root. Только хосты собирают DI-контейнер и запускают Kestrel, воркеры или одноразовые миграции.</li>
+          <li><strong><code>Core/</code></strong> — <code>Domain</code> (агрегаты, Value Objects, инварианты, <code>DomainError</code>, 0 инфраструктурных пакетов), <code>Contracts</code> (внешние wire-схемы <code>.proto</code> и интеграционные события без ссылки на <code>Domain</code>, чтобы внутренний рефакторинг не ломал клиентов) и <code>Application</code> (CQRS-обработчики, порты-интерфейсы, FluentValidation).</li>
+          <li><strong><code>Infrastructure/</code></strong> — независимые адаптеры к внешнему миру: <code>Persistence.Postgres</code>, <code>Persistence.SqlServer</code>, <code>ReadModel.*</code>, <code>Messaging.Kafka</code>, <code>Search</code>, <code>Storage</code>, <code>CatalogClient</code>. Каждый адаптер изолирован в своей сборке — например, <code>OutboxWorker</code> не тянет в память OpenSearch или MinIO.</li>
+          <li><strong><code>Hosts/</code></strong> — тонкие точки входа (Composition Root). Только хосты собирают DI-контейнер, читают конфигурацию и запускают Kestrel, воркеры или одноразовые миграции.</li>
         </ul>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Архитектурный стиль</th>
+                <th>Когда идеален</th>
+                <th>Цена / Минусы</th>
+                <th>Применение в ProductsFlow</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Clean / Hexagonal (Ports &amp; Adapters)</strong></td>
+                <td>Сложный домен с инвариантами, несколько хранилищ/брокеров, долгий срок жизни, несколько хостов.</td>
+                <td>Больше проектов и явных DTO-границ, выше порог входа на простых CRUD.</td>
+                <td>Write-сторона всех доменных сервисов (<code>Catalog</code>, <code>Order</code>, <code>Inventory</code>, <code>Identity</code>, <code>Support</code>).</td>
+              </tr>
+              <tr>
+                <td><strong>Vertical Slice + Dapper</strong></td>
+                <td>Read-heavy витрины, проекции, отчёты, где важнее плоский SQL и скорость, а не граф агрегатов.</td>
+                <td>Риск дублирования правил, если переносить сюда сложные мутации.</td>
+                <td>Read-Model в <code>Catalog</code> (PostgreSQL + Dapper) и тонкие read-only запросы через реплики.</td>
+              </tr>
+              <tr>
+                <td><strong>Transaction Script / CRUD</strong></td>
+                <td>Простые справочники, админки, MVP на 2 недели.</td>
+                <td>Быстро деградирует при росте бизнес-правил и конкурентных сценариев.</td>
+                <td>Не используется для ядра, но честно допускается для вспомогательных утилит.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
 
         <div class="diagram-card">
           <div class="diagram-title">
@@ -128,39 +179,67 @@
           </svg>
         </div>
 
-        <h2 id="bulkhead">2. Паттерн Bulkhead: почему хосты разделены на процессы</h2>
+        <h2 id="bulkhead">2. Паттерн Bulkhead: механика изоляции на уровне CLR, OS и Kubernetes</h2>
         <p>
-          В монолитном ASP.NET Core сервисе часто запускают фоновые <code>BackgroundService</code> (поллинг outbox,
-          обработка очереди RabbitMQ, транскрибация аудио Whisper, переиндексация OpenSearch) в том же процессе, что и HTTP API.
-          Под высокой нагрузкой это приводит к катастрофе:
+          Название паттерна <strong>Bulkhead (переборка корабля)</strong> пришло из судостроения: корпус разделён на водонепроницаемые отсеки,
+          чтобы пробоина в одном отсеке не потопила всё судно. В высоконагруженном бэкенде «пробоина» — это внезапный всплеск фоновой очереди,
+          утечка памяти в парсере, деградация внешнего API или долгая сборка мусора.
         </p>
+
+        <div class="theory-box">
+          <h4>Что происходит «под капотом» .NET, если API и фоновые воркеры живут в одном процессе</h4>
+          <ol>
+            <li><strong>Общий ThreadPool и Hill Climbing:</strong> в одном процессе .NET существует ровно один <code>ThreadPool</code>. Если фоновый <code>SearchWorker</code> или <code>VoiceWorker</code> (Whisper) внезапно получил пачку из 500 сообщений и занял потоки CPU/I/O-обработкой, новые HTTP-запросы Kestrel встают в глобальную очередь пула (<strong>ThreadPool Starvation</strong>). Алгоритм Hill Climbing добавляет новые потоки медленно (по ~1–2 потока в секунду после исчерпания <code>MinThreads</code>) — в результате P99 HTTP API взлетает с 20 мс до 3–5 секунд!</li>
+            <li><strong>Общая управляемая куча и Stop-The-World (STW) паузы GC:</strong> фоновая обработка часто аллоцирует крупные буферы (сериализация батчей JSON, аудиофайлы, массивы &gt; 85 КБ в Large Object Heap). Когда срабатывает блокирующая сборка <code>Gen2</code>, CLR приостанавливает <em>все</em> потоки процесса — включая потоки, обслуживающие живой checkout покупателей.</li>
+            <li><strong>Общий пул соединений БД и cgroup CPU Throttling:</strong> в Kubernetes лимит CPU (CFS quota) задаётся на контейнер. Если воркер «съел» 100% CPU-квоты контейнера, Linux-ядро замораживает весь процесс до следующего 100 мс периода квоты — API перестаёт отвечать даже на <code>/health/live</code>.</li>
+            <li><strong>Разный профиль масштабирования:</strong> API масштабируется по RPS/CPU (быстрый HPA), а воркер — по глубине очереди/лагу Kafka (KEDA / ручной лимит, не превышающий число партиций).</li>
+          </ol>
+        </div>
+
         <div class="grid-2">
           <div class="card">
             <span class="pill pill-red">Антипаттерн: всё в одном процессе</span>
             <ul>
-              <li>Всплеск сообщений в брокере съедает <code>ThreadPool</code> и CPU → растёт P99 HTTP API.</li>
+              <li>Всплеск сообщений в брокере съедает <code>ThreadPool</code> и CPU-квоту cgroup → растёт P99 HTTP API.</li>
               <li>Большие буферы загрузки/индексации провоцируют паузы GC Gen2 на живых запросах покупателей.</li>
-              <li>Нельзя масштабировать API на 10 подов, не запустив 10 лишних воркеров.</li>
-              <li>Миграции при старте пода гоняются между репликами и требуют DDL-прав у runtime-пользователя БД.</li>
+              <li>Нельзя масштабировать API на 10 подов, не запустив 10 лишних воркеров (которые, например, будут конкурировать за партиции Kafka или долбить БД polling-ом).</li>
+              <li>Миграции при старте пода гоняются между репликами и требуют DDL-прав (<code>CREATE/ALTER TABLE</code>) у runtime-пользователя БД, что нарушает принцип наименьших привилегий.</li>
             </ul>
           </div>
           <div class="card">
             <span class="pill pill-green">Паттерн Bulkhead в ProductsFlow</span>
             <ul>
-              <li><strong>Разные процессы и образы:</strong> <code>Host.Api</code> использует <code>aspnet:10.0</code>, а воркеры и миграторы — более лёгкий <code>runtime:10.0</code> без ASP.NET Core!</li>
-              <li><strong>Разные права БД:</strong> у <code>Migrator</code> (PreSync Job) — DDL-роль, у <code>Api</code> и воркеров — только DML.</li>
-              <li><strong>Независимый HPA:</strong> <code>Catalog.Host.Api</code> масштабируется по RPS, <code>SearchWorker</code> — по лагу очереди.</li>
-              <li><strong>Изоляция зависимостей:</strong> <code>Order.Host.OutboxWorker</code> вообще не ссылается на MassTransit и RabbitMQ!</li>
+              <li><strong>Разные процессы и базовые образы:</strong> <code>Host.Api</code> использует <code>aspnet:10.0</code>, а воркеры и миграторы — более лёгкий <code>runtime:10.0</code> без ASP.NET Core (меньше RAM и поверхность атаки CVE).</li>
+              <li><strong>Разделение прав БД:</strong> у <code>Migrator</code> (одноразовый K8s PreSync Job) — DDL-роль, у <code>Api</code> и воркеров — только DML (<code>SELECT/INSERT/UPDATE/DELETE</code>).</li>
+              <li><strong>Независимый HPA и пулы соединений:</strong> у каждого хоста свой <code>MaxPoolSize</code>; перегруженный воркер физически не может забрать соединения у API.</li>
+              <li><strong>Минимальный граф сборок:</strong> <code>Order.Host.OutboxWorker</code> вообще не ссылается на MassTransit, ASP.NET Core и RabbitMQ!</li>
             </ul>
           </div>
         </div>
 
-        <h2 id="di">3. Практика: модульный DI (<code>Inject.cs</code>) и <code>ValidateOnBuild</code></h2>
+        <h2 id="di">3. Теория и практика DI: жизненные циклы, Captive Dependency и <code>ValidateOnBuild</code></h2>
         <p>
-          В каждом проекте ProductsFlow точка регистрации зависимостей называется строго <code>Inject.cs</code>.
-          Ошибка «забыли зарегистрировать сервис или перепутали Scoped и Singleton» ловится <strong>не в продакшене при первом запросе</strong>,
-          а в модульных архитектурных тестах с флагами <code>ValidateScopes = true</code> и <code>ValidateOnBuild = true</code>.
+          Встроенный контейнер <code>Microsoft.Extensions.DependencyInjection</code> поддерживает 3 времени жизни:
+          <strong>Singleton</strong> (1 экземпляр на весь процесс, обязан быть потокобезопасным),
+          <strong>Scoped</strong> (1 экземпляр на HTTP/gRPC-запрос или на явно созданный <code>IServiceScope</code> — сюда относятся <code>DbContext</code> и <code>UnitOfWork</code>) и
+          <strong>Transient</strong> (новый экземпляр при каждом разрешении зависимости).
         </p>
+
+        <div class="theory-box">
+          <h4>Анатомия бага «Captive Dependency» и почему он так опасен</h4>
+          <p>
+            <strong>Captive Dependency</strong> возникает, когда сервис с длинным временем жизни (<code>Singleton</code>, например <code>BackgroundService</code> или кэш-менеджер)
+            принимает через конструктор сервис со сроком жизни <code>Scoped</code> (например <code>OrderDbContext</code>).
+            Scoped-объект попадает «в плен» к Singleton-у: он никогда не освобождается, его Change Tracker копит миллионы сущностей (утечка памяти до OOMKill),
+            а при обращении из нескольких параллельных запросов <code>DbContext</code> падает с <code>InvalidOperationException: A second operation was started on this context instance</code>.
+          </p>
+          <p>
+            По умолчанию ASP.NET Core включает <code>ValidateScopes</code> и <code>ValidateOnBuild</code> <strong>только в среде <code>Development</code></strong>.
+            Если ошибка конфигурации DI зависит от Production-переменных (например, ветка регистрации Redis, Read-Replica или Keycloak Token Exchange),
+            она взорвётся только в продакшене! Поэтому в ProductsFlow оба флага включены принудительно, а в каждом проекте точка регистрации строго называется <code>Inject.cs</code>
+            и проверяется юнит-тестами на все хосты без запуска Docker.
+          </p>
+        </div>
 
         <div class="code-block">
           <div class="code-header">
@@ -192,7 +271,19 @@ using (var outboxProvider = new ServiceCollection()
 }</code></pre>
         </div>
 
-        <h2 id="standards">4. Инженерные стандарты .NET 10 в проекте</h2>
+        <h2 id="standards">4. Инженерные стандарты .NET 10: механика CLR, JIT и памяти</h2>
+        <p>
+          Каждое правило код-стайла в ProductsFlow обусловлено не вкусовщиной, а конкретной механикой рантайма <strong>.NET 10 / RyuJIT</strong>
+          или защитой от реальных продакшен-инцидентов:
+        </p>
+        <div class="theory-box">
+          <h4>Почему <code>sealed</code> и отказ от <code>IHttpContextAccessor</code> реально ускоряют горячие пути</h4>
+          <ul>
+            <li><strong>Девиртуализация в RyuJIT:</strong> когда метод вызывается через интерфейс или виртуальный слот незапечатанного класса, JIT генерирует косвенный вызов через таблицу виртуальных методов (<code>vtable</code> / Virtual Stub Dispatch), что мешает компилятору заинлайнить тело метода. Для <code>sealed</code> класса JIT гарантированно знает точный тип, подставляет прямой вызов и выполняет <strong>inlining</strong> (а для проверок <code>x is MySealedType</code> достаточно одной инструкции сравнения указателя <code>MethodTable</code>). Даже с Dynamic PGO в .NET 8–10 <code>sealed</code> убирает лишнюю ветку проверки типа (guarded devirtualization) и ускоряет прогрев.</li>
+            <li><strong>Скрытая цена <code>IHttpContextAccessor</code>:</strong> под капотом он хранит ссылку в <code>AsyncLocal&lt;HttpContextHolder&gt;</code>. Каждый раз, когда приложение делает <code>await</code> и переключается между задачами, CLR вынужден захватывать и копировать неизменяемую карту <code>ExecutionContext</code> (copy-on-write при записи). При десятках тысяч RPS это создаёт миллионы мелких аллокаций в Gen0 и превращает бизнес-логику в скрытый Service Locator, ломающий работу в фоновых воркерах.</li>
+            <li><strong>Кооперативная отмена (<code>CancellationToken</code>):</strong> обрыв TCP-соединения браузером выставляет <code>HttpContext.RequestAborted</code>. Если токен проброшен до Npgsql/gRPC/HttpClient, драйвер отправляет PostgreSQL пакет отмены запроса (<code>CancelRequest</code>) и освобождает соединение — без этого «зомби-запросы» продолжают нагружать БД даже после ухода клиента.</li>
+          </ul>
+        </div>
         <div class="table-wrap">
           <table>
             <thead>
@@ -239,9 +330,16 @@ using (var outboxProvider = new ServiceCollection()
           Подумай: что сломалось бы в Docker-образе воркера, если бы кто-то случайно подключил туда <code>ProductsFlow.Observability</code> вместо <code>ProductsFlow.Observability.Core</code>?
         </div>
 
+        <div class="topic-sources">
+          <span class="topic-sources-label">Код в репозитории:</span>
+          <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Application/Inject.cs" target="_blank" rel="noopener">Order.Application/Inject.cs</a>
+          <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Inject.cs" target="_blank" rel="noopener">Catalog.Application/Inject.cs</a>
+          <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/Dockerfile" target="_blank" rel="noopener">Order/Dockerfile</a>
+        </div>
+
         <div class="chapter-footer">
-          <a class="btn" href="index.html">← Глава 1: Карта платформы</a>
-          <a class="btn btn-primary" href="ddd-cqrs-es.html">Глава 3: DDD, CQRS и Event Sourcing →</a>
+          <a class="btn" href="nosql-search-storage.html">← Глава 10: OpenSearch, MinIO S3 и выбор БД</a>
+          <a class="btn btn-primary" href="ddd-cqrs-es.html">Глава 12: DDD, CQRS и Event Sourcing →</a>
         </div>
       </div>
     </main>

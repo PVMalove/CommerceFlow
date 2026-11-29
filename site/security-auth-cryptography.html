@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Безопасность, Криптография, OAuth2/OIDC и OWASP — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="security-auth-cryptography">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">18 · Security &amp; Auth</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Глава 18 · Прикладная криптография, Zero-Trust Auth и AppSec</div>
+          <h1>Безопасность, Криптография (AES-GCM / HMAC / RS256), JWT/JWKS, OAuth2/OIDC и OWASP</h1>
+          <p class="hero-lead">
+            6 фундаментальных тем уровня Senior/Staff по безопасности распределённых систем: криптографические примитивы
+            (катастрофа повторного Nonce в AES-GCM, RSA-PSS vs ECDSA, Length Extension vs HMAC, memory-hard Argon2id),
+            атаки на JWT/JWKS (<code>alg:none</code>, RS256→HS256 confusion, <code>kid</code> injection, <code>aud</code>/<code>iss</code>/<code>azp</code>),
+            математика OAuth 2.0 PKCE S256 и RFC 8693 Token Exchange, OWASP API Top 10 и cookie <code>__Host-</code>,
+            мгновенный отзыв доступа с барьерным подтверждением и Supply-Chain Hardening (.NET 10 + Kubernetes).
+          </p>
+          <div class="toc">
+            <a href="#t18-1">18.1 AES-GCM, RSA, SHA-256, HMAC, Argon2</a>
+            <a href="#t18-2">18.2 Анатомия JWT, JWKS и защита от alg:none</a>
+            <a href="#t18-3">18.3 OAuth 2.0 / OIDC и RFC 8693</a>
+            <a href="#t18-4">18.4 OWASP: XSS, CSRF, SSRF, SQLi, __Host-</a>
+            <a href="#t18-5">18.5 Барьерная деактивация и отзыв сессий</a>
+            <a href="#t18-6">18.6 Supply-Chain Security (.NET и K8s)</a>
+          </div>
+        </section>
+
+        <!-- 18.1 -->
+        <section class="topic" id="t18-1">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 18.1</span>
+            <h2>Криптопримитивы: AES-256-GCM (Nonce Reuse), RSA-PSS vs ECDSA, HMAC vs SHA-256, Argon2id</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Почему повтор 96-битного Nonce в AES-GCM полностью разрушает и шифрование, и целостность, чем <code>HMAC-SHA256</code> защищён от Length Extension в отличие от <code>SHA-256(key || msg)</code>, и зачем паролям memory-hard Argon2id?
+          </div>
+
+          <div class="theory-box">
+            <h4>Глубокая механика и фатальные ошибки криптопримитивов</h4>
+            <ul>
+              <li><strong>AES-256-GCM (AEAD) и катастрофа повторного 96-битного Nonce:</strong> GCM объединяет потоковое шифрование AES-CTR и аутентификацию GMAC (полиномиальный хеш GHASH в конечном поле <code>GF(2<sup>128</sup>)</code>). Если два сообщения <code>P1</code> и <code>P2</code> зашифровать с <em>одним ключом и одним 12-байтным Nonce</em>: (1) ключевой поток совпадёт, и <code>C1 ⊕ C2 = P1 ⊕ P2</code> мгновенно раскроет XOR открытых текстов; (2) ещё хуже — <strong>Forbidden Attack</strong>: вычитание двух тегов аутентификации даёт полиномиальное уравнение, из которого атакующий за миллисекунды вычисляет секретный ключ аутентификации <code>H</code> и получает возможность <strong>подделывать валидные теги для любых произвольных данных</strong>! Из-за парадокса дней рождения случайный 96-битный nonce безопасен до ~2<sup>32</sup> шифрований на один ключ (после — обязательна ротация ключа, либо переход на AES-GCM-SIV / XChaCha20-Poly1305 с 192-битным nonce). Обязательно передавайте контекст (<code>session_id</code> / <code>key_version</code>) в <strong>AAD</strong> (Additional Authenticated Data), чтобы злоумышленник с доступом к Redis не мог переставить зашифрованный блоб одного пользователя в ключ другого.</li>
+              <li><strong>RSA-PSS vs ECDSA (ES256 / Ed25519):</strong> RSA-2048/3072 использует вероятностный padding <strong>PSS</strong> (закрывает атаки на старый детерминированный PKCS#1 v1.5), имеет быструю проверку подписи, но громоздкие ключи и медленную генерацию подписи. <strong>ECDSA</strong> (P-256) даёт компактные 64-байтные подписи и высокую скорость, но содержит смертельную ловушку: если при подписании двух разных сообщений случайно повторился или утёк одноразовый секрет <code>k</code> (слабый RNG), приватный ключ вычисляется элементарной алгеброй! Поэтому в продакшене применяют детерминированный ECDSA (RFC 6979) или Ed25519.</li>
+              <li><strong>HMAC-SHA256 vs наивный <code>SHA-256(secret || msg)</code> (Length Extension Attack):</strong> SHA-256 построен на конструкции Меркла–Дамгора: итоговый хеш — это просто внутреннее состояние функции сжатия. Зная <code>H = SHA-256(secret || "amount=100")</code> и длину <code>secret</code>, атакующий может инициализировать SHA-256 состоянием <code>H</code> и дописать свой блок: вычислить валидный <code>SHA-256(secret || "amount=100" || padding || "&amp;amount=1")</code> <strong>не зная секрета</strong>! Конструкция <strong>HMAC</strong> <code>H((K ⊕ opad) || H((K ⊕ ipad) || m))</code> использует двойное вложенное хеширование и полностью неуязвима к Length Extension. Сравнивать MAC-теги можно только через <code>CryptographicOperations.FixedTimeEquals</code> (защита от Timing Side-Channel).</li>
+              <li><strong>Argon2id (Memory-Hard KDF):</strong> SHA-256 вычисляется со скоростью миллиардов хешей в секунду на GPU/ASIC. Даже PBKDF2-HMAC-SHA256 требует лишь сотни байт памяти и легко ускоряется на ASIC. <strong>Argon2id</strong> (победитель PHC) комбинирует Argon2i (устойчив к cache-timing side-channel) и Argon2d (максимально сопротивляется GPU/ASIC) и требует десятки мегабайт RAM (<code>m</code>), число проходов (<code>t</code>), параллелизм (<code>p</code>) и уникальную 128-битную соль на каждый пароль.</li>
+            </ul>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Задача</th><th>Правильный алгоритм</th><th>Почему именно он / Пример в ProductsFlow</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Шифрование данных в покое</td>
+                  <td><strong>AES-256-GCM (AEAD)</strong></td>
+                  <td>Конфиденциальность + тег целостности + AAD + аппаратный AES-NI (<code>BffSessionCipher.cs</code>). Уникальный CSPRNG 96-bit Nonce на каждую запись</td>
+                </tr>
+                <tr>
+                  <td>Асимметричная подпись JWT</td>
+                  <td><strong>RS256 / PS256 / ES256</strong></td>
+                  <td>Keycloak подписывает приватным ключом; микросервисы проверяют публичным JWKS (компрометация <code>Order</code> не позволяет подделать JWT!)</td>
+                </tr>
+                <tr>
+                  <td>Аутентифицированный отпечаток</td>
+                  <td><strong>HMAC-SHA256</strong></td>
+                  <td>Неподделываемый fingerprint checkout без хранения сырого PSP-токена (<code>CheckoutFingerprintV2.cs</code>), устойчив к Length Extension</td>
+                </tr>
+                <tr>
+                  <td>Детерминированный ключ кэша / ETag</td>
+                  <td><strong>SHA-256</strong></td>
+                  <td>Ключ Single-Flight кэша <code>SHA-256(subject_token)</code> (сырой JWT не попадает в память/логи) и слабый <code>ETag</code></td>
+                </tr>
+                <tr>
+                  <td>Хранение паролей пользователей</td>
+                  <td><strong>Argon2id</strong> (fallback: PBKDF2/BCrypt)</td>
+                  <td>Memory-hard KDF с уникальной солью против GPU/ASIC перебора (в ProductsFlow хеширование и хранение делегировано Keycloak)</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout danger">
+            <div class="callout-title">Цепочка отказа: счётчиковый Nonce в памяти контейнера без персистентности</div>
+            Разработчик решил сэкономить на CSPRNG и использовал инкрементный счётчик <code>Interlocked.Increment</code> в памяти пода для генерации 96-битного Nonce в <code>BffSessionCipher</code>. После рестарта пода или масштабирования на 2 реплики оба пода начинают с <code>nonce = 1</code> и шифруют разные сессии одним и тем же ключом из Kubernetes Secret → мгновенный Nonce Reuse → раскрытие OAuth-токенов сессий и возможность подделки произвольных сессий в Redis. Всегда используйте <code>RandomNumberGenerator.Fill(nonce)</code> + плановую ротацию ключей (key ring с <code>key_id</code>).
+          </div>
+
+          <details class="reveal-box">
+            <summary style="cursor:pointer; font-weight:640; color:var(--text);">Разбор для собеседования: Чем отличается <code>SHA-3 (Keccak)</code> от <code>SHA-256</code> в контексте Length Extension, и почему всё равно нужен HMAC/KMAC?</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> ответить, что «любая криптографическая хеш-функция уязвима к Length Extension».</p>
+              <p><strong>Ответ Senior/Staff:</strong> к Length Extension уязвимы хеш-функции на конструкции Меркла–Дамгора (MD5, SHA-1, SHA-256, SHA-512), т.к. их выход равен внутреннему состоянию. <code>SHA-3</code> (конструкция Sponge/губка) и <code>BLAKE2/BLAKE3</code> не уязвимы к Length Extension, потому что скрывают часть внутреннего состояния (capacity). Тем не менее для аутентификации сообщений стандартом индустрии остаётся <code>HMAC-SHA256</code> (или специализированный <code>KMAC</code> для SHA-3), потому что он формально стандартизирован, аппаратно ускоряется (SHA-NI) и явно отделяет ключ от данных.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/BffSessionCipher.cs" target="_blank" rel="noopener">BffSessionCipher.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutFingerprintV2.cs" target="_blank" rel="noopener">CheckoutFingerprintV2.cs</a>
+          </div>
+        </section>
+
+        <!-- 18.2 -->
+        <section class="topic" id="t18-2">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 18.2</span>
+            <h2>Анатомия JWT, JWKS-ротация и атаки на верификатор (<code>alg:none</code>, RS256→HS256, <code>kid</code>, <code>aud</code>/<code>iss</code>/<code>azp</code>)</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Какие 6 критических атак нацелены на верификатор JWT/JWKS, как работает Algorithm Confusion (<code>RS256 → HS256</code>), чем <code>aud</code> отличается от <code>azp</code>, и как защитить Keycloak от JWKS Cache Stampede?
+          </div>
+
+          <div class="theory-box">
+            <h4>Анатомия JWS и матрица атак на верификацию JWT</h4>
+            <p>
+              Подписанный JWT (JWS, RFC 7515) состоит из трёх частей: <code>Base64Url(Header).Base64Url(Payload).Base64Url(Signature)</code>.
+              Критически важно помнить: <strong>JWS обеспечивает целостность и подлинность, но НЕ конфиденциальность</strong> — любой перехватчик декодирует Header и Payload без ключа. В claims никогда не кладут пароли, платёжные реквизиты и чувствительный PII.
+            </p>
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Атака на JWT</th>
+                    <th>Механика эксплуатации</th>
+                    <th>Защита в <code>JwksAccessTokenVerifier</code></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong><code>alg: none</code></strong></td>
+                    <td>Атакующий меняет заголовок на <code>{"alg":"none"}</code>, меняет <code>sub</code>/<code>roles</code> и отрезает подпись</td>
+                    <td>Жёсткий allowlist алгоритма до поиска ключа: <code>header.Alg == SecurityAlgorithms.RsaSha256</code></td>
+                  </tr>
+                  <tr>
+                    <td><strong>Algorithm Confusion (<code>RS256 → HS256</code>)</strong></td>
+                    <td>Атакующий берёт публичный RSA-ключ из открытого <code>/.well-known/jwks.json</code>, ставит <code>alg: HS256</code> и подписывает токен HMAC-ом с этим публичным ключом. Наивная библиотека передаёт PEM публичного ключа как симметричный секрет и принимает подделку!</td>
+                    <td>Явный запрет любых алгоритмов кроме <code>RS256</code> + строгая типизация ключа <code>RsaSecurityKey</code></td>
+                  </tr>
+                  <tr>
+                    <td><strong><code>kid</code> Injection &amp; <code>jku</code>/<code>x5u</code> SSRF</strong></td>
+                    <td>Подстановка <code>kid: "../../dev/null"</code> (в файловых хранилищах), SQLi в <code>kid</code> или указание своего URL в <code>jku</code> для загрузки ключа атакующего</td>
+                    <td>Игнорирование <code>jku</code>/<code>x5u</code> (JWKS URL только из конфига), лимит <code>kid.Length &lt;= 256</code>, поиск строго в dictionary snapshot</td>
+                  </tr>
+                  <tr>
+                    <td><strong>JWKS Cache Stampede (DoS)</strong></td>
+                    <td>Атакующий шлёт 1000 req/s со случайными несуществующими <code>kid</code> → каждый промах заставляет сервис дёргать JWKS-эндпоинт Keycloak и валит IdP</td>
+                    <td><code>SemaphoreSlim(1, 1)</code> (single-flight refresh) + троттлинг <code>lastUnknownRefresh</code> + атомарный <code>volatile KeySnapshot</code></td>
+                  </tr>
+                  <tr>
+                    <td><strong>Confused Deputy (<code>aud</code>/<code>iss</code>/<code>azp</code>)</strong></td>
+                    <td>Токен, выданный для <code>storefront-web</code>, отправляют напрямую в <code>catalog-checkout</code> или из другого реалма</td>
+                    <td>Строгая проверка <code>iss</code> (реалм Keycloak), <code>aud</code> (целевой API), <code>azp</code> (клиент-эмитент), <code>exp</code>/<code>nbf</code> с малым <code>ClockSkew</code></td>
+                  </tr>
+                  <tr>
+                    <td><strong>Token Size DoS &amp; Claim Remap</strong></td>
+                    <td>Заголовок <code>Authorization</code> размером 10 МБ сжигает CPU/RAM на Base64/JSON; старый маппинг WS-Federation переименовывает <code>sub</code></td>
+                    <td><code>MaximumTokenSizeInBytes = 16 * 1024</code> и <code>MapInboundClaims = false</code></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/libs/ProductsFlow.Security.Identity/Tokens/JwksAccessTokenVerifier.cs">backend/libs/ProductsFlow.Security.Identity/Tokens/JwksAccessTokenVerifier.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>private static readonly JwtSecurityTokenHandler Handler = new()
+    { MapInboundClaims = false, MaximumTokenSizeInBytes = 16 * 1024 };
+
+// Явная проверка RS256 до разрешения ключа — полностью закрывает alg:none и HS256-confusion!
+var header = Handler.ReadJwtToken(token).Header;
+if (header.Alg != SecurityAlgorithms.RsaSha256 || string.IsNullOrEmpty(header.Kid) || header.Kid.Length &gt; 256)
+{
+    return Result.Failure&lt;Guid, DomainError&gt;(AuthenticationErrors.InvalidToken());
+}</code></pre>
+          </div>
+
+          <div class="callout warn">
+            <div class="callout-title">Цепочка отказа: забыли проверить <code>aud</code> при микросервисной декомпозиции</div>
+            Пользователь легитимно получил JWT в <code>Storefront</code> (<code>aud: "productsflow-bff"</code>, <code>azp: "web-client"</code>). Если внутренний gRPC-сервис <code>Catalog</code> проверяет только криптографическую подпись Keycloak и <code>iss</code>, но отключает <code>ValidateAudience = false</code>, то при любой утечке пользовательского токена атакующий получает возможность вызывать привилегированные checkout-методы напрямую (нарушение принципа наименьших привилегий и обход бизнес-проверок <code>Order</code>). Проверка <code>aud == "catalog-checkout"</code> и <code>azp</code> делает подмену аудитории невозможной.
+          </div>
+
+          <details class="reveal-box">
+            <summary style="cursor:pointer; font-weight:640; color:var(--text);">Разбор для собеседования: Как проходит Zero-Downtime ротация ключей подписи в Keycloak (JWKS) без массовых <code>401</code>?</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> заменить приватный и публичный ключ в один момент времени — все выданные 2 минуты назад токены мгновенно станут невалидными.</p>
+              <p><strong>Ответ Senior/Staff:</strong> ротация всегда идёт в 3 фазы с перекрытием (overlap window ≥ max Access Token TTL): (1) <em>Publish</em> — новый ключ <code>kid=v2</code> добавляется в JWKS как пассивный, подпись ещё идёт ключом <code>v1</code>; (2) <em>Switch Signing</em> — Keycloak начинает подписывать новые токены ключом <code>v2</code>, при этом <code>v1</code> остаётся в JWKS в статусе active/verify-only; сервисы при первом токене с <code>kid=v2</code> обновляют свой <code>KeySnapshot</code> и валидируют оба ключа; (3) <em>Retire</em> — после истечения TTL последнего токена <code>v1</code> старый ключ удаляется из JWKS.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Security.Identity/Tokens/JwksAccessTokenVerifier.cs" target="_blank" rel="noopener">JwksAccessTokenVerifier.cs</a>
+          </div>
+        </section>
+
+        <!-- 18.3 -->
+        <section class="topic" id="t18-3">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 18.3</span>
+            <h2>OAuth 2.0 / OIDC: математика PKCE S256, Client Credentials и RFC 8693 Token Exchange</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Чем OAuth 2.0 отличается от OIDC, как математика PKCE <code>S256</code> защищает перехват <code>authorization_code</code> на iOS/Web, почему Implicit и ROPC удалены в OAuth 2.1, и зачем нужен RFC 8693 Token Exchange?
+          </div>
+
+          <div class="theory-box">
+            <h4>OAuth 2.0 vs OIDC и математическая схема PKCE S256 (RFC 7636)</h4>
+            <ul>
+              <li><strong>OAuth 2.0 (Авторизация) vs OIDC (Аутентификация):</strong> OAuth 2.0 делегирует <em>право доступа</em> к API через <code>access_token</code> (API не обязан знать, как логинился человек). OpenID Connect (OIDC) — надстройка над OAuth 2.0, добавляющая стандартизированную проверку личности через подписанный <code>id_token</code> (с <code>sub</code>, <code>nonce</code> против replay, <code>auth_time</code>) и эндпоинт <code>/userinfo</code>.</li>
+              <li><strong>Математика PKCE <code>S256</code> (обязательна в OAuth 2.1 даже для confidential BFF!):</strong>
+                <div class="formula">code_verifier = CSPRNG(32..96 bytes) → Base64Url (43..128 chars, ≥ 256 bit entropy)<br/>code_challenge = BASE64URL( SHA-256( ASCII(code_verifier) ) )</div>
+                На шаге 1 клиент (<code>Storefront</code> или iOS) сохраняет <code>code_verifier</code> в приватной сессии/памяти и перенаправляет браузер в Keycloak с <code>code_challenge</code>, <code>code_challenge_method=S256</code> и случайным <code>state</code> (защита от Login CSRF). На шаге 2 Keycloak возвращает одноразовый <code>code</code>. На шаге 3 клиент по back-channel отправляет на <code>/token</code> пару <code>(code, code_verifier)</code>. Keycloak вычисляет <code>BASE64URL(SHA-256(code_verifier))</code> и сверяет с сохранённым <code>code_challenge</code>. Даже если вредоносное приложение перехватило <code>code</code> в URL/custom URI scheme, обратить SHA-256 и получить <code>code_verifier</code> невозможно (метод <code>plain</code> запрещён).</li>
+              <li><strong>RFC 8693 Token Exchange V2 (Zero-Trust Delegation):</strong> в микросервисной цепочке <code>Storefront → Order → Catalog</code> антипаттерн <em>Token Passthrough</em> (пересылать исходный BFF-токен дальше) нарушает принцип наименьших привилегий: компрометация одного downstream-сервиса открывает доступ ко всем API с широкими правами. Вместо этого сервис-вызыватель выполняет <code>grant_type=urn:ietf:params:oauth:grant-type:token-exchange</code>, предъявляя <code>subject_token</code> + собственные client credentials + <code>requested_audience=catalog-checkout</code>. Keycloak выдаёт новый короткоживущий токен с <strong>суженной аудиторией</strong>, сохраняя личность пользователя <code>sub</code> и фиксируя цепочку делегирования (<code>act</code> / <code>azp</code>). Чтобы не перегружать Keycloak, обмен кэшируется в Single-Flight кэше по ключу <code>SHA-256(subject_token)</code> с TTL &lt; <code>exp</code>.</li>
+            </ul>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Поток OAuth 2.0 / 2.1</th>
+                  <th>Статус в OAuth 2.1</th>
+                  <th>Назначение в ProductsFlow</th>
+                  <th>Ключевая гарантия безопасности</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Auth Code + PKCE S256</strong></td>
+                  <td>Рекомендуемый стандарт</td>
+                  <td>Логин пользователей (Web BFF + iOS)</td>
+                  <td>Токены никогда не попадают в URL; <code>code</code> бесполезен без <code>code_verifier</code></td>
+                </tr>
+                <tr>
+                  <td><strong>Client Credentials</strong></td>
+                  <td>Стандарт M2M</td>
+                  <td>Фоновые воркеры (<code>KeycloakLifecycleWorker</code>)</td>
+                  <td>Аутентификация сервиса от собственного имени без контекста пользователя</td>
+                </tr>
+                <tr>
+                  <td><strong>Token Exchange (RFC 8693)</strong></td>
+                  <td>Стандарт делегирования</td>
+                  <td><code>productsflow-bff → order-api → catalog-checkout</code></td>
+                  <td>Сужение <code>aud</code>/<code>scope</code> на каждом хопе (Zero-Trust)</td>
+                </tr>
+                <tr>
+                  <td><strong>Implicit Flow</strong></td>
+                  <td><strong>Удалён (Запрещён)</strong></td>
+                  <td>Не используется</td>
+                  <td>Токен утекал в URL-фрагменте, истории браузера и Referer</td>
+                </tr>
+                <tr>
+                  <td><strong>Password Grant (ROPC)</strong></td>
+                  <td><strong>Удалён (Запрещён)</strong></td>
+                  <td>Не используется</td>
+                  <td>Приложение получало сырой пароль пользователя; несовместим с MFA/Passkeys</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout danger">
+            <div class="callout-title">Цепочка отказа: Login CSRF при отсутствии проверки <code>state</code> и <code>nonce</code></div>
+            Если BFF не связывает параметры <code>state</code> и OIDC <code>nonce</code> с зашифрованной браузерной сессией пользователя, атакующий может пройти первый этап OAuth под <em>своим</em> аккаунтом, перехватить свой <code>/callback?code=...</code> и подсунуть эту ссылку жертве. Браузер жертвы выполнит callback и незаметно войдёт в аккаунт атакующего (Login CSRF) — жертва привяжет свою банковскую карту или введёт адрес доставки в профиль злоумышленника. Строгая привязка <code>state</code> + <code>code_verifier</code> + <code>nonce</code> к <code>HttpOnly</code> cookie сессии полностью закрывает атаку.
+          </div>
+
+          <details class="reveal-box">
+            <summary style="cursor:pointer; font-weight:640; color:var(--text);">Разбор для собеседования: Почему SPA-приложение на React не должно хранить <code>access_token</code> и <code>refresh_token</code> в <code>localStorage</code>, и что даёт паттерн BFF?</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> говорить, что «<code>sessionStorage</code> или память JS в SPA полностью безопасны от XSS».</p>
+              <p><strong>Ответ Senior/Staff:</strong> любой XSS (включая скомпрометированный npm-пакет) исполняется в том же origin и может прочитать <code>localStorage</code>, <code>sessionStorage</code>, перехватить <code>window.fetch</code> и украсть токены из памяти JS, а затем использовать их с любого сервера до истечения refresh-цепочки. В архитектуре <strong>BFF (Backend-for-Frontend, <code>Storefront</code>)</strong> OAuth-токены вообще не покидают защищённый серверный контур — они шифруются AES-256-GCM и хранятся в Redis, а браузер получает только непрозрачную <code>HttpOnly; Secure; SameSite=Lax</code> cookie с префиксом <code>__Host-</code>. Даже при XSS украсть токены для оффлайн-использования невозможно.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Auth/KeycloakWebOidcClient.cs" target="_blank" rel="noopener">KeycloakWebOidcClient.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Auth/KeycloakBffTokenExchangeClient.cs" target="_blank" rel="noopener">KeycloakBffTokenExchangeClient.cs</a>
+          </div>
+        </section>
+
+        <!-- 18.4 -->
+        <section class="topic" id="t18-4">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 18.4</span>
+            <h2>OWASP API Security Top 10: BOLA/IDOR, BOPLA, SSRF, SQLi, XSS vs CSRF и Cookie <code>__Host-</code></h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Чем BOLA отличается от BOPLA и BFLA, почему <code>HttpOnly</code> не защищает от CSRF, как префикс <code>__Host-</code> закрывает Cookie Tossing с поддоменов, и где в Dapper всё ещё возможен SQL Injection?
+          </div>
+
+          <div class="theory-box">
+            <h4>Матрица угроз OWASP API Top 10 и защита в ProductsFlow</h4>
+            <div class="table-wrap" style="margin:10px 0 0;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Угроза OWASP</th>
+                    <th>Механика атаки</th>
+                    <th>Конкретная защита в архитектуре</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>API1: BOLA (IDOR)</strong></td>
+                    <td>Аутентифицированный клиент подставляет чужой <code>orderId</code> в <code>GET /orders/{id}</code> или чужой <code>userId</code> в JSON-теле</td>
+                    <td>Доменная проверка владения (<code>OrderAuthorizer</code>, <code>ProductAuthorizer</code>): все запросы фильтруются строго по <code>actor.UserId</code> из проверенного токена; UUIDv4/v7 вместо последовательных <code>int</code></td>
+                  </tr>
+                  <tr>
+                    <td><strong>API3: BOPLA (Mass Assignment)</strong></td>
+                    <td>Клиент добавляет лишние поля <code>"role":"Admin"</code> или <code>"unitPrice":0</code> в тело запроса, и фреймворк биндит их прямо в EF Entity</td>
+                    <td>Строгие раздельные Request DTO (record) без прямого биндинга доменных моделей; пересчёт цен на сервере через <code>Catalog</code></td>
+                  </tr>
+                  <tr>
+                    <td><strong>API5: BFLA</strong></td>
+                    <td>Обычный покупатель вызывает административный маршрут <code>DELETE /products/{id}</code>, где забыли проверить роль</td>
+                    <td>Явные политики авторизации на уровне RouteGroup/Endpoint и внутри Application Authorizers (deny-by-default)</td>
+                  </tr>
+                  <tr>
+                    <td><strong>API7: SSRF</strong></td>
+                    <td>Подстановка внутреннего адреса (<code>http://169.254.169.254/latest/meta-data/</code> или <code>http://order.svc.cluster.local</code>) в URL вебхука/аватара</td>
+                    <td>URL апстримов (Keycloak, Order, Catalog, MinIO) берутся строго из провалидированных <code>Options</code>; K8s <code>NetworkPolicy</code> режет лишний egress</td>
+                  </tr>
+                  <tr>
+                    <td><strong>SQL Injection</strong></td>
+                    <td>Инъекция SQL-синтаксиса через конкатенацию пользовательской строки (часто случается в динамическом <code>ORDER BY</code> или <code>LIKE</code>!)</td>
+                    <td>Строгая параметризация (<code>@userId</code>) в EF Core / Dapper / Npgsql (протокол PostgreSQL <code>Parse/Bind</code> отделяет AST от данных); для сортировки — строгий whitelist <code>switch</code> на имена колонок</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="theory-box">
+            <h4>XSS vs CSRF, <code>SameSite</code> и префикс cookie <code>__Host-</code> (RFC 6265bis)</h4>
+            <ul>
+              <li><strong>Почему меры против XSS и CSRF ортогональны:</strong> <em>XSS</em> — исполнение чужого JS на вашем домене; <code>HttpOnly</code> cookie защищает сессионный токен от чтения через <code>document.cookie</code>, а <code>Content-Security-Policy (CSP)</code> ограничивает источники скриптов. <em>CSRF</em> — вредоносный сайт <code>evil.com</code> заставляет браузер жертвы отправить запрос на ваш API, а браузер <strong>автоматически прикрепляет <code>HttpOnly</code> cookie</strong>!</li>
+              <li><strong>Трёхслойная защита от CSRF в Web BFF:</strong> (1) <code>SameSite=Lax</code> (браузер НЕ отправляет cookie при кросс-сайтовых <code>POST</code>/<code>PUT</code>/<code>DELETE</code>/<code>fetch</code>, разрешая только top-level навигацию <code>GET</code>); (2) строгая проверка заголовков <code>Origin</code> / <code>Sec-Fetch-Site</code> на сервере против белого списка доверенных доменов; (3) обязательный кастомный заголовок <code>X-CSRF-Token</code> (который невозможно отправить простой HTML-формой без CORS preflight).</li>
+              <li><strong>Зачем нужен префикс <code>__Host-</code> (например, <code>__Host-pf.session</code>):</strong> браузер на уровне спецификации запрещает принимать cookie с именем <code>__Host-*</code>, если не выполнены <strong>все три условия</strong>: установлен флаг <code>Secure</code> (только HTTPS), задано <code>Path=/</code> и <strong>отсутствует атрибут <code>Domain</code></strong> (cookie строго привязана к точному хосту). Это закрывает атаку <strong>Cookie Tossing</strong>: даже если злоумышленник захватил старый поддомен <code>promo.example.com</code>, он не сможет выставить <code>Domain=.example.com</code> и подсунуть жертве фиксированную сессию для <code>shop.example.com</code>!</li>
+            </ul>
+          </div>
+
+          <div class="callout danger">
+            <div class="callout-title">Цепочка отказа: динамический <code>ORDER BY</code> в Dapper и Cookie Tossing без <code>__Host-</code></div>
+            Две тонкие уязвимости, которые часто проходят базовый SAST: (1) в Dapper нельзя параметризовать идентификатор колонки <code>ORDER BY @sortCol</code>, поэтому разработчик пишет <code>$"ORDER BY {req.SortBy}"</code> → злоумышленник передаёт <code>(CASE WHEN (SELECT ...) THEN 1 ELSE 1/0 END)</code> и вытягивает данные через blind SQLi (лечится только <code>switch</code>-маппингом на константы); (2) обычная cookie <code>pf.session</code> без префикса <code>__Host-</code> может быть перезаписана с соседнего поддомена с последующей фиксацией сессии.
+          </div>
+
+          <details class="reveal-box">
+            <summary style="cursor:pointer; font-weight:640; color:var(--text);">Разбор для собеседования: Почему <code>SameSite=Strict</code> не всегда подходит для Web BFF, и почему одного <code>SameSite=Lax</code> недостаточно?</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> считать <code>SameSite=Strict</code> серебряной пулей или отключать проверку <code>Origin</code>/CSRF, положившись только на <code>SameSite=Lax</code>.</p>
+              <p><strong>Ответ Senior/Staff:</strong> <code>SameSite=Strict</code> не отправляет cookie даже при обычном переходе по ссылке из письма/поисковика или при возврате редиректом с Keycloak/платёжного шлюза (пользователь видит себя разлогиненным!). Поэтому используют <code>SameSite=Lax</code>. Но одного <code>Lax</code> недостаточно: во-первых, соседние поддомены считаются <em>same-site</em> (поддомен <code>a.example.com</code> может делать CSRF на <code>b.example.com</code>!); во-вторых, старые браузеры и нестандартные top-level переходы создают лазейки. Комбинация <code>__Host-</code> + <code>SameSite=Lax</code> + проверка <code>Origin</code> + <code>X-CSRF-Token</code> даёт defense-in-depth.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Application/Authorization/OrderAuthorizer.cs" target="_blank" rel="noopener">OrderAuthorizer.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Authorization/ProductAuthorizer.cs" target="_blank" rel="noopener">ProductAuthorizer.cs</a>
+          </div>
+        </section>
+
+        <!-- 18.5 -->
+        <section class="topic" id="t18-5">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 18.5</span>
+            <h2>Безопасная деактивация пользователя, барьерное подтверждение и отзыв Stateless JWT</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Подписанный JWT Access Token остаётся валидным ещё 5 минут после бана пользователя. Какие существуют паттерны немедленного отзыва доступа, и как работает тройной контур деактивации в <code>Identity</code>?
+          </div>
+
+          <div class="theory-box">
+            <h4>Компромисс Stateless JWT и сравнение стратегий отзыва</h4>
+            <p>
+              Главный плюс stateless JWT — нулевой сетевой поход к IdP на каждый запрос — одновременно является его главной слабостью при инциденте безопасности: после подписи токен остаётся криптографически валидным до <code>exp</code>.
+            </p>
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Стратегия отзыва</th>
+                    <th>Задержка блокировки</th>
+                    <th>Цена на горячем пути</th>
+                    <th>Компромисс</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Короткий TTL (5 мин) + отзыв Refresh</strong></td>
+                    <td>До 5 минут</td>
+                    <td>0 сетевых вызовов</td>
+                    <td>Окно уязвимости до 5 мин — неприемлемо для взломанного продавца/админа</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Token Introspection (RFC 7662)</strong></td>
+                    <td>Мгновенно</td>
+                    <td>HTTP-вызов в Keycloak на каждый запрос</td>
+                    <td>Убивает масштабируемость и превращает IdP в SPOF</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Redis Denylist (<code>jti</code> до <code>exp</code>)</strong></td>
+                    <td>Мгновенно</td>
+                    <td>1 чтение Redis (0.5–1 мс)</td>
+                    <td>Добавляет зависимость hot path от Redis; fail-open vs fail-closed дилемма</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Push-инвалидация + Барьер (ProductsFlow)</strong></td>
+                    <td>Миллисекунды (L1 push)</td>
+                    <td>Чтение локальной памяти (наносекунды)</td>
+                    <td>Сочетает скорость локального L1-кэша с гарантией доставки и reconciliation</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="theory-box">
+            <h4>Тройной контур отзыва доступа в <code>Identity</code></h4>
+            <ol>
+              <li><strong>Мгновенная push-инвалидация через PostgreSQL <code>LISTEN/NOTIFY</code>:</strong> в рамках транзакции деактивации <code>IdentityDeactivationService</code> меняет статус пользователя в БД и отправляет <code>NOTIFY</code> — все поды <code>Catalog</code> за миллисекунды вычищают L1-кэш ролей и блокируют дальнейшие операции владельца, даже пока его JWT ещё не истёк.</li>
+              <li><strong>Барьерное подтверждение владельца (<code>OwnerBarrierProof</code>):</strong> деактивация продавца не считается завершённой по «fire-and-forget». <code>Identity</code> фиксирует и отслеживает криптографически/доменно подтверждённый барьер от <code>Catalog</code>, гарантирующий, что товары и витрина деактивированного владельца реально заблокированы.</li>
+              <li><strong>Асинхронный отзыв в Keycloak с Reconciliation (<code>KeycloakLifecycleWorker</code>):</strong> вызов внешнего API Keycloak никогда не ставится в критический путь синхронной транзакции БД (иначе сбой Keycloak откатит локальный бан!). Выделенный воркер с идемпотентными ретраями и периодическим reconciliation отключает учётку и принудительно завершает все активные refresh/SSO-сессии в Keycloak.</li>
+            </ol>
+          </div>
+
+          <div class="callout warn">
+            <div class="callout-title">Цепочка отказа: деактивация без Outbox/Reconciliation при недоступности Keycloak</div>
+            Если админ нажал «Заблокировать взломанного продавца», а сервис сделал синхронный вызов в Keycloak (который вернул таймаут) и упал с <code>500</code> — злоумышленник остаётся активным. И наоборот: если локально в БД статус поменяли, но не предусмотрели фоновый <code>KeycloakLifecycleWorker</code>, пользователь продолжит получать новые refresh/access токены в Keycloak. Разделение немедленного локального барьера и гарантированной асинхронной синхронизации с IdP решает обе проблемы.
+          </div>
+
+          <details class="reveal-box">
+            <summary style="cursor:pointer; font-weight:640; color:var(--text);">Разбор для собеседования: Что произойдёт, если PostgreSQL <code>NOTIFY</code> потеряется при кратковременном обрыве соединения с подом <code>Catalog</code>?</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> считать <code>LISTEN/NOTIFY</code> надёжной очередью сообщений с доставкой at-least-once.</p>
+              <p><strong>Ответ Senior/Staff:</strong> <code>LISTEN/NOTIFY</code> — это неперсистентный fire-and-forget сигнал (ускоритель латентности!). Если соединение пода <code>Catalog</code> переподключалось в момент отправки <code>NOTIFY</code>, уведомление будет потеряно. Поэтому правильная архитектура всегда сочетает <code>NOTIFY</code> с коротким TTL L1-кэша (страховочное перечитывание при истечении TTL или при реконнекте <code>LISTEN</code>-канала) и транзакционным состоянием в БД, на которое опирается <code>OwnerBarrierProof</code>.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Identity/src/Infrastructure/ProductsFlow.Identity.Infrastructure/Deactivation/IdentityDeactivationService.cs" target="_blank" rel="noopener">IdentityDeactivationService.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Identity/src/Hosts/ProductsFlow.Identity.Host.KeycloakWorker/KeycloakLifecycleWorker.cs" target="_blank" rel="noopener">KeycloakLifecycleWorker.cs</a>
+          </div>
+        </section>
+
+        <!-- 18.6 -->
+        <section class="topic" id="t18-6">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 18.6</span>
+            <h2>Supply-Chain Security в .NET 10 и Kubernetes: CPM Pinning, Container Hardening и Secrets</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Как централизованно закрыть CVE в транзитивном NuGet-пакете во всех проектах, что такое Dependency Confusion, какие флаги Kubernetes <code>securityContext</code> обязательны в проде, и как безопасно доставлять секреты?
+          </div>
+
+          <div class="theory-box">
+            <h4>Защита цепочки поставок (.NET 10) и рантайм-изоляция контейнеров</h4>
+            <ul>
+              <li><strong>Central Package Management + <code>CentralPackageTransitivePinningEnabled=true</code>:</strong> единый <code>backend/Directory.Packages.props</code> управляет версиями всех прямых и <em>транзитивных</em> NuGet-пакетов во всём решении. При выходе критического CVE в глубокой зависимости (например, в транзитивном <code>System.Text.Json</code> или <code>Grpc.Net</code>) достаточно поднять версию в одной строке <code>Directory.Packages.props</code> — и все 95 проектов гарантированно пересоберутся с патчем. В CI дополнительно запускается <code>dotnet list package --vulnerable --include-transitive</code>.</li>
+              <li><strong>Защита от Dependency Confusion:</strong> если компания использует приватные пакеты (<code>ProductsFlow.*</code>), злоумышленник может зарегистрировать пакет с тем же именем и версией <code>99.0.0</code> на публичном <code>nuget.org</code>. Защита — строгий <code>packageSourceMapping</code> в <code>nuget.config</code>, закрепляющий префиксы приватных пакетов исключительно за внутренним feed, и lock-файлы (<code>packages.lock.json</code> с <code>RestoreLockedMode</code>).</li>
+              <li><strong>Kubernetes Pod &amp; Container <code>securityContext</code> (Defense-in-Depth):</strong>
+                <ul>
+                  <li><code>runAsNonRoot: true</code> + <code>USER $APP_UID</code> (в .NET 8–10 базовые образы идут с встроенным non-root пользователем <code>app</code> UID 1654);</li>
+                  <li><code>readOnlyRootFilesystem: true</code> (блокирует запись вредоносных бинарников и подмену DLL в контейнере; для временных файлов ASP.NET/Kestrel монтируется ограниченный <code>emptyDir</code> на <code>/tmp</code>);</li>
+                  <li><code>allowPrivilegeEscalation: false</code> (устанавливает флаг ядра Linux <code>PR_SET_NO_NEW_PRIVS</code> — блокирует эскалацию через <code>setuid</code>/<code>setgid</code>);</li>
+                  <li><code>capabilities.drop: ["ALL"]</code> (снимает все Linux capabilities, включая <code>NET_RAW</code> для спуфинга пакетов);</li>
+                  <li><code>seccompProfile: { type: RuntimeDefault }</code> (фильтрует опасные системные вызовы ядра Linux, ограничивая побег из контейнера);</li>
+                  <li><code>automountServiceAccountToken: false</code> (если поду не нужен доступ к Kubernetes API — токен вообще не монтируется!).</li>
+                </ul>
+              </li>
+              <li><strong>Жизненный цикл секретов:</strong> пароли БД, ключи AES-GCM для Redis и client secrets Keycloak никогда не коммитятся в Git и в Helm <code>values.yaml</code>. Они передаются через Kubernetes <code>secretKeyRef</code> (в продакшене синхронизируются из Vault / KMS через External Secrets Operator или Secrets Store CSI Driver с монтированием в tmpfs и поддержкой ротации без пересборки образов).</li>
+            </ul>
+          </div>
+
+          <div class="callout danger">
+            <div class="callout-title">Цепочка отказа: RCE в контейнере под <code>root</code> с примонтированным ServiceAccount</div>
+            Уязвимость десериализации/парсинга в одном из пакетов даёт атакующему выполнение команд внутри пода. Если контейнер запущен от <code>root</code> с writable rootfs и дефолтным <code>automountServiceAccountToken: true</code>, атакующий скачивает <code>kubectl</code> в <code>/tmp</code>, читает <code>/var/run/secrets/kubernetes.io/serviceaccount/token</code> и проверяет права в кластере (lateral movement к секретам других сервисов). При включённом <code>readOnlyRootFilesystem</code>, <code>distroless/chiseled</code> образе (без <code>curl</code>/<code>sh</code>), <code>drop: ALL</code> и отключённом токене ServiceAccount атака глохнет в песочнице.
+          </div>
+
+          <details class="reveal-box">
+            <summary style="cursor:pointer; font-weight:640; color:var(--text);">Разбор для собеседования: Чем опасна передача секретов через переменные окружения (<code>env: secretKeyRef</code>) по сравнению с volume mount (CSI / tmpfs)?</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> считать <code>secretKeyRef</code> в <code>env:</code> идеальным и полностью достаточным решением для любого продакшена.</p>
+              <p><strong>Ответ Senior/Staff:</strong> переменные окружения (1) не поддерживают live-ротацию без перезапуска пода (процесс читает <code>environ</code> при старте); (2) легко утекают в crash dumps, диагностические эндпоинты, дочерние процессы и <code>/proc/1/environ</code>. Монтирование секрета как файла в оперативную память (<code>tmpfs</code> через Secrets Store CSI Driver / Kubernetes Volume) в паре с <code>IOptionsMonitor</code> позволяет ротировать ключи шифрования и пароли БД без рестарта подов и снижает риск случайного дампа секретов в логи.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/Directory.Packages.props" target="_blank" rel="noopener">Directory.Packages.props</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Identity/helm/identity/templates/deployment-api.yaml" target="_blank" rel="noopener">deployment-api.yaml</a>
+          </div>
+        </section>
+
+        <div class="chapter-footer">
+          <a class="btn" href="networking-protocols-grpc.html">← Глава 17: Сети, TCP/TLS, HTTP/2–3 и gRPC</a>
+          <a class="btn btn-primary" href="storefront-auth.html">Глава 19: Storefront API (BFF), PKCE, AES-GCM и Checkout v2 →</a>
+        </div>
+      </div>
+    </main>
+  </div>
+  <script src="assets/app.js"></script>
+</body>
+</html>

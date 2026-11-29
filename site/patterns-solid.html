@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>SOLID и Паттерны проектирования (GoF) в ProductsFlow — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="patterns-solid">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">SOLID &amp; Паттерны</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Проектирование ООП и архитектурные паттерны в реальном .NET-коде</div>
+          <h1>SOLID, Паттерны GoF &amp; Enterprise и Антипаттерны на примерах <code>ProductsFlow</code></h1>
+          <p class="hero-lead">
+            6 конкретных тем без «учебных кошечек и собачек»: формальные контракты принципов SOLID (ковариантность/контравариантность LSP,
+            границы DIP, сегрегация ISP), структурные и поведенческие паттерны GoF (Decorator, Chain of Responsibility, Adapter,
+            Facade, Unit of Work, State, Strategy, Options) и честный разбор точек, где паттерн превращается в оверинжиниринг.
+          </p>
+          <div class="toc">
+            <a href="#tps-1">1. SOLID на реальных классах ProductsFlow</a>
+            <a href="#tps-2">2. Decorator (Scrutor) и Chain of Responsibility</a>
+            <a href="#tps-3">3. Adapter (Ports &amp; Adapters) и Facade</a>
+            <a href="#tps-4">4. Repository + Unit of Work (и когда не нужен)</a>
+            <a href="#tps-5">5. State Machine, Strategy и Options Pattern</a>
+            <a href="#tps-6">6. Главные антипаттерны (Service Locator, God Object)</a>
+          </div>
+        </section>
+
+        <!-- 1 -->
+        <section class="topic" id="tps-1">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 1</span>
+            <h2>5 принципов SOLID: формальные инварианты, поведенческая подстановка (LSP) и границы зависимостей (DIP)</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Объясните принципы SOLID (особенно формальные правила LSP, ISP и DIP) на реальных классах вашего проекта и покажите, когда слепое следование SOLID ухудшает архитектуру.
+          </div>
+
+          <div class="theory-box">
+            <h4>Формальная механика каждого принципа и маппинг на ProductsFlow</h4>
+            <p>
+              SOLID — это не набор лозунгов для «чистого кода», а правила управления <strong>осями изменений (axes of change)</strong>
+              и <strong>направлением сцепления (coupling)</strong>. Главная цель каждого принципа — локализовать радиус поражения
+              (blast radius) при изменении требований, транспорта или СУБД.
+            </p>
+            <div class="table-wrap" style="margin:10px 0 0;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Принцип</th>
+                    <th>Формальный критерий</th>
+                    <th>Живой пример в ProductsFlow</th>
+                    <th>Когда принцип вредит (Overengineering)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>S — Single Responsibility (SRP)</strong></td>
+                    <td>Модуль отвечает ровно перед одним <strong>актором</strong> (группой стейкхолдеров / осью изменений). Это про высокую связность (cohesion), а <em>не</em> «один метод на класс».</td>
+                    <td><code>BffSessionCipher</code> — только криптография AES-GCM (ось: безопасность/ротация ключей); <code>RedisBffSessionStore</code> — хранение в Redis (ось: инфраструктура); <code>BffOriginCsrfValidator</code> — валидация Origin/CSRF.</td>
+                    <td>Нарезка доменного процесса на 15 микроклассов-однострочников (<code>OrderIdExtractor</code>, <code>OrderDateFormatter</code>) — рост когнитивной нагрузки и «лазанья-код» вместо снижения сцепления.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>O — Open/Closed (OCP)</strong></td>
+                    <td>Программные сущности открыты для расширения поведения, но закрыты для модификации стабильного ядра (через полиморфизм и композицию, а не наследование).</td>
+                    <td>Регистрация нового cross-cutting поведения (метрики, валидация, аудит) как декоратора <code>ICommandHandler&lt;T&gt;</code> через <code>Scrutor</code> без правок в 30+ существующих обработчиках.</td>
+                    <td>Создание абстрактных фабрик и plugin-архитектуры для требований, которые на практике никогда не меняются (Speculative Generality — нарушение YAGNI).</td>
+                  </tr>
+                  <tr>
+                    <td><strong>L — Liskov Substitution (LSP)</strong></td>
+                    <td>Если <code>S</code> — подтип <code>T</code>, любое утверждение <code>φ(x)</code>, истинное для <code>x: T</code>, обязано оставаться истинным для <code>y: S</code>. Поведенческий контракт сильнее компиляции типов.</td>
+                    <td><code>PostgresOutboxRetentionPruner</code> и <code>SqlServerOutboxRetentionPruner</code> полностью взаимозаменяемы в <code>OutboxRetentionCleanupService</code>: одинаковая семантика батчевого удаления, идемпотентности и отмены через <code>CancellationToken</code>.</td>
+                    <td>Попытка выразить несовместимые контракты единым интерфейсом (например, впихнуть <code>IReadOnlyRepository</code> и <code>IWriteRepository</code> в один базовый тип с <code>NotSupportedException</code>).</td>
+                  </tr>
+                  <tr>
+                    <td><strong>I — Interface Segregation (ISP)</strong></td>
+                    <td>Клиенты не должны зависеть от методов, которые они не вызывают. Интерфейс принадлежит <strong>потребителю</strong>, а не реализации («role interface»).</td>
+                    <td><code>MongoInventoryReadModelStore</code> реализует 3 узких порта: <code>IInventoryReadModelStore</code> (API чтения), <code>IInventoryReadModelSchemaInitializer</code> (Migrator) и <code>IInventoryMongoReadinessProbe</code> (Health Checks).</td>
+                    <td>Экстремальный ISP с сотнями интерфейсов из одного метода ради самой сегрегации, если у них всегда ровно один и тот же клиент.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>D — Dependency Inversion (DIP)</strong></td>
+                    <td>Модули верхнего уровня (политика/домен) не зависят от модулей нижнего уровня (детали/IO). Оба зависят от абстракций, причём <strong>владеет абстракцией верхний уровень</strong>.</td>
+                    <td>Порт <code>ICheckoutQuoteProvider</code> объявлен в <code>Order.Application</code> (политика), а gRPC/HTTP реализации лежат в <code>Order.CatalogClient</code> (детали), которые ссылаются на Application, а не наоборот.</td>
+                    <td>«Зеркальный интерфейс» <code>IFooService</code> рядом с <code>FooService</code> в той же сборке с тем же набором ORM-типов в сигнатуре — формально интерфейс есть, но инверсии зависимостей нет.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="theory-box">
+            <h4>Формальные правила поведенческой подстановки Барбары Лисков (LSP)</h4>
+            <p>
+              На Senior/Staff интервью недостаточно сказать «подкласс должен заменять базовый класс». Необходимо назвать 4 строгих
+              правила теории типов и контрактного программирования (Design by Contract):
+            </p>
+            <ul>
+              <li><strong>Контравариантность предусловий (Preconditions cannot be strengthened):</strong> подтип не имеет права требовать <em>более жёстких</em> входных ограничений, чем базовый контракт. Если <code>IOutboxPruner.PruneAsync(batchSize)</code> принимает любой <code>batchSize &gt; 0</code>, реализация, кидающая <code>ArgumentOutOfRangeException</code> при <code>batchSize &gt; 500</code>, нарушает LSP. В C# обобщениях это выражается модификатором <code>in T</code> (например, <code>IComparer&lt;in T&gt;</code>).</li>
+              <li><strong>Ковариантность постусловий (Postconditions cannot be weakened):</strong> подтип обязан гарантировать <em>не меньше</em>, чем обещано контрактом. Если контракт обещает возвращать количество реально удалённых строк, реализация, возвращающая константу <code>0</code> или <code>null</code> вместо пустой коллекции, ломает вызывающий код. В C# — модификатор <code>out T</code> (например, <code>IEnumerable&lt;out T&gt;</code>).</li>
+              <li><strong>Сохранение инвариантов и ограничение истории (Invariants &amp; History Constraint):</strong> подтип не должен добавлять мутации, нарушающие инварианты базового типа (классический пример — добавление <code>SetX()</code> в наследнике immutable-типа) и не должен бросать неожидаемые проверяемые/доменные типы исключений, не предусмотренные контрактом.</li>
+              <li><strong>Сигнал нарушения LSP на Code Review:</strong> появление <code>if (provider is SqlServerPruner)</code>, <code>throw new NotSupportedException()</code> или пустых методов-заглушек — почти 100% симптом нарушения LSP (и часто одновременно ISP).</li>
+            </ul>
+          </div>
+
+          <div class="callout danger">
+            <div class="callout-title">Цепочка отказа при нарушении ISP + DIP в реальном проекте</div>
+            Предположим, для <code>MongoInventoryReadModelStore</code> сделали один «толстый» интерфейс <code>IMongoInventoryService</code>,
+            объединяющий чтение витрины, создание индексов (<code>EnsureIndexesAsync</code>) и health-проверку. Тогда Web API начинает
+            зависеть от типов мигратора и драйвера MongoDB; добавление нового параметра индексации требует пересборки и перетестирования
+            контроллеров чтения; а разработчик случайно вызывает <code>EnsureIndexesAsync</code> на горячем HTTP-пути, блокируя коллекцию.
+            Разделение на 3 узких интерфейса физически устраняет возможность вызвать DDL из read-эндпоинта.
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «Если у класса всего 1 реализация, нужен ли интерфейс по DIP?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> джуниор отвечает «да, всегда, чтобы писать юнит-тесты с Moq»; мидл говорит «нет, пока нет 2 реализаций — интерфейс лишний».</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> необходимость интерфейса определяется не <em>количеством</em> реализаций, а <strong>пересечением архитектурной границы (boundary)</strong> и наличием <strong>I/O или недетерминизма</strong>. Для чистых доменных сервисов и value-объектов внутри <code>Core</code> интерфейс не нужен — они тестируются напрямую. Но если <code>Order.Application</code> обращается к внешнему I/O (БД, брокер, gRPC-клиент <code>ICheckoutQuoteProvider</code>, системные часы <code>TimeProvider</code>), порт на границе <code>Core</code> обязателен даже при 1 продакшен-реализации — именно он разрывает зависимость домена от сборок <code>Npgsql</code>, <code>Grpc.Net.Client</code> и <code>Confluent.Kafka</code>.</p>
+            </div>
+          </details>
+        </section>
+
+        <!-- 2 -->
+        <section class="topic" id="tps-2">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 2</span>
+            <h2>Decorator (<code>Scrutor</code>) и Chain of Responsibility (ASP.NET Middleware + <code>DelegatingHandler</code>)</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Чем паттерн Decorator фундаментально отличается от Chain of Responsibility и Proxy, как управляется порядок обёрток в <code>Scrutor</code> и какие баги возникают при перепутанном порядке пайплайна?
+          </div>
+
+          <div class="theory-box">
+            <h4>Структурная и поведенческая механика: обёртка vs цепочка с правом short-circuit</h4>
+            <p>
+              Оба паттерна строятся на композиции объектов с одинаковым контрактом («матрёшка»), но решают принципиально разные задачи:
+            </p>
+            <ul>
+              <li><strong>Decorator (<code>Logging → Metrics → Validation → CommandHandler</code>):</strong> расширяет поведение <em>одного конкретного</em> компонента до и/или после делегирования вызова, сохраняя сигнатуру <code>ICommandHandler&lt;TCommand, TResult&gt;</code>. По канону GoF декоратор <strong>прозрачен</strong> для клиента и стремится добавить cross-cutting concern (трейсинг OpenTelemetry, замер времени по монотонным часам, аудит) без изменения бизнес-логики внутри всех хендлеров.</li>
+              <li><strong>Chain of Responsibility (ASP.NET Core Middleware и <code>HttpClient</code> <code>DelegatingHandler</code>):</strong> строит конвейер обработчиков, каждый из которых принимает <em>решение об управлении потоком</em> — обработать запрос самостоятельно и <strong>прервать цепочку (short-circuit)</strong> либо передать управление дальше (<code>await next(context)</code>). В ProductsFlow именно так работают Rate Limiter (short-circuit <code>429</code>), <code>BffOriginCsrfValidator</code> (short-circuit <code>403</code>) и <code>ProductsFlowHttpResilienceHandler</code> (Circuit Breaker возвращает <code>503</code> без похода в сеть).</li>
+              <li><strong>Порядок регистрации в <code>Scrutor</code>:</strong> вызовы <code>services.Decorate&lt;ICommandHandler&lt;,&gt;, TDecorator&gt;()</code> оборачивают <em>уже зарегистрированный</em> сервис. Значит, <strong>последний</strong> зарегистрированный декоратор становится <strong>самым внешним</strong> слоем выполнения (выполняется первым на входе и последним на выходе).</li>
+            </ul>
+
+            <div class="formula">
+              Регистрация в DI (снизу вверх):   Handler → Validation → Metrics → Logging<br />
+              Выполнение запроса (снаружи внутрь): Logging.Enter → Metrics.Start → Validation → Handler → Metrics.Stop → Logging.Exit
+            </div>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Критерий</th>
+                    <th>Decorator</th>
+                    <th>Chain of Responsibility</th>
+                    <th>Proxy</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Главная цель</strong></td>
+                    <td>Динамически навесить доп. поведение (cross-cutting) вокруг цели.</td>
+                    <td>Развязать отправителя и обработчика; дать звеньям право прервать запрос.</td>
+                    <td>Контролировать доступ к ресурсу (lazy init, remote RPC, кэш, ACL).</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Short-circuit (прерывание)</strong></td>
+                    <td>Исключительный случай (например, ValidationDecorator возвращает ошибку валидации).</td>
+                    <td>Штатная механика паттерна (auth, rate limit, cache hit, circuit open).</td>
+                    <td>Часто (отказ доступа, возврат кэша, маршрутизация на удалённый узел).</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Композиция</strong></td>
+                    <td>Свободно стекуется в любом числе слоёв через DI (<code>Scrutor</code>).</td>
+                    <td>Упорядоченный пайплайн (<code>IApplicationBuilder</code>, <code>DelegatingHandler</code>).</td>
+                    <td>Обычно 1 обёртка, инкапсулирующая жизненный цикл реального субъекта.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Пример в ProductsFlow</strong></td>
+                    <td>Декораторы CQRS-хендлеров в <code>Order.Application/Inject.cs</code>.</td>
+                    <td>Middleware pipeline ASP.NET Core; <code>ProductsFlowHttpResilienceHandler</code>.</td>
+                    <td>Типизированные gRPC-клиенты (<code>Grpc.Net.Client</code>) и EF Core lazy proxies.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="callout warn">
+            <div class="callout-title">Типовые production-баги из-за неверного порядка пайплайна</div>
+            <ul>
+              <li><strong><code>Retry</code> внутри <code>Transaction</code> (или <code>Timeout</code> снаружи без учёта попыток):</strong> ретрай сбойного запроса внутри открытой транзакции PostgreSQL держит блокировки строками на время backoff-паузы, либо после <code>25P02</code> (aborted transaction) обречён падать бесконечно. Правильный порядок для HTTP-клиента: <code>TotalTimeout → Retry (с Retry Budget) → CircuitBreaker → AttemptTimeout</code>.</li>
+              <li><strong><code>Validation</code> снаружи <code>Logging / Metrics</code>:</strong> все 400 Bad Request пропадают из метрик latency и структурированных логов, делая невидимой волну поломанных запросов после релиза мобильного клиента.</li>
+              <li><strong><code>ResponseCaching</code> перед <code>Authentication / Authorization</code>:</strong> кэш отдаёт приватный ответ пользователя A пользователю B (критическая уязвимость утечки данных).</li>
+            </ul>
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «Почему ProductsFlow использует Scrutor вместо MediatR, и есть ли цена у глубокого стека декораторов?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> считать, что декораторы «бесплатны» и всегда лучше явного вызова, или думать, что без MediatR невозможно построить CQRS pipeline.</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> <code>Scrutor</code> позволяет оборачивать open-generic интерфейсы <code>ICommandHandler&lt;TCommand, TResult&gt;</code> прямо в стандартном Microsoft DI без reflection-диспетчеризации на каждый запрос и без внешней лицензионной зависимости. При этом стек из 6–8 <code>async</code>-декораторов имеет реальную цену: каждый <code>async</code>-слой создаёт state machine и лишние кадры в stack trace (усложняя отладку и увеличивая аллокации на hot path при асинхронном завершении). Поэтому декораторы стоит ограничивать 3–4 системными слоями (Logging, Metrics, Validation), а non-async обёртки писать с прямым возвратом <code>Task</code> без лишнего <code>async/await</code>, где это безопасно для <code>try/finally</code>.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Application/Inject.cs" target="_blank" rel="noopener">Order.Application/Inject.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Resilience/ProductsFlowHttpResilienceHandler.cs" target="_blank" rel="noopener">ProductsFlowHttpResilienceHandler.cs</a>
+          </div>
+        </section>
+
+        <!-- 3 -->
+        <section class="topic" id="tps-3">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 3</span>
+            <h2>Adapter (Anti-Corruption Layer) и Facade (<code>BffCustomerFacade</code>)</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Зачем в <code>Storefront</code> существует <code>BffCustomerFacade</code> вместе с <code>BffProtoMapper</code> и <code>BffGrpcErrorTranslator</code>, если можно вызывать gRPC-клиенты прямо из Minimal API эндпоинтов? Где граница, за которой Facade превращается в God Object?
+          </div>
+
+          <div class="theory-box">
+            <h4>Изоляция протоколов (ACL) vs оркестрация сценариев (Facade)</h4>
+            <p>
+              В микросервисной архитектуре с BFF (Backend for Frontend) эти два структурных паттерна выполняют разные роли на границе системы:
+            </p>
+            <ul>
+              <li><strong>Adapter / Anti-Corruption Layer (ACL) — <code>GrpcBffOrderClient</code>, <code>BffProtoMapper</code>, <code>BffGrpcErrorTranslator</code>:</strong> переводит чужую модель (внутренние <code>.proto</code>-сообщения, <code>google.rpc.Status</code>, gRPC-коды <code>FailedPrecondition</code> / <code>Aborted</code>) в стабильную модель текущего ограниченного контекста (DTO и RFC 9457 <code>ProblemDetails</code>). Без ACL любое переименование поля в внутреннем сервисе <code>Order</code> или добавление нового значения enum мгновенно ломает iOS-приложения, которые пользователи обновляют неделями. В .NET используется <strong>Object Adapter</strong> (композиция, т.к. нет множественного наследования классов).</li>
+              <li><strong>Facade — <code>BffCustomerFacade</code>:</strong> предоставляет единый высокоуровневый интерфейс над группой подсистем (<code>Order</code>, <code>Catalog</code>, <code>Identity</code>) и инкапсулирует логику композиции: например, <code>GET /cart</code> забирает сырую корзину в <code>Order</code>, пакетно (batch, избегая N+1) обогащает позиции карточками из <code>Catalog</code> с <strong>graceful degradation</strong> (если <code>Catalog</code> недоступен, корзина всё равно возвращается со снимком данных), и переиспользуется обоими клиентскими каналами — <code>/api/web/v1</code> и <code>/api/ios/v1</code>.</li>
+            </ul>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Аспект</th>
+                    <th>Adapter (ACL)</th>
+                    <th>Facade</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Назначение</strong></td>
+                    <td>Сделать несовместимый интерфейс совместимым; защитить домен от «протекания» чужих контрактов.</td>
+                    <td>Упростить работу с несколькими подсистемами, скрыть оркестрацию и partial failure handling.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Степень изменения API</strong></td>
+                    <td>Транслирует 1-в-1 (или близко) сигнатуры и ошибки конкретного внешнего клиента.</td>
+                    <td>Проектирует новый coarse-grained API под бизнес-сценарий конкретного клиента (Web/iOS).</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Риск деградации</strong></td>
+                    <td>Лишний слой маппинга там, где нет смены контекста или протокола (over-abstraction).</td>
+                    <td>Превращение в <strong>God Facade</strong> на 2000 строк, содержащий бизнес-правила вместо оркестрации.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="callout danger">
+            <div class="callout-title">Цепочка отказа без Anti-Corruption Layer</div>
+            Эндпоинт Storefront возвращает сгенерированный Protobuf-объект <code>OrderCartReply</code> напрямую через <code>System.Text.Json</code> и пробрасывает <code>RpcException</code> → команда <code>Order</code> меняет внутренний код ошибки или формат <code>Money</code> (с <code>double</code> на <code>minor_units: int64</code>) → iOS-клиент падает с ошибкой парсинга JSON при открытии корзины → конверсия чекаута падает до 0% до прохождения App Store Review (24–72 часа). Явный <code>BffProtoMapper</code> делает контрактное изменение ошибкой компиляции на CI, а не ночным инцидентом.
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «Как не дать BffCustomerFacade вырасти в монолитный God Object?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> сваливать все эндпоинты Storefront (каталог, профиль, корзину, чекаут, тикеты поддержки, админку) в один класс <code>BffFacade</code>.</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> Facade должен оставаться <strong>тонким оркестратором по вертикальному срезу</strong> (vertical slice / bounded capability): отдельный фасад на покупательский поток (корзина/заказы), отдельный на каталог/поиск, отдельный на поддержку. Жёсткое правило code review: в BFF-фасаде <strong>запрещены доменные инварианты</strong> (расчёт скидок, валидация стока, правила переходов статусов заказа) — там живут только агрегация вызовов, дедлайны, деградация и маппинг контрактов.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Core/ProductsFlow.Storefront.Application/Services/BffCustomerFacade.cs" target="_blank" rel="noopener">BffCustomerFacade.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Core/ProductsFlow.Storefront.Application/Mapping/BffProtoMapper.cs" target="_blank" rel="noopener">BffProtoMapper.cs</a>
+          </div>
+        </section>
+
+        <!-- 4 -->
+        <section class="topic" id="tps-4">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 4</span>
+            <h2>Repository + Unit of Work поверх EF Core / Npgsql: когда нужен, а когда вреден</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Часто говорят «EF Core <code>DbContext</code> сам по себе уже Unit of Work (Identity Map + Change Tracker), а <code>DbSet&lt;T&gt;</code> — уже Repository, поэтому обёртка не нужна». Когда специализированная обёртка всё же оправдана, а когда превращается в антипаттерн?
+          </div>
+
+          <div class="theory-box">
+            <h4>Прагматичная граница: Generic Repository vs Специализированный Unit of Work</h4>
+            <p>
+              Спор «нужен ли Repository поверх EF Core» возникает из-за смешения двух совершенно разных паттернов:
+              универсального <code>IRepository&lt;T&gt;</code> (почти всегда вредного) и <strong>доменно-ориентированного порта транзакционной границы</strong>.
+            </p>
+            <ul>
+              <li><strong>Почему Generic Repository (<code>IRepository&lt;T&gt;</code> с <code>IQueryable&lt;T&gt; GetAll()</code>) вреден:</strong> это протекающая абстракция (Leaky Abstraction). Возвращая <code>IQueryable&lt;T&gt;</code>, она протаскивает ограничения провайдера EF Core LINQ-to-SQL прямо в <code>Application</code> (вызов C#-метода в <code>Where</code> падает в рантайме), мешает писать явный SQL с <code>FOR UPDATE</code>, <code>SKIP LOCKED</code> и проекциями, а в юнит-тестах поверх in-memory <code>List&lt;T&gt;</code> ведёт себя не так, как PostgreSQL (коллации, null-семантика, отсутствие уникальных ограничений).</li>
+              <li><strong>Почему специализированный <code>ICheckoutUnitOfWork</code> в ProductsFlow оправдан:</strong> в 3-фазном чекауте критична точная граница транзакции БД:
+                <em>Фаза 1</em> — быстрое чтение корзины вне длинной транзакции;
+                <em>Фаза 2</em> — сетевой gRPC-вызов <code>Catalog</code> за котировкой (строго <strong>без открытой транзакции БД</strong>, чтобы не сжечь connection pool);
+                <em>Фаза 3</em> — единая атомарная транзакция записи <code>Order + IdempotencyKey + CartLock (FOR UPDATE) + Outbox</code>.
+                Порт <code>ICheckoutUnitOfWork</code> в <code>Order.Domain</code> выражает именно этот бизнес-атом, изолирует EF Core/Npgsql от <code>Core</code> и позволяет гонять 100+ сценарных тестов через <code>FakeUnitOfWork</code> за миллисекунды (плюс интеграционные тесты с Testcontainers проверяют реальный SQL).</li>
+              <li><strong>CQRS Read-сторона:</strong> для запросов чтения (списки заказов, витрина, отчёты) агрегатные репозитории <strong>вредны</strong> — они загружают граф сущностей с change tracking ради 4 колонок JSON. На чтении нужен тонкий <code>IOrderReadStore</code> с Dapper или <code>AsNoTracking()</code> + прямой проекцией <code>Select</code>.</li>
+            </ul>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Подход</th>
+                    <th>Подходит для</th>
+                    <th>Плюсы</th>
+                    <th>Риски / Цена</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Generic <code>IRepository&lt;T&gt;</code></strong></td>
+                    <td>Практически ни для чего поверх EF Core.</td>
+                    <td>Иллюзия «быстрой смены ORM/БД».</td>
+                    <td>Протекающий <code>IQueryable</code>, плохие планы SQL, N+1, невозможность выразить <code>FOR UPDATE</code> / UPSERT.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Специализированный UoW / Aggregate Repo (<code>ICheckoutUnitOfWork</code>)</strong></td>
+                    <td>Сложные Write-агрегаты (DDD), многотабличные атомарные инварианты, Outbox.</td>
+                    <td>Чёткая транзакционная граница, нет утечки EF в Domain, быстрые unit-тесты на <code>FakeUnitOfWork</code>.</td>
+                    <td>Дополнительный код маппинга; требует дисциплины не дублировать в нём простые CRUD-запросы.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Прямой <code>DbContext</code> / Dapper</strong></td>
+                    <td>Простые CRUD-сервисы и вся Read-сторона CQRS.</td>
+                    <td>Минимум бойлерплейта, полный контроль над SQL, планами выполнения и блокировками.</td>
+                    <td>В сложных доменах бизнес-инварианты и границы транзакций легко размазываются по хендлерам.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="callout danger">
+            <div class="callout-title">Цепочка отказа: «Универсальный TransactionBehaviour» поверх сетевых вызовов</div>
+            Команда вешает глобальный декоратор, открывающий <code>BeginTransactionAsync()</code> до входа в каждый <code>ICommandHandler</code> → внутри чекаута происходит сетевой вызов в <code>Catalog</code> (200 мс в норме, 3 секунды при деградации) → на 50 RPS все 100 соединений пула PostgreSQL оказываются заняты транзакциями в состоянии <code>idle in transaction</code>, блокирующими строки корзин и мешающими <code>autovacuum</code> → каскадный таймаут всего сервиса заказов. Явный <code>ICheckoutUnitOfWork</code> делает невозможным случайное удержание транзакции через сеть.
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «Если вы тестируете хендлер на FakeUnitOfWork, как гарантировать, что реальный SQL не упадёт с deadlock или нарушением UNIQUE?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> думать, что <code>FakeUnitOfWork</code> заменяет тесты базы данных (или наоборот — гонять все сотни проверок бизнес-веток через тяжёлый Docker).</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> это разные уровни пирамиды тестирования. <code>FakeUnitOfWork</code> проверяет за &lt;1 мс комбинаторику <strong>доменной логики и оркестрации фаз</strong> (идемпотентный повтор, несовпадение <code>cart_version</code>, отказ котировки до записи в БД). Контракт реальной реализации UoW (<code>FOR UPDATE</code>, коды <code>23505</code>, изоляция <code>READ COMMITTED</code>, атомарность записи Outbox) обязан покрываться узким набором <strong>интеграционных контрактных тестов против реального PostgreSQL</strong> в Testcontainers.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Domain/UnitOfWork/ICheckoutUnitOfWork.cs" target="_blank" rel="noopener">ICheckoutUnitOfWork.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.TestSupport/Fakes/FakeUnitOfWork.cs" target="_blank" rel="noopener">FakeUnitOfWork.cs</a>
+          </div>
+        </section>
+
+        <!-- 5 -->
+        <section class="topic" id="tps-5">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 5</span>
+            <h2>State Pattern (<code>OrderSagaStateMachine</code>), Strategy (<code>ICheckoutQuoteProvider</code>), Options Pattern и Circuit Breaker</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> У паттернов State и Strategy практически идентичная UML-диаграмма. В чём их принципиальное семантическое различие, как Options Pattern предотвращает падения в рантайме и когда Strategy превращается в лишнюю косвенность?
+          </div>
+
+          <div class="theory-box">
+            <h4>Поведенческие паттерны и контроль переходов</h4>
+            <ul>
+              <li><strong>State Pattern (Конечный автомат — FSM):</strong> инкапсулирует поведение и <strong>граф допустимых переходов</strong> в зависимости от внутреннего состояния. В <code>OrderSagaStateMachine</code> каждое состояние (<code>AwaitingReservation</code>, <code>AwaitingAuthorization</code>, <code>AwaitingAllocation</code>, <code>AwaitingCapture</code>, <code>Compensating</code>) строго ограничивает допустимые события; попытка нелегального перехода (например, отмена заказа после Pivot-точки <code>AwaitingCapture</code>) детерминированно отклоняется политикой <code>OrderSagaTransitionPolicy</code>. Тот же паттерн лежит в основе <strong>Circuit Breaker</strong> (3 состояния: <code>Closed → Open → Half-Open</code>).</li>
+              <li><strong>Strategy Pattern (Взаимозаменяемый алгоритм/транспорт):</strong> инкапсулирует семейство алгоритмов с единым контрактом, выбор которого задаётся <em>извне</em> (конфигурацией, DI, контекстом запроса), причём стратегии ничего не знают друг о друге. В <code>Order.CatalogClient</code> порт <code>ICheckoutQuoteProvider</code> имеет две реализации — <code>GrpcCheckoutQuoteProvider</code> и <code>HttpCheckoutQuoteProvider</code>: переключение протокола или канареечный откат на HTTP происходит через конфиг без единой правки в <code>CheckoutCommandHandler</code>.</li>
+              <li><strong>Options Pattern в .NET (<code>IOptions</code> / <code>IOptionsSnapshot</code> / <code>IOptionsMonitor</code>):</strong> строго типизированная конфигурация с разделением по секциям (ISP для настроек). Критическое правило продакшена: всегда подключать <code>.ValidateDataAnnotations().ValidateOnStart()</code> (или <code>IValidateOptions&lt;T&gt;</code>), чтобы опечатка в Helm values роняла под <strong>на старте (Fail-Fast)</strong>, а не через 3 часа в момент первого запроса чекаута.</li>
+            </ul>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Критерий</th>
+                    <th>State Pattern (FSM)</th>
+                    <th>Strategy Pattern</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Кто управляет сменой реализации</strong></td>
+                    <td>Сам автомат (или текущее состояние) на основе входящих событий и инвариантов.</td>
+                    <td>Внешний клиент / Composition Root / конфигурация (DI).</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Знание о соседях</strong></td>
+                    <td>Состояния/таблица переходов явно знают допустимые следующие состояния.</td>
+                    <td>Стратегии полностью независимы и не знают о существовании друг друга.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Сценарий применения</strong></td>
+                    <td>Жизненный цикл сущности с жёсткими правилами переходов (Saga, Circuit Breaker, TCP).</td>
+                    <td>Подмена алгоритма расчёта, транспорта (gRPC vs HTTP), политики ретраев/сериализации.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Когда НЕ нужен</strong></td>
+                    <td>2–3 линейных флага без сложной матрицы событий — обычный <code>enum</code> + <code>switch</code> проще и чище.</td>
+                    <td>Единственный алгоритм без реального плана вариативности — избыточная абстракция.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="callout tip">
+            <div class="callout-title">Выбор правильного интерфейса Options в .NET 10</div>
+            <code>IOptions&lt;T&gt;</code> — Singleton, читается один раз при старте (безопасен для Singleton-сервисов, не реагирует на reload).
+            <code>IOptionsSnapshot&lt;T&gt;</code> — Scoped, перечитывается на каждый HTTP-запрос (нельзя инжектить в Singleton — Captive Dependency!).
+            <code>IOptionsMonitor&lt;T&gt;</code> — Singleton с поддержкой hot-reload (<code>CurrentValue</code> + подписка <code>OnChange</code>), идеален для фича-флагов и порогов Circuit Breaker в фоновых воркерах.
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «Когда классический GoF State (по классу на каждое состояние) хуже явной таблицы переходов?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> механически плодить 8 классов <code>AwaitingReservationState</code>, <code>CompensatingState</code> с размазанными переходами внутри каждого класса.</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> когда состояний больше 4–5, разбросанные по разным классам переходы делают <strong>невозможным увидеть граф автомата целиком</strong> — легко пропустить гонку или забыть обработать таймаут в одном из состояний. Декларативная таблица переходов (как в <code>OrderSagaStateMachine</code> и <code>OrderSagaTransitionPolicy</code>) держит всю матрицу <code>(CurrentState × Event) → (NextState, SideEffects)</code> в одном месте, упрощает формальную проверку достижимости и гарантирует полноту покрытия тестами.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.CatalogClient/GrpcCheckoutQuoteProvider.cs" target="_blank" rel="noopener">GrpcCheckoutQuoteProvider.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.CatalogClient/HttpCheckoutQuoteProvider.cs" target="_blank" rel="noopener">HttpCheckoutQuoteProvider.cs</a>
+          </div>
+        </section>
+
+        <!-- 6 -->
+        <section class="topic" id="tps-6">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 6</span>
+            <h2>Антипаттерны на Code Review: Service Locator, Anemic Domain Model, God Object и Distributed Monolith</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Почему Service Locator считается антипаттерном в DI-архитектуре, чем Distributed Monolith объективно хуже обычного монолита, и как отличить оправданный CRUD-скрипт от опасной анемичной модели?
+          </div>
+
+          <div class="theory-box">
+            <h4>Анатомия главных архитектурных антипаттернов</h4>
+            <p>
+              Антипаттерн — это решение, которое выглядит быстрым и удобным в момент написания кода, но создаёт экспоненциально растущую
+              цену сопровождения, отладки и деплоя на масштабе команды и нагрузки.
+            </p>
+            <div class="table-wrap" style="margin:10px 0 0;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Антипаттерн</th>
+                    <th>Как выглядит в коде</th>
+                    <th>Механика ущерба в продакшене</th>
+                    <th>Правильное исправление</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Service Locator</strong></td>
+                    <td>Инъекция <code>IServiceProvider</code> в бизнес-сервис и вызов <code>provider.GetRequiredService&lt;T&gt;()</code> внутри метода.</td>
+                    <td>Скрывает граф зависимостей от конструктора; обходит <code>ValidateOnBuild</code> и <code>ValidateScopes</code>; падает в рантайме только когда ветка кода впервые выполнится; маскирует Captive Dependency и God Object.</td>
+                    <td>Явный Constructor Injection. Использование <code>IServiceScopeFactory</code> допустимо <strong>только</strong> в Composition Root, Middleware и корневом цикле <code>BackgroundService</code> для создания scope на итерацию.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Anemic Domain Model</strong></td>
+                    <td>Сущности — мешки с <code>{ get; set; }</code>; вся логика (проверки статусов, расчёт сумм) размазана по <code>OrderService</code>, <code>AdminController</code> и воркерам.</td>
+                    <td>Инварианты дублируются и расходятся: админка позволяет отменить уже оплаченный заказ, обходя проверку в чекауте; невозможно понять, какие поля можно менять вместе, а какие нет.</td>
+                    <td>Rich Domain Model там, где есть сложные инварианты: приватные сеттеры, фабричные методы, доменные методы перехода (<code>order.MarkCancelled(...)</code>), валидирующие инварианты в одном месте.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Distributed Monolith</strong></td>
+                    <td>6+ микросервисов в отдельных контейнерах, но с общей БД (или синхронными цепочками <code>A → B → C → D</code>) и требованием деплоить всё строго одновременно.</td>
+                    <td>Собирает все худшие свойства обоих миров: сетевые таймауты, частичные сбои, распределённый дебаг, умножение вероятности отказа (<code>0.99^6 = 0.94</code>), но без независимого деплоя и изоляции отказов.</td>
+                    <td>Database-per-Service, асинхронные события через Outbox, версионированные контракты (backward-compatible), Bulkhead-изоляция. Если независимый деплой не нужен — честный модульный монолит лучше.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>God Object / God Service</strong></td>
+                    <td><code>OrderManager</code> на 1800 строк с 14 зависимостями в конструкторе, отвечающий за корзину, оплату, email, PDF-чеки и аналитику.</td>
+                    <td>Постоянные merge-конфликты, хрупкие изменения (правка PDF ломает чекаут), невозможность локально тестировать и масштабировать горячие пути отдельно от фоновых.</td>
+                    <td>Декомпозиция по вертикальным срезам CQRS (1 команда/запрос = 1 сфокусированный хендлер) и выделение узких портов.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="callout danger">
+            <div class="callout-title">Цепочка отказа: Service Locator + Captive Dependency в фоновом воркере</div>
+            Разработчик инжектит <code>IServiceProvider</code> в Singleton-воркер и вызывает <code>GetRequiredService&lt;OrderDbContext&gt;()</code> напрямую без <code>CreateAsyncScope()</code> (если <code>ValidateScopes</code> выключен в Prod) → <code>DbContext</code> живёт в корневом провайдере вечно → Change Tracker копит сотни тысяч сущностей (утечка памяти до OOMKill Exit 137), а конкурентные запросы из разных потоков падают с <code>InvalidOperationException: A second operation was started on this context</code>.
+          </div>
+
+          <details class="reveal-box reveal-details">
+            <summary>Вопрос с подвохом на интервью: «Всегда ли Anemic Model — это зло? Когда Rich Domain Model избыточна?»</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> догматично требовать Rich Domain Model, агрегаты и Value Objects для каждой таблицы справочника.</p>
+              <p><strong>Ответ уровня Senior/Staff:</strong> анемичная модель (Transaction Script) <strong>полностью оправдана</strong> для простых CRUD-справочников, Read-проекций CQRS (DTO/Read Models), конфигурационных таблиц и тонких BFF-прослоек, где нет нетривиальных инвариантов состояния. Rich Domain Model окупается именно в Core Domain со сложными правилами консистентности (жизненный цикл заказа, резервирование стока, расчёт денег и идемпотентность чекаута) — в ProductsFlow используется прагматичный гибрид: богатые инварианты на Write-стороне и плоские Read-модели на чтении.</p>
+            </div>
+          </details>
+        </section>
+
+        <div class="chapter-footer"></div>
+      </div>
+    </main>
+  </div>
+  <script src="assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Коллекции, Generics, LINQ, JSON и Строки — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="csharp-linq-collections-generics">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">04 · Коллекции &amp; LINQ</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Глава 04 · Структуры данных и стандартная библиотека .NET 10</div>
+          <h1>Коллекции, Generics, LINQ, <code>System.Text.Json</code>, Строки и Замыкания</h1>
+          <p class="hero-lead">
+            6 фундаментальных тем C#/.NET, которые отличают Senior/Staff-инженера от прикладного разработчика:
+            внутренняя память <code>Dictionary&lt;K,V&gt;</code> и <code>FrozenDictionary</code>, трансляция деревьев выражений
+            <code>IQueryable</code> vs <code>IEnumerable</code> vs <code>IAsyncEnumerable</code>, Reified Generics и <code>__Canon</code> в RyuJIT,
+            UTF-8 конвейер <code>System.Text.Json</code>, расчёт памяти строк UTF-16/<code>u8</code> и механика аллокаций замыканий.
+          </p>
+          <div class="toc">
+            <a href="#t4-1">4.1 List, Dictionary, Frozen &amp; Concurrent</a>
+            <a href="#t4-2">4.2 IEnumerable vs IQueryable vs IAsyncEnumerable</a>
+            <a href="#t4-3">4.3 Generics в CLR и вариантность out/in</a>
+            <a href="#t4-4">4.4 System.Text.Json и Source Generators</a>
+            <a href="#t4-5">4.5 Строки, Ordinal и UTF-8 (u8)</a>
+            <a href="#t4-6">4.6 Делегаты, замыкания и утечки событий</a>
+          </div>
+        </section>
+
+        <!-- 4.1 -->
+        <section class="topic" id="t4-1">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 4.1</span>
+            <h2>Устройство <code>List&lt;T&gt;</code>, <code>Dictionary&lt;K,V&gt;</code>, <code>FrozenDictionary</code> и <code>ConcurrentDictionary</code></h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Как устроен <code>Dictionary&lt;K,V&gt;</code> внутри (<code>_buckets</code> и <code>_entries</code>), почему мутация поля ключа создаёт утечку памяти, чем <code>FrozenDictionary</code> быстрее на чтениях и в чём подвох <code>ConcurrentDictionary.GetOrAdd</code>?
+          </div>
+          <div class="theory-box">
+            <h4>Как это устроено под капотом</h4>
+            <p>
+              <strong><code>List&lt;T&gt;</code></strong> — тонкая обёртка вокруг непрерывного массива <code>T[] _items</code>, счётчика <code>int _size</code> и версии <code>int _version</code> (для fail-fast <code>InvalidOperationException</code> при модификации во время <code>foreach</code>). При добавлении первого элемента выделяется массив на 4 элемента, далее при переполнении <code>Capacity</code> удваивается (<code>4 → 8 → 16 → 32 → ...</code>) через <code>Array.Copy</code>. Суммарное число скопированных элементов для <code>N</code> вставок составляет <code>&lt; 2N</code> (амортизированная вставка <code>O(1)</code>), но без предварительного указания <code>new List&lt;T&gt;(capacity)</code> для 200 строк заказа порождается 7 промежуточных массивов в Gen0, а при достижении <code>Capacity × sizeof(T) ≥ 85 000</code> байт (всего 10 625 ссылок на x64) массив сразу попадает в <strong>LOH</strong>.
+            </p>
+            <p>
+              <strong><code>Dictionary&lt;TKey, TValue&gt;</code></strong> реализует открытое хеширование (<em>separate chaining</em>) поверх двух плоских массивов без аллокации отдельных узлов в куче:
+            </p>
+            <ul>
+              <li><strong><code>int[] _buckets</code>:</strong> хранит 1-based индекс головы цепочки коллизий в <code>_entries</code> (<code>0</code> означает пустой бакет). Размер всегда простое число (<code>3, 7, 11, 17, 23, 37, ...</code>). На 64-битном .NET вместо дорогой аппаратной инструкции деления <code>idiv</code> (~20–40 тактов CPU) используется <strong>Lemire fastmod</strong> (<code>ulong _fastModMultiplier</code> — умножение и сдвиг за ~3 такта).</li>
+              <li><strong><code>Entry[] _entries</code>:</strong> структура <code>{ uint hashCode; int next; TKey key; TValue value; }</code>. Поле <code>next</code> хранит 0-based индекс следующего элемента цепочки (<code>-1</code> — конец цепочки), а удалённые слоты связываются в <em>free-list</em> внутри того же массива без сдвига элементов.</li>
+              <li><strong>Защита от Hash-Flooding DoS:</strong> если длина цепочки коллизий в <code>Dictionary&lt;string, TValue&gt;</code> превышает <code>100</code>, CLR автоматически переключает компаратор на <code>RandomizedStringEqualityComparer</code> (Marvin32 с секретным per-process seed) и перехеширует таблицу, не давая злоумышленнику уронить поиск из <code>O(1)</code> в <code>O(N)</code>.</li>
+            </ul>
+            <p>
+              <strong><code>FrozenDictionary&lt;K,V&gt;</code> (.NET 8–10)</strong> оптимизирован для сценария «собрали 1 раз на старте — читаем миллионы раз в секунду» (таблицы маршрутизации, маппинг gRPC-ошибок в <code>BffGrpcErrorTranslator</code>). При вызове <code>.ToFrozenDictionary()</code> конструктор анализирует распределение ключей и выбирает узкоспециализированную реализацию (например, <code>LengthBucketsFrozenDictionary</code> или поиск уникальной подстроки-дискриминатора для ключей-строк), что даёт ускорение <code>TryGetValue</code> на <strong>30–50%</strong> за счёт меньшего числа сравнений и лучшей локальности кэша L1.
+            </p>
+            <p>
+              <strong><code>ConcurrentDictionary&lt;K,V&gt;</code></strong> хранит неизменяемый объект <code>Tables</code> (<code>VolatileNode[] _buckets</code>, <code>object[] _locks</code>, <code>int[] _countPerLock</code>). Чтение <code>TryGetValue</code> полностью <strong>lock-free</strong>: читается volatile-ссылка на <code>_tables</code> и обходится односвязный список узлов. Запись захватывает только один замок из массива полос (<strong>Lock Striping</strong>: <code>lockNo = bucketNo % _locks.Length</code>). Однако при ресайзе или вызове <code>.Count</code> / <code>.Values</code> / <code>.ToArray()</code> словарь последовательно захватывает <strong>все</strong> замки одновременно, временно останавливая все пишущие потоки.
+            </p>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <h3>Антипаттерн в продакшене</h3>
+              <ul>
+                <li><strong>Мутация поля ключа:</strong> изменяемое свойство в <code>GetHashCode()</code> после вставки в <code>Dictionary</code> меняет целевой бакет — <code>TryGetValue</code> и <code>Remove</code> возвращают <code>false</code>, а старая запись остаётся в <code>_entries</code> навсегда (утечка памяти).</li>
+                <li><strong>Двойной поиск в словаре:</strong> <code>if (dict.ContainsKey(k)) dict[k]++</code> вычисляет хеш и проходит цепочку дважды.</li>
+                <li><strong>Дорогой I/O внутри <code>ConcurrentDictionary.GetOrAdd</code>:</strong> делегат <code>valueFactory</code> вызывается <strong>вне блокировки</strong> — при 50 параллельных промахах кэша в Redis/Keycloak улетит 50 одинаковых запросов.</li>
+              </ul>
+            </div>
+            <div class="card">
+              <h3>Продакшен-решение</h3>
+              <ul>
+                <li><strong>Иммутабельные ключи:</strong> используйте <code>readonly record struct</code>, <code>string</code>, <code>Guid</code> или <code>init</code>-свойства; <code>Equals</code> и <code>GetHashCode</code> обязаны опираться на один и тот же неизменяемый набор полей.</li>
+                <li><strong>Один поиск через <code>CollectionsMarshal</code>:</strong> <code>GetValueRefOrAddDefault</code> возвращает <code>ref TValue</code> прямо на слот в <code>_entries</code> без повторного хеширования.</li>
+                <li><strong>Single-Flight:</strong> оборачивайте тяжёлый <code>valueFactory</code> в <code>Lazy&lt;Task&lt;T&gt;&gt;</code> с <code>LazyThreadSafetyMode.ExecutionAndPublication</code> (как в <code>RedisBffPublicCache</code>).</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Коллекция</th>
+                  <th>Поиск / Вставка</th>
+                  <th>Потокобезопасность</th>
+                  <th>Память на элемент</th>
+                  <th>Где применять в продакшене</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>List&lt;T&gt;</code></td>
+                  <td>По индексу <code>O(1)</code> / аморт. <code>O(1)</code></td>
+                  <td>Нет</td>
+                  <td><code>sizeof(T)</code> (непрерывный массив)</td>
+                  <td>Буферы, батчи, DTO-списки; всегда задавайте <code>capacity</code>, если размер известен</td>
+                </tr>
+                <tr>
+                  <td><code>Dictionary&lt;K,V&gt;</code></td>
+                  <td><code>O(1)</code> средн., <code>O(N)</code> худш.</td>
+                  <td>Много читателей без писателей</td>
+                  <td><code>~16–24 B</code> + <code>K</code> + <code>V</code> (плоские массивы)</td>
+                  <td>Локальные индексы внутри запроса, агрегация и дедупликация в памяти</td>
+                </tr>
+                <tr>
+                  <td><code>FrozenDictionary&lt;K,V&gt;</code></td>
+                  <td><code>O(1)</code> (на 30–50% быстрее) / нет вставки</td>
+                  <td>Полностью immutable (lock-free)</td>
+                  <td>Компактная, долгий билд при старте</td>
+                  <td>Статические справочники, маппинг кодов ошибок, белые списки заголовков</td>
+                </tr>
+                <tr>
+                  <td><code>ConcurrentDictionary&lt;K,V&gt;</code></td>
+                  <td><code>O(1)</code> lock-free / striped lock</td>
+                  <td>Полная (кроме <code>valueFactory</code>)</td>
+                  <td>Выше: каждый узел — отдельный объект <code>Node</code> (~40 B + K + V)</td>
+                  <td>Разделяемые in-memory реестры, Single-Flight карты активных запросов</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header"><span>C# 13 — Однократный поиск через CollectionsMarshal и создание FrozenDictionary</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>// 1. Инкремент счётчика за 1 вычисление хеша вместо ContainsKey + индексатора:
+ref int count = ref CollectionsMarshal.GetValueRefOrAddDefault(skuCounts, skuId, out bool exists);
+count++; // Мутируем слот прямо внутри _entries; нельзя ресайзить словарь пока жив ref!
+
+// 2. Таблица read-only маппинга, собираемая один раз при инициализации типа:
+private static readonly FrozenDictionary&lt;(string Domain, string Reason), int&gt; ErrorMap =
+    new Dictionary&lt;(string, string), int&gt;
+    {
+        [("catalog", "sku_not_found")] = StatusCodes.Status404NotFound,
+        [("inventory", "insufficient_stock")] = StatusCodes.Status409Conflict
+    }.ToFrozenDictionary();</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: почему <code>concurrentDict.Count</code> под высокой записью роняет пропускную способность, а <code>GetOrAdd(k, _ =&gt; Build(arg))</code> аллоцирует лишние объекты?</summary>
+            <div class="reveal-body">
+              <p>
+                <strong>1) <code>Count</code> / <code>IsEmpty</code>:</strong> свойство <code>Count</code> внутри <code>ConcurrentDictionary</code> вызывает <code>AcquireAllLocks</code>, блокируя все полосы таблицы, чтобы просуммировать <code>_countPerLock</code> консистентно. Вызов <code>.Count</code> на горячем пути (например, в метрике на каждый HTTP-запрос) превращает lock-striped словарь в глобальный мьютекс. Для проверки пустоты используйте <code>IsEmpty</code>, а для грубого мониторинга поддерживайте отдельный счётчик через <code>Interlocked</code>.
+              </p>
+              <p>
+                <strong>2) Перегрузка с <code>TArg</code>:</strong> лямбда <code>_ =&gt; Build(arg)</code> захватывает локальную переменную <code>arg</code> и аллоцирует замыкание + делегат даже тогда, когда ключ <strong>уже есть в словаре</strong> (99% вызовов!). Перегрузка <code>GetOrAdd(key, static (k, state) =&gt; Build(state), arg)</code> использует статический кэшированный делегат и даёт <strong>0 аллокаций</strong> при попадании в кэш.
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs" target="_blank" rel="noopener">RedisBffPublicCache.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Core/ProductsFlow.Storefront.Application/Errors/BffGrpcErrorTranslator.cs" target="_blank" rel="noopener">BffGrpcErrorTranslator.cs</a>
+          </div>
+        </section>
+
+        <!-- 4.2 -->
+        <section class="topic" id="t4-2">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 4.2</span>
+            <h2><code>IEnumerable&lt;T&gt;</code> vs <code>IQueryable&lt;T&gt;</code> vs <code>IAsyncEnumerable&lt;T&gt;</code> и Deferred Execution</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Что произойдёт, если передать <code>IQueryable&lt;Order&gt;</code> в метод, принимающий <code>IEnumerable&lt;Order&gt;</code>, а внутри сделать <code>.Where(...)</code>? Как EF Core кэширует деревья выражений и зачем нужен <code>IAsyncEnumerable&lt;T&gt;</code>?
+          </div>
+          <div class="theory-box">
+            <h4>Как это устроено под капотом</h4>
+            <p>
+              <strong><code>IEnumerable&lt;T&gt;</code> (LINQ to Objects)</strong> работает через методы-расширения <code>System.Linq.Enumerable</code>, которые принимают скомпилированный делегат <code>Func&lt;T, bool&gt;</code>. Компилятор не знает, что внутри делегата — это уже IL/машинный код, исполняемый в памяти процесса. Операторы <code>Where</code>, <code>Select</code>, <code>Skip</code> реализуют <strong>отложенное выполнение (Deferred Execution)</strong>: они возвращают лёгкий объект-итератор, не трогая данные до вызова <code>MoveNext()</code> (в <code>foreach</code>, <code>ToList()</code>, <code>First()</code>). В современном .NET работает <strong>слияние итераторов (Pipeline Fusion)</strong>: цепочка <code>list.Where(p).Select(s)</code> объединяется в один специализированный <code>WhereSelectListIterator</code>, сокращая число виртуальных вызовов <code>MoveNext()</code>.
+            </p>
+            <p>
+              <strong><code>IQueryable&lt;T&gt;</code> (LINQ to EF Core)</strong> наследует <code>IEnumerable&lt;T&gt;</code>, но его методы-расширения в <code>System.Linq.Queryable</code> принимают <code>Expression&lt;Func&lt;T, bool&gt;&gt;</code> — <strong>абстрактное синтаксическое дерево (AST)</strong>, которое компилятор C# строит вместо обычного IL. Внутри <code>IQueryable</code> хранит два свойства: текущее дерево <code>Expression</code> и провайдер <code>IQueryProvider</code>. При материализации (<code>ToListAsync()</code>) EF Core прогоняет дерево через <code>QueryTranslationPreprocessor</code> и <code>RelationalSqlTranslatingExpressionVisitor</code>, извлекает захваченные переменные замыкания в SQL-параметры (<code>@__p_0</code> — защита от SQL Injection и переиспользование плана запросов PostgreSQL!) и кэширует скомпилированный делегат-ридер в <code>IMemoryCache</code> по структурному хешу дерева.
+            </p>
+            <p>
+              <strong><code>IAsyncEnumerable&lt;T&gt;</code> (<code>await foreach</code>)</strong> решает проблему потокового чтения больших наборов данных (экспорт миллионов строк из PostgreSQL, чтение стримов gRPC/MinIO). Его метод <code>ValueTask&lt;bool&gt; MoveNextAsync()</code> возвращает структуру <code>ValueTask</code>: пока в сетевом буфере Npgsql есть уже прочитанные строки, переход к следующей строке происходит синхронно с <strong>нулевой аллокацией <code>Task</code></strong>, и лишь при исчерпании TCP-буфера итератор асинхронно ждёт следующую порцию с сервера. Память приложения остаётся <code>O(1)</code> вместо <code>O(N)</code>.
+            </p>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <h3>Антипаттерн: скрытый upcast в <code>IEnumerable</code></h3>
+              <ul>
+                <li><strong>Сломанная фильтрация:</strong> метод принимает <code>IEnumerable&lt;Order&gt;</code> вместо <code>IQueryable&lt;Order&gt;</code>. Компилятор молча связывает <code>.Where()</code> с <code>Enumerable.Where</code> — PostgreSQL получает <code>SELECT * FROM orders</code> без <code>WHERE</code>, выгружает 2 млн строк в RAM и убивает под по <strong>OOMKill (Exit 137)</strong>.</li>
+                <li><strong>Multiple Enumeration:</strong> дважды пройтись по <code>IEnumerable</code> (например, <code>if (items.Any()) foreach (var x in items)</code>) повторно выполняет всю цепочку фильтрации или дважды ходит в БД.</li>
+                <li><strong><code>Count() &gt; 0</code> вместо <code>Any()</code>:</strong> для <code>IQueryable</code> генерирует <code>SELECT COUNT(*)</code> с полным сканированием вместо <code>SELECT EXISTS (SELECT 1 ... LIMIT 1)</code>.</li>
+              </ul>
+            </div>
+            <div class="card">
+              <h3>Продакшен-решение</h3>
+              <ul>
+                <li><strong>Граница <code>IQueryable</code> — внутри репозитория:</strong> не возвращайте «голый» <code>IQueryable</code> наружу из Infrastructure-слоя (иначе потребитель может случайно вызвать клиентский C#-метод или материализовать запрос после <code>Dispose()</code> контекста).</li>
+                <li><strong>Проекция до материализации:</strong> всегда применяйте <code>.AsNoTracking().Select(o =&gt; new OrderSummaryDto(...))</code> на <code>IQueryable</code>, чтобы EF Core не создавал ChangeTracker-снимки и читал только нужные колонки.</li>
+                <li><strong>Стриминг через <code>AsAsyncEnumerable()</code>:</strong> используйте для фоновых выгрузок, отчётов и реиндексации OpenSearch, передавая <code>[EnumeratorCancellation] CancellationToken ct</code>.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Критерий</th>
+                  <th><code>IEnumerable&lt;T&gt;</code></th>
+                  <th><code>IQueryable&lt;T&gt;</code></th>
+                  <th><code>IAsyncEnumerable&lt;T&gt;</code></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Тип предиката</td>
+                  <td><code>Func&lt;T, bool&gt;</code> (IL-делегат)</td>
+                  <td><code>Expression&lt;Func&lt;T, bool&gt;&gt;</code> (AST)</td>
+                  <td>Асинхронный pull-итератор</td>
+                </tr>
+                <tr>
+                  <td>Где идёт фильтрация</td>
+                  <td>В памяти процесса (.NET CPU/RAM)</td>
+                  <td>На стороне СУБД (SQL <code>WHERE</code> / индексы)</td>
+                  <td>В источнике + потоковая обработка чанками</td>
+                </tr>
+                <tr>
+                  <td>Потребление RAM</td>
+                  <td><code>O(1)</code> на ленивый проход, <code>O(N)</code> при <code>ToList()</code></td>
+                  <td><code>O(K)</code>, где <code>K</code> — размер отфильтрованного ответа</td>
+                  <td><code>O(1)</code> (размер 1 сетевого буфера/строки)</td>
+                </tr>
+                <tr>
+                  <td>Поддержка <code>CancellationToken</code></td>
+                  <td>Нет встроенной</td>
+                  <td>В терминальных методах (<code>ToListAsync(ct)</code>)</td>
+                  <td>Встроенная через <code>WithCancellation(ct)</code></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header"><span>C# 13 — Стриминг из PostgreSQL без загрузки таблицы в RAM</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>// Потоковое чтение с AsNoTracking + проекцией: O(1) память на приложении
+public async IAsyncEnumerable&lt;OrderExportRow&gt; StreamPaidOrdersAsync(
+    DateTimeOffset since,
+    [EnumeratorCancellation] CancellationToken ct = default)
+{
+    var query = _dbContext.Orders
+        .AsNoTracking()                          // Отключаем ChangeTracker (экономия ~2-3x RAM)
+        .Where(o =&gt; o.PaidAt &gt;= since)           // Транслируется в SQL WHERE с параметром @__since_0
+        .OrderBy(o =&gt; o.PaidAt).ThenBy(o =&gt; o.Id)
+        .Select(o =&gt; new OrderExportRow(o.Id, o.TotalKopecks, o.PaidAt));
+
+    await foreach (var row in query.AsAsyncEnumerable().WithCancellation(ct))
+    {
+        yield return row; // ValueTask&lt;bool&gt; MoveNextAsync — минимум аллокаций
+    }
+}</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: почему <code>collection.Count()</code> иногда работает за <code>O(1)</code>, а <code>collection.Where(...).Count()</code> всегда за <code>O(N)</code>? И что будет при подстановке динамических констант в <code>IQueryable</code>?</summary>
+            <div class="reveal-body">
+              <p>
+                <strong>1) <code>TryGetNonEnumeratedCount</code>:</strong> метод <code>Enumerable.Count()</code> в .NET 6–10 сначала проверяет, реализует ли источник <code>ICollection&lt;T&gt;</code>, <code>IReadOnlyCollection&lt;T&gt;</code> или внутренний <code>IIListProvider&lt;T&gt;</code>. Для <code>List&lt;T&gt;</code>, <code>T[]</code> и даже <code>list.Select(...)</code> (<code>Select</code> сохраняет длину!) возвращается <code>.Count</code> за <code>O(1)</code> без итерации. Но <code>Where(...)</code> меняет число элементов, поэтому <code>Count()</code> вынужден обойти всю последовательность за <code>O(N)</code>.
+              </p>
+              <p>
+                <strong>2) Загрязнение кэша запросов EF Core:</strong> если строить дерево выражений вручную через <code>Expression.Constant(userId)</code> вместо замыкания/параметра, каждый новый <code>userId</code> меняет структуру AST. EF Core скомпилирует и закэширует миллионы уникальных планов в <code>IMemoryCache</code>, вызвав утечку памяти и просадку CPU на повторной трансляции SQL.
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Persistence/OrderDbContext.cs" target="_blank" rel="noopener">OrderDbContext.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Repositories/PostgresOrderReadStore.cs" target="_blank" rel="noopener">PostgresOrderReadStore.cs</a>
+          </div>
+        </section>
+
+        <!-- 4.3 -->
+        <section class="topic" id="t4-3">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 4.3</span>
+            <h2>Generics в CLR: Reified Generics, специализация JIT (<code>__Canon</code>) и вариантность (<code>out</code>/<code>in</code>)</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Чем Generics в .NET принципиально отличаются от Java, как RyuJIT генерирует машинный код для <code>List&lt;int&gt;</code> и <code>List&lt;string&gt;</code>, почему статика в generic-классе полезна для кэшей и что означают модификаторы <code>out</code> и <code>in</code>?
+          </div>
+          <div class="theory-box">
+            <h4>Как это устроено под капотом</h4>
+            <p>
+              В отличие от Java с её <strong>Type Erasure</strong> (где <code>ArrayList&lt;Integer&gt;</code> в байткоде стирается до <code>ArrayList&lt;Object&gt;</code> и каждый <code>int</code> упаковывается в 16–24-байтный объект <code>Integer</code> в куче), CLR реализует <strong>Reified Generics</strong>: закрытые типы-аргументы сохраняются в метаданных IL и в таблицах рантайма (<code>MethodTable</code>). Массив 1 000 000 элементов <code>List&lt;int&gt;</code> занимает ровно <strong>4 МБ</strong> непрерывной памяти (идеально для аппаратного префетчера CPU L1/L2), тогда как аналогичная коллекция упакованных объектов размазывается по куче на 24–28 МБ с постоянными cache misses.
+            </p>
+            <p>
+              <strong>Стратегия компиляции RyuJIT:</strong>
+            </p>
+            <ul>
+              <li><strong>Для всех ссылочных типов (<code>List&lt;string&gt;</code>, <code>List&lt;Order&gt;</code>):</strong> JIT генерирует <strong>один общий</strong> машинный код через внутренний канонический тип <code>System.__Canon</code> (так как любая ссылка на x64 имеет одинаковый размер 8 байт). Чтобы при этом сохранялись корректные <code>typeof(T)</code>, <code>new T()</code> и приведения типов, CLR передаёт скрытый указатель на <code>MethodTable</code> конкретного типа и использует <em>Generic Lookup Dictionary</em>. Это предотвращает раздувание кэша инструкций (L1i Code Bloat).</li>
+              <li><strong>Для каждого value-типа (<code>List&lt;int&gt;</code>, <code>List&lt;Money&gt;</code>, <code>List&lt;Guid&gt;</code>):</strong> JIT компилирует <strong>уникальный специализированный машинный код</strong> под точный размер структуры, выравнивание и передачу в регистрах CPU/SIMD. Отсюда нулевой boxing, инлайнинг операторов <code>EqualityComparer&lt;T&gt;.Default</code> и скорость на уровне C++.</li>
+              <li><strong>Статические поля в generic-типах:</strong> CLR выделяет отдельную область статических данных для каждого закрытого типа (<code>TypeCache&lt;Order&gt;.Schema</code> и <code>TypeCache&lt;Cart&gt;.Schema</code> — разные ячейки памяти). Обращение к ним работает за 1 инструкцию чтения по прямому адресу — в 5–10× быстрее, чем <code>ConcurrentDictionary&lt;Type, Schema&gt;</code>!</li>
+            </ul>
+            <p>
+              <strong>Вариантность (<code>out</code> / <code>in</code>):</strong> работает <strong>только</strong> на интерфейсах и делегатах и <strong>только</strong> для ссылочных типов (нельзя присвоить <code>IEnumerable&lt;int&gt;</code> в <code>IEnumerable&lt;object&gt;</code>, потому что представление в памяти разное — 4 байта значения против 8 байт указателя). Ковариантность (<code>out T</code>) разрешает <code>T</code> только в возвращаемых значениях; контрвариантность (<code>in T</code>) — только во входных параметрах; <code>IList&lt;T&gt;</code> обязан быть <strong>инвариантным</strong>, иначе в <code>List&lt;Order&gt;</code>, приведённый к <code>IList&lt;object&gt;</code>, можно было бы положить <code>string</code>.
+            </p>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Механизм</th>
+                  <th>Позиция <code>T</code></th>
+                  <th>Направление приведения</th>
+                  <th>Примеры в .NET и ProductsFlow</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Ковариантность (<code>out T</code>)</td>
+                  <td>Только возврат (Producer)</td>
+                  <td><code>I&lt;Derived&gt; → I&lt;Base&gt;</code></td>
+                  <td><code>IEnumerable&lt;out T&gt;</code>, <code>IReadOnlyList&lt;out T&gt;</code>, <code>Func&lt;out TResult&gt;</code></td>
+                </tr>
+                <tr>
+                  <td>Контрвариантность (<code>in T</code>)</td>
+                  <td>Только аргумент (Consumer)</td>
+                  <td><code>I&lt;Base&gt; → I&lt;Derived&gt;</code></td>
+                  <td><code>IComparer&lt;in T&gt;</code>, <code>Action&lt;in T&gt;</code>, <code>ICommandHandler&lt;in TCommand, TResponse&gt;</code></td>
+                </tr>
+                <tr>
+                  <td>Инвариантность (<code>T</code>)</td>
+                  <td>И ввод, и вывод</td>
+                  <td>Запрещено (точное совпадение)</td>
+                  <td><code>IList&lt;T&gt;</code>, <code>Task&lt;T&gt;</code>, <code>Span&lt;T&gt;</code>, классы (<code>List&lt;T&gt;</code>)</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/libs/ProductsFlow.Kernel.Platform/Cqrs/ICommandHandler.cs">backend/libs/ProductsFlow.Kernel.Platform/Cqrs/ICommandHandler.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>// Строго типизированные generic-контракты CQRS без runtime-диспетчера MediatR:
+// Контрвариантный in TCommand позволяет обработчику базовой команды обслуживать наследников,
+// а TResponse остаётся инвариантным, так как обёрнут в Task&lt;Result&lt;...&gt;&gt;.
+public interface ICommandHandler&lt;in TCommand, TResponse&gt;
+    where TCommand : ICommand&lt;TResponse&gt;
+{
+    Task&lt;Result&lt;TResponse, DomainError&gt;&gt; HandleAsync(
+        TCommand command,
+        CancellationToken cancellationToken = default);
+}</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: почему запись в массив ссылочных типов <code>string[]</code> медленнее, чем в <code>int[]</code>, и какую историческую ошибку .NET это скрывает?</summary>
+            <div class="reveal-body">
+              <p>
+                В C# 1.0 (до появления Generics в .NET 2.0) для совместимости с Java в язык добавили <strong>небезопасную ковариантность массивов</strong>: <code>object[] arr = new string[10];</code> компилируется без ошибок! Из-за этого при каждой записи ссылки в элемент массива <code>arr[i] = val</code> CLR вынуждена в рантайме вызывать хелпер <code>CORINFO_HELP_ARRADDR_ST</code>, проверяя совместимость фактического типа <code>val</code> с реальным типом элементов массива (иначе бросает <code>ArrayTypeMismatchException</code>). Для <code>int[]</code> или <code>sealed</code>-типов (когда JIT точно знает реальный тип массива и что у него нет наследников) проверка типа элемента устраняется.
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Cqrs/ICommandHandler.cs" target="_blank" rel="noopener">ICommandHandler.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Cqrs/IQueryHandler.cs" target="_blank" rel="noopener">IQueryHandler.cs</a>
+          </div>
+        </section>
+
+        <!-- 4.4 -->
+        <section class="topic" id="t4-4">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 4.4</span>
+            <h2><code>System.Text.Json</code>: UTF-8 пайплайн, кэширование <code>JsonSerializerOptions</code> и Source Generators</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Почему создание <code>new JsonSerializerOptions()</code> внутри каждого вызова метода — тяжелейший баг производительности, зачем сериализовать сразу в UTF-8 байты (<code>SerializeToUtf8Bytes</code>) и как работают Source Generators?
+          </div>
+          <div class="theory-box">
+            <h4>Как это устроено под капотом</h4>
+            <p>
+              <code>System.Text.Json</code> (STJ) спроектирован вокруг нативной обработки байтов UTF-8 поверх <code>Span&lt;byte&gt;</code> и <code>IBufferWriter&lt;byte&gt;</code>. В отличие от классического <code>Newtonsoft.Json</code>, который парсит UTF-16 строки (<code>TextReader</code> / <code>string</code>) и создаёт промежуточное дерево токенов, ядро STJ состоит из двух низкоуровневых компонентов:
+            </p>
+            <ul>
+              <li><strong><code>Utf8JsonReader</code>:</strong> однопроходная <code>ref struct</code>-машина состояний (живёт на стеке, 0 байт в куче), читающая <code>ReadOnlySpan&lt;byte&gt;</code> или многосегментный <code>ReadOnlySequence&lt;byte&gt;</code> из Kestrel <code>PipeReader</code> напрямую без перекодировки всего документа в UTF-16.</li>
+              <li><strong><code>Utf8JsonWriter</code>:</strong> пишет UTF-8 токены и экранированные байты прямо в арендованные буферы <code>IBufferWriter&lt;byte&gt;</code> (<code>ArrayPool&lt;byte&gt;</code>), минуя создание промежуточных <code>string</code>.</li>
+              <li><strong>Внутренний кэш <code>JsonSerializerOptions</code>:</strong> при первом использовании экземпляр <code>JsonSerializerOptions</code> «замораживается» (<code>IsReadOnly = true</code>) и внутри своего <code>TypeInfoResolver</code> строит кэш графов метаданных <code>JsonTypeInfo</code> для каждого типа. Построение <code>JsonTypeInfo</code> обходит свойства через рефлексию, собирает атрибуты, подбирает конвертеры и генерирует динамические IL-аксессоры (<code>ReflectionEmitMemberAccessor</code>).</li>
+              <li><strong>Source Generators (<code>[JsonSerializable]</code> + <code>JsonSerializerContext</code>):</strong> переносят построение <code>JsonTypeInfo</code> на этап компиляции C#. В режиме <strong>Fast-Path</strong> (сериализация) генератор выдаёт прямой код вида <code>writer.WriteString("id"u8, value.Id)</code> — без рефлексии, без перебора массивов свойств, с мгновенным холодным стартом пода и полной поддержкой Native AOT / Trimming.</li>
+            </ul>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <h3>Антипаттерн в продакшене</h3>
+              <ul>
+                <li><strong><code>new JsonSerializerOptions()</code> на каждый запрос:</strong> при 2 000 RPS STJ 2 000 раз в секунду заново запускает рефлексию и IL-генерацию <code>JsonTypeInfo</code>. Цепочка деградации: рост CPU в 10–20× → сотни МБ/с аллокаций → частые Gen2 GC → обвал P99 и срабатывание HPA.</li>
+                <li><strong>Двойное кодирование:</strong> <code>Encoding.UTF8.GetBytes(JsonSerializer.Serialize(dto))</code> сначала аллоцирует UTF-16 <code>string</code> (2 байта на символ), а затем второй массив <code>byte[]</code> — при пейлоаде 50 КБ это 150+ КБ мусора на одно сообщение Outbox/Redis.</li>
+              </ul>
+            </div>
+            <div class="card">
+              <h3>Продакшен-решение</h3>
+              <ul>
+                <li><strong>Один <code>static readonly</code> экземпляр:</strong> используйте <code>JsonSerializerOptions.Web</code> (встроенный singleton в .NET 9/10) или <code>private static readonly JsonSerializerOptions</code> с явным кэшированием на всё приложение.</li>
+                <li><strong>Прямой UTF-8:</strong> для Redis, RabbitMQ Outbox и Kafka используйте <code>JsonSerializer.SerializeToUtf8Bytes</code> или потоковую запись в <code>IBufferWriter&lt;byte&gt;</code> (как в <code>RabbitMqOutboxTransport.cs</code>).</li>
+                <li><strong>Source Gen на горячих контрактах:</strong> генерируйте <code>JsonSerializerContext</code> для высоконагруженных BFF/gRPC/Event DTO.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Подход</th>
+                  <th>Рефлексия в рантайме</th>
+                  <th>Холодный старт</th>
+                  <th>Аллокации / Скорость</th>
+                  <th>Совместимость с Native AOT</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>new JsonSerializerOptions()</code> на вызов</td>
+                  <td>На каждом вызове</td>
+                  <td>Катастрофически медленно</td>
+                  <td>10–20× хуже нормы (баг)</td>
+                  <td>Нет</td>
+                </tr>
+                <tr>
+                  <td><code>static readonly JsonSerializerOptions</code></td>
+                  <td>1 раз на тип при прогреве</td>
+                  <td>Средний</td>
+                  <td>Высокая скорость, UTF-8 буферы</td>
+                  <td>Нет (требует Reflection)</td>
+                </tr>
+                <tr>
+                  <td>STJ Source Generator (<code>JsonSerializerContext</code>)</td>
+                  <td>Отсутствует (0%)</td>
+                  <td>Мгновенный</td>
+                  <td>Максимальная (Fast-Path + <code>u8</code> имена свойств)</td>
+                  <td>Полная (Trim-safe &amp; AOT)</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs">backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>// Единственный кэшируемый static readonly экземпляр на весь процесс:
+// JsonSerializerDefaults.Web задаёт camelCase, case-insensitive чтение и чтение чисел из строк.
+private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+// Прямая запись в UTF-8 без промежуточной UTF-16 строки:
+byte[] payload = JsonSerializer.SerializeToUtf8Bytes(value, JsonOptions);</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: что произойдёт, если передать общий <code>static readonly JsonSerializerOptions</code> в метод и попытаться добавить в него <code>Converters.Add(...)</code> после первого запроса?</summary>
+            <div class="reveal-body">
+              <p>
+                Начиная с .NET 8, первый вызов <code>Serialize</code> / <code>Deserialize</code> автоматически переводит экземпляр <code>JsonSerializerOptions</code> в неизменяемое состояние (<code>IsReadOnly = true</code>). Любая попытка изменить свойства или список <code>Converters</code> после этого немедленно бросит <code>InvalidOperationException: This JsonSerializerOptions instance is read-only</code>. Это сделано намеренно, чтобы защитить внутренний кэш <code>JsonTypeInfo</code> от гонок данных. Если нужен вариант с дополнительным конвертером, создайте копию один раз на старте через копирующий конструктор <code>new JsonSerializerOptions(baseOptions)</code> и вызовите <code>MakeReadOnly(populateMissingResolver: true)</code>.
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs" target="_blank" rel="noopener">RedisBffPublicCache.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.RabbitMq/Outbox/RabbitMqOutboxTransport.cs" target="_blank" rel="noopener">RabbitMqOutboxTransport.cs</a>
+          </div>
+        </section>
+
+        <!-- 4.5 -->
+        <section class="topic" id="t4-5">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 4.5</span>
+            <h2>Строки в .NET: раскладка в памяти, <code>StringComparison.Ordinal</code>, <code>string.Create</code> и UTF-8 литералы (<code>u8</code>)</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Сколько байт реально занимает строка в куче на x64, почему нельзя сравнивать технические ключи без <code>Ordinal</code>, и что даёт суффикс <code>"application/json"u8</code> в C# 11–14?
+          </div>
+          <div class="theory-box">
+            <h4>Как это устроено под капотом</h4>
+            <p>
+              <strong>Раскладка <code>System.String</code> в памяти (64-bit CLR):</strong> строка — иммутабельный ссылочный объект переменной длины, хранящий символы в кодировке <strong>UTF-16</strong> (2 байта на <code>char</code>). Заголовок занимает 8 байт (Object Header / SyncBlock) + 8 байт (указатель на <code>MethodTable</code>) + 4 байта (<code>int _stringLength</code>) + <code>2 × N</code> байт данных + 2 байта завершающего <code>'\0'</code> (для zero-copy маршалинга в нативные C-функции), с выравниванием вверх до кратности 8 байт.
+            </p>
+            <div class="formula">Size(bytes) = Align8(22 + 2 × Length)   // 100 символов = Align8(222) = 224 байта; пустая строка = 24 байта</div>
+            <ul>
+              <li><strong>Интернирование (String Intern Pool):</strong> строковые литералы из исходного кода компилятор автоматически помещает в глобальную таблицу интернирования. Динамически созданные строки <em>не</em> интернируются. Ручной вызов <code>string.Intern(userInput)</code> опасен: таблица интернирования живёт до завершения процесса и не очищается GC — это гарантированная утечка памяти при высокой кардинальности входных данных.</li>
+              <li><strong>Ловушка локали (Turkey Test и ICU):</strong> по умолчанию <code>string.Compare</code>, <code>StartsWith</code> и <code>ToUpper()</code> используют <code>CultureInfo.CurrentCulture</code> и тяжёлые лингвистические таблицы ICU (на Linux) / NLS (на Windows). В турецкой локали <code>"i".ToUpper()</code> даёт <code>'İ'</code> (U+0130), а в немецкой <code>"ss"</code> может совпадать с <code>"ß"</code>. В отличие от этого, <code>StringComparison.Ordinal</code> / <code>OrdinalIgnoreCase</code> сравнивают числовые коды символов векторными SIMD-инструкциями (<code>AVX2</code>/<code>SSE2</code>/<code>AdvSimd</code>) — в <strong>5–10× быстрее</strong> и полностью детерминированно на любой ОС.</li>
+              <li><strong>UTF-8 литералы (<code>"application/json"u8</code>):</strong> C# 11+ запекает байты UTF-8 прямо в read-only секцию данных PE-файла (<code>.rdata</code>). В рантайме выражение имеет тип <code>ReadOnlySpan&lt;byte&gt;</code>: <strong>0 аллокаций в куче</strong>, 0 вызовов <code>Encoding.UTF8.GetBytes</code>, 0 работы для GC.</li>
+              <li><strong><code>string.Create</code> и <code>DefaultInterpolatedStringHandler</code>:</strong> интерполяция в C# 10+ больше не вызывает <code>string.Format</code> с боксингом value-типов. Компилятор создаёт на стеке <code>DefaultInterpolatedStringHandler</code>, который пишет фрагменты в арендованный буфер <code>ArrayPool&lt;char&gt;</code> и выделяет ровно <strong>одну</strong> финальную строку. В .NET 8–10 также доступен <code>SearchValues&lt;char&gt;</code> / <code>SearchValues&lt;string&gt;</code> — предвычисленные SIMD-векторы для молниеносного поиска символов и подстрок.</li>
+            </ul>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Операция</th>
+                  <th>Антипаттерн</th>
+                  <th>Продакшен-эквивалент (.NET 10)</th>
+                  <th>Выигрыш</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Сравнение заголовков / ключей</td>
+                  <td><code>a.ToLower() == b.ToLower()</code></td>
+                  <td><code>string.Equals(a, b, StringComparison.OrdinalIgnoreCase)</code></td>
+                  <td>0 аллокаций, SIMD, без багов локали</td>
+                </tr>
+                <tr>
+                  <td>Подпись / каноническая строка</td>
+                  <td><code>$"v2|{ver}|{total}"</code> (текущая локаль!)</td>
+                  <td><code>string.Create(CultureInfo.InvariantCulture, $"...")</code></td>
+                  <td>Единый формат чисел/дат на всех серверах, 1 аллокация</td>
+                </tr>
+                <tr>
+                  <td>Конвертация хеша в hex</td>
+                  <td><code>Convert.ToHexString(mac).ToLowerInvariant()</code></td>
+                  <td><code>Convert.ToHexStringLower(mac)</code> (.NET 9/10)</td>
+                  <td>Убирает вторую аллокацию строки</td>
+                </tr>
+                <tr>
+                  <td>Сетевые константы HTTP/Kafka</td>
+                  <td><code>Encoding.UTF8.GetBytes("application/json")</code></td>
+                  <td><code>"application/json"u8</code></td>
+                  <td>0 байт в куче, чтение из PE-секции</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutFingerprintV2.cs">backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutFingerprintV2.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>// Каноническая строка с InvariantCulture (одинаковый формат чисел/UUID на любой ОС):
+// DefaultInterpolatedStringHandler форматирует числа без боксинга через ISpanFormattable.
+var canonical = string.Create(
+    CultureInfo.InvariantCulture,
+    $"v2|{cartVersion:D}|{expectedTotalKopecks}|{currency.Trim().ToUpperInvariant()}|{paymentMethodToken}|{tenantId ?? string.Empty}");
+
+var mac = HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(canonical));
+return Convert.ToHexStringLower(mac); // .NET 9/10 API без лишней аллокации ToLowerInvariant()!</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: почему конкатенация <code>s += item</code> в цикле <code>for</code> на 10 000 итераций — это <code>O(N²)</code> по памяти, а <code>$"a={a}, b={b}"</code> — почти zero-overhead?</summary>
+            <div class="reveal-body">
+              <p>
+                Из-за иммутабельности <code>string</code> оператор <code>s += item</code> на шаге <code>k</code> выделяет новый массив длиной <code>L(k)</code> и копирует все предыдущие символы. Сумма аллокаций растёт квадратично: <code>1 + 2 + ... + N = N(N+1)/2 = O(N²)</code>. При длине элемента 10 байт и 10 000 шагах приложение выделит ~<strong>1 ГБ мусора</strong> (причём всё после 42 500 символов попадёт в <strong>LOH</strong>!). Для циклов обязателен <code>StringBuilder</code> (желательно с заданной <code>capacity</code>) или <code>ValueStringBuilder</code> на стеке/<code>ArrayPool</code>. А единичная интерполяция <code>$"..."</code> компилятором раскрывается в стек-структуру <code>DefaultInterpolatedStringHandler</code>, которая рассчитывает буфер заранее, форматирует <code>int</code>/<code>Guid</code> напрямую в <code>Span&lt;char&gt;</code> без боксинга и делает ровно 1 финальную аллокацию.
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutFingerprintV2.cs" target="_blank" rel="noopener">CheckoutFingerprintV2.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.Kafka/Serialization/KafkaMessageCodec.cs" target="_blank" rel="noopener">KafkaMessageCodec.cs</a>
+          </div>
+        </section>
+
+        <!-- 4.6 -->
+        <section class="topic" id="t4-6">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 4.6</span>
+            <h2>Делегаты, замыкания (Closures), <code>static</code> лямбды и утечки памяти через <code>event</code></h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Во что Roslyn компилирует замыкание локальной переменной, как <code>static</code> лямбды защищают горячий путь от аллокаций и почему забытая отписка от <code>event</code> Singleton-сервиса ведёт к OOMKill?
+          </div>
+          <div class="theory-box">
+            <h4>Как это устроено под капотом</h4>
+            <p>
+              Любой делегат (<code>Action</code>, <code>Func</code>) наследует <code>MulticastDelegate</code> (~64 байта в куче на x64) и хранит три ключевых поля: <code>object _target</code> (ссылка на экземпляр объекта или <code>null</code> для статического метода), <code>IntPtr _methodPtr</code> (указатель на машинный код) и <code>object _invocationList</code> (массив делегатов при подписке нескольких обработчиков через <code>+=</code>).
+            </p>
+            <p>
+              <strong>4 сценария понижения (lowering) лямбд компилятором Roslyn:</strong>
+            </p>
+            <ol>
+              <li><strong>Чистая лямбда (ничего не захватывает):</strong> <code>x =&gt; x.Id</code>. Компилятор генерирует приватный метод в скрытом singleton-классе <code>&lt;&gt;c</code> и кэширует делегат в <code>static Func&lt;...&gt; &lt;&gt;9__...</code> — <strong>0 аллокаций</strong> после первого вызова.</li>
+              <li><strong>Захват только <code>this</code>:</strong> <code>x =&gt; x.Price &gt; _minPrice</code>. Display-класс не нужен, но на <strong>каждом вызове</strong> метода выделяется новый объект делегата (~64 Б) с <code>_target = this</code>.</li>
+              <li><strong>Захват локальной переменной или аргумента:</strong> <code>var min = 100; items.Where(x =&gt; x.Price &gt; min)</code>. Локальная переменная <code>min</code> переезжает со стека в кучу внутрь сгенерированного ссылочного класса <code>sealed class &lt;&gt;c__DisplayClass0_0 { public int min; }</code>. На каждый вызов происходит <strong>2 аллокации в куче</strong>: сам DisplayClass + делегат с <code>_target = displayClass</code>! Причём DisplayClass выделяется при входе в область видимости переменной — даже если ветка с лямбдой вообще не выполнилась!</li>
+              <li><strong>Метод-группа (C# 11+):</strong> начиная с C# 11 / .NET 7 статические метод-группы (<code>items.Select(ParseOrder)</code>) автоматически кэшируются компилятором аналогично чистым лямбдам (ранее это выделяло новый делегат на каждом вызове).</li>
+            </ol>
+            <p>
+              <strong>Анатомия утечки через <code>event</code>:</strong> подписка <code>singleton.OnChanged += scopedService.Handle</code> помещает в список делегатов Singleton-а сильную ссылку <code>_target = scopedService</code>. Так как Singleton является корнем GC (GC Root) на всё время жизни процесса, ни <code>scopedService</code>, ни все объекты в его полях (включая <code>DbContext</code> или буферы запроса!) никогда не будут собраны. Точно так же текут забытые регистрации <code>IOptionsMonitor&lt;T&gt;.OnChange(...)</code> и <code>CancellationToken.Register(...)</code>, если не вызывать <code>Dispose()</code> на возвращённом хендле.
+            </p>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <h3>Антипаттерн (скрытые аллокации и утечки)</h3>
+              <ul>
+                <li><strong>Захват в цикле <code>for</code>:</strong> <code>for (int i = 0; i &lt; 5; i++) tasks.Add(() =&gt; Log(i));</code> — все 5 замыканий ссылаются на <em>одно</em> поле <code>displayClass.i</code> и напечатают <code>5, 5, 5, 5, 5</code>.</li>
+                <li><strong>Захват в горячем пути:</strong> случайное обращение к полю <code>_logger</code> внутри лямбды, передаваемой в кэш/ретрай, незаметно включает 2 аллокации на каждый RPC.</li>
+                <li><strong>Забытый <code>IDisposable</code>:</strong> вызов <code>_optionsMonitor.OnChange(Handle)</code> в Scoped-сервисе без сохранения и вызова <code>_subscription.Dispose()</code>.</li>
+              </ul>
+            </div>
+            <div class="card">
+              <h3>Продакшен-решение</h3>
+              <ul>
+                <li><strong><code>static</code> лямбды:</strong> модификатор <code>static x =&gt; ...</code> превращает случайный захват локальной переменной или <code>this</code> в ошибку компиляции <strong>CS8820</strong>.</li>
+                <li><strong>Передача состояния через <code>TState</code>:</strong> проектируйте горячие API с параметром состояния <code>ExecuteAsync&lt;TState&gt;(TState state, Func&lt;TState, CancellationToken, Task&gt; action)</code>, как это делают <code>Polly</code>, <code>String.Create</code> и gRPC-исполнители.</li>
+                <li><strong>Явный жизненный цикл подписок:</strong> храните <code>IDisposable</code> от <code>OnChange</code> / <code>Register</code> и освобождайте в <code>Dispose()</code> / <code>using</code>.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header"><span>C# 13 — Защита от случайного замыкания через static-лямбду и передачу TState</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>// ВМЕСТО замыкания (выделяет &lt;&gt;c__DisplayClass + делегат на каждый вызов):
+// return await _executor.ExecuteAsync(ct =&gt; client.GetOrderAsync(orderId, ct));
+
+// ПРОДАКШЕН: static-лямбда гарантирует 0 аллокаций делегата (кэшируется в static поле &lt;&gt;c),
+// а кортеж-состояние (client, orderId) передаётся по значению на стеке:
+return await _executor.ExecuteAsync(
+    state: (client, orderId),
+    operation: static (s, ct) =&gt; s.client.GetOrderAsync(s.orderId, ct),
+    cancellationToken: cancellationToken);</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: если внутри метода есть <code>if (fastPath) return;</code>, а лямбда с захватом локальной переменной <code>x</code> написана ниже — произойдёт ли аллокация DisplayClass на <code>fastPath</code>?</summary>
+            <div class="reveal-body">
+              <p>
+                <strong>Да!</strong> Если локальная переменная <code>x</code> объявлена в начале метода до <code>if (fastPath)</code>, Roslyn выносит её в <code>&lt;&gt;c__DisplayClass</code> и генерирует <code>new &lt;&gt;c__DisplayClass()</code> <strong>в самом начале области видимости переменной</strong> (до проверки <code>if</code>). Поэтому даже на 99% быстрых возвратов метод будет аллоцировать объект замыкания в куче! Лечение: объявляйте захватываемую переменную внутри самой медленной ветки <code>if</code> или переписывайте на <code>static</code>-лямбду с передачей состояния параметром.
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxRetentionPruner.cs" target="_blank" rel="noopener">PostgresOutboxRetentionPruner.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Grpc/BffGrpcCallExecutor.cs" target="_blank" rel="noopener">BffGrpcCallExecutor.cs</a>
+          </div>
+        </section>
+
+        <div class="chapter-footer">
+          <a class="btn" href="dotnet-runtime-async.html">← Глава 03: CLR, Память, GC и async/await</a>
+          <a class="btn btn-primary" href="aspnet-di-middleware.html">Глава 05: ASP.NET Core 10, DI и Hardening →</a>
+        </div>
+      </div>
+    </main>
+  </div>
+  <script src="assets/app.js"></script>
+</body>
+</html>

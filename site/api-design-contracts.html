@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>API Design, Контракты и Эволюция схем — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="api-design-contracts">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">API Design &amp; Контракты</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Трек 4 · Сети и Контракты · 5 тем Senior / Staff</div>
+          <h1>API Design, Версионирование и Эволюция контрактов</h1>
+          <p class="hero-lead">
+            Код внутри сервиса можно переписать за день, но плохой публичный контракт или сломанная схема события в Kafka
+            остаются с вами на годы. Разбираем матрицу безопасности/идемпотентности REST и RFC 9457, wire-совместимость Protobuf/gRPC,
+            5-байтовый формат Schema Registry с доказательствами Backward/Forward/Full и Upcasting в Event Sourcing,
+            стратегии версионирования с RFC 8594 Sunset и выбор между REST, gRPC, GraphQL (DataLoader &amp; Complexity), SSE и WebSockets.
+          </p>
+          <div class="toc">
+            <a href="#t-api-1">1. REST, RFC 9457 и идемпотентность</a>
+            <a href="#t-api-2">2. Эволюция Protobuf / gRPC</a>
+            <a href="#t-api-3">3. Schema Registry и Upcasting</a>
+            <a href="#t-api-4">4. Версионирование и Sunset</a>
+            <a href="#t-api-5">5. REST vs gRPC vs GraphQL vs SSE/WS</a>
+          </div>
+        </section>
+
+        <!-- Topic 1 -->
+        <article class="topic" id="t-api-1">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 1</span>
+            <h2>REST API Design: Матрица идемпотентности, RFC 9457 ProblemDetails и Заголовки</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Чем отличается идемпотентность <code>PUT</code>/<code>DELETE</code> от <code>POST</code> с <code>Idempotency-Key</code>, какие поля обязательны в RFC 9457, и как <code>ETag</code> + <code>If-Match</code> защищают от Lost Update?
+          </div>
+
+          <div class="theory-box">
+            <h4>Матрица безопасности и идемпотентности HTTP-методов (RFC 9110)</h4>
+            <p>
+              Профессиональный REST API предсказуем на каждом уровне: клиент, прокси и балансировщик опираются на формальные гарантии методов.
+              <strong>Безопасный (Safe)</strong> метод не меняет наблюдаемое состояние ресурса; <strong>Идемпотентный (Idempotent)</strong> метод при <code>N</code> повторах оставляет сервер в том же состоянии, что и при <code>1</code> вызове (статус-код ответа при этом может отличаться, например <code>204</code> и затем <code>404</code>).
+            </p>
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Метод</th>
+                    <th>Safe</th>
+                    <th>Idempotent</th>
+                    <th>Семантика и пограничный случай</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><code>GET</code> / <code>HEAD</code> / <code>OPTIONS</code></td>
+                    <td>Да</td>
+                    <td>Да</td>
+                    <td>Чтение ресурса и метаданных; безопасно ретраить и кэшировать на CDN</td>
+                  </tr>
+                  <tr>
+                    <td><code>PUT</code></td>
+                    <td>Нет</td>
+                    <td><strong>Да</strong></td>
+                    <td>Полная замена представления по URI. Повторная отправка того же тела даёт идентичное состояние</td>
+                  </tr>
+                  <tr>
+                    <td><code>DELETE</code></td>
+                    <td>Нет</td>
+                    <td><strong>Да</strong></td>
+                    <td>Удаление ресурса. Важно: не переиспользовать удалённый ID для нового ресурса</td>
+                  </tr>
+                  <tr>
+                    <td><code>PATCH</code></td>
+                    <td>Нет</td>
+                    <td><strong>Не гарантировано</strong></td>
+                    <td>JSON Merge Patch (RFC 7396: <code>{"status":"paid"}</code>) идемпотентен; JSON Patch (RFC 6902) с операцией <code>add</code> в список или относительным изменением — нет</td>
+                  </tr>
+                  <tr>
+                    <td><code>POST</code></td>
+                    <td>Нет</td>
+                    <td><strong>Нет</strong></td>
+                    <td>Создание ресурса или RPC-команда (<code>/checkout</code>). Требует серверного <code>Idempotency-Key</code></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="theory-box">
+            <h4>RFC 9457 ProblemDetails, <code>Idempotency-Key</code> и условные заголовки</h4>
+            <ul>
+              <li><strong>Стандарт ошибок RFC 9457 (заменил RFC 7807):</strong> все ошибки отдаются с <code>Content-Type: application/problem+json</code>. Базовые поля: <code>type</code> (стабильный URI класса ошибки для программной обработки на клиенте), <code>title</code> (человекочитаемый заголовок типа), <code>status</code> (HTTP-код), <code>detail</code> (детали конкретного инцидента), <code>instance</code> (URI запроса). Расширяемые поля (extension members): <code>traceId</code>, <code>errorCode</code>, <code>cartVersion</code> или массив <code>errors</code> для <code>422</code>.</li>
+              <li><strong><code>400</code> vs <code>422</code> vs <code>409</code> vs <code>412</code>:</strong> <code>400</code> — битый JSON / неверный тип; <code>422 Unprocessable Content</code> — синтаксис валиден, но нарушены бизнес-правила полей (<code>quantity &lt;= 0</code>); <code>409 Conflict</code> — конфликт состояния на сервере (устаревший <code>cart_version</code>, изменение цены, повтор <code>Idempotency-Key</code> с другим payload); <code>412 Precondition Failed</code> — не прошёл <code>If-Match</code> при оптимистичной блокировке.</li>
+              <li><strong>Механика <code>Idempotency-Key</code>:</strong> сервер хранит составной уникальный ключ <code>(actor_id, idempotency_key)</code> вместе с <code>request_payload_hash</code> (HMAC/SHA-256 канонического тела), статусом выполнения (<code>IN_PROGRESS</code> / <code>COMPLETED</code>) и сохранённым ответом. Повтор с тем же хешем возвращает сохранённый ответ; повтор с другим телом → <code>409 Conflict</code>; параллельный запрос пока первый не завершился → <code>409</code>/<code>425</code> с <code>Retry-After</code>.</li>
+              <li><strong>Условные заголовки:</strong> <code>ETag</code> + <code>If-None-Match</code> оптимизируют чтение (<code>304 Not Modified</code>), а <code>ETag</code> + <code>If-Match</code> защищают <code>PUT</code>/<code>PATCH</code> от <em>Lost Update</em> (если ресурс изменился — <code>412</code>). Обязательные системные заголовки: <code>Retry-After</code> при <code>429</code>/<code>503</code>, W3C <code>traceparent</code> и <code>X-Correlation-Id</code>.</li>
+            </ul>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header"><span>JSON — Стандартный ответ RFC 9457 ProblemDetails (409 Conflict при смене цены)</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>{
+  "type": "https://api.productsflow.dev/errors/checkout-price-changed",
+  "title": "Cart price changed",
+  "status": 409,
+  "detail": "One or more items in the cart changed price since quote snapshot.",
+  "instance": "/api/web/v1/orders/checkout",
+  "traceId": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+  "errorCode": "PRICE_CHANGED",
+  "cartVersion": 14
+}</code></pre>
+          </div>
+
+          <div class="callout danger">
+            <div class="callout-title">Цепочка отказа: наивная реализация <code>Idempotency-Key</code> без проверки хеша тела</div>
+            Мобильный клиент генерирует <code>Idempotency-Key</code> при открытии экрана корзины, но забывает сбросить его после редактирования товаров. Пользователь оформляет заказ A, затем меняет адрес/товар и жмёт оплату с тем же ключом. Если сервер проверяет только наличие ключа в БД без сравнения <code>request_payload_hash</code>, он молча вернёт <code>200 OK</code> со старым заказом A — пользователь уверен, что заказал новые товары, а курьер привозит старые. Проверка хеша и ответ <code>409 idempotency_key_reused</code> ловят этот баг мгновенно.
+          </div>
+
+          <details class="reveal-box">
+            <summary style="cursor:pointer; font-weight:640; color:var(--text);">Разбор для собеседования: Почему для <code>If-Match</code> при записи нужен сильный <code>ETag</code>, а слабый <code>W/"..."</code> отвергается?</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> считать, что сильный и слабый <code>ETag</code> взаимозаменяемы во всех условных заголовках.</p>
+              <p><strong>Ответ Senior/Staff:</strong> по RFC 9110 заголовок <code>If-None-Match</code> (кэш-ревалидация при <code>GET</code>) использует <em>слабое сравнение</em>, поэтому слабый <code>W/"..."</code> идеально подходит для ответов со сжатием Brotli/Gzip. А заголовок <code>If-Match</code> (оптимистичная блокировка при <code>PUT</code>/<code>PATCH</code> и запросы <code>Range</code>) обязан использовать <em>сильное сравнение</em>, где два слабых тега никогда не считаются равными — иначе два побайтово разных состояния могли бы случайно пройти проверку версии и перезаписать друг друга.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <strong>Код в репозитории:</strong>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Hardening/HttpCacheHeaders.cs" target="_blank" rel="noopener">HttpCacheHeaders.cs</a>
+          </div>
+        </article>
+
+        <!-- Topic 2 -->
+        <article class="topic" id="t-api-2">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 2</span>
+            <h2>Безопасная эволюция Protobuf / gRPC, правила совместимости и <code>reserved</code></h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Какие изменения в <code>.proto</code> wire-совместимы, почему смена <code>int32</code> на <code>sint32</code> ломает прод без ошибки парсинга, и зачем резервировать не только номера, но и имена полей?
+          </div>
+
+          <div class="theory-box">
+            <h4>Правила бинарной и JSON-совместимости Protobuf</h4>
+            <p>
+              Protobuf сериализует поля по <strong>числовым тегам</strong>, а не по именам (в wire-формате имя поля вообще не передаётся).
+              Декодер читает <code>(field_number &lt;&lt; 3) | wire_type</code> и пропускает неизвестные поля (в proto3.5+ неизвестные поля сохраняются в объекте, чтобы промежуточный прокси не потерял их при пересылке).
+              Главное правило эволюции <code>.proto</code>-файлов в продакшене: <strong>никогда не переиспользуйте номер или имя удалённого поля</strong> — всегда фиксируйте их директивой <code>reserved</code>. Имена нужно резервировать ради <em>ProtoJSON</em> (gRPC-Gateway, логи, текстовый формат), где ключами выступают именно имена полей!
+            </p>
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Изменение в <code>.proto</code></th>
+                    <th>Совместимость</th>
+                    <th>Техническое обоснование</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Добавить новое <code>optional</code> поле с новым тегом</td>
+                    <td><strong>Полная (Full)</strong></td>
+                    <td>Старый клиент пропустит неизвестный тег; новый увидит <code>HasX == false</code></td>
+                  </tr>
+                  <tr>
+                    <td>Переименовать поле (тег прежний)</td>
+                    <td>Бинарно — да; <strong>ProtoJSON — нет</strong></td>
+                    <td>Wire-байты идентичны, но ломает ProtoJSON и кодогенерацию при пересборке</td>
+                  </tr>
+                  <tr>
+                    <td><code>int32</code> ↔ <code>int64</code> ↔ <code>uint32</code> ↔ <code>bool</code></td>
+                    <td>Частичная (опасно)</td>
+                    <td>Один wire type <code>0</code>, но <code>int64 → int32</code> молча обрежет старшие биты (truncation)</td>
+                  </tr>
+                  <tr>
+                    <td><code>int32</code> ↔ <code>sint32</code></td>
+                    <td><strong>Ломает (Silent Corruption)</strong></td>
+                    <td>Оба wire type <code>0</code>, но ZigZag исказит все значения без исключения</td>
+                  </tr>
+                  <tr>
+                    <td><code>string</code> ↔ <code>bytes</code></td>
+                    <td>Частичная</td>
+                    <td>Оба wire type <code>2</code>, совместимо только если байты — валидный UTF-8</td>
+                  </tr>
+                  <tr>
+                    <td>Перенести существующее поле в новый <code>oneof</code></td>
+                    <td>Безопасно для одного поля</td>
+                    <td>Перенос <em>нескольких</em> полей в один <code>oneof</code> ломает: старые сообщения могут содержать оба поля</td>
+                  </tr>
+                  <tr>
+                    <td>Изменить <code>package</code>, имя <code>service</code> или RPC</td>
+                    <td><strong>Ломает (<code>UNIMPLEMENTED</code>)</strong></td>
+                    <td>Меняется HTTP/2 <code>:path</code> (<code>/package.Service/Method</code>)</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header"><span>Protobuf — Безопасная vs Ломающая эволюция контракта</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>message QuoteLine {
+  reserved 4;                    // Удалённый тег зарезервирован навсегда!
+  reserved "legacy_discount";    // Имя тоже — защита для JSON-маппинга
+
+  string product_id = 1;
+  int32 quantity = 2;
+  productsflow.common.Money unit_price = 3;
+  optional string promo_code = 5; // Новое поле всегда опционально с новым тегом
+}</code></pre>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <h3>Безопасно (Non-Breaking)</h3>
+              <ul style="margin-bottom:0;">
+                <li>Добавить новое поле с новым номером тега.</li>
+                <li>Добавить новый RPC-метод в <code>service</code>.</li>
+                <li>Пометить старое поле <code>[deprecated = true]</code>, затем удалить и внести в <code>reserved</code>.</li>
+                <li>Всегда задавать <code>ENUM_NAME_UNSPECIFIED = 0</code> первым значением каждого <code>enum</code>.</li>
+              </ul>
+            </div>
+            <div class="card">
+              <h3>Ломает прод (Breaking)</h3>
+              <ul style="margin-bottom:0;">
+                <li>Сменить номер существующего поля или его wire-тип (<code>int32 → string</code>).</li>
+                <li>Переиспользовать удалённый тег (старый клиент тихо прочитает мусор!).</li>
+                <li>Поменять <code>package</code> или имя RPC-метода (меняется gRPC path <code>/pkg.Svc/Method</code>).</li>
+                <li>Удалить или переназначить числовое значение <code>enum</code>.</li>
+              </ul>
+            </div>
+          </div>
+
+          <details class="reveal-box">
+            <summary style="cursor:pointer; font-weight:640; color:var(--text);">Разбор для собеседования: Как гарантировать в CI, что никто случайно не внесёт breaking change в <code>.proto</code>?</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> надеяться на внимательность коллег на Code Review.</p>
+              <p><strong>Ответ Senior/Staff:</strong> на Pull Request ставят автоматическую проверку <code>buf breaking --against '.git#branch=main'</code> (категория правил <code>WIRE_JSON</code> или <code>FILE</code>). Инструмент сравнивает AST-дескрипторы новой и базовой веток и блокирует merge при любом переиспользовании тега, смене типа, удалении без <code>reserved</code> или переименовании RPC-пути. Если ломающее изменение действительно необходимо, создают новый версионированный пакет <code>productsflow.order.v2</code> и ведут параллельную эксплуатацию.</p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <strong>Реальные контракты в ProductsFlow:</strong>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Contracts.Grpc/Proto/money.proto" target="_blank" rel="noopener">money.proto</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Order.Contracts/Grpc/order_customer.proto" target="_blank" rel="noopener">order_customer.proto</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Contracts/Grpc/catalog_quote.proto" target="_blank" rel="noopener">catalog_quote.proto</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Identity/src/Core/ProductsFlow.Identity.Contracts/Grpc/identity_profile.proto" target="_blank" rel="noopener">identity_profile.proto</a>
+          </div>
+        </article>
+
+        <!-- Topic 3 -->
+        <article class="topic" id="t-api-3">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 3</span>
+            <h2>Эволюция событий (Kafka / RabbitMQ), Schema Registry Wire Format и Upcasting</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Как устроен wire-формат сообщений Confluent Schema Registry, почему режимы Backward/Forward/Full диктуют разный порядок деплоя, зачем нужны Transitive-режимы, и как работает Upcasting в Event Sourcing?
+          </div>
+
+          <div class="theory-box">
+            <h4>Wire Format Schema Registry и доказательства совместимости</h4>
+            <p>
+              В отличие от синхронного REST/gRPC, события в Kafka и Event Store (Catalog) <strong>хранятся месяцами и годами</strong>.
+              Передавать полную схему внутри каждого сообщения дорого, поэтому Schema Registry вводит компактный <strong>5-байтовый бинарный заголовок</strong>:
+            </p>
+            <div class="formula">[ Byte 0: Magic Byte 0x00 ] + [ Bytes 1..4: Schema ID (uint32 big-endian) ] + [ (для Protobuf: Varint message indexes) ] + [ Payload ]</div>
+            <ul>
+              <li><strong>Как это работает в рантайме:</strong> Producer при первой отправке регистрирует схему в Registry (который отклонит регистрацию, если нарушена политика совместимости!), кэширует полученный 4-байтовый <code>Schema ID</code> и дописывает его в начало каждого сообщения. Consumer читает первые 5 байт, один раз забирает <em>writer schema</em> по ID в локальный кэш и декодирует payload в свою <em>reader schema</em> (в Avro это называется Schema Resolution).</li>
+              <li><strong>Доказательство порядка деплоя:</strong>
+                <ul>
+                  <li><strong>Backward (<code>Reader_N</code> читает <code>Writer_{N-1}</code>):</strong> если выкатить Producer с <code>v2</code> первым, старый Consumer (<code>v1</code>) получит неизвестное несовместимое событие и упадёт. Следовательно, сначала выкатываем <strong>Consumer (<code>v2</code>)</strong> — он умеет читать старые события <code>v1</code> из топика; затем Producer (<code>v2</code>).</li>
+                  <li><strong>Forward (<code>Reader_{N-1}</code> читает <code>Writer_N</code>):</strong> новый Consumer (<code>v2</code>) НЕ обязан понимать исторические события <code>v1</code>, поэтому сначала обновляем <strong>Producer (<code>v2</code>)</strong> (старые Consumer спокойно жуют <code>v2</code>), и только после вытеснения <code>v1</code> обновляем Consumer.</li>
+                  <li><strong>Full (<code>Backward ∩ Forward</code>):</strong> обе стороны понимают друг друга. Допустимы только добавление и удаление полей <em>со значением по умолчанию</em> (в Avro/JSON) или опциональных тегов (в Protobuf). Единственный режим, гарантирующий безопасный Canary и мгновенный <strong>Rollback</strong> без падения консьюмеров!</li>
+                </ul>
+              </li>
+              <li><strong>Ловушка нетранзитивности (<code>BACKWARD</code> vs <code>BACKWARD_TRANSITIVE</code>):</strong> обычный <code>BACKWARD</code> проверяет совместимость <code>v3</code> только с <code>v2</code>. Но если в Kafka retention 30 дней и в топике ещё лежат события <code>v1</code>, новый Consumer <code>v3</code> может сломаться на <code>v1</code>! Для долгоживущих топиков и compacted-топиков включают <code>FULL_TRANSITIVE</code> (проверка против <em>всех</em> версий <code>v1..v_{N-1}</code>).</li>
+            </ul>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Режим совместимости</th>
+                  <th>Что разрешено</th>
+                  <th>Порядок деплоя в K8s</th>
+                  <th>Безопасность Rollback</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Backward</strong> (по умолчанию)</td>
+                  <td>Новый код читает старые события (добавлять поля с default, удалять поля)</td>
+                  <td>Сначала <strong>Consumer</strong>, потом <strong>Producer</strong></td>
+                  <td>Опасно откатывать Consumer после деплоя Producer</td>
+                </tr>
+                <tr>
+                  <td><strong>Forward</strong></td>
+                  <td>Старый код читает новые события (удалять поля с default, добавлять поля)</td>
+                  <td>Сначала <strong>Producer</strong>, потом <strong>Consumer</strong></td>
+                  <td>Сложно перечитать старый хвост топика</td>
+                </tr>
+                <tr>
+                  <td><strong>Full / Full Transitive</strong></td>
+                  <td>Только добавлять/удалять поля со значением по умолчанию против всех версий</td>
+                  <td><strong>Любой порядок</strong> (Canary &amp; Blue-Green)</td>
+                  <td><strong>Полностью безопасный откат</strong></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout tip">
+            <div class="callout-title">Эволюция в Event Sourcing: цепочка Upcasting вместо мутации истории</div>
+            Старые события в MS SQL Event Store никогда не перезаписываются (<code>UPDATE</code> на event stream нарушает аудит и ломает проекции).
+            Вместо этого применяют 3 техники: (1) <strong>Lazy Upcasting</strong> — при чтении потока из БД сырой JSON/DTO прогоняется через конвейер чистых функций <code>ProductCreatedV1 → ProductCreatedV2 → ProductCreatedV3</code> в памяти до передачи агрегату (агрегат знает только последнюю версию схемы!); (2) <strong>Weak Schema</strong> — десериализатор подставляет дефолты для отсутствующих полей; (3) <strong>Новое событие</strong> — выпуск <code>ProductPriceChangedV2</code> с сохранением обработчика <code>Apply(V1)</code>.
+          </div>
+
+          <div class="callout danger">
+            <div class="callout-title">Цепочка отказа: Poison Pill в партиции Kafka</div>
+            Producer без Schema Registry изменил тип поля <code>amount</code> с числа на строку. Сообщение записалось в партицию #3. Consumer падает с <code>JsonException</code>, не коммитит offset, перезапускается и снова читает то же сообщение — бесконечный цикл падений (CrashLoop), партиция полностью заморожена, <code>consumer_lag</code> растёт до миллионов. Защита: Schema Registry в CI/проде + Dead Letter Topic (DLT) для невосстановимых ошибок десериализации с немедленным алертом.
+          </div>
+
+          <details class="reveal-box">
+            <summary style="cursor:pointer; font-weight:640; color:var(--text);">Разбор для собеседования: Чем отличается стратегия именования субъектов <code>TopicNameStrategy</code> от <code>RecordNameStrategy</code> в Schema Registry?</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> пытаться складывать 5 разных доменных событий (<code>OrderCreated</code>, <code>OrderPaid</code>, <code>OrderCancelled</code>) в один Kafka-топик при дефолтной <code>TopicNameStrategy</code>.</p>
+              <p><strong>Ответ Senior/Staff:</strong> по умолчанию <code>TopicNameStrategy</code> привязывает ровно 1 схему к топику (<code>&lt;topic&gt;-value</code>), поэтому запись второго типа события провалит проверку совместимости. Когда важен строгий порядок разных событий одного агрегата в одной партиции (Event-Carried State Transfer / Outbox), используют <code>RecordNameStrategy</code> (субъект = полное имя типа, например <code>productsflow.OrderPaid</code>) или <code>TopicRecordNameStrategy</code>, либо оборачивают события в полиморфный конверт Protobuf <code>oneof payload</code>.</p>
+            </div>
+          </details>
+        </article>
+
+        <!-- Topic 4 -->
+        <article class="topic" id="t-api-4">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 4</span>
+            <h2>Версионирование API, Expand-and-Contract и политика Sunset (RFC 8594)</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Почему ProductsFlow использует URI-версионирование вместо Content Negotiation, как эволюционировать API без инкремента мажорной версии, и как формально выводить старую версию из эксплуатации?
+          </div>
+
+          <div class="theory-box">
+            <h4>Сравнение стратегий версионирования публичного HTTP API</h4>
+            <div class="table-wrap" style="margin:10px 0 12px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Стратегия</th>
+                    <th>Пример</th>
+                    <th>Плюсы</th>
+                    <th>Минусы</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>URI Path (выбор ProductsFlow)</strong></td>
+                    <td><code>/api/web/v1/orders</code>, <code>/api/ios/v1/orders</code></td>
+                    <td>Прозрачно для CDN, NGINX Ingress, Prometheus-метрик, OpenAPI и логов; простое роутинг-разделение</td>
+                    <td>Формально меняет URI одного ресурса при переходе <code>v1 → v2</code></td>
+                  </tr>
+                  <tr>
+                    <td><strong>Custom Header</strong></td>
+                    <td><code>API-Version: 2026-10-01</code></td>
+                    <td>Чистые URI; удобно для date-based версионирования (подход Stripe)</td>
+                    <td>Требует <code>Vary: API-Version</code> в кэшах, неудобно тестировать ссылкой в браузере</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Content Negotiation</strong></td>
+                    <td><code>Accept: application/vnd.pf.v2+json</code></td>
+                    <td>Максимально строго по духу REST (версионируется представление, а не ресурс)</td>
+                    <td>Сложно маршрутизировать на L7-балансировщиках и анализировать в access-логах</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Query Parameter</strong></td>
+                    <td><code>/orders?api-version=2</code></td>
+                    <td>Легко добавить на существующий маршрут</td>
+                    <td>Плохо дружит с CDN-кэшированием (часто отбрасывают query string), смешивается с фильтрами</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <ul>
+              <li><strong>Паттерн Expand-and-Contract (Parallel Change):</strong> мажорная версия <code>v2</code> — крайняя мера, потому что удваивает стоимость поддержки. Большинство изменений делают эволюционно в рамках <code>v1</code> за 3 фазы: (1) <em>Expand</em> — добавить новое поле/структуру рядом со старым (сервер заполняет оба при чтении и принимает оба при записи); (2) <em>Migrate</em> — обновить клиентов и отслеживать метрики использования старого поля; (3) <em>Contract</em> — удалить старое поле, когда трафик упадёт до нуля.</li>
+              <li><strong>Жизненный цикл вывода версии (RFC 8594 &amp; RFC 9745):</strong> мобильные приложения в App Store обновляются пользователями неделями и месяцами. Перед отключением <code>v1</code> сервер начинает отдавать стандартизированные заголовки <code>Deprecation: @1780272000</code> (Unix timestamp или <code>true</code>), <code>Sunset: Wed, 01 Oct 2027 00:00:00 GMT</code> и <code>Link: &lt;https://api.productsflow.dev/api/ios/v2/orders&gt;; rel="successor-version"</code>, а в Grafana отслеживается доля запросов на <code>v1</code> и версиям клиентов (<code>User-Agent</code>).</li>
+            </ul>
+          </div>
+
+          <div class="callout warn">
+            <div class="callout-title">Цепочка отказа: «косметический рефакторинг» поля в <code>v1</code></div>
+            Разработчик переименовал поле <code>totalAmount</code> в <code>total_minor</code> в <code>/api/ios/v1/checkout</code> без создания <code>v2</code> и без фазы Expand. Web-фронтенд обновили в том же релизе, а iOS-приложение на руках у 40% покупателей в App Store ждёт <code>totalAmount</code>. Итог: мгновенный обвал конверсии на iOS на 3–7 дней (пока Apple ревьюит экстренный хотфикс и пользователи обновят приложение).
+          </div>
+
+          <details class="reveal-box">
+            <summary style="cursor:pointer; font-weight:640; color:var(--text);">Разбор для собеседования: Зачем в ProductsFlow разделены префиксы <code>/api/web/v1</code> и <code>/api/ios/v1</code>, если бизнес-домен один?</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> считать это дублированием кода и предлагать слить в единый <code>/api/v1</code>.</p>
+              <p><strong>Ответ Senior/Staff:</strong> у Web и iOS фундаментально разные модели безопасности и жизненные циклы релизов: Web использует BFF-сессию в <code>__Host-</code> cookie + CSRF/Origin защиту и обновляется мгновенно при деплое; iOS использует нативный Bearer-токен (PKCE + Keychain, <code>WWW-Authenticate: Bearer</code> при <code>401</code>) и имеет длинный хвост старых сборок. Раздельные префиксы позволяют независимо применять middleware безопасности, квоты Rate Limiter, политики Sunset и метрики SLO, при этом сами обработчики остаются общими.</p>
+            </div>
+          </details>
+        </article>
+
+        <!-- Topic 5 -->
+        <article class="topic" id="t-api-5">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 5</span>
+            <h2>Матрица выбора протокола: REST vs gRPC vs GraphQL (DataLoader / Complexity) vs SSE / WebSockets</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Когда оправдан GraphQL, как DataLoader решает проблему N+1, какие DoS-атаки уникальны для GraphQL, и чем Server-Sent Events (SSE) лучше WebSockets для статусов заказа?
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Протокол</th>
+                  <th>Транспорт и кэш</th>
+                  <th>Идеальный сценарий</th>
+                  <th>Где НЕ стоит применять</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>REST + JSON</strong></td>
+                  <td>HTTP/1.1–3, нативный CDN / <code>ETag</code></td>
+                  <td>Публичные API (<code>Storefront</code>), веб/мобильные клиенты, партнёрские интеграции</td>
+                  <td>Высокочастотный межсервисный трафик с жёстким бюджетом CPU/латентности</td>
+                </tr>
+                <tr>
+                  <td><strong>gRPC (HTTP/2 + Protobuf)</strong></td>
+                  <td>HTTP/2, бинарный, плохое HTTP-кэширование</td>
+                  <td>Внутренний service-to-service (<code>Storefront → Order → Catalog</code>), строгие контракты, deadlines, streaming</td>
+                  <td>Прямые вызовы из браузера (нужен gRPC-Web proxy) и публичные кэшируемые API</td>
+                </tr>
+                <tr>
+                  <td><strong>GraphQL</strong></td>
+                  <td>Обычно <code>POST /graphql</code> (ломает CDN-кэш по умолчанию)</td>
+                  <td>Сложные связанные графы данных с множеством разных UI-экранов (убирает over/under-fetching)</td>
+                  <td>Простой CRUD/Checkout, загрузка файлов, без DataLoader и анализатора сложности</td>
+                </tr>
+                <tr>
+                  <td><strong>SSE (Server-Sent Events)</strong></td>
+                  <td>Однонаправленный HTTP/2 (<code>text/event-stream</code>)</td>
+                  <td>Серверные пуши: статус заказа, лента событий, стрим токенов LLM. Встроенный reconnect + <code>Last-Event-ID</code></td>
+                  <td>Двусторонний бинарный low-latency обмен (игры, звонки, коллаборативный редактор)</td>
+                </tr>
+                <tr>
+                  <td><strong>WebSockets</strong></td>
+                  <td><code>HTTP 101 Upgrade</code> → stateful full-duplex TCP</td>
+                  <td>Двусторонний чат, биржевые стаканы, real-time игры (SignalR)</td>
+                  <td>Обычные уведомления (сложнее балансировать, нужен sticky/backplane, не мультиплексируется в HTTP/2)</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="theory-box">
+            <h4>Инженерные ловушки GraphQL: проблема N+1 (DataLoader) и защита от Query DoS</h4>
+            <ul>
+              <li><strong>Проблема N+1 и механика DataLoader:</strong> при запросе <code>{ orders(first: 50) { id items { product { title } } } }</code> наивный резолвер поля <code>product</code> выполнит 1 запрос за заказами + 50×K отдельных запросов в БД/gRPC за каждым товаром. <strong>DataLoader</strong> (создаётся строго <em>per-request</em>, чтобы не смешать кэш разных пользователей!) собирает все запрошенные <code>productId</code> в рамках одного шага выполнения (batching) и превращает сотни вызовов в один батч-запрос <code>GetProductsByIds(ids)</code>, дополнительно дедуплицируя повторяющиеся ID в кэше запроса.</li>
+              <li><strong>Уникальные DoS-векторы GraphQL и обязательная защита:</strong>
+                <ul>
+                  <li><em>Циклические глубокие запросы:</em> <code>product { category { products { category { ... } } } }</code> → закрывается правилом <strong>Max Query Depth</strong> (например, глубина ≤ 6).</li>
+                  <li><em>Alias / Batch Amplification:</em> клиент отправляет один валидный по глубине запрос с 500 алиасами <code>q1: search(...) q2: search(...)</code> → закрывается <strong>Query Cost / Complexity Analysis</strong> (каждому полю и множителю списка <code>first: N</code> назначается вес; запрос с суммарной стоимостью выше лимита отклоняется <em>до выполнения</em>) и лимитом алиасов.</li>
+                  <li><em>Persisted Queries (APQ / Allowlist):</em> в продакшене отключают <code>Introspection</code> и принимают только заранее зарегистрированные SHA-256 хеши запросов, возвращая предсказуемость и кэширование через <code>GET</code>.</li>
+                </ul>
+              </li>
+            </ul>
+          </div>
+
+          <div class="callout danger">
+            <div class="callout-title">Цепочка отказа: «тихий» GraphQL без лимита сложности и с глобальным DataLoader</div>
+            Два классических продакшен-инцидента GraphQL: (1) один запрос злоумышленника с 10 уровнями вложенности и <code>first: 100</code> на каждом уровне порождает экспоненциальный веер обращений к <code>Catalog</code> и роняет кластер при 1 RPS (в обход обычного HTTP Rate Limiter!); (2) регистрация DataLoader как <code>Singleton</code> вместо <code>Scoped</code> вызывает утечку кэшированных приватных заказов пользователя А пользователю Б.
+          </div>
+
+          <details class="reveal-box">
+            <summary style="cursor:pointer; font-weight:640; color:var(--text);">Разбор для собеседования: Почему для отслеживания статуса заказа в <code>Storefront</code> лучше выбрать SSE, чем WebSockets?</summary>
+            <div class="reveal-body">
+              <p><strong>Ловушка:</strong> выбирать WebSockets для любого real-time обновления по инерции.</p>
+              <p><strong>Ответ Senior/Staff:</strong> обновление статуса заказа — строго однонаправленный поток (сервер → клиент). <strong>SSE</strong> работает поверх обычного HTTP/2 (мультиплексируется в существующем соединении без лишних TCP-сокетов и без лимита 6 соединений HTTP/1.1), прозрачно проходит через корпоративные прокси и NGINX Ingress, использует стандартные cookies/заголовки аутентификации и имеет встроенный в браузерный <code>EventSource</code> автоматический реконнект с передачей <code>Last-Event-ID</code> для дочитки пропущенных событий. WebSockets оправдан только когда клиент сам интенсивно шлёт поток сообщений серверу с минимальной задержкой.</p>
+            </div>
+          </details>
+        </article>
+
+        <div class="chapter-footer"></div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

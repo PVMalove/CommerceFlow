@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Live-coding: 10 SQL-задач и 8 системных C#-задач — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="livecoding-sql-csharp">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">Live-coding SQL &amp; C#</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Тренажёр Live-coding · PostgreSQL 18 + C# 13 / .NET 10</div>
+          <h1>Live-coding на собеседовании: 10 боевых SQL-задач и 8 системных C#-задач</h1>
+          <p class="hero-lead">
+            Не олимпиадные графы, а реальные задачи, которые просят написать вживую на Middle+/Senior .NET-интервью:
+            оконные функции SQL, CTE, <code>EXPLAIN ANALYZE</code>, <code>SKIP LOCKED</code>, потокобезопасный <code>LRU Cache</code>,
+            <code>Sliding Window Rate Limiter</code>, <code>Single-Flight</code>, <code>Bounded Channel</code> и <code>Consistent Hash Ring</code>.
+          </p>
+          <div class="toc">
+            <a href="#sql-tasks">10 боевых SQL-задач</a>
+            <a href="#csharp-tasks">8 системных C#-задач</a>
+          </div>
+        </section>
+
+        <h2 id="sql-tasks">Часть 1. 10 боевых SQL-задач (PostgreSQL)</h2>
+        <p class="muted">Дана схема: <code>orders(id, user_id, category_id, total_kopecks, status, created_at)</code> и <code>stocks(product_id, available, reserved)</code>. Сначала напишите запрос сами, потом раскройте решение.</p>
+
+        <div class="reveal-box">
+          <span class="pill">SQL #1 · Оконные функции</span>
+          <h3>Найти топ-3 самых дорогих заказа в каждой категории (<code>ROW_NUMBER</code> vs <code>DENSE_RANK</code>)</h3>
+          <details class="reveal-details"><summary>Показать решение и разбор</summary>
+            <div class="reveal-body">
+              <div class="code-block"><div class="code-header"><span>PostgreSQL</span><button type="button" class="copy-btn">Копировать</button></div>
+              <pre><code>WITH ranked AS (
+    SELECT id, category_id, total_kopecks,
+           ROW_NUMBER() OVER (PARTITION BY category_id ORDER BY total_kopecks DESC, id DESC) AS rn
+    FROM orders
+    WHERE status = 'Completed'
+)
+SELECT id, category_id, total_kopecks FROM ranked WHERE rn &lt;= 3;</code></pre></div>
+              <p><strong>Разница на собеседовании:</strong> <code>ROW_NUMBER()</code> вернёт строго 3 строки (даже при равных суммах — поэтому нужен tie-breaker <code>id DESC</code>); <code>DENSE_RANK()</code> вернёт все заказы с 3 лучшими уникальными суммами; <code>RANK()</code> делает пропуск номера (1, 1, 3).</p>
+            </div>
+          </details>
+        </div>
+
+        <div class="reveal-box">
+          <span class="pill">SQL #2 · LAG / LEAD</span>
+          <h3>Посчитать время между текущим и предыдущим заказом каждого покупателя</h3>
+          <details class="reveal-details"><summary>Показать решение и разбор</summary>
+            <div class="reveal-body">
+              <div class="code-block"><div class="code-header"><span>PostgreSQL</span><button type="button" class="copy-btn">Копировать</button></div>
+              <pre><code>SELECT id, user_id, created_at,
+       created_at - LAG(created_at) OVER (PARTITION BY user_id ORDER BY created_at, id) AS since_prev_order
+FROM orders;</code></pre></div>
+              <p><code>LAG()</code> за 1 проход по отсортированному окну берёт предыдущую строку без дорогого self-JOIN!</p>
+            </div>
+          </details>
+        </div>
+
+        <div class="reveal-box">
+          <span class="pill">SQL #3 · Running Total / Sliding Window</span>
+          <h3>Выручка по дням + нарастающий итог + скользящее среднее за 7 дней</h3>
+          <details class="reveal-details"><summary>Показать решение и разбор</summary>
+            <div class="reveal-body">
+              <div class="code-block"><div class="code-header"><span>PostgreSQL</span><button type="button" class="copy-btn">Копировать</button></div>
+              <pre><code>WITH daily AS (
+    SELECT date_trunc('day', created_at) AS day, SUM(total_kopecks) AS rev
+    FROM orders WHERE status = 'Completed'
+    GROUP BY 1
+)
+SELECT day, rev,
+       SUM(rev) OVER (ORDER BY day) AS running_total,
+       AVG(rev) OVER (ORDER BY day RANGE BETWEEN INTERVAL '6 days' PRECEDING AND CURRENT ROW) AS avg_7d
+FROM daily ORDER BY day;</code></pre></div>
+              <p><strong>Подвох интервьюера:</strong> используйте <code>RANGE BETWEEN INTERVAL '6 days'</code> (по датам!), а не <code>ROWS BETWEEN 6 PRECEDING</code>, если в какие-то дни не было заказов!</p>
+            </div>
+          </details>
+        </div>
+
+        <div class="reveal-box">
+          <span class="pill">SQL #4 · Дедупликация</span>
+          <h3>Удалить дубликаты по <code>(user_id, key)</code>, оставив самую свежую запись</h3>
+          <details class="reveal-details"><summary>Показать решение и разбор</summary>
+            <div class="reveal-body">
+              <div class="code-block"><div class="code-header"><span>PostgreSQL</span><button type="button" class="copy-btn">Копировать</button></div>
+              <pre><code>WITH dupes AS (
+    SELECT ctid,
+           ROW_NUMBER() OVER (PARTITION BY user_id, key ORDER BY created_at DESC, id DESC) AS rn
+    FROM idempotency_keys
+)
+DELETE FROM idempotency_keys
+WHERE ctid IN (SELECT ctid FROM dupes WHERE rn &gt; 1);</code></pre></div>
+              <p>Использование <code>ctid</code> работает даже если в таблице нет уникального PK, после чего вешаем <code>CREATE UNIQUE INDEX CONCURRENTLY</code>!</p>
+            </div>
+          </details>
+        </div>
+
+        <div class="reveal-box">
+          <span class="pill">SQL #5 · Concurrency &amp; Anti-Oversell</span>
+          <h3>Атомарно зарезервировать сток и сразу вернуть новый остаток (<code>UPDATE ... RETURNING</code>)</h3>
+          <details class="reveal-details"><summary>Показать решение и разбор</summary>
+            <div class="reveal-body">
+              <div class="code-block"><div class="code-header"><span>PostgreSQL</span><button type="button" class="copy-btn">Копировать</button></div>
+              <pre><code>UPDATE stocks
+SET available = available - @qty,
+    reserved  = reserved  + @qty
+WHERE product_id = @productId
+  AND available &gt;= @qty
+RETURNING available, reserved;</code></pre></div>
+              <p>0 строк в ответе = товара недостаточно. Полностью исключает Lost Update даже на <code>Read Committed</code>.</p>
+            </div>
+          </details>
+        </div>
+
+        <div class="reveal-box">
+          <span class="pill">SQL #6 · Рекурсивный CTE</span>
+          <h3>Выбрать всё поддерево категорий товаров начиная с корневой <code>category_id = @rootId</code></h3>
+          <details class="reveal-details"><summary>Показать решение и разбор</summary>
+            <div class="reveal-body">
+              <div class="code-block"><div class="code-header"><span>PostgreSQL</span><button type="button" class="copy-btn">Копировать</button></div>
+              <pre><code>WITH RECURSIVE tree AS (
+    SELECT id, parent_id, name, 0 AS depth
+    FROM categories WHERE id = @rootId
+    UNION ALL
+    SELECT c.id, c.parent_id, c.name, t.depth + 1
+    FROM categories c
+    JOIN tree t ON c.parent_id = t.id
+    WHERE t.depth &lt; 10 -- защита от циклов в графе!
+)
+SELECT * FROM tree;</code></pre></div>
+            </div>
+          </details>
+        </div>
+
+        <div class="reveal-box">
+          <span class="pill">SQL #7 · Anti-Join</span>
+          <h3>Найти покупателей, у которых НЕ БЫЛО ни одного завершённого заказа за последние 30 дней</h3>
+          <details class="reveal-details"><summary>Показать решение и разбор</summary>
+            <div class="reveal-body">
+              <div class="code-block"><div class="code-header"><span>PostgreSQL — NOT EXISTS (безопаснее NOT IN с NULL!)</span><button type="button" class="copy-btn">Копировать</button></div>
+              <pre><code>SELECT u.id
+FROM users u
+WHERE NOT EXISTS (
+    SELECT 1 FROM orders o
+    WHERE o.user_id = u.id
+      AND o.status = 'Completed'
+      AND o.created_at &gt;= now() - INTERVAL '30 days'
+);</code></pre></div>
+              <p><strong>Ловушка <code>NOT IN</code>:</strong> если в подзапросе попадётся хотя бы один <code>NULL</code>, весь <code>NOT IN</code> вернёт 0 строк из-за трёхзначной логики SQL (<code>UNKNOWN</code>)! Всегда используйте <code>NOT EXISTS</code>.</p>
+            </div>
+          </details>
+        </div>
+
+        <div class="reveal-box">
+          <span class="pill">SQL #8 · Условная агрегация (FILTER)</span>
+          <h3>За один проход по таблице посчитать: всего заказов, оплаченных, отменённых и конверсию %</h3>
+          <details class="reveal-details"><summary>Показать решение и разбор</summary>
+            <div class="reveal-body">
+              <div class="code-block"><div class="code-header"><span>PostgreSQL FILTER (WHERE ...)</span><button type="button" class="copy-btn">Копировать</button></div>
+              <pre><code>SELECT
+    COUNT(*) AS total,
+    COUNT(*) FILTER (WHERE status = 'Completed') AS completed,
+    COUNT(*) FILTER (WHERE status = 'Cancelled') AS cancelled,
+    ROUND(100.0 * COUNT(*) FILTER (WHERE status = 'Completed') / NULLIF(COUNT(*), 0), 2) AS conversion_pct
+FROM orders;</code></pre></div>
+              <p><code>NULLIF(COUNT(*), 0)</code> защищает от деления на ноль на пустой таблице!</p>
+            </div>
+          </details>
+        </div>
+
+        <div class="reveal-box">
+          <span class="pill">SQL #9 · Чтение EXPLAIN (ANALYZE, BUFFERS)</span>
+          <h3>Запрос <code>WHERE LOWER(email) = 'a@b.com'</code> делает <code>Seq Scan</code>, хотя индекс на <code>email</code> есть. Как починить?</h3>
+          <details class="reveal-details"><summary>Показать решение и разбор</summary>
+            <div class="reveal-body">
+              <p>Функция <code>LOWER(email)</code> делает предикат <strong>non-SARGable</strong> — обычный B-Tree по <code>email</code> не используется! Решения: (1) функциональный индекс <code>CREATE INDEX CONCURRENTLY idx_users_email_lower ON users (LOWER(email))</code>, либо (2) нормализовать email в нижний регистр при записи / использовать тип <code>citext</code>.</p>
+            </div>
+          </details>
+        </div>
+
+        <div class="reveal-box">
+          <span class="pill">SQL #10 · Lock-Free Queue Claim</span>
+          <h3>Атомарно захватить 50 задач из очереди в статус <code>processing</code> с выставлением lease на 30 секунд</h3>
+          <details class="reveal-details"><summary>Показать решение и разбор</summary>
+            <div class="reveal-body">
+              <div class="code-block"><div class="code-header"><span>PostgreSQL CTE + SKIP LOCKED + RETURNING</span><button type="button" class="copy-btn">Копировать</button></div>
+              <pre><code>WITH batch AS (
+    SELECT id FROM outbox_messages
+    WHERE published_at IS NULL AND (locked_until IS NULL OR locked_until &lt; now())
+    ORDER BY id LIMIT 50
+    FOR UPDATE SKIP LOCKED
+)
+UPDATE outbox_messages o
+SET locked_until = now() + INTERVAL '30 seconds', attempts = attempts + 1
+FROM batch WHERE o.id = batch.id
+RETURNING o.id, o.event_type, o.payload, o.trace_parent;</code></pre></div>
+            </div>
+          </details>
+        </div>
+
+        <!-- ==================== PART 2: C# LIVE-CODING ==================== -->
+        <h2 id="csharp-tasks">Часть 2. 8 системных C# 13 / .NET 10 Live-coding задач</h2>
+
+        <div class="reveal-box">
+          <span class="pill pill-blue">C# #1 · Data Structures + Concurrency</span>
+          <h3>Написать потокобезопасный <code>LruCache&lt;TKey, TValue&gt;</code> с <code>O(1)</code> Get и Put</h3>
+          <details class="reveal-details"><summary>Показать эталонное решение (Dictionary + LinkedList + C# 13 Lock)</summary>
+            <div class="reveal-body">
+              <div class="code-block"><div class="code-header"><span>LruCache.cs</span><button type="button" class="copy-btn">Копировать</button></div>
+              <pre><code>public sealed class LruCache&lt;TKey, TValue&gt;(int capacity) where TKey : notnull
+{
+    private readonly Lock sync = new();
+    private readonly Dictionary&lt;TKey, LinkedListNode&lt;(TKey Key, TValue Value)&gt;&gt; map = new(capacity);
+    private readonly LinkedList&lt;(TKey Key, TValue Value)&gt; lru = new();
+
+    public bool TryGet(TKey key, out TValue value)
+    {
+        lock (sync)
+        {
+            if (!map.TryGetValue(key, out var node)) { value = default!; return false; }
+            lru.Remove(node);
+            lru.AddFirst(node);
+            value = node.Value.Value;
+            return true;
+        }
+    }
+
+    public void Put(TKey key, TValue value)
+    {
+        lock (sync)
+        {
+            if (map.TryGetValue(key, out var existing))
+            {
+                existing.Value = (key, value);
+                lru.Remove(existing);
+                lru.AddFirst(existing);
+                return;
+            }
+            if (map.Count &gt;= capacity &amp;&amp; lru.Last is { } victim)
+            {
+                lru.RemoveLast();
+                map.Remove(victim.Value.Key);
+            }
+            var node = lru.AddFirst((key, value));
+            map[key] = node;
+        }
+    }
+}</code></pre></div>
+            </div>
+          </details>
+        </div>
+
+        <div class="reveal-box">
+          <span class="pill pill-blue">C# #2 · Highload Resilience</span>
+          <h3>Написать <code>SlidingWindowRateLimiter</code> (N запросов за окно T) на <code>TimeProvider</code></h3>
+          <details class="reveal-details"><summary>Показать эталонное решение</summary>
+            <div class="reveal-body">
+              <div class="code-block"><div class="code-header"><span>SlidingWindowRateLimiter.cs</span><button type="button" class="copy-btn">Копировать</button></div>
+              <pre><code>public sealed class SlidingWindowRateLimiter(int limit, TimeSpan window, TimeProvider? clock = null)
+{
+    private readonly TimeProvider time = clock ?? TimeProvider.System;
+    private readonly Lock sync = new();
+    private readonly Queue&lt;long&gt; timestamps = new();
+
+    public bool TryAcquire()
+    {
+        var now = time.GetTimestamp();
+        lock (sync)
+        {
+            while (timestamps.Count &gt; 0 &amp;&amp; time.GetElapsedTime(timestamps.Peek(), now) &gt;= window)
+                timestamps.Dequeue();
+
+            if (timestamps.Count &gt;= limit) return false;
+            timestamps.Enqueue(now); // Монотонные тики — устойчивы к NTP Clock Skew!
+            return true;
+        }
+    }
+}</code></pre></div>
+            </div>
+          </details>
+        </div>
+
+        <div class="reveal-box">
+          <span class="pill pill-blue">C# #3 · Concurrency / Cache Stampede</span>
+          <h3>Написать асинхронный <code>SingleFlight&lt;TKey, TValue&gt;</code> (Request Coalescing)</h3>
+          <details class="reveal-details"><summary>Показать эталонное решение</summary>
+            <div class="reveal-body">
+              <div class="code-block"><div class="code-header"><span>SingleFlight.cs (как в RedisBffPublicCache.cs)</span><button type="button" class="copy-btn">Копировать</button></div>
+              <pre><code>public sealed class SingleFlight&lt;TKey, TValue&gt; where TKey : notnull
+{
+    private readonly ConcurrentDictionary&lt;TKey, Lazy&lt;Task&lt;TValue&gt;&gt;&gt; inflight = new();
+
+    public async Task&lt;TValue&gt; ExecuteAsync(TKey key, Func&lt;Task&lt;TValue&gt;&gt; factory)
+    {
+        var lazy = inflight.GetOrAdd(key,
+            _ =&gt; new Lazy&lt;Task&lt;TValue&gt;&gt;(factory, LazyThreadSafetyMode.ExecutionAndPublication));
+        try { return await lazy.Value; }
+        finally { inflight.TryRemove(new KeyValuePair&lt;TKey, Lazy&lt;Task&lt;TValue&gt;&gt;&gt;(key, lazy)); }
+    }
+}</code></pre></div>
+            </div>
+          </details>
+        </div>
+
+        <div class="reveal-box">
+          <span class="pill pill-blue">C# #4 · Channels &amp; Backpressure</span>
+          <h3>Реализовать Producer/Consumer конвейер с ограничением памяти (<code>Channel.CreateBounded</code>) и 4 воркерами</h3>
+          <details class="reveal-details"><summary>Показать эталонное решение</summary>
+            <div class="reveal-body">
+              <div class="code-block"><div class="code-header"><span>BoundedPipeline.cs</span><button type="button" class="copy-btn">Копировать</button></div>
+              <pre><code>var channel = Channel.CreateBounded&lt;WorkItem&gt;(new BoundedChannelOptions(1000)
+{
+    FullMode = BoundedChannelFullMode.Wait,
+    SingleWriter = true
+});
+
+var workers = Enumerable.Range(0, 4).Select(_ =&gt; Task.Run(async () =&gt;
+{
+    await foreach (var item in channel.Reader.ReadAllAsync(ct))
+        await ProcessAsync(item, ct);
+}, ct)).ToArray();
+
+// По окончании продюсера: channel.Writer.Complete(); await Task.WhenAll(workers);</code></pre></div>
+            </div>
+          </details>
+        </div>
+
+        <div class="reveal-box">
+          <span class="pill pill-blue">C# #5 · Resilience</span>
+          <h3>Написать <code>RetryWithFullJitterAsync</code> с отменой <code>CancellationToken</code></h3>
+          <details class="reveal-details"><summary>Показать эталонное решение</summary>
+            <div class="reveal-body">
+              <div class="code-block"><div class="code-header"><span>RetryHelper.cs</span><button type="button" class="copy-btn">Копировать</button></div>
+              <pre><code>public static async Task&lt;T&gt; RetryWithFullJitterAsync&lt;T&gt;(
+    Func&lt;CancellationToken, Task&lt;T&gt;&gt; action,
+    int maxAttempts, TimeSpan baseDelay, TimeSpan maxDelay, CancellationToken ct)
+{
+    for (var attempt = 1; ; attempt++)
+    {
+        try { return await action(ct); }
+        catch (Exception) when (attempt &lt; maxAttempts &amp;&amp; !ct.IsCancellationRequested)
+        {
+            var capMs = Math.Min(maxDelay.TotalMilliseconds, baseDelay.TotalMilliseconds * Math.Pow(2, attempt - 1));
+            var jitterMs = Random.Shared.NextDouble() * capMs; // Full Jitter против синхронной волны!
+            await Task.Delay(TimeSpan.FromMilliseconds(jitterMs), ct);
+        }
+    }
+}</code></pre></div>
+            </div>
+          </details>
+        </div>
+
+        <div class="reveal-box">
+          <span class="pill pill-blue">C# #6 · Async Bulkhead</span>
+          <h3>Написать <code>AsyncBulkhead</code> (ограничение параллелизма + быстрый отказ при переполнении очереди)</h3>
+          <details class="reveal-details"><summary>Показать эталонное решение</summary>
+            <div class="reveal-body">
+              <div class="code-block"><div class="code-header"><span>AsyncBulkhead.cs (аналог BffConcurrencyLimiter)</span><button type="button" class="copy-btn">Копировать</button></div>
+              <pre><code>public sealed class AsyncBulkhead(int maxConcurrency) : IDisposable
+{
+    private readonly SemaphoreSlim semaphore = new(maxConcurrency, maxConcurrency);
+
+    public async Task&lt;T&gt; ExecuteAsync&lt;T&gt;(Func&lt;CancellationToken, Task&lt;T&gt;&gt; op, TimeSpan waitTimeout, CancellationToken ct)
+    {
+        if (!await semaphore.WaitAsync(waitTimeout, ct))
+            throw new InvalidOperationException("Bulkhead rejected: concurrency limit reached.");
+        try { return await op(ct); }
+        finally { semaphore.Release(); }
+    }
+    public void Dispose() =&gt; semaphore.Dispose();
+}</code></pre></div>
+            </div>
+          </details>
+        </div>
+
+        <div class="reveal-box">
+          <span class="pill pill-blue">C# #7 · Token Bucket</span>
+          <h3>Реализовать алгоритм <code>TokenBucket</code> (burst = B, пополнение R токенов/сек)</h3>
+          <details class="reveal-details"><summary>Показать эталонное решение</summary>
+            <div class="reveal-body">
+              <div class="code-block"><div class="code-header"><span>TokenBucket.cs</span><button type="button" class="copy-btn">Копировать</button></div>
+              <pre><code>public sealed class TokenBucket(double capacity, double refillPerSecond, TimeProvider? clock = null)
+{
+    private readonly TimeProvider time = clock ?? TimeProvider.System;
+    private readonly Lock sync = new();
+    private double tokens = capacity;
+    private long lastTick = (clock ?? TimeProvider.System).GetTimestamp();
+
+    public bool TryConsume(double cost = 1.0)
+    {
+        lock (sync)
+        {
+            var now = time.GetTimestamp();
+            var elapsedSec = time.GetElapsedTime(lastTick, now).TotalSeconds;
+            tokens = Math.Min(capacity, tokens + elapsedSec * refillPerSecond);
+            lastTick = now;
+            if (tokens &lt; cost) return false;
+            tokens -= cost;
+            return true;
+        }
+    }
+}</code></pre></div>
+            </div>
+          </details>
+        </div>
+
+        <div class="reveal-box">
+          <span class="pill pill-blue">C# #8 · Distributed Systems</span>
+          <h3>Реализовать <code>ConsistentHashRing</code> с виртуальными нодами за <code>O(log N)</code></h3>
+          <details class="reveal-details"><summary>Показать эталонное решение</summary>
+            <div class="reveal-body">
+              <div class="code-block"><div class="code-header"><span>ConsistentHashRing.cs</span><button type="button" class="copy-btn">Копировать</button></div>
+              <pre><code>public sealed class ConsistentHashRing(int virtualNodes = 100)
+{
+    private readonly SortedList&lt;uint, string&gt; ring = new();
+
+    public void AddNode(string node)
+    {
+        for (var i = 0; i &lt; virtualNodes; i++)
+            ring[Hash($"{node}#{i}")] = node;
+    }
+
+    public string GetNode(string key)
+    {
+        var h = Hash(key);
+        var keys = ring.Keys; // O(log N) бинарный поиск первого узла по часовой стрелке!
+        int lo = 0, hi = keys.Count - 1;
+        while (lo &lt;= hi)
+        {
+            int mid = lo + ((hi - lo) &gt;&gt; 1);
+            if (keys[mid] &lt; h) lo = mid + 1; else hi = mid - 1;
+        }
+        return ring.Values[lo &lt; keys.Count ? lo : 0];
+    }
+
+    private static uint Hash(string s) =&gt;
+        BitConverter.ToUInt32(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(s)));
+}</code></pre></div>
+            </div>
+          </details>
+        </div>
+
+        <div class="chapter-footer"></div>
+      </div>
+    </main>
+  </div>
+  <script src="assets/app.js"></script>
+</body>
+</html>

@@ -3,26 +3,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ProductsFlow Academy — Архитектура и Highload на .NET 10</title>
+  <meta name="color-scheme" content="dark light" />
+  <title>ProductsFlow — Архитектура и Highload на .NET 10</title>
   <link rel="stylesheet" href="assets/styles.css" />
 </head>
 <body data-page="index">
   <header class="topbar">
-    <div style="display:flex;align-items:center;gap:10px;">
-      <button type="button" class="btn menu-toggle" id="menuToggle">☰ Меню</button>
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
       <a class="brand" href="index.html">
         <span class="brand-logo">PF</span>
-        <span>ProductsFlow Academy</span>
+        <span>ProductsFlow</span>
         <span class="brand-sub">.NET 10 Highload</span>
       </a>
     </div>
     <div class="topbar-actions">
       <div class="search-box">
-        <span class="search-icon">⌕</span>
-        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по темам (Ctrl+K)..." autocomplete="off" />
-        <div class="search-results" id="searchResults"></div>
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
       </div>
-      <button type="button" class="btn" id="themeToggle">◐ Тема</button>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
     </div>
   </header>
 
@@ -31,22 +30,24 @@
       <nav id="sidebarNav"></nav>
     </aside>
 
-    <main class="main">
+    <main class="main" id="main-content">
       <div class="content">
         <section class="hero">
-          <div class="hero-eyebrow">Учебный портал по реальной кодовой базе · GitHub Pages</div>
+          <div class="hero-eyebrow">Инженерный справочник по кодовой базе · GitHub Pages</div>
           <h1>ProductsFlow: Highload-микросервисы на .NET 10 от теории до продакшена</h1>
-          <p class="muted" style="font-size:16px;margin-bottom:16px;">
-            Полный учебник по всем архитектурным решениям, паттернам и инженерным практикам проекта <strong>ProductsFlow</strong>:
+          <p class="hero-lead">
+            Технический разбор всех архитектурных решений и практик проекта <strong>ProductsFlow</strong>:
             Clean Architecture, DDD, CQRS без MediatR, Event Sourcing, Polyglot Persistence, Transactional Outbox/Inbox,
-            распределённые саги MassTransit, Storefront API (Web OIDC PKCE + iOS Bearer), gRPC Rich Errors, Keycloak Token Exchange V2,
-            highload-рефакторинг P0–P4, Kubernetes/Helm/ArgoCD, OpenTelemetry и тестирование с Testcontainers.
+            распределённые саги MassTransit, Storefront API (Web OIDC PKCE и iOS Bearer), gRPC Rich Errors, Keycloak Token Exchange V2,
+            highload-рефакторинг P0–P4, Kubernetes/Helm/ArgoCD, OpenTelemetry, Testcontainers и трек подготовки к собеседованиям.
           </p>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;">
-            <a class="btn btn-primary" href="architecture.html">Начать обучение →</a>
-            <a class="btn" href="storefront-auth.html">Storefront &amp; gRPC</a>
-            <a class="btn" href="highload-p0-p4.html">Highload P0–P4</a>
-            <a class="btn" href="testing-practice.html#quiz">Пройти квиз (10 вопросов)</a>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="csharp-fundamentals.html">Начать с C# (Глава 02) →</a>
+            <a class="btn" href="study-plan-14days.html">План за 14 дней</a>
+            <a class="btn" href="interview-simulator.html">Симулятор 45 мин</a>
+            <a class="btn" href="sd-calculator.html">Калькулятор SD</a>
+            <a class="btn" href="saga-visualizer.html">Визуализатор Saga</a>
+            <a class="btn" href="interview-cheatsheet.html">Шпаргалка 30 мин</a>
           </div>
         </section>
 
@@ -186,7 +187,8 @@
             <path class="svg-line-accent" d="M 405 84 L 473 58" marker-end="url(#arr-blue)" />
             <path class="svg-line-accent" d="M 405 110 L 473 148" marker-end="url(#arr-blue)" />
             <path class="svg-line-accent" d="M 405 136 L 473 236" marker-end="url(#arr-blue)" />
-            <text class="svg-muted" x="438" y="88" text-anchor="middle" font-size="10" font-weight="700">gRPC h2c</text>
+            <rect class="svg-box" x="411" y="24" width="58" height="20" />
+            <text class="svg-muted" x="440" y="38" text-anchor="middle" font-size="9.5" font-weight="700">gRPC h2c</text>
 
             <path class="svg-line-green" d="M 567 112 L 567 96" marker-end="url(#arr-green)" />
             <path class="svg-line" d="M 660 58 L 718 85" marker-end="url(#arr)" />
@@ -195,6 +197,24 @@
             <path class="svg-line-green" d="M 660 154 L 718 198" marker-end="url(#arr-green)" />
             <path class="svg-line-green" d="M 660 328 L 718 228" marker-end="url(#arr-green)" />
           </svg>
+        </div>
+
+        <div class="theory-box">
+          <h4>Сквозной путь одного запроса Checkout и 5 фундаментальных принципов платформы</h4>
+          <p>
+            Чтобы понять, как все части ProductsFlow работают как единый механизм, проследите путь нажатия кнопки «Оформить заказ» (<code>POST /api/web/v1/orders/checkout</code>):
+            <strong>(1)</strong> NGINX Ingress передаёт реальный IP через <code>X-Forwarded-For</code> в <code>Storefront</code>;
+            <strong>(2)</strong> <code>Storefront</code> проверяет <code>Origin</code>, <code>X-CSRF-Token</code>, расшифровывает сессию <code>__Host-pf_session</code> в Redis (AES-256-GCM), проходит Rate Limit (<code>strict-write</code>) и Bulkhead-семафор (<code>Checkout</code>);
+            <strong>(3)</strong> <code>Storefront</code> обменивает токен через Keycloak Token Exchange V2 (<code>productsflow-bff → order-api</code>, Single-Flight кэш) и вызывает <code>Order</code> по внутреннему gRPC h2c на порту <code>:8081</code>;
+            <strong>(4)</strong> <code>Order</code> выполняет 3-фазный Checkout (проверка <code>Idempotency-Key</code> и <code>cart_version</code> → вызов <code>Catalog</code> вне транзакции БД с обменом <code>order-api → catalog-checkout</code> → атомарная запись заказа + <code>idempotency_keys</code> + <code>outbox_messages</code>);
+            <strong>(5)</strong> <code>Order.OutboxWorker</code> (через <code>SKIP LOCKED</code>) публикует событие с сохранённым W3C <code>traceparent</code> в Kafka → <code>Order.SagaWorker</code> (MassTransit) проводит распределённую сагу <code>Reserve → Authorize → Allocate [Pivot] → Capture</code>.
+          </p>
+          <ul>
+            <li><strong>Database-per-Service:</strong> ни один сервис не читает чужие таблицы БД напрямую — только версионированные gRPC-контракты и доменные события.</li>
+            <li><strong>Fail-Fast &amp; Blast Radius Isolation:</strong> отказ Redis не ломает iOS и витрину; замедление поиска не блокирует checkout; тяжёлый воркер не съедает ThreadPool API.</li>
+            <li><strong>Zero-Trust внутри кластера:</strong> узкие аудитории JWT (RFC 8693), закрытые <code>NetworkPolicy</code>, белый список <code>google.rpc.Status</code> на внешнем периметре.</li>
+            <li><strong>Механические гарантии вместо договорённостей:</strong> все границы, DI-графы, настройки GC и Helm-шаблоны закреплены 461 автотестом и сборкой <code>-warnaserror</code>.</li>
+          </ul>
         </div>
 
         <h2 id="services">2. Карта сервисов и общих библиотек</h2>
@@ -255,55 +275,239 @@
           </table>
         </div>
 
-        <h2>3. Содержание учебного курса</h2>
-        <div class="grid-2">
+        <h2>3. Полная программа справочника: от C# 13/14 до CI/CD и собеседований (41 глава · 5 треков)</h2>
+
+        <h3>Трек 1 — Язык C# 13/14, CLR, Многопоточность, ASP.NET Core 10 и Linux (главы 02–08)</h3>
+        <div class="grid-3">
+          <a class="card card-link" href="csharp-fundamentals.html">
+            <span class="pill">02 · Язык C# (6 тем)</span>
+            <h3>C# 13/14 и типовая система</h3>
+            <p class="muted"><code>readonly record struct</code>, <code>sealed</code> + RyuJIT, NRT/паттерны, <code>Result</code> vs <code>throw</code>, <code>Span</code> / <code>FixedTimeEquals</code> / <code>[LoggerMessage]</code> и <code>IAsyncDisposable</code>.</p>
+          </a>
+          <a class="card card-link" href="dotnet-runtime-async.html">
+            <span class="pill">03 · CLR &amp; Async (6 тем)</span>
+            <h3>CLR, Память, GC и async/await</h3>
+            <p class="muted">State Machine, ThreadPool Starvation &amp; <code>AsyncLocal</code>, <code>CancellationToken</code> &amp; <code>TimeProvider</code>, C# 13 <code>Lock</code> &amp; Single-Flight, Server GC + DATAS (<code>0x4B</code>), <code>SocketsHttpHandler</code>.</p>
+          </a>
+          <a class="card card-link" href="concurrency-multithreading-dotnet.html">
+            <span class="pill">04 · Concurrency (6 тем)</span>
+            <h3>Многопоточность и Lock-Free</h3>
+            <p class="muted">Memory Model &amp; False Sharing, <code>Interlocked</code> CAS / ABA, матрица примитивов, ловушка <code>ConcurrentDictionary.GetOrAdd</code>, <code>Parallel.ForEachAsync</code> и гонки.</p>
+          </a>
+          <a class="card card-link" href="csharp-linq-collections-generics.html">
+            <span class="pill">05 · Коллекции &amp; LINQ (6 тем)</span>
+            <h3>Коллекции, Generics, LINQ, JSON и Строки</h3>
+            <p class="muted"><code>Dictionary</code> buckets, <code>FrozenDictionary</code>, <code>IEnumerable</code> vs <code>IQueryable</code>, Reified Generics, <code>System.Text.Json</code>, UTF-8 <code>u8</code> и замыкания.</p>
+          </a>
+          <a class="card card-link" href="aspnet-di-middleware.html">
+            <span class="pill">06 · ASP.NET Core (6 тем)</span>
+            <h3>DI, Middleware и Web Hardening</h3>
+            <p class="muted">Captive Dependency &amp; <code>ValidateOnBuild</code>, порядок Middleware, Minimal API &amp; <code>HttpContext.Features</code>, <code>IOptionsMonitor</code>, Rate Limiting &amp; <code>KnownIPNetworks</code>, <code>ETag</code>.</p>
+          </a>
+          <a class="card card-link" href="profiling-diagnostics.html">
+            <span class="pill">07 · Диагностика .NET (6 тем)</span>
+            <h3>Профилирование и поиск утечек</h3>
+            <p class="muted"><code>dotnet-counters</code>, <code>dotnet-trace</code> Flamegraph, <code>dotnet-gcdump</code>, <code>dotnet-dump</code> (deadlocks/starvation), BenchmarkDotNet и <code>kubectl debug</code>.</p>
+          </a>
+          <a class="card card-link span-full" href="linux-os-internals.html">
+            <span class="pill">08 · Linux &amp; Kestrel (6 тем)</span>
+            <h3>Linux, Контейнеры, Kestrel, Channels и ArrayPool</h3>
+            <p class="muted">Namespaces &amp; cgroups v2, CFS CPU Throttling vs OOMKill (Exit 137), Kestrel <code>epoll</code>/<code>Pipelines</code>, <code>ulimit</code>, <code>System.Threading.Channels</code> и <code>ArrayPool&lt;T&gt;</code>.</p>
+          </a>
+        </div>
+
+        <h3>Трек 2 — Базы данных и Хранилища (Polyglot Persistence · главы 09–13)</h3>
+        <div class="grid-3">
+          <a class="card card-link" href="databases-sql.html">
+            <span class="pill">09 · PostgreSQL 18 (6 тем)</span>
+            <h3>PostgreSQL, SQL, EF Core, Dapper</h3>
+            <p class="muted">MVCC &amp; изоляция, <code>SKIP LOCKED</code>, B-Tree / Keyset, EF vs Dapper, пулы Npgsql &amp; Read-Replicas, Expand &amp; Contract миграции.</p>
+          </a>
+          <a class="card card-link" href="mssql-deep-dive.html">
+            <span class="pill">10 · MS SQL Server (6 тем)</span>
+            <h3>MS SQL: RCSI, READPAST, Event Store</h3>
+            <p class="muted">Кластерный индекс vs Heap, RCSI, <code>UPDLOCK/ROWLOCK/READPAST</code> против Lock Escalation, коды 2601/2627/1205, <code>DELETE TOP</code>.</p>
+          </a>
+          <a class="card card-link" href="mongodb-deep-dive.html">
+            <span class="pill">11 · MongoDB (6 тем)</span>
+            <h3>MongoDB: BSON, WiredTiger, Watermark</h3>
+            <p class="muted">Embedding vs Referencing, WriteConcern majority, атомарный watermark-upsert и код <code>11000</code>, Singleton <code>Lazy&lt;IMongoClient&gt;</code>.</p>
+          </a>
+          <a class="card card-link" href="redis-deep-dive.html">
+            <span class="pill">12 · Redis 8.2 (6 тем)</span>
+            <h3>Redis: Event Loop, Eviction, AOF/RDB</h3>
+            <p class="muted">Запрет <code>KEYS *</code>, <code>noeviction</code> vs <code>allkeys-lru</code>, <code>fork()</code> COW, Sentinel vs Cluster (16384 slots), Multiplexer, Single-Flight и Fail-Open.</p>
+          </a>
+          <a class="card card-link" href="nosql-search-storage.html">
+            <span class="pill">13 · Search &amp; S3 (4 темы)</span>
+            <h3>OpenSearch, MinIO S3 и матрица БД</h3>
+            <p class="muted">Инвертированный индекс Lucene/BM25, Alias Swap reindex, потоковый <code>MultipartReader</code> (без LOH), Presigned URLs и сводный выбор БД.</p>
+          </a>
+        </div>
+
+        <h3>Трек 3 — Архитектура, Паттерны, DDIA, Брокеры и Саги (главы 14–22)</h3>
+        <div class="grid-3">
           <a class="card card-link" href="architecture.html">
-            <span class="pill pill-blue">Глава 2</span>
-            <h3 style="margin-top:6px;">Чистая архитектура и Bulkhead-хосты</h3>
-            <p class="muted">3-зонная структура Core/Infrastructure/Hosts, Dependency Inversion, ValidateOnBuild, sealed-классы и JIT-оптимизации .NET 10.</p>
+            <span class="pill">14 · Архитектура</span>
+            <h3>Чистая архитектура и Bulkhead</h3>
+            <p class="muted">3-зонная структура Core/Infrastructure/Hosts, Dependency Inversion, изоляция ThreadPool/GC, <code>aspnet:10.0</code> vs <code>runtime:10.0</code>.</p>
+          </a>
+          <a class="card card-link" href="patterns-solid.html">
+            <span class="pill">15 · SOLID &amp; GoF (6 тем)</span>
+            <h3>SOLID и Паттерны проектирования</h3>
+            <p class="muted">SOLID на примерах ProductsFlow, Decorator (Scrutor), Adapter/Facade, Repository/UoW, State/Strategy и разбор антипаттернов.</p>
           </a>
           <a class="card card-link" href="ddd-cqrs-es.html">
-            <span class="pill pill-purple">Глава 3</span>
-            <h3 style="margin-top:6px;">DDD, CQRS без MediatR и Event Sourcing</h3>
-            <p class="muted">Агрегаты, Value Objects, Result&lt;T, DomainError&gt;, пайплайн декораторов Scrutor, 3-фазный Checkout и Keyset-пагинация.</p>
+            <span class="pill">16 · Домен и данные</span>
+            <h3>DDD, CQRS без MediatR и Event Sourcing</h3>
+            <p class="muted">Агрегаты, Value Objects, декораторы Scrutor, Polyglot Event Sourcing в Catalog, 3-фазный Checkout по закону Литтла.</p>
+          </a>
+          <a class="card card-link" href="distributed-systems-ddia.html">
+            <span class="pill">17 · DDIA / Kleppmann (6 тем)</span>
+            <h3>Теория распределённых систем</h3>
+            <p class="muted">Кворумы Raft, Split-Brain/Redlock/Fencing Tokens, Consistent Hashing, Sharding, Clock Skew NTP и модели консистентности.</p>
           </a>
           <a class="card card-link" href="messaging-sagas.html">
-            <span class="pill pill-green">Глава 4</span>
-            <h3 style="margin-top:6px;">Outbox, Inbox, Саги, Kafka и RabbitMQ</h3>
-            <p class="muted">Решение Dual-Write, SKIP LOCKED / UPDLOCK READPAST, MassTransit-сага, точка невозврата, компенсации и Telegram Webhook Queue.</p>
+            <span class="pill">18 · Паттерны Messaging</span>
+            <h3>Dual-Write, Outbox/Inbox и Saga</h3>
+            <p class="muted">Polling Outbox vs Debezium CDC, Choreography vs Orchestration, Pivot Transaction и Telegram Webhook Queue.</p>
+          </a>
+          <a class="card card-link" href="kafka-deep-dive.html">
+            <span class="pill">19 · Apache Kafka (6 тем)</span>
+            <h3>Kafka: Commit Log, Партиции, ISR, DLT</h3>
+            <p class="muted">Zero-copy <code>sendfile</code>, Partition Key, <code>acks=all</code> + <code>EnableIdempotence</code>, <code>CooperativeSticky</code>, manual offset commit и Poison Pills.</p>
+          </a>
+          <a class="card card-link" href="rabbitmq-deep-dive.html">
+            <span class="pill">20 · RabbitMQ 4.1 (6 тем)</span>
+            <h3>RabbitMQ: AMQP, Confirms, DLQ</h3>
+            <p class="muted">Exchanges, Quorum Queues (Raft), Publisher Confirms + <code>mandatory: true</code>, <code>prefetch_count</code> QoS, retry-лестница и <code>IChannel</code>.</p>
+          </a>
+          <a class="card card-link" href="masstransit-deep-dive.html">
+            <span class="pill">21 · MassTransit (6 тем)</span>
+            <h3>MassTransit: State Machine и Саги</h3>
+            <p class="muted"><code>Send</code> vs <code>Publish</code>, 8 состояний <code>OrderSagaStateMachine</code>, Concurrency, <code>CompensationVersion</code> и персистентные таймауты.</p>
+          </a>
+          <a class="card card-link" href="saga-visualizer.html">
+            <span class="pill pill-blue">22 · Интерактивная симуляция</span>
+            <h3>Визуализатор Saga и Checkout</h3>
+            <p class="muted">Пошаговый прогон 3-фазного Checkout и 5 сценариев сбоя: конфликт цены 409, компенсации до Pivot, forward-retry после Pivot и таймауты.</p>
+          </a>
+        </div>
+
+        <h3>Трек 4 — Сети, API Design, Безопасность, Highload и CI/CD (главы 23–30)</h3>
+        <div class="grid-3">
+          <a class="card card-link" href="networking-protocols-grpc.html">
+            <span class="pill">23 · Сети &amp; gRPC (6 тем)</span>
+            <h3>TCP/TLS, HTTP/2–3, Protobuf, gRPC</h3>
+            <p class="muted">TLS 1.3, QUIC, Protobuf Varint &amp; <code>optional</code>, gRPC Deadlines, L4 ClusterIP vs L7 Envoy и семантика REST кодов.</p>
+          </a>
+          <a class="card card-link" href="api-design-contracts.html">
+            <span class="pill">24 · API &amp; Контракты (5 тем)</span>
+            <h3>API Design и Эволюция схем</h3>
+            <p class="muted">RFC 9457 <code>ProblemDetails</code>, Protobuf <code>reserved</code>, Schema Registry (Backward/Forward/Full), Sunset и REST vs gRPC vs GraphQL.</p>
+          </a>
+          <a class="card card-link" href="security-auth-cryptography.html">
+            <span class="pill">25 · Security &amp; Auth (6 тем)</span>
+            <h3>Криптография, JWT/JWKS, OAuth2, OWASP</h3>
+            <p class="muted">AES-256-GCM, HMAC, RS256, защита от <code>alg:none</code>, BOLA/IDOR, <code>__Host-</code> cookie, барьерная деактивация и CPM Pinning.</p>
           </a>
           <a class="card card-link" href="storefront-auth.html">
-            <span class="pill pill-cyan">Глава 5</span>
-            <h3 style="margin-top:6px;">Storefront API, gRPC и Keycloak</h3>
-            <p class="muted">Web OIDC PKCE + AES-256-GCM cookie vs iOS Bearer, Token Exchange V2, google.rpc.Status, cart_version и 7d/90d идемпотентность.</p>
+            <span class="pill">26 · Storefront (BFF)</span>
+            <h3>Web/iOS каналы, PKCE и Checkout v2</h3>
+            <p class="muted">Изоляция отказа Redis, Token Exchange V2, <code>google.rpc.Status</code>, <code>cart_version</code> и 7d/90d идемпотентность.</p>
           </a>
           <a class="card card-link" href="highload-p0-p4.html">
-            <span class="pill pill-amber">Глава 6</span>
-            <h3 style="margin-top:6px;">Highload P0–P4: Кэш, БД, Resilience, GC</h3>
-            <p class="muted">Circuit Breaker, 5% Retry Budget, ForwardedHeaders, Rate Limiting, LISTEN/NOTIFY, Read-Replicas, Retention Pruning и Server GC DATAS.</p>
+            <span class="pill">27 · Highload P0–P4</span>
+            <h3>Resilience, Кэш, LISTEN/NOTIFY, Pruning</h3>
+            <p class="muted">Retry Storm &amp; 5% Retry Budget, Circuit Breaker, Single-Flight, PostgreSQL <code>LISTEN/NOTIFY</code>, lock-free retention и GC DATAS.</p>
           </a>
           <a class="card card-link" href="observability-devops.html">
-            <span class="pill pill-blue">Глава 7</span>
-            <h3 style="margin-top:6px;">Observability, Docker, Helm, ArgoCD, CI</h3>
-            <p class="muted">OpenTelemetry, RED/USE метрики, PrometheusRule, Grafana, multi-stage Dockerfile, HPA/PDB/topologySpreadConstraints и k6 SLO-гейты.</p>
+            <span class="pill">28 · Observability</span>
+            <h3>OpenTelemetry, RED/USE, Prometheus, SLO</h3>
+            <p class="muted">High Cardinality, Tail Latency P99, W3C <code>traceparent</code> через Outbox, <code>PrometheusRule</code> и Grafana SLO-дашборд.</p>
           </a>
-          <a class="card card-link" href="testing-practice.html" style="grid-column: 1 / -1;">
-            <span class="pill pill-green">Глава 8 · Практикум + Квиз</span>
-            <h3 style="margin-top:6px;">Пирамида тестирования, Architecture Guardrails, Testcontainers и 10 задач</h3>
-            <p class="muted">Как устроены 461 быстрый тест без Docker, интеграционные тесты PostgreSQL 18 / Redis 8.2 и интерактивный тест-квиз для самопроверки.</p>
+          <a class="card card-link" href="cicd-k8s-gitops.html">
+            <span class="pill">29 · CI/CD &amp; K8s (6 тем)</span>
+            <h3>Docker, K8s, Helm, ArgoCD, Jenkins, k6</h3>
+            <p class="muted">Multi-stage Dockerfile, гонка <code>SIGTERM</code> / <code>preStop</code>, HPA/PDB/<code>NetworkPolicy</code>, PreSync Migrator, Jenkins и k6 SLO Gate.</p>
+          </a>
+          <a class="card card-link" href="testing-practice.html">
+            <span class="pill">30 · Тестирование и квиз</span>
+            <h3>Пирамида, Guardrails, Testcontainers</h3>
+            <p class="muted">461 быстрый тест без Docker, почему EF InMemory — антипаттерн, PostgreSQL 18 / Redis 8.2 контейнеры и квиз (10 вопросов).</p>
+          </a>
+        </div>
+
+        <h3>Трек 5 — Подготовка к собеседованию и тренажёры (главы 31–41)</h3>
+        <div class="grid-3">
+          <a class="card card-link" href="interview-qa.html">
+            <span class="pill pill-blue">31 · 48 Q&amp;A карточек</span>
+            <h3>Банк вопросов и подвохи</h3>
+            <p class="muted">.NET 10/GC/DI, PostgreSQL/SQL, Distributed/Sagas, Security/BFF, DDD и K8s — с фильтрами, примерами из ProductsFlow и Red Flags.</p>
+          </a>
+          <a class="card card-link" href="interview-system-design.html">
+            <span class="pill pill-blue">32 · System Design</span>
+            <h3>Pitch проекта и 4 SD-кейса</h3>
+            <p class="muted">Готовый Elevator Pitch (60с / 3м / 10м), матрица честных Trade-offs, 4 разбора с законом Литтла и чеклист 45-минутного интервью.</p>
+          </a>
+          <a class="card card-link" href="sd-calculator.html">
+            <span class="pill pill-blue">33 · Интерактивный расчёт</span>
+            <h3>Калькулятор System Design</h3>
+            <p class="muted">Мгновенный расчёт Peak RPS, Concurrency (Литтл), пулов PG, трафика, дисков (RF=3), Redis 80/20 и партиций Kafka с формулами.</p>
+          </a>
+          <a class="card card-link" href="interview-livecoding.html">
+            <span class="pill pill-blue">34 · Практика и экзамен</span>
+            <h3>Code Review, Инциденты, Экзамен</h3>
+            <p class="muted">6 задач «Найди все баги», 5 сценариев «Прод горит», 5 готовых STAR-историй и итоговый Mock Exam из 15 сценарных вопросов.</p>
+          </a>
+          <a class="card card-link" href="livecoding-sql-csharp.html">
+            <span class="pill pill-blue">35 · Live-coding (18 задач)</span>
+            <h3>10 SQL и 8 системных C# задач</h3>
+            <p class="muted">Оконные функции, SKIP LOCKED, Keyset, Single-Flight, Rate Limiter, Bounded Channel Worker, SemaphoreSlim — с эталонными решениями.</p>
+          </a>
+          <a class="card card-link" href="algorithms-backend-csharp.html">
+            <span class="pill pill-blue">36 · Алгоритмы C# 13</span>
+            <h3>10 алгоритмических паттернов</h3>
+            <p class="muted">LRU Cache O(1), Sliding Window, Two Pointers, Prefix Sum, Top-K (<code>PriorityQueue</code>), Merge Intervals, TopoSort, Trie и Monotonic Deque.</p>
+          </a>
+          <a class="card card-link" href="interview-behavioral-leadership.html">
+            <span class="pill pill-blue">37 · Senior → Staff раунд</span>
+            <h3>Behavioral, RFC и Postmortem</h3>
+            <p class="muted">Конфликты, баланс «техдолг vs фичи», разбор факапов, шаблоны RFC/ADR и Blameless Postmortem, плюс 12 сильных вопросов интервьюеру.</p>
+          </a>
+          <a class="card card-link" href="interview-cheatsheet.html">
+            <span class="pill pill-blue">38 · Печать / PDF</span>
+            <h3>Шпаргалка «30 минут до звонка»</h3>
+            <p class="muted">Все формулы, коды ошибок HTTP/PG/MSSQL/Mongo/Linux, GC <code>0x4B</code>, БД/Брокеры в 1 строку и CLI-команды на одной странице.</p>
+          </a>
+          <a class="card card-link" href="interview-simulator.html">
+            <span class="pill pill-blue">39 · Интерактивный тренажёр</span>
+            <h3>Симулятор 45-мин собеседования</h3>
+            <p class="muted">Таймер 30/45/60 мин, выбор грейда (Middle+/Senior/Staff), случайный билет из 8 пунктов, самооценка и журнал попыток.</p>
+          </a>
+          <a class="card card-link" href="glossary.html">
+            <span class="pill pill-blue">40 · Справочник A–Z</span>
+            <h3>Инженерный глоссарий (85 терминов)</h3>
+            <p class="muted">Мгновенный поиск по категориям и алфавиту: от <code>AsyncLocal</code> и <code>DATAS</code> до <code>Fencing Token</code>, <code>RCSI</code> и <code>Zero-Copy</code>.</p>
+          </a>
+          <a class="card card-link" href="study-plan-14days.html">
+            <span class="pill pill-blue">41 · Трекер прогресса</span>
+            <h3>План подготовки за 14 дней</h3>
+            <p class="muted">Пошаговый 2-недельный спринт по 60–90 минут в день, связывающий главы, квизы, лайвкодинг, калькулятор и симулятор.</p>
           </a>
         </div>
 
         <div class="callout tip">
-          <div class="callout-title">Как работать с учебником</div>
-          Каждая глава включает <strong>теорию</strong> (почему проблема возникает под нагрузкой), <strong>векторные схемы</strong>,
-          <strong>реальные фрагменты кода</strong> из репозитория <code>ProductsFlow</code> и <strong>практические вопросы</strong>.
-          Отмечайте изученные главы в левой панели — прогресс сохраняется в браузере.
+          <div class="callout-title">Как работать со справочником</div>
+          Все 41 глава идут последовательно от синтаксиса C# и CLR до DDIA, API Design, CI/CD и интерактивных тренажёров собеседования.
+          В каждом блоке кода заголовок и панель <strong>«Код в репозитории»</strong> ведут прямо на исходный файл в GitHub
+          (<a href="https://github.com/PVMalove/CommerceFlow" target="_blank" rel="noopener">PVMalove/CommerceFlow</a>).
+          Отмечайте изученные главы в левой панели и используйте <strong>Экспорт / Импорт JSON</strong> для переноса прогресса между устройствами.
         </div>
 
         <div class="chapter-footer">
-          <span class="muted">ProductsFlow Academy · .NET 10 LTS</span>
-          <a class="btn btn-primary" href="architecture.html">Глава 2: Чистая архитектура и Bulkhead →</a>
+          <span class="muted">ProductsFlow · Инженерный справочник (.NET 10 LTS)</span>
+          <a class="btn btn-primary" href="csharp-fundamentals.html">Глава 02: Язык C# 13/14 и типовая система →</a>
         </div>
       </div>
     </main>

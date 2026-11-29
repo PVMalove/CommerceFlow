@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Базы данных: PostgreSQL 18, SQL, EF Core и Dapper — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="databases-sql">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">06 · PostgreSQL</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Глава 05 · Внутреннее устройство СУБД и работа с данными</div>
+          <h1>PostgreSQL 18, MS SQL, транзакции, блокировки, индексы, EF Core и Dapper</h1>
+          <p class="hero-lead">
+            6 глубоких тем по базам данных — главная зона отсева на Senior-собеседованиях: MVCC и уровни изоляции,
+            строковые блокировки и <code>SKIP LOCKED</code>, B-Tree индексы и Keyset-пагинация, EF Core vs Dapper,
+            пулинг соединений Npgsql / Read-Replicas и Zero-Downtime миграции с <code>pg_advisory_xact_lock</code>.
+          </p>
+          <div class="toc">
+            <a href="#t5-1">5.1 MVCC и уровни изоляции</a>
+            <a href="#t5-2">5.2 FOR UPDATE и SKIP LOCKED</a>
+            <a href="#t5-3">5.3 B-Tree индексы и Keyset</a>
+            <a href="#t5-4">5.4 EF Core vs Dapper и N+1</a>
+            <a href="#t5-5">5.5 Пулы Npgsql и Read-Replica</a>
+            <a href="#t5-6">5.6 Zero-Downtime миграции</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 5.1 ==================== -->
+        <section class="topic" id="t5-1">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 5.1</span>
+            <h2>MVCC в PostgreSQL (<code>xmin</code> / <code>xmax</code>), уровни изоляции и аномалии транзакций</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Как работает MVCC в PostgreSQL, какие аномалии возможны на <code>Read Committed</code> и <code>Repeatable Read</code> (включая Write Skew), и почему читатели не блокируют писателей?
+          </div>
+
+          <div class="theory-box">
+            <h4>Физическое устройство Heap-страницы, MVCC, HOT-обновления, VACUUM и WAL</h4>
+            <p>
+              В PostgreSQL любая таблица физически представляет собой неупорядоченный массив 8 КБ страниц — <strong>Heap</strong>.
+              Каждая страница содержит 24-байтовый заголовок (<code>PageHeaderData</code> с текущим <code>LSN</code>), массив указателей на строки
+              (<code>ItemIdData</code> — 4 байта каждый, растут от начала страницы) и сами физические версии строк — <strong>кортежи (tuples)</strong>,
+              растущие с конца страницы навстречу указателям. Каждый кортеж несёт 23+ байта заголовка:
+              <code>t_xmin</code> (32-битный ID транзакции, вставившей версию), <code>t_xmax</code> (ID транзакции, удалившей/обновившей или заблокировавшей строку),
+              <code>t_ctid</code> (физический адрес <code>(page_no, offset)</code> либо ссылка на более новую версию строки) и биты подсказок (<code>hint bits</code>:
+              <code>HEAP_XMIN_COMMITTED</code>, <code>HEAP_XMAX_INVALID</code>), чтобы будущие <code>SELECT</code> не ходили повторно в журнал статусов <code>pg_xact</code> (CLOG).
+            </p>
+            <ul>
+              <li><strong>Механика снимка (Snapshot):</strong> при старте оператора (в <code>Read Committed</code>) или транзакции (в <code>Repeatable Read</code>/<code>Serializable</code>) формируется снимок <code>(xmin, xmax, xip_list)</code> — минимальный активный XID, первый невыданный XID и список всех активных транзакций в этом окне. <code>UPDATE</code> не перезаписывает кортеж на месте: он вставляет <em>новую</em> версию и проставляет <code>t_xmax = current_xid</code> у старой. Читатели не берут строковых блокировок и никогда не ждут писателей.</li>
+              <li><strong>HOT-обновления (Heap-Only Tuples):</strong> если <code>UPDATE</code> не меняет <em>ни одну</em> индексируемую колонку и на той же 8 КБ странице есть свободное место, PostgreSQL связывает старый и новый кортеж цепочкой внутри страницы (<code>ctid</code>) и <strong>не обновляет ни один B-Tree индекс</strong>. Это снижает нагрузку на WAL и предотвращает index bloat; для горячих обновляемых таблиц (корзины, счётчики) задают <code>WITH (fillfactor = 70..85)</code>, чтобы оставлять резерв места на странице под HOT.</li>
+              <li><strong>VACUUM, Visibility Map и Transaction ID Wraparound:</strong> <code>DELETE</code> и <code>UPDATE</code> оставляют «мёртвые» кортежи (dead tuples). Фоновый <code>autovacuum</code> удаляет кортежи, невидимые ни одному активному снимку, обновляет <strong>Free Space Map (FSM)</strong> и выставляет два бита в <strong>Visibility Map (VM)</strong>: <code>all-visible</code> (разрешает Index-Only Scan без чтения Heap) и <code>all-frozen</code> (защищает от повторного сканирования при заморозке). Так как XID — 32-битный счётчик с циклом 2<sup>32</sup> (~4.29 млрд, окно видимости ~2.1 млрд), если <code>autovacuum</code> не успевает замораживать (<code>FREEZE</code>) старые кортежи, при приближении к 2 млрд транзакций PostgreSQL принудительно останавливает запись (<em>Transaction ID Wraparound</em>).</li>
+              <li><strong>WAL (Write-Ahead Logging):</strong> любое изменение буфера в <code>shared_buffers</code> сначала фиксируется в последовательном журнале WAL (16 МБ сегменты, монотонный <code>LSN</code>) и сбрасывается на диск через <code>fsync</code> на <code>COMMIT</code> (при <code>synchronous_commit = on</code>). После чекпоинта первое изменение чистой страницы пишет её полный 8 КБ образ в WAL (<code>full_page_writes = on</code>) для защиты от <em>torn pages</em> (частичной записи 4 КБ сектора ОС при сбое питания).</li>
+            </ul>
+
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr><th>Уровень изоляции в PG</th><th>Снимок (Snapshot)</th><th>Dirty / Non-Repeatable / Phantom</th><th>Lost Update / Write Skew</th><th>Цена и поведение под нагрузкой</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong>Read Committed</strong> (default)</td><td>На каждый SQL-оператор</td><td>Нет / Возможен / Возможен</td><td>Возможны без <code>FOR UPDATE</code> или оптимистичного <code>version</code></td><td>Минимальный overhead; при конфликте <code>UPDATE</code> перечитывает последнюю закоммиченную версию строки (EvalPlanQual).</td></tr>
+                  <tr><td><strong>Repeatable Read</strong> (SI)</td><td>Один на всю транзакцию</td><td>Нет / Нет / Нет (в PG!)</td><td>Lost Update → <code>40001</code>; <strong>Write Skew возможен</strong></td><td>Долгие транзакции удерживают глобальный <code>xmin</code>, мешая <code>autovacuum</code> чистить dead tuples (table bloat).</td></tr>
+                  <tr><td><strong>Serializable</strong> (SSI)</td><td>Один на всю транзакцию</td><td>Нет / Нет / Нет</td><td>Полностью исключены (<code>SIREAD</code> предикатные замки)</td><td>Отслеживает циклы rw-антизависимостей; частые откаты <code>40001</code> при конкуренции, требует retry-обёртки в коде.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="callout warn">
+            <div class="callout-title">Production Failure Mode: Idle-in-Transaction и лавина Bloat</div>
+            Если веб-сервер открыл транзакцию, сделал <code>SELECT</code>, а затем пошёл в медленный внешний HTTP-шлюз или повис с утечкой соединения в состоянии <code>idle in transaction</code>, его <code>backend_xmin</code> замораживает горизонт очистки <strong>для всей базы данных</strong>. За 30 минут под 2 000 <code>UPDATE/s</code> таблица <code>carts</code> раздувается в 5–10×, падает кэш-хит <code>shared_buffers</code> и деградируют все запросы. Защита: выставлять <code>idle_in_transaction_session_timeout = '30s'</code> и мониторить <code>pg_stat_activity</code> + <code>pg_stat_user_tables.n_dead_tup</code>.
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: приведите конкретный пример Write Skew на Repeatable Read в PostgreSQL</summary>
+            <div class="reveal-body">
+              <p>
+                <strong>Сценарий:</strong> инвариант «в дежурстве должен оставаться минимум 1 врач» (или «суммарный баланс двух счетов клиента ≥ 0»). В таблице <code>on_call</code> два врача со статусом <code>active = true</code>.
+                Транзакции T1 и T2 стартуют одновременно в <code>REPEATABLE READ</code>: обе выполняют <code>SELECT count(*) FROM on_call WHERE active = true</code> и видят <code>2</code>.
+                Затем T1 обновляет <em>строку врача A</em> (<code>active = false</code>), а T2 обновляет <em>строку врача B</em> (<code>active = false</code>).
+                Так как T1 и T2 модифицируют <strong>разные строки</strong>, конфликт <code>40001</code> на <code>REPEATABLE READ</code> не срабатывает — обе транзакции коммитятся, и активных врачей остаётся <code>0</code>!
+              </p>
+              <p>
+                <strong>Решение:</strong> либо уровень <code>SERIALIZABLE</code> (SSI обнаружит rw-антизависимость <code>T1 -rw→ T2 -rw→ T1</code> и откатит одну из транзакций с кодом <code>40001</code>), либо материализация конфликта на <code>READ COMMITTED</code> через блокировку родительской строки/группы (<code>SELECT ... FOR UPDATE</code> на агрегате) или advisory lock.
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Transactions/PostgresCheckoutUnitOfWork.cs" target="_blank" rel="noopener">PostgresCheckoutUnitOfWork.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Repositories/PostgresCartRepository.cs" target="_blank" rel="noopener">PostgresCartRepository.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 5.2 ==================== -->
+        <section class="topic" id="t5-2">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 5.2</span>
+            <h2>Строковые блокировки: <code>FOR UPDATE</code>, <code>SKIP LOCKED</code>, <code>UPDLOCK READPAST</code> и дедлоки</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Как организовать очередь задач поверх PostgreSQL / MS SQL на 5 репликах воркеров без дублей и взаимных блокировок, и как предотвратить Deadlock при блокировке нескольких строк?
+          </div>
+
+          <div class="theory-box">
+            <h4>Внутренняя механика строковых замков PostgreSQL, MultiXact и детектор дедлоков</h4>
+            <p>
+              В отличие от MS SQL Server, PostgreSQL <strong>не хранит строковые блокировки в оперативной памяти Lock Manager</strong> — поэтому в PostgreSQL не существует Lock Escalation до уровня таблицы.
+              Информация о блокировке записывается прямо в заголовок кортежа (<code>t_xmax</code> + флаги <code>t_infomask</code>). Если строку одновременно блокируют несколько транзакций в разделяемом режиме
+              (например, <code>FOR KEY SHARE</code> при проверке Foreign Key), PostgreSQL выделяет идентификатор <code>MultiXactId</code> (<code>pg_multixact</code>) и кладёт его в <code>t_xmax</code>.
+            </p>
+            <div class="table-wrap" style="margin:12px 0;">
+              <table>
+                <thead>
+                  <tr><th>Режим блокировки строки</th><th>Когда берётся</th><th>Блокирует ли <code>FOR KEY SHARE</code> (FK)?</th><th>Типичное применение</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><code>FOR UPDATE</code></td><td>Явный <code>SELECT ... FOR UPDATE</code>, <code>DELETE</code>, <code>UPDATE</code> ключевых колонок</td><td><strong>Да</strong> (блокирует вставку дочерних FK!)</td><td>Очереди Outbox, захват эксклюзивного владения строкой.</td></tr>
+                  <tr><td><code>FOR NO KEY UPDATE</code></td><td>Обычный <code>UPDATE</code> неключевых колонок (статус, сумма)</td><td><strong>Нет</strong> (высокий параллелизм с FK)</td><td>Обновление состояния заказа без блокировки связанных таблиц.</td></tr>
+                  <tr><td><code>FOR SHARE</code></td><td>Явный <code>SELECT ... FOR SHARE</code></td><td>Нет (совместим с другими <code>SHARE</code>)</td><td>Гарантия, что строка не изменится до конца транзакции.</td></tr>
+                  <tr><td><code>FOR KEY SHARE</code></td><td>Автоматически при <code>INSERT/UPDATE</code> дочерней таблицы с FK</td><td>Нет (самый слабый строковый замок)</td><td>Проверка ссылочной целостности родительской записи.</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <ul>
+              <li><strong><code>FOR UPDATE SKIP LOCKED</code> vs <code>NOWAIT</code>:</strong> обычный <code>FOR UPDATE</code> ставит конкурирующие воркеры в очередь ожидания на <code>transactionid</code>. <code>NOWAIT</code> мгновенно бросает ошибку <code>55P03</code>. <code>SKIP LOCKED</code> пропускает занятые строки и отдаёт следующие <code>N</code> свободных — 5 реплик воркеров Outbox/Retention масштабируются линейно без взаимных простоев.</li>
+              <li><strong>Детектор дедлоков и <code>deadlock_timeout</code>:</strong> PostgreSQL не проверяет граф ожидания на каждой блокировке — это слишком дорого. Только если транзакция ждёт дольше <code>deadlock_timeout</code> (по умолчанию <strong>1 секунда</strong>), запускается обход графа зависимостей и одна из транзакций обрывается с кодом <code>40P01</code>. Поэтому частые дедлоки мгновенно вызывают секундные хвосты P99!</li>
+              <li><strong>Золотое правило профилактики дедлоков:</strong> при захвате множества строк (например, списание 5 SKU в заказе или батчевое удаление Outbox) <em>всегда</em> сортируйте ключи детерминированно — <code>ORDER BY id</code> (или сортируйте <code>Guid</code> в приложении до отправки в SQL). Когда все транзакции берут замки в одном строгом порядке, цикл в графе ожидания математически невозможен.</li>
+            </ul>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxRetentionPruner.cs">backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxRetentionPruner.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>WITH victims AS (
+    SELECT id
+    FROM outbox_messages
+    WHERE published_at IS NOT NULL
+      AND published_at &lt; @olderThan
+    ORDER BY id                 -- Детерминированный порядок исключает дедлоки
+    LIMIT @batchSize            -- Малый батч (1000) не перегружает WAL и autovacuum
+    FOR UPDATE SKIP LOCKED      -- Параллельные реплики не ждут друг друга
+)
+DELETE FROM outbox_messages target
+USING victims
+WHERE target.id = victims.id;</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: почему <code>FOR UPDATE</code> на родительской таблице иногда внезапно тормозит вставки в дочернюю?</summary>
+            <div class="reveal-body">
+              <p>
+                При <code>INSERT</code> в дочернюю таблицу с внешним ключом (например, <code>order_items</code> → <code>orders(id)</code>) PostgreSQL берёт <code>FOR KEY SHARE</code> на родительской строке <code>orders</code>.
+                Если параллельная транзакция взяла на <code>orders</code> самый сильный замок <code>SELECT ... FOR UPDATE</code> (вместо <code>FOR NO KEY UPDATE</code>), то <code>FOR UPDATE</code> конфликтует с <code>FOR KEY SHARE</code> — все вставки дочерних строк зависают в ожидании!
+                Если вы не планируете удалять родительскую строку или менять её Primary/Unique Key, используйте <code>SELECT ... FOR NO KEY UPDATE</code>.
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxRetentionPruner.cs" target="_blank" rel="noopener">PostgresOutboxRetentionPruner.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresEventOutbox.cs" target="_blank" rel="noopener">PostgresEventOutbox.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/EntityFramework/PostgresAtomic.cs" target="_blank" rel="noopener">PostgresAtomic.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 5.3 ==================== -->
+        <section class="topic" id="t5-3">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 5.3</span>
+            <h2>B-Tree индексы: составные, покрывающие (<code>INCLUDE</code>), частичные (<code>WHERE</code>) и Keyset-пагинация</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Как устроен B-Tree индекс в PostgreSQL, почему порядок колонок в составном индексе решает всё, зачем нужны частичные индексы и что такое Index-Only Scan?
+          </div>
+
+          <div class="theory-box">
+            <h4>Внутреннее устройство B-Tree (Lehman-Yao), Index-Only Scan и математика Keyset-пагинации</h4>
+            <p>
+              Индекс B-Tree в PostgreSQL реализует модификацию <strong>Lehman-Yao</strong>: каждый узел — 8 КБ страница с дополнительным правым указателем (<code>right-sibling link</code>) и <code>High Key</code>,
+              что позволяет параллельным читателям проходить дерево без глобальной блокировки даже во время разделения страниц (page split).
+              При коэффициенте ветвления ~300–500 дерево глубиной всего <strong>3–4 уровня</strong> индексирует 100 млн строк за 3–4 чтения страниц (верхние уровни всегда в <code>shared_buffers</code>).
+              Начиная с PostgreSQL 13 работает <strong>B-Tree deduplication</strong>: повторяющиеся ключи хранятся один раз со сжатым списком <code>ctid</code> (posting list).
+            </p>
+            <ul>
+              <li><strong>Правило левого префикса и ESR:</strong> составной индекс <code>(a, b, c)</code> отсортирован лексикографически. Первыми ставят колонки точного равенства (<strong>E</strong>quality: <code>user_id = ?</code>), затем сортировки (<strong>S</strong>ort: <code>ORDER BY created_at DESC</code>), и в конце диапазона (<strong>R</strong>ange: <code>price &gt; ?</code>). Столбец диапазона «ломает» упорядоченность всех последующих колонок для сортировки без дополнительного <code>Sort</code>.</li>
+              <li><strong>Покрывающий индекс (<code>INCLUDE (col1, col2)</code>) и Visibility Map:</strong> колонки в <code>INCLUDE</code> хранятся только на листовых страницах (не раздувают внутренние узлы дерева). PostgreSQL выбирает <strong>Index-Only Scan</strong>, но поскольку индекс <em>не хранит</em> <code>xmin/xmax</code>, БД обязана проверить бит <code>all-visible</code> в Visibility Map! Если <code>autovacuum</code> давно не проходил по таблице, счётчик <code>Heap Fetches</code> в <code>EXPLAIN (ANALYZE, BUFFERS)</code> будет высоким, и Index-Only Scan деградирует до обычного Index Scan.</li>
+              <li><strong>Частичные индексы (<code>WHERE predicate</code>):</strong> для очередей Outbox/Inbox 99.9% строк уже обработаны. Индекс <code>ON outbox_messages (next_attempt_at) WHERE published_at IS NULL</code> занимает килобайты вместо гигабайт, всегда лежит в RAM и <strong>не мешает HOT-обновлениям</strong> для строк, не попадающих в предикат.</li>
+              <li><strong>OFFSET vs Keyset-пагинация:</strong> <code>OFFSET 100000 LIMIT 20</code> заставляет БД прочитать, отсортировать и выбросить 100 000 строк (сложность <strong>O(N)</strong> + дубли/пропуски при вставке новых записей). Keyset-пагинация <code>WHERE (created_at, id) &lt; (@cursorDate, @cursorId) ORDER BY created_at DESC, id DESC LIMIT 20</code> с составным индексом <code>(created_at DESC, id DESC)</code> работает за стабильные <strong>O(log N)</strong> на любой глубине.</li>
+            </ul>
+
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr><th>Тип индекса PG</th><th>Структура</th><th>Когда применять</th><th>Ограничения</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong>B-Tree</strong></td><td>Сбалансированное дерево (Lehman-Yao)</td><td><code>=</code>, <code>&lt;</code>, <code>&gt;</code>, <code>BETWEEN</code>, <code>ORDER BY</code>, Keyset, <code>UNIQUE</code></td><td>Не ускоряет <code>LIKE '%sub%'</code> и поиск внутри JSONB-массивов.</td></tr>
+                  <tr><td><strong>GIN</strong></td><td>Инвертированный индекс (term → posting tree)</td><td><code>JSONB @&gt;</code>, массивы, <code>tsvector</code>, <code>pg_trgm</code></td><td>Медленная запись (<code>fastupdate</code> pending list вызывает спайки на очистке).</td></tr>
+                  <tr><td><strong>BRIN</strong></td><td>Min/Max диапазоны на блоки по 128 страниц</td><td>Append-only логи и аудит (100+ ГБ), монотонный <code>created_at</code></td><td>Бесполезен при случайном порядке вставки или частых <code>UPDATE</code>.</td></tr>
+                  <tr><td><strong>Hash</strong></td><td>Хэш-таблица (WAL-logged с PG 10)</td><td>Только строгое <code>=</code> по очень длинным строкам/URL</td><td>Нет диапазонов, нет <code>ORDER BY</code>, нет <code>UNIQUE</code> и составных ключей.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Migrations/002_bff_checkout_and_cart_version.sql">backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Migrations/002_bff_checkout_and_cart_version.sql</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>-- Частичный уникальный индекс: гарантирует 100% защиту от гонки двойного клика Checkout v2,
+-- не затрагивая legacy-строки без key_uuid:
+CREATE UNIQUE INDEX IF NOT EXISTS uq_idempotency_keys_user_key_uuid
+    ON idempotency_keys (user_id, key_uuid)
+    WHERE key_uuid IS NOT NULL;</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: индекс есть, но планировщик упорно делает Seq Scan — назовите 5 причин</summary>
+            <div class="reveal-body">
+              <ol>
+                <li><strong>Низкая селективность:</strong> запрос выбирает &gt; 10–20% таблицы — случайное чтение страниц Heap по индексу дороже последовательного скана (<code>random_page_cost = 4.0</code> по умолчанию для HDD; для NVMe SSD его снижают до <code>1.1</code>).</li>
+                <li><strong>Не-SARGable предикат:</strong> функция на колонке (<code>LOWER(email) = ...</code> или <code>created_at + interval '1 day' &gt; now()</code>) либо неявное приведение типа (<code>varchar</code> vs <code>int</code>) не позволяют использовать B-Tree (нужен функциональный индекс или переписывание условия).</li>
+                <li><strong>Устаревшая статистика <code>pg_statistic</code>:</strong> после массовой заливки не прошёл <code>ANALYZE</code>, и планировщик думает, что в таблице 10 строк.</li>
+                <li><strong>Несовпадение предиката частичного индекса:</strong> индекс создан с <code>WHERE status = 'pending'</code>, а запрос ищет <code>WHERE status IN ('pending', 'failed')</code>.</li>
+                <li><strong>Малая таблица:</strong> при размере таблицы в 1–5 страниц Seq Scan выполняется за 1 чтение буфера и всегда быстрее спуска по дереву.</li>
+              </ol>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Migrations/002_bff_checkout_and_cart_version.sql" target="_blank" rel="noopener">002_bff_checkout_and_cart_version.sql</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Pagination/Cursor.cs" target="_blank" rel="noopener">Cursor.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Identity/src/Infrastructure/ProductsFlow.Identity.Infrastructure/Migrations/003_identity_outbox_due_index.sql" target="_blank" rel="noopener">003_identity_outbox_due_index.sql</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 5.4 ==================== -->
+        <section class="topic" id="t5-4">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 5.4</span>
+            <h2>EF Core (Write) vs Dapper / Npgsql (Read), <code>AsNoTracking()</code> и проблема N+1</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Что делает Change Tracker в EF Core, когда лучше взять Dapper / чистый <code>NpgsqlCommand</code>, и как диагностировать проблему N+1 и Cartesian Explosion?
+          </div>
+
+          <div class="theory-box">
+            <h4>Внутренняя цена EF Core Change Tracker, Split Query и гибридный CQRS-подход</h4>
+            <p>
+              В EF Core по умолчанию используется стратегия <strong>Snapshot Change Tracking</strong>: на каждую загруженную сущность создаётся <code>InternalEntityEntry</code> и копия исходных значений всех свойств.
+              Перед каждым <code>SaveChangesAsync()</code> и <code>FindAsync()</code> вызывается <code>ChangeTracker.DetectChanges()</code>, который линейно <strong>O(N × M)</strong> сравнивает текущие значения всех отслеживаемых объектов со снимками.
+              Если один долгоживущий <code>DbContext</code> накопил 10 000 сущностей, каждый последующий <code>Add()</code> или <code>SaveChangesAsync()</code> начинает деградировать квадратично — вплоть до секунд CPU и давления на Gen2 GC.
+            </p>
+            <ul>
+              <li><strong>Обязательная гигиена чтения в EF Core:</strong> используйте <code>.AsNoTracking()</code> (или <code>.AsNoTrackingWithIdentityResolution()</code>, если граф содержит дублирующиеся ссылки на одну сущность) и проекцию <code>.Select(x =&gt; new OrderSummaryDto(...))</code>. Проекция в DTO автоматически отключает трекинг и вытаскивает из БД только нужные колонки (без 50 КБ JSONB-полей и бинарных колонок).</li>
+              <li><strong>Массовые операции в EF Core 7+:</strong> вместо загрузки 5 000 строк в память для обновления флага используйте <code>ExecuteUpdateAsync</code> / <code>ExecuteDeleteAsync</code> — они генерируют один set-based SQL-запрос, полностью минуя Change Tracker (но не вызывают доменные события и interceptors сущностей).</li>
+              <li><strong>N+1 и Cartesian Explosion:</strong> N+1 возникает при ленивой загрузке (<code>UseLazyLoadingProxies</code>) или запросах внутри цикла (1 запрос списка + N запросов деталей). Обратная крайность — несколько <code>.Include()</code> на коллекции 1:M в одном запросе: если у заказа 10 позиций и 10 событий истории, SQL вернёт 10 × 10 = 100 строк с дублированием родителя. Лечение: <code>.AsSplitQuery()</code> (выполняет 2 отдельных SQL, но на <code>Read Committed</code> без явной транзакции есть риск неконсистентности между ними) либо явный запрос через Dapper / <code>NpgsqlCommand</code>.</li>
+              <li><strong>Скомпилированные запросы и чистый Npgsql:</strong> трансляция LINQ Expression Tree в SQL и кэширование плана запроса в EF Core стоят десятки микросекунд CPU; на горячих эндпоинтах витрины, Keyset-курсорах и воркерах Outbox в ProductsFlow применяются Dapper и прямой <code>NpgsqlCommand</code> с ручным чтением <code>NpgsqlDataReader</code> (нулевые лишние аллокации, полный контроль над SQL, хинтами и CTE).</li>
+            </ul>
+
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr><th>Критерий</th><th>EF Core (Tracked)</th><th>EF Core (<code>AsNoTracking</code> + DTO)</th><th>Dapper / <code>NpgsqlCommand</code></th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong>Память на 1 000 строк</strong></td><td>Высокая (сущности + снапшоты)</td><td>Средняя (только DTO)</td><td>Минимальная (близка к raw reader)</td></tr>
+                  <tr><td><strong>Контроль SQL / CTE / Locking</strong></td><td>Ограничен LINQ-транслятором</td><td>Ограничен LINQ-транслятором</td><td>100% (<code>SKIP LOCKED</code>, <code>RETURNING</code>, <code>COPY</code>)</td></tr>
+                  <tr><td><strong>Оптимистичная конкурентность</strong></td><td>Встроенный <code>ConcurrencyToken</code> / <code>xmin</code></td><td>Нет (read-only)</td><td>Явный <code>WHERE version = @v</code> + проверка <code>rowsAffected</code></td></tr>
+                  <tr><td><strong>Роль в ProductsFlow</strong></td><td>Write-агрегаты, саги MassTransit</td><td>Простые CRUD-проекции</td><td>Горячие Read-модели, Outbox/Retention, курсоры</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: можно ли использовать один <code>DbContext</code> в <code>Task.WhenAll</code> для ускорения двух параллельных запросов?</summary>
+            <div class="reveal-body">
+              <p>
+                <strong>Нет — гарантированное падение в проде.</strong> <code>DbContext</code> категорически <strong>не потокобезопасен</strong>: он держит одно внутреннее соединение и разделяемое состояние Change Tracker.
+                Параллельный вызов двух <code>ToListAsync()</code> на одном экземпляре выбросит <code>InvalidOperationException: A second operation was started on this context instance before a previous operation completed</code>.
+                Если действительно нужен параллелизм запросов к БД в рамках одного HTTP-запроса, используйте <code>IDbContextFactory&lt;T&gt;</code> (создаёт изолированный контекст и берёт второе соединение из пула) или два независимых <code>await dataSource.OpenConnectionAsync()</code> — но помните, что это удваивает потребление соединений пула.
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Persistence/OrderDbContext.cs" target="_blank" rel="noopener">OrderDbContext.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Repositories/PostgresOrderReadStore.cs" target="_blank" rel="noopener">PostgresOrderReadStore.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/EntityFramework/PostgresStorageContext.cs" target="_blank" rel="noopener">PostgresStorageContext.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 5.5 ==================== -->
+        <section class="topic" id="t5-5">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 5.5</span>
+            <h2>Пулинг соединений <code>NpgsqlDataSource</code>, Read-Replica R/W Split и закон Литтла</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Как правильно рассчитать <code>MaxPoolSize</code> для микросервиса в Kubernetes, зачем разделять <code>NpgsqlDataSource</code> на Primary и Read-Replica, и как жить с Replication Lag?
+          </div>
+
+          <div class="theory-box">
+            <h4>Процессная модель PostgreSQL, математика пула, PgBouncer и Read-Replica Lag</h4>
+            <p>
+              В PostgreSQL каждое клиентское TCP-соединение обслуживается отдельным <strong>процессом ОС (backend)</strong>, потребляющим 5–10 МБ приватной памяти (кэш метаданных каталога, <code>work_mem</code> на каждый узел сортировки/хэша).
+              Когда число одновременно активных соединений превышает количество ядер БД в разы (например, 30 подов × <code>MaxPoolSize=100</code> = 3 000 соединений на 8 vCPU), производительность обрушивается из-за борьбы за спинлоки <code>ProcArray</code> (вычисление MVCC-снимков) и переключения контекста ОС.
+            </p>
+            <div class="formula">
+              Закон Литтла (Little's Law): L = λ × W  (активные соединения = RPS × средняя длительность транзакции в сек)<br />
+              Бюджет пула на кластер: Σ(Pods × MaxPoolSize) &lt; max_connections - superuser_reserved  |  Оптимум активных: (2..4) × DB_vCPU<br />
+              Пример: 1 000 RPS × 0.003 с = 3 активных коннекта; сетевой вызов внутри TX (0.3 с) → 300 коннектов → Pool Exhausted!
+            </div>
+            <ul>
+              <li><strong><code>NpgsqlDataSource</code> (Npgsql 7+):</strong> регистрируется как Singleton, объединяет пул физических TCP-соединений, кэш типов и автоматическую подготовку запросов (<code>MaxAutoPrepare</code>). Перед возвратом в пул Npgsql отправляет <code>DISCARD ALL</code> (или сбрасывает состояние сессии лениво на следующем запросе), исключая утечку <code>SET LOCAL</code> и временных таблиц между запросами.</li>
+              <li><strong>Когда нужен внешний пулер (PgBouncer / Odyssey):</strong> если в Kubernetes 50+ подов с HPA, суммарный <code>MaxPoolSize</code> легко пробивает лимит <code>max_connections</code> PostgreSQL. PgBouncer в режиме <strong>Transaction Pooling</strong> мультиплексирует тысячи клиентских соединений в 40–80 серверных процессов. Важный нюанс: в режиме transaction pooling старые версии PgBouncer (&lt; 1.21) не поддерживали протокольные Prepared Statements (требовалось <code>No Reset On Close=true; Max Auto Prepare=0</code>), а <code>LISTEN/NOTIFY</code> и сессионные advisory locks требуют отдельного прямого соединения.</li>
+              <li><strong>Архитектура R/W Split и борьба с Replication Lag:</strong> физическая потоковая репликация в PostgreSQL по умолчанию асинхронна — WAL проигрывается на реплике с задержкой 5–200 мс (а под пиковым <code>VACUUM</code> или массовым <code>UPDATE</code> лаг может вырасти до секунд). В <code>Identity</code>, <code>Order</code> и <code>Support</code> выделены два <code>NpgsqlDataSource</code>: Primary (запись + критичные read-after-write сценарии вроде <code>GET /checkout-result</code>) и опциональная Read-Replica (массовые списки, витрина). Если <code>ReadOnlyConnectionString</code> не задана — безопасный fallback на Primary. Для жёсткого <em>read-your-writes</em> на реплике передают LSN записи и ждут <code>pg_last_wal_replay_lsn() &gt;= @lsn</code> (либо коротко маршрутизируют пользователя на Primary).</li>
+            </ul>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: почему долгий <code>SELECT</code> на Read-Replica внезапно обрывается с ошибкой <code>canceling statement due to conflict with recovery</code>?</summary>
+            <div class="reveal-body">
+              <p>
+                Primary не знает о транзакциях, выполняющихся на Read-Replica. Когда на Primary проходит <code>VACUUM</code> и удаляет старые версии кортежей, WAL-запись об очистке прилетает на реплику.
+                Если в этот момент на реплике выполняется аналитический <code>SELECT</code>, которому всё ещё нужны эти версии строк, реплика ждёт <code>max_standby_streaming_delay</code> (по умолчанию <strong>30 секунд</strong>), а затем либо отменяет запрос на реплике (ошибка <code>40001</code>), либо тормозит воспроизведение WAL (растёт replication lag).
+                <strong>Решение:</strong> включить <code>hot_standby_feedback = on</code> на реплике (тогда реплика сообщает Primary свой минимальный <code>xmin</code>, ценой роста bloat на Primary при долгих отчётах) или вынести тяжёлые отчёты в отдельную реплику/DWH.
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Inject.cs" target="_blank" rel="noopener">Order.Infrastructure/Inject.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Identity/src/Infrastructure/ProductsFlow.Identity.Infrastructure/Inject.cs" target="_blank" rel="noopener">Identity.Infrastructure/Inject.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs" target="_blank" rel="noopener">CheckoutCommandHandler.cs</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 5.6 ==================== -->
+        <section class="topic" id="t5-6">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 5.6</span>
+            <h2>Zero-Downtime миграции БД: Expand &amp; Contract, <code>pg_advisory_xact_lock</code> и DDL/DML роли</h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Почему нельзя вызывать <code>db.Database.Migrate()</code> в <code>Program.cs</code> API-пода, как защититься от параллельного запуска 2 миграторов и как менять схему без простоя?
+          </div>
+
+          <div class="theory-box">
+            <h4>Анатомия DDL-блокировок в PostgreSQL и протокол безопасного изменения схемы</h4>
+            <p>
+              Главная ловушка миграций в PostgreSQL — <strong>очередь блокировок (Lock Queue)</strong>. Большинство <code>ALTER TABLE</code> требуют <code>ACCESS EXCLUSIVE</code> (конфликтует даже с <code>SELECT</code>).
+              Даже если сам <code>ALTER TABLE ADD COLUMN</code> выполняется за 1 мс, но в этот момент на таблице висит 20-секундный <code>SELECT</code> (держит <code>ACCESS SHARE</code>), миграция встаёт в очередь ожидания <code>ACCESS EXCLUSIVE</code> — и <strong>все последующие <code>SELECT</code>/<code>INSERT</code>/<code>UPDATE</code> встают за ней в ту же очередь</strong>, полностью парализуя сервис на 20 секунд!
+              Обязательная защита: перед каждым DDL выставлять <code>SET lock_timeout = '3s'</code> и повторять шаг с паузой, если замок не удалось получить мгновенно.
+            </p>
+            <ol>
+              <li><strong>Выделенный хост <code>*.Host.Migrator</code> (K8s PreSync Job) и разделение ролей:</strong> у API-подов есть только DML-права (<code>SELECT/INSERT/UPDATE/DELETE</code>), права DDL есть исключительно у мигратора. Это исключает гонку 10 стартующих подов, не раздувает время Readiness Probe и соответствует принципу наименьших привилегий.</li>
+              <li><strong>Сериализация через <code>pg_advisory_xact_lock</code>:</strong> даже при повторном запуске CI/ArgoCD два экземпляра мигратора не вступят в гонку — транзакционный advisory lock гарантированно освобождается ядром PostgreSQL при <code>COMMIT</code>, <code>ROLLBACK</code> или обрыве TCP-соединения.</li>
+              <li><strong>Идемпотентность DDL и Testcontainers-проверка:</strong> скрипты опираются на <code>IF NOT EXISTS</code> и журнал <code>order_schema_migrations</code>; интеграционный тест вызывает <code>MigrateAsync()</code> дважды подряд, доказывая безопасность повторного прогона.</li>
+              <li><strong>Паттерн Expand &amp; Contract:</strong> во время RollingUpdate одновременно обслуживают трафик версии v1 и v2. Релиз 1 (Expand) добавляет обратную-совместимую колонку/индекс; Релиз 2 переключает код и выполняет батчевый backfill; Релиз 3 (Contract) удаляет старые артефакты.</li>
+            </ol>
+
+            <div class="table-wrap" style="margin:12px 0 0;">
+              <table>
+                <thead>
+                  <tr><th>DDL-операция в PostgreSQL</th><th>Опасный способ (Downtime)</th><th>Безопасный Zero-Downtime способ</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong>Создание индекса</strong></td><td><code>CREATE INDEX</code> берёт <code>SHARE</code> — блокирует все <code>INSERT/UPDATE/DELETE</code> на минуты.</td><td><code>CREATE INDEX CONCURRENTLY</code> (2 прохода, без блокировки записи; вне транзакции!). Проверять на статус <code>INVALID</code> при ошибке.</td></tr>
+                  <tr><td><strong>Добавление колонки с <code>DEFAULT</code></strong></td><td>Волатильный default (<code>random()</code>, <code>clock_timestamp()</code>) переписывает всю таблицу под <code>ACCESS EXCLUSIVE</code>.</td><td>С PG 11 константный <code>DEFAULT</code> (и <code>now()</code>) — O(1) правка метаданных. Для сложного значения: nullable → backfill батчами → <code>DEFAULT</code>.</td></tr>
+                  <tr><td><strong>Добавление <code>NOT NULL</code> / FK</strong></td><td><code>ALTER COLUMN SET NOT NULL</code> сканирует всю таблицу под <code>ACCESS EXCLUSIVE</code>.</td><td>Добавить <code>CHECK (col IS NOT NULL) NOT VALID</code> (мгновенно) → <code>VALIDATE CONSTRAINT</code> (<code>SHARE UPDATE EXCLUSIVE</code>, не блокирует CRUD) → <code>SET NOT NULL</code> (мгновенно в PG 12+).</td></tr>
+                  <tr><td><strong>Переименование / удаление колонки</strong></td><td><code>RENAME COLUMN</code> мгновенно ломает работающие поды v1.</td><td>Expand (новая колонка + двойная запись) → Backfill → деплой чтения новой → Contract (удаление старой).</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/services/Order/src/Hosts/ProductsFlow.Order.Host.Migrator/OrderMigrationRunner.cs">backend/services/Order/src/Hosts/ProductsFlow.Order.Host.Migrator/OrderMigrationRunner.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>// Сериализация параллельных запусков мигратора через транзакционный advisory lock PostgreSQL:
+await ExecuteNonQueryAsync(
+    connection,
+    transaction,
+    $"SELECT pg_advisory_xact_lock(hashtext('{AdvisoryLockKey}'));",
+    options.CommandTimeoutSeconds,
+    cancellationToken);</code></pre>
+          </div>
+
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Вопрос на собеседовании с подвохом: что происходит, если <code>CREATE INDEX CONCURRENTLY</code> упал посередине из-за дубликата в <code>UNIQUE</code>?</summary>
+            <div class="reveal-body">
+              <p>
+                <code>CREATE INDEX CONCURRENTLY</code> не может выполняться внутри явного блока <code>BEGIN ... COMMIT</code>, поэтому при ошибке PostgreSQL не удаляет созданную запись из каталога, а оставляет в <code>pg_index</code> индекс с флагом <strong><code>indisvalid = false</code> (INVALID)</strong>.
+                Такой индекс <strong>не используется</strong> планировщиком для <code>SELECT</code>, но продолжает замедлять каждый <code>INSERT/UPDATE/DELETE</code>!
+                Перед повторным запуском миграции его необходимо явно удалить через <code>DROP INDEX CONCURRENTLY</code> (проверяя <code>pg_index WHERE NOT indisvalid</code>).
+              </p>
+            </div>
+          </details>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Hosts/ProductsFlow.Order.Host.Migrator/OrderMigrationRunner.cs" target="_blank" rel="noopener">OrderMigrationRunner.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Identity/src/Hosts/ProductsFlow.Identity.Host.Migrator/IdentityMigrationRunner.cs" target="_blank" rel="noopener">IdentityMigrationRunner.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Migrations/002_bff_checkout_and_cart_version.sql" target="_blank" rel="noopener">002_bff_checkout_and_cart_version.sql</a>
+          </div>
+        </section>
+
+        <div class="chapter-footer">
+          <a class="btn" href="aspnet-di-middleware.html">← Глава 05: ASP.NET Core 10, DI и Hardening</a>
+          <a class="btn btn-primary" href="mssql-deep-dive.html">Глава 07: MS SQL Server (RCSI, READPAST, Event Store) →</a>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>
