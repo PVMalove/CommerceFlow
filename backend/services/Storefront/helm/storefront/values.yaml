@@ -1,0 +1,64 @@
+nameOverride: ""
+fullnameOverride: ""
+
+image:
+  repository: registry.productsflow.internal/productsflow/storefront-api
+  tag: "latest"
+  pullPolicy: IfNotPresent
+
+api:
+  replicaCount: 3
+  port: 8080
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 512Mi
+  hpa:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 15
+    targetCPUUtilizationPercentage: 65
+  pdb:
+    enabled: true
+    minAvailable: 2
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: topology.kubernetes.io/zone
+      whenUnsatisfiable: ScheduleAnyway
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/component: api
+
+ingress:
+  enabled: true
+  className: nginx
+  host: shop.productsflow.example
+  tls:
+    enabled: true
+    secretName: storefront-tls
+
+config:
+  environment: Production
+  enableCartEnrichment: true
+  defaultTenantId: default
+  catalogGrpcAddress: http://catalog-service:8081
+  orderGrpcAddress: http://order-service:8081
+  identityGrpcAddress: http://identity-service:8081
+  keycloakAuthority: http://keycloak:8080/realms/productsflow
+  keycloakPublicAuthority: https://sso.productsflow.example/realms/productsflow
+  webRedirectUri: https://shop.productsflow.example/api/web/v1/auth/callback
+  allowedWebOrigins: "https://shop.productsflow.example"
+  redisConnectionSecretName: storefront-redis-secret
+  keycloakSecretName: storefront-keycloak-secret
+  sessionCipherSecretName: storefront-session-cipher-secret
+
+networkPolicy:
+  enabled: true
+
+observability:
+  prometheusRule:
+    enabled: true
+    labels: {}

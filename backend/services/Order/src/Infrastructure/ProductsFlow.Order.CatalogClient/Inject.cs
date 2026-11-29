@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using ProductsFlow.Kernel.Platform.Resilience;
 using ProductsFlow.Order.Application.Abstractions;
@@ -35,6 +36,7 @@ public static class Inject
         ArgumentException.ThrowIfNullOrWhiteSpace(sectionName);
 
         services.AddLogging();
+        services.TryAddSingleton(TimeProvider.System);
 
         var optionsBuilder = services.AddOptions<OrderCatalogClientOptions>()
             .Bind(configuration.GetSection(sectionName))
@@ -49,6 +51,22 @@ public static class Inject
         {
             optionsBuilder.Configure(configureOptions);
         }
+
+        services.AddOptions<OrderCatalogTokenExchangeOptions>()
+            .Bind(configuration.GetSection(OrderCatalogTokenExchangeOptions.SectionName))
+            .PostConfigure(options =>
+            {
+                if (string.IsNullOrWhiteSpace(options.Authority))
+                {
+                    options.Authority = configuration["Keycloak:Authority"];
+                }
+            })
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
+        services.AddHttpClient(KeycloakOrderCatalogTokenProvider.HttpClientName)
+            .RedactLoggedHeaders(redactedHeaders);
+        services.AddSingleton<IOrderCatalogTokenProvider, KeycloakOrderCatalogTokenProvider>();
 
         services.AddSingleton<GrpcCheckoutQuoteProvider>();
 
@@ -127,6 +145,7 @@ public static class Inject
         }
 
         services.AddLogging();
+        services.TryAddSingleton(TimeProvider.System);
 
         return services.AddHttpClient<ICheckoutQuoteProvider, HttpCheckoutQuoteProvider>(client =>
             {

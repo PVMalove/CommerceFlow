@@ -17,6 +17,16 @@ public interface IIdempotencyKeyRepository
     Task<IdempotencyKeyRecord?> GetAsync(Guid userId, string key, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Возвращает запись идемпотентности по каноническому UUID ключа в пределах покупателя.
+    /// </summary>
+    /// <param name="userId">Идентификатор покупателя.</param>
+    /// <param name="keyUuid">Канонический UUID ключа идемпотентности.</param>
+    /// <param name="cancellationToken">Токен отмены асинхронной операции.</param>
+    /// <returns>Найденная запись либо <c>null</c>.</returns>
+    Task<IdempotencyKeyRecord?> GetByUuidAsync(Guid userId, Guid keyUuid, CancellationToken cancellationToken = default) =>
+        GetAsync(userId, keyUuid.ToString("D"), cancellationToken);
+
+    /// <summary>
     /// Сохраняет неизменяемую запись ключа оформления в текущей транзакции.
     /// </summary>
     /// <param name="record">Запись ключа идемпотентности.</param>

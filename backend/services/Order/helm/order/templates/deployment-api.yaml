@@ -57,6 +57,8 @@ spec:
           ports:
             - name: http
               containerPort: {{ .Values.api.ports.http }}
+            - name: grpc
+              containerPort: {{ .Values.api.ports.grpc }}
           env:
             - name: ASPNETCORE_ENVIRONMENT
               value: {{ .Values.config.environment | quote }}
@@ -78,6 +80,8 @@ spec:
             {{- end }}
             - name: OrderApi__HttpPort
               value: {{ .Values.api.ports.http | quote }}
+            - name: OrderApi__GrpcPort
+              value: {{ .Values.api.ports.grpc | quote }}
             - name: OrderApi__AllowLegacyIdentityTokens
               value: {{ .Values.config.allowLegacyIdentityTokens | quote }}
             - name: OrderApi__AllowLoopbackHttp

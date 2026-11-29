@@ -1,0 +1,22 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: storefront-dev
+  namespace: argocd
+spec:
+  project: productsflow
+  source:
+    repoURL: https://git.productsflow.internal/productsflow/backend.git
+    targetRevision: main
+    path: backend/services/Storefront/helm/storefront
+    helm:
+      valueFiles:
+        - values.yaml
+        - values-dev.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: productsflow-dev
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

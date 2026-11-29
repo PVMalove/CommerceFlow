@@ -51,7 +51,7 @@ pdb:
 
 networkPolicy:
   enabled: false
-  egressPorts: [5432, 9092, 9093, 5672, 8000, 4317, 443]
+  egressPorts: [5432, 9092, 9093, 5672, 8000, 8081, 4317, 443]
 
 podSecurityContext:
   runAsNonRoot: true
@@ -71,9 +71,11 @@ api:
   imageRepository: order-api
   ports:
     http: 8080
+    grpc: 8081
   service:
     type: ClusterIP
     httpPort: 8000
+    grpcPort: 8081
   probes:
     livenessPath: /health/live
     readinessPath: /health/ready

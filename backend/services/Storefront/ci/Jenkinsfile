@@ -1,0 +1,87 @@
+// CI/CD пайплайн Jenkins для Storefront API (ProductsFlow.Storefront.Host.Api).
+pipeline {
+  agent any
+
+  options {
+    disableConcurrentBuilds()
+    timeout(time: 30, unit: 'MINUTES')
+    buildDiscarder(logRotator(numToKeepStr: '20'))
+  }
+
+  parameters {
+    booleanParam(name: 'RUN_LOAD_TEST', defaultValue: false, description: 'Запустить нагрузочный SLO-гейт k6 (backend/loadtests/k6/storefront-api.js)')
+    string(name: 'LOAD_PROFILE', defaultValue: 'smoke', description: 'Профиль k6: smoke | load | stress')
+    string(name: 'LOAD_BASE_URL', defaultValue: '', description: 'Базовый URL стенда BFF для k6')
+  }
+
+  environment {
+    DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+    DOTNET_NOLOGO = 'true'
+    IMAGE_REGISTRY = 'registry.productsflow.internal/productsflow'
+    IMAGE_TAG = "${env.GIT_COMMIT ? env.GIT_COMMIT.take(8) : env.BUILD_NUMBER}"
+  }
+
+  stages {
+    stage('Restore & Build') {
+      steps {
+        dir('backend') {
+          sh '''
+            dotnet restore services/Storefront/tests/ProductsFlow.Storefront.Tests/ProductsFlow.Storefront.Tests.csproj
+            dotnet build services/Storefront/tests/ProductsFlow.Storefront.Tests/ProductsFlow.Storefront.Tests.csproj \
+              -c Release --no-restore -p:GenerateDocumentationFile=true -warnaserror
+          '''
+        }
+      }
+    }
+
+    stage('Unit & Contract Tests') {
+      steps {
+        dir('backend') {
+          sh '''
+            dotnet test services/Storefront/tests/ProductsFlow.Storefront.Tests/ProductsFlow.Storefront.Tests.csproj \
+              -c Release --no-build --logger "trx;LogFileName=storefront-tests.trx"
+          '''
+        }
+      }
+    }
+
+    stage('Helm Lint & Template Check') {
+      steps {
+        dir('backend/services/Storefront/helm/storefront') {
+          sh '''
+            helm lint . -f values.yaml -f values-dev.yaml
+            helm lint . -f values.yaml -f values-prod.yaml
+            helm template storefront-api . -f values.yaml -f values-prod.yaml > /dev/null
+          '''
+        }
+      }
+    }
+
+    stage('Build Container Image') {
+      steps {
+        dir('backend') {
+          sh """
+            docker build -f services/Storefront/Dockerfile --target api \
+              -t ${IMAGE_REGISTRY}/storefront-api:${IMAGE_TAG} .
+          """
+        }
+      }
+    }
+
+    stage('Load Test (k6 SLO gate)') {
+      when {
+        expression { params.RUN_LOAD_TEST && params.LOAD_BASE_URL?.trim() }
+      }
+      steps {
+        withCredentials([string(credentialsId: 'productsflow-loadtest-token', variable: 'BEARER_TOKEN')]) {
+          dir('backend/loadtests') {
+            sh """
+              BASE_URL=${params.LOAD_BASE_URL} LOAD_PROFILE=${params.LOAD_PROFILE} \
+              k6 run k6/storefront-api.js
+            """
+          }
+        }
+      }
+    }
+  }
+}

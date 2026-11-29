@@ -16,6 +16,7 @@ namespace ProductsFlow.Order.CatalogClient;
 public sealed class GrpcCheckoutQuoteProvider : ICheckoutQuoteProvider, IDisposable
 {
     private readonly IOptionsMonitor<OrderCatalogClientOptions> optionsMonitor;
+    private readonly IOrderCatalogTokenProvider? tokenProvider;
     private readonly Lazy<GrpcChannel> channelLazy;
     private readonly bool ownsChannel;
 
@@ -23,9 +24,13 @@ public sealed class GrpcCheckoutQuoteProvider : ICheckoutQuoteProvider, IDisposa
     /// Создаёт gRPC-клиент котировок на базе <see cref="OrderCatalogClientOptions.GrpcAddress"/>.
     /// </summary>
     /// <param name="optionsMonitor">Динамические параметры клиента Catalog.</param>
-    public GrpcCheckoutQuoteProvider(IOptionsMonitor<OrderCatalogClientOptions> optionsMonitor)
+    /// <param name="tokenProvider">Опциональный поставщик делегированного токена (<c>checkout-quote</c>).</param>
+    public GrpcCheckoutQuoteProvider(
+        IOptionsMonitor<OrderCatalogClientOptions> optionsMonitor,
+        IOrderCatalogTokenProvider? tokenProvider = null)
     {
         this.optionsMonitor = optionsMonitor ?? throw new ArgumentNullException(nameof(optionsMonitor));
+        this.tokenProvider = tokenProvider;
         this.ownsChannel = true;
         this.channelLazy = new Lazy<GrpcChannel>(CreateChannel, LazyThreadSafetyMode.ExecutionAndPublication);
     }
@@ -35,12 +40,15 @@ public sealed class GrpcCheckoutQuoteProvider : ICheckoutQuoteProvider, IDisposa
     /// </summary>
     /// <param name="channel">Готовый HTTP/2 gRPC-канал.</param>
     /// <param name="optionsMonitor">Параметры таймаутов.</param>
+    /// <param name="tokenProvider">Опциональный поставщик делегированного токена.</param>
     internal GrpcCheckoutQuoteProvider(
         GrpcChannel channel,
-        IOptionsMonitor<OrderCatalogClientOptions> optionsMonitor)
+        IOptionsMonitor<OrderCatalogClientOptions> optionsMonitor,
+        IOrderCatalogTokenProvider? tokenProvider = null)
     {
         ArgumentNullException.ThrowIfNull(channel);
         this.optionsMonitor = optionsMonitor ?? throw new ArgumentNullException(nameof(optionsMonitor));
+        this.tokenProvider = tokenProvider;
         this.ownsChannel = false;
         this.channelLazy = new Lazy<GrpcChannel>(() => channel, LazyThreadSafetyMode.ExecutionAndPublication);
     }
@@ -58,10 +66,22 @@ public sealed class GrpcCheckoutQuoteProvider : ICheckoutQuoteProvider, IDisposa
             return Result.Failure<long, DomainError>(CheckoutErrors.CatalogUnavailable());
         }
 
+        var effectiveToken = bearerToken;
+        if (this.tokenProvider is not null)
+        {
+            var tokenResult = await this.tokenProvider.ResolveCatalogTokenAsync(bearerToken, cancellationToken);
+            if (tokenResult.IsFailure)
+            {
+                return Result.Failure<long, DomainError>(tokenResult.Error);
+            }
+
+            effectiveToken = tokenResult.Value;
+        }
+
         try
         {
             var client = new CatalogQuoteService.CatalogQuoteServiceClient(this.channelLazy.Value);
-            var headers = new Metadata { { "authorization", $"Bearer {bearerToken}" } };
+            var headers = new Metadata { { "authorization", $"Bearer {effectiveToken}" } };
             var deadline = DateTime.UtcNow.AddSeconds(this.optionsMonitor.CurrentValue.TimeoutSeconds);
             var reply = await client.GetCheckoutQuoteAsync(
                 new GetCheckoutQuoteRequest
@@ -134,10 +154,22 @@ public sealed class GrpcCheckoutQuoteProvider : ICheckoutQuoteProvider, IDisposa
             });
         }
 
+        var effectiveToken = bearerToken;
+        if (this.tokenProvider is not null)
+        {
+            var tokenResult = await this.tokenProvider.ResolveCatalogTokenAsync(bearerToken, cancellationToken);
+            if (tokenResult.IsFailure)
+            {
+                return Result.Failure<IReadOnlyDictionary<Guid, long>, DomainError>(tokenResult.Error);
+            }
+
+            effectiveToken = tokenResult.Value;
+        }
+
         try
         {
             var client = new CatalogQuoteService.CatalogQuoteServiceClient(this.channelLazy.Value);
-            var headers = new Metadata { { "authorization", $"Bearer {bearerToken}" } };
+            var headers = new Metadata { { "authorization", $"Bearer {effectiveToken}" } };
             var deadline = DateTime.UtcNow.AddSeconds(this.optionsMonitor.CurrentValue.TimeoutSeconds);
             var reply = await client.GetCheckoutQuotesBatchAsync(request, headers, deadline, cancellationToken);
 

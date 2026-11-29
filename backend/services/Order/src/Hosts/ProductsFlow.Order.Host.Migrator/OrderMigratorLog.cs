@@ -24,4 +24,10 @@ internal static partial class OrderMigratorLog
         Level = LogLevel.Information,
         Message = "EF Core order_saga schema migrations applied successfully")]
     internal static partial void SagaMigrationsApplied(ILogger logger);
+
+    [LoggerMessage(
+        EventId = 6104,
+        Level = LogLevel.Information,
+        Message = "Order PostgreSQL incremental migration {ScriptName} applied successfully")]
+    internal static partial void IncrementalMigrationApplied(ILogger logger, string scriptName);
 }

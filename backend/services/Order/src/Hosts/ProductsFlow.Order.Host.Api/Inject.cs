@@ -12,6 +12,7 @@ using ProductsFlow.Order.CatalogClient;
 using ProductsFlow.Order.Host.Api.Authentication;
 using ProductsFlow.Order.Host.Api.Endpoints;
 using ProductsFlow.Order.Host.Api.Endpoints.Health;
+using ProductsFlow.Order.Host.Api.Grpc;
 using ProductsFlow.Order.Host.Api.Health;
 using ProductsFlow.Order.Host.Api.Http;
 using ProductsFlow.Order.Infrastructure;
@@ -137,6 +138,7 @@ public static class Inject
 
         services.TryAddSingleton<OrderHttpResults>();
         services.TryAddSingleton<OrderActorAccessor>();
+        services.AddGrpc();
         services.AddHealthChecks();
 
         services.Scan(scan => scan
@@ -178,6 +180,8 @@ public static class Inject
         {
             endpoint.MapEndpoint(app);
         }
+
+        app.MapGrpcService<OrderCustomerGrpcService>();
 
         if (app.Services.GetService<IServiceProviderIsService>()?.IsService(
                 typeof(OpenTelemetry.Metrics.MeterProvider)) == true)

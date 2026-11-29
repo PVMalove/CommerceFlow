@@ -56,6 +56,13 @@ public sealed class OrderBearerHandler(
     /// <inheritdoc />
     protected override Task HandleChallengeAsync(AuthenticationProperties properties)
     {
+        if (Request.ContentType is not null
+            && Request.ContentType.StartsWith("application/grpc", StringComparison.OrdinalIgnoreCase))
+        {
+            Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return Task.CompletedTask;
+        }
+
         Response.Headers.WWWAuthenticate = "Bearer";
         return results.Failure(
                 StatusCodes.Status401Unauthorized,
@@ -67,6 +74,15 @@ public sealed class OrderBearerHandler(
     }
 
     /// <inheritdoc />
-    protected override Task HandleForbiddenAsync(AuthenticationProperties properties) =>
-        results.Failure(StatusCodes.Status403Forbidden, "FORBIDDEN", "Доступ запрещён").ExecuteAsync(Context);
+    protected override Task HandleForbiddenAsync(AuthenticationProperties properties)
+    {
+        if (Request.ContentType is not null
+            && Request.ContentType.StartsWith("application/grpc", StringComparison.OrdinalIgnoreCase))
+        {
+            Response.StatusCode = StatusCodes.Status403Forbidden;
+            return Task.CompletedTask;
+        }
+
+        return results.Failure(StatusCodes.Status403Forbidden, "FORBIDDEN", "Доступ запрещён").ExecuteAsync(Context);
+    }
 }

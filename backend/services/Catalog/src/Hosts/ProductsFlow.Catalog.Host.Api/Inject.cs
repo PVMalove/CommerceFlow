@@ -179,6 +179,7 @@ public static class Inject
         }
 
         app.MapGrpcService<CatalogQuoteGrpcService>();
+        app.MapGrpcService<CatalogReadGrpcService>();
         // Transport-only hosts can have general options without a metrics provider.
         if (app.Services.GetService<IServiceProviderIsService>()?.IsService(
                 typeof(OpenTelemetry.Metrics.MeterProvider)) == true)

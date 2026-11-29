@@ -17,6 +17,7 @@ backend/
 ├── Directory.Build.props            # Единые свойства сборки: net10.0, Nullable, ImplicitUsings, CS1591
 ├── Directory.Packages.props         # Central Package Management (CPM + Transitive Pinning против CVE)
 ├── libs/                            # Платформенные библиотеки (НЕ зависят от конкретных сервисов!)
+│   ├── ProductsFlow.Contracts.Grpc/         # Общий money.proto и wire-кодек google.rpc.Status (ErrorInfo + BadRequest)
 │   ├── ProductsFlow.Kernel.Domain/          # DomainError, IDomainEvent, EventSourcedAggregate, Enumeration (Smart Enum)
 │   ├── ProductsFlow.Kernel.Platform/        # CQRS-контракты, мост FluentValidation (Application), BFF-конверты, Cursor, Outbox/Inbox + Retention, EventSourcing, HTTP Resilience (Circuit Breaker + Backoff)
 │   ├── ProductsFlow.Order.Contracts/        # Внешние wire-контракты распределённой саги Order <-> Inventory <-> Payment
@@ -28,13 +29,14 @@ backend/
 │   ├── ProductsFlow.Observability.Core/     # OpenTelemetry (Traces/Metrics/Logs OTLP gRPC + JSON Console) + OutboxRetentionCleanupService + ShutdownTimeout для worker/job-хостов (dotnet/runtime:10.0)
 │   ├── ProductsFlow.Observability/          # Веб-наблюдаемость (ASP.NET Core, /metrics, RequestContextMiddleware) + WebHardening (ForwardedHeaders, Brotli/Gzip, дифференцированный Rate Limiting, HTTP ETag/Cache-Control)
 │   └── ProductsFlow.TestSupport/            # Testcontainers фабрики (MS SQL Server, PostgreSQL, RabbitMQ, Redis) для интеграционных тестов
-├── loadtests/k6/                    # Нагрузочные сценарии k6 (smoke/load/stress) и SLO-гейты для всех 5 сервисов
+├── loadtests/k6/                    # Нагрузочные сценарии k6 (smoke/load/stress) и SLO-гейты для 5 сервисов и Storefront
 ├── observability/                   # Единый Grafana RED/USE + SLO дашборд и документация по PrometheusRule
-├── services/                        # Независимые микросервисы (НЕ ссылаются на проекты друг друга! 5 из 6 перенесены, Payment на паузе)
-│   ├── Catalog/                     # [Перенесён — эталон] 6 хостов: MS SQL Server (ES) + PostgreSQL Read-Model + OpenSearch + Redis + MinIO + RabbitMQ
-│   ├── Order/                       # [Перенесён] 4 хоста: PostgreSQL (primary + read-replica) + MassTransit Saga + Apache Kafka + batch gRPC CatalogClient
+├── services/                        # Независимые микросервисы (НЕ ссылаются на проекты друг друга! 5 из 6 перенесены + Storefront, Payment на паузе)
+│   ├── Storefront/                  # [Витрина Web/iOS] 1 хост (`storefront-api`): /api/web/v1 (OIDC PKCE + __Host-pf_session + CSRF) и /api/ios/v1 (Bearer JWT), gRPC, Redis, Keycloak Token Exchange V2
+│   ├── Catalog/                     # [Перенесён — эталон] 6 хостов: MS SQL Server (ES) + PostgreSQL Read-Model + OpenSearch + Redis + MinIO + RabbitMQ + gRPC CatalogReadService (:8081)
+│   ├── Order/                       # [Перенесён] 4 хоста: PostgreSQL (primary + read-replica) + MassTransit Saga + Apache Kafka + gRPC OrderCustomerService (:8081) + batch gRPC CatalogClient
 │   ├── Inventory/                   # [Перенесён] 5 хостов: PostgreSQL (Write DB) + MongoDB (Read-Model) + Apache Kafka + MassTransit Saga
-│   ├── Identity/                    # [Перенесён] 4 хоста: PostgreSQL (primary + read-replica + LISTEN/NOTIFY cache invalidation) + Keycloak Admin + RabbitMQ
+│   ├── Identity/                    # [Перенесён] 4 хоста: PostgreSQL (primary + read-replica + LISTEN/NOTIFY cache invalidation) + Keycloak Admin + RabbitMQ + gRPC IdentityProfileService (:8081)
 │   ├── Support/                     # [Перенесён] 5 хостов: PostgreSQL (primary + read-replica + Webhook queue) + MinIO + Whisper + Redis + RabbitMQ + Telegram
 │   └── Payment/                     # [На паузе] Ожидает переноса на 3-зонную архитектуру (PostgreSQL + PSP)
 └── tests/                           # Межсервисные и общие инфраструктурные тесты

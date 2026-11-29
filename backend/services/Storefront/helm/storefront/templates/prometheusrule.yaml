@@ -1,0 +1,67 @@
+{{- if .Values.observability.prometheusRule.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "storefront.fullname" . }}-slo
+  labels:
+    {{- include "storefront.labels" . | nindent 4 }}
+    {{- with .Values.observability.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: productsflow.storefront.slo
+      rules:
+        - alert: StorefrontApi5xxErrorRateHigh
+          expr: |
+            sum(rate(http_server_request_duration_seconds_count{service_name="storefront-api",http_response_status_code=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(http_server_request_duration_seconds_count{service_name="storefront-api"}[5m])), 1)
+            > 0.005
+          for: 5m
+          labels:
+            severity: critical
+            service: storefront-api
+          annotations:
+            summary: "Storefront API 5xx error rate exceeds 0.5% SLO"
+            description: "Storefront API 5xx ratio has been above 0.5% for 5 minutes."
+
+        - alert: StorefrontApiCatalogReadP99High
+          expr: |
+            histogram_quantile(
+              0.99,
+              sum by (le) (rate(http_server_request_duration_seconds_bucket{service_name="storefront-api",http_route=~"/api/(web|ios)/v1/catalog/products.*"}[5m]))
+            ) > 0.200
+          for: 5m
+          labels:
+            severity: warning
+            service: storefront-api
+          annotations:
+            summary: "Storefront API catalog read P99 latency exceeds 200ms SLO"
+            description: "Storefront API catalog read P99 latency has exceeded 200ms for 5 minutes."
+
+        - alert: StorefrontApiCheckoutP99High
+          expr: |
+            histogram_quantile(
+              0.99,
+              sum by (le) (rate(http_server_request_duration_seconds_bucket{service_name="storefront-api",http_route=~"/api/(web|ios)/v1/orders/checkout"}[5m]))
+            ) > 0.700
+          for: 5m
+          labels:
+            severity: critical
+            service: storefront-api
+          annotations:
+            summary: "Storefront API checkout P99 latency exceeds 700ms SLO"
+            description: "Storefront API checkout P99 latency has exceeded 700ms for 5 minutes."
+
+        - alert: StorefrontApiUpstreamCircuitBreakerOpen
+          expr: |
+            increase(http_resilience_circuit_breaker_transitions_total{service_name="storefront-api",to="open"}[5m]) > 0
+          for: 1m
+          labels:
+            severity: warning
+            service: storefront-api
+          annotations:
+            summary: "Storefront API upstream Circuit Breaker opened"
+            description: "One of BFF upstream gRPC/Keycloak circuit breakers transitioned to open state."
+{{- end }}

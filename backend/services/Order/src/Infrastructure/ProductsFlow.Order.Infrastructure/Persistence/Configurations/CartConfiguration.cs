@@ -25,5 +25,6 @@ internal sealed class CartConfiguration : IEntityTypeConfiguration<CartRow>
         builder.Property(cart => cart.Id).HasColumnName("id");
         builder.Property(cart => cart.UserId).HasColumnName("user_id");
         builder.Property(cart => cart.CreatedAt).HasColumnName("created_at");
+        builder.Property(cart => cart.CartVersion).HasColumnName("cart_version");
     }
 }

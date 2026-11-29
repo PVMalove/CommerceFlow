@@ -11,12 +11,25 @@ namespace ProductsFlow.Order.Application.Checkout;
 /// <param name="IdempotencyKey">Непустой ключ оформления в пределах покупателя.</param>
 /// <param name="BearerToken">Токен покупателя для запроса авторитетной цены каталога.</param>
 /// <param name="PaymentMethodToken">Токен PSP для будущей авторизации; не номер карты.</param>
+/// <param name="CartVersion">Опциональная подтверждённая версия корзины (обязательна для BFF gRPC v2).</param>
+/// <param name="ExpectedTotalKopecks">Опциональная подтверждённая сумма заказа в копейках (обязательна для BFF gRPC v2).</param>
+/// <param name="ExpectedCurrency">Опциональная валюта подтверждённой суммы (<c>RUB</c>).</param>
+/// <param name="TenantId">Опциональный доверенный идентификатор витрины.</param>
 public sealed record CheckoutCommand(
     Actor Actor,
     string IdempotencyKey,
     string BearerToken,
-    string PaymentMethodToken) : ICommand<OrderView>
+    string PaymentMethodToken,
+    Guid? CartVersion = null,
+    long? ExpectedTotalKopecks = null,
+    string? ExpectedCurrency = null,
+    string? TenantId = null) : ICommand<OrderView>
 {
+    /// <summary>
+    /// Признак строгого режима BFF checkout v2 с проверкой <see cref="CartVersion"/> и <see cref="ExpectedTotalKopecks"/>.
+    /// </summary>
+    public bool IsStrictVersionedCheckout => CartVersion.HasValue || ExpectedTotalKopecks.HasValue;
+
     /// <summary>
     /// Возвращает безопасное описание команды без bearer-токена, токена PSP и ключа идемпотентности.
     /// </summary>

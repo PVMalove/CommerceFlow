@@ -306,8 +306,12 @@ public class OrderPersistenceIntegrationTests
 
     private static async Task ApplySchemaAsync(NpgsqlDataSource source)
     {
-        var sql = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Migrations", "Order", "001_initial.sql"));
-        await using var command = source.CreateCommand(sql);
-        await command.ExecuteNonQueryAsync();
+        var directory = Path.Combine(AppContext.BaseDirectory, "Migrations", "Order");
+        foreach (var path in Directory.EnumerateFiles(directory, "*.sql").OrderBy(Path.GetFileName, StringComparer.Ordinal))
+        {
+            var sql = await File.ReadAllTextAsync(path);
+            await using var command = source.CreateCommand(sql);
+            await command.ExecuteNonQueryAsync();
+        }
     }
 }

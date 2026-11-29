@@ -57,7 +57,13 @@ spec:
           ports:
             - name: http
               containerPort: {{ .Values.api.ports.http }}
+            - name: grpc
+              containerPort: {{ .Values.api.ports.grpc }}
           env:
+            - name: IdentityApi__HttpPort
+              value: {{ .Values.api.ports.http | quote }}
+            - name: IdentityApi__GrpcPort
+              value: {{ .Values.api.ports.grpc | quote }}
             - name: ASPNETCORE_ENVIRONMENT
               value: {{ .Values.config.environment | quote }}
             - name: DOTNET_gcServer

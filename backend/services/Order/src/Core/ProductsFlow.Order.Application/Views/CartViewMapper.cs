@@ -35,7 +35,8 @@ public sealed class CartViewMapper
             cart.UserId.Value,
             cart.CreatedAtUtc,
             cart.HasLockedLines,
-            lines);
+            lines,
+            cart.Version);
     }
 
     /// <summary>

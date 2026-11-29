@@ -1,0 +1,101 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "storefront.fullname" . }}-api
+  labels:
+    {{- include "storefront.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  replicas: {{ .Values.api.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "storefront.selectorLabels" . | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        {{- include "storefront.selectorLabels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.api.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: storefront-storefront-api
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.api.port }}
+              protocol: TCP
+          env:
+            - name: ASPNETCORE_ENVIRONMENT
+              value: {{ .Values.config.environment | quote }}
+            - name: BffApi__HttpPort
+              value: {{ .Values.api.port | quote }}
+            - name: Bff__EnableCartEnrichment
+              value: {{ .Values.config.enableCartEnrichment | quote }}
+            - name: Bff__DefaultTenantId
+              value: {{ .Values.config.defaultTenantId | quote }}
+            - name: BffGrpc__CatalogAddress
+              value: {{ .Values.config.catalogGrpcAddress | quote }}
+            - name: BffGrpc__OrderAddress
+              value: {{ .Values.config.orderGrpcAddress | quote }}
+            - name: BffGrpc__IdentityAddress
+              value: {{ .Values.config.identityGrpcAddress | quote }}
+            - name: BffKeycloak__Authority
+              value: {{ .Values.config.keycloakAuthority | quote }}
+            - name: BffKeycloak__PublicAuthority
+              value: {{ .Values.config.keycloakPublicAuthority | quote }}
+            - name: BffKeycloak__WebRedirectUri
+              value: {{ .Values.config.webRedirectUri | quote }}
+            - name: BffApi__AllowedWebOrigins__0
+              value: {{ .Values.config.allowedWebOrigins | quote }}
+            - name: BffRedis__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.config.redisConnectionSecretName }}
+                  key: connection-string
+            - name: BffRedis__SessionEncryptionKey
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.config.sessionCipherSecretName }}
+                  key: encryption-key
+            - name: BffKeycloak__WebClientSecret
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.config.keycloakSecretName }}
+                  key: web-client-secret
+            - name: BffKeycloak__BffClientSecret
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.config.keycloakSecretName }}
+                  key: bff-client-secret
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          resources:
+            {{- toYaml .Values.api.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

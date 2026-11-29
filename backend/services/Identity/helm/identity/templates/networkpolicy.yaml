@@ -53,5 +53,12 @@ spec:
       ports:
         - protocol: TCP
           port: {{ .Values.api.ports.http }}
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: productsflow
+      ports:
+        - protocol: TCP
+          port: {{ .Values.api.ports.grpc }}
 {{- end }}
 {{- end }}

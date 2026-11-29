@@ -34,7 +34,9 @@ public static class Inject
         AddOrderApplicationCore(services);
 
         services.AddTransient<ICommandHandler<CheckoutCommand, OrderView>, CheckoutCommandHandler>();
+        services.AddTransient<ICommandHandler<CheckoutVersionedCommand, CheckoutExecutionResult>, CheckoutCommandHandler>();
         DecorateCommand<CheckoutCommand, OrderView>(services);
+        DecorateCommand<CheckoutVersionedCommand, CheckoutExecutionResult>(services);
 
         return services;
     }
@@ -84,9 +86,13 @@ public static class Inject
 
         services.AddTransient<IQueryHandler<GetOrderQuery, OrderView>, GetOrderQueryHandler>();
         services.AddTransient<ICommandHandler<CancelOrderCommand, OrderView>, CancelOrderCommandHandler>();
+        services.AddTransient<IQueryHandler<GetCheckoutQuoteQuery, CheckoutQuoteView>, GetCheckoutQuoteQueryHandler>();
+        services.AddTransient<IQueryHandler<GetCheckoutResultQuery, OrderView>, GetCheckoutResultQueryHandler>();
 
         DecorateQuery<GetOrderQuery, OrderView>(services);
         DecorateCommand<CancelOrderCommand, OrderView>(services);
+        DecorateQuery<GetCheckoutQuoteQuery, CheckoutQuoteView>(services);
+        DecorateQuery<GetCheckoutResultQuery, OrderView>(services);
 
         return services;
     }

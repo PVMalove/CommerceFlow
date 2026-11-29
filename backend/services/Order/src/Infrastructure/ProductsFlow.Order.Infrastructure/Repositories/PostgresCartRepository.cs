@@ -27,7 +27,13 @@ public sealed class PostgresCartRepository(OrderDbContext context) : ICartReposi
     {
         context.RequireTransaction();
         await PostgresInsert.TryAddAsync(context,
-            new CartRow { Id = Guid.NewGuid(), UserId = userId, CreatedAt = DateTimeOffset.UtcNow },
+            new CartRow
+            {
+                Id = Guid.NewGuid(),
+                UserId = userId,
+                CreatedAt = DateTimeOffset.UtcNow,
+                CartVersion = Guid.NewGuid()
+            },
             "carts_user_id_key", ct);
         return await GetLockedForUserAsync(userId, ct) ??
                throw new InvalidOperationException("Cart was not found after creation.");
@@ -141,6 +147,9 @@ public sealed class PostgresCartRepository(OrderDbContext context) : ICartReposi
         }
 
         await context.SaveChangesAsync(ct);
+        await context.Carts
+            .Where(row => row.Id == cartId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.CartVersion, cart.Version), ct);
     }
 
     private Task<Cart?> LoadLockedAsync(IQueryable<CartRow> query, CancellationToken ct)
@@ -173,6 +182,7 @@ public sealed class PostgresCartRepository(OrderDbContext context) : ICartReposi
             CartId.Create(cart.Id).Value,
             CustomerId.Create(cart.UserId).Value,
             cart.CreatedAt,
-            lines));
+            lines,
+            cart.CartVersion == Guid.Empty ? cart.Id : cart.CartVersion));
     }
 }

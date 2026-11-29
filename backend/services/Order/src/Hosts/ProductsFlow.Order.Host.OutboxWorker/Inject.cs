@@ -51,8 +51,14 @@ public static class Inject
             optionsBuilder.Configure(configureOptions);
         }
 
+        services.AddOptions<OrderIdempotencyRetentionOptions>()
+            .Bind(configuration.GetSection(OrderIdempotencyRetentionOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IOutboxRetentionPruner, PostgresOutboxRetentionPruner>(provider =>
             new PostgresOutboxRetentionPruner(provider.GetRequiredService<NpgsqlDataSource>(), "order.outbox_messages")));
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IOutboxRetentionPruner, PostgresOrderIdempotencyRetentionPruner>());
         services.AddOutboxRetentionCleanup(configuration);
 
         services.TryAddSingleton<OrderOutboxWorker>();

@@ -13,7 +13,10 @@ namespace ProductsFlow.Order.CatalogClient;
 /// Поддерживает ограниченный параллельный батчинг позиций корзины без удержания транзакции БД.
 /// </summary>
 /// <param name="client">Клиент, созданный через <see cref="IHttpClientFactory"/> с ограничением времени и размера ответа.</param>
-public sealed class HttpCheckoutQuoteProvider(HttpClient client) : ICheckoutQuoteProvider
+/// <param name="tokenProvider">Опциональный поставщик делегированного токена (<c>checkout-quote</c>).</param>
+public sealed class HttpCheckoutQuoteProvider(
+    HttpClient client,
+    IOrderCatalogTokenProvider? tokenProvider = null) : ICheckoutQuoteProvider
 {
     private const int DefaultMaxBatchConcurrency = 8;
 
@@ -40,11 +43,23 @@ public sealed class HttpCheckoutQuoteProvider(HttpClient client) : ICheckoutQuot
             return Result.Failure<long, DomainError>(CheckoutErrors.CatalogUnavailable());
         }
 
+        var effectiveToken = bearerToken;
+        if (tokenProvider is not null)
+        {
+            var tokenResult = await tokenProvider.ResolveCatalogTokenAsync(bearerToken, cancellationToken);
+            if (tokenResult.IsFailure)
+            {
+                return Result.Failure<long, DomainError>(tokenResult.Error);
+            }
+
+            effectiveToken = tokenResult.Value;
+        }
+
         using var request = new HttpRequestMessage(HttpMethod.Get,
             FormattableString.Invariant($"/api/v1/products/{productId:D}/quote?quantity={quantity}"));
         try
         {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", effectiveToken);
         }
         catch (FormatException)
         {

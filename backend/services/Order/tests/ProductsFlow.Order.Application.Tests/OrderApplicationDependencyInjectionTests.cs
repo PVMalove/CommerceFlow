@@ -82,6 +82,12 @@ public sealed class OrderApplicationDependencyInjectionTests
             provider.GetRequiredService<IQueryHandler<GetOrderQuery, OrderView>>());
         Assert.IsType<LoggingCommandHandlerDecorator<CancelOrderCommand, OrderView>>(
             provider.GetRequiredService<ICommandHandler<CancelOrderCommand, OrderView>>());
+        Assert.IsType<LoggingCommandHandlerDecorator<CheckoutVersionedCommand, CheckoutExecutionResult>>(
+            provider.GetRequiredService<ICommandHandler<CheckoutVersionedCommand, CheckoutExecutionResult>>());
+        Assert.IsType<LoggingQueryHandlerDecorator<GetCheckoutQuoteQuery, CheckoutQuoteView>>(
+            provider.GetRequiredService<IQueryHandler<GetCheckoutQuoteQuery, CheckoutQuoteView>>());
+        Assert.IsType<LoggingQueryHandlerDecorator<GetCheckoutResultQuery, OrderView>>(
+            provider.GetRequiredService<IQueryHandler<GetCheckoutResultQuery, OrderView>>());
         Assert.IsType<LoggingCommandHandlerDecorator<ApplyReservationResultCommand, OrderView>>(
             provider.GetRequiredService<ICommandHandler<ApplyReservationResultCommand, OrderView>>());
         Assert.IsType<LoggingCommandHandlerDecorator<ApplyAuthorizationResultCommand, OrderView>>(
@@ -97,7 +103,7 @@ public sealed class OrderApplicationDependencyInjectionTests
             .Where(descriptor => descriptor.ServiceType.IsGenericType
                                  && descriptor.ServiceType.GetGenericTypeDefinition() == typeof(IValidator<>))
             .ToArray();
-        Assert.Equal(12, validatorDescriptors.Length);
+        Assert.Equal(13, validatorDescriptors.Length);
         Assert.All(validatorDescriptors, descriptor => Assert.Equal(ServiceLifetime.Singleton, descriptor.Lifetime));
     }
 

@@ -16,6 +16,7 @@ WORKDIR /src
 # Копируем централизованные файлы сборки и .csproj первыми ради кэша слоёв Docker
 COPY global.json Directory.Build.props Directory.Packages.props ./
 
+COPY libs/ProductsFlow.Contracts.Grpc/ProductsFlow.Contracts.Grpc.csproj libs/ProductsFlow.Contracts.Grpc/
 COPY libs/ProductsFlow.Kernel.Domain/ProductsFlow.Kernel.Domain.csproj libs/ProductsFlow.Kernel.Domain/
 COPY libs/ProductsFlow.Kernel.Platform/ProductsFlow.Kernel.Platform.csproj libs/ProductsFlow.Kernel.Platform/
 COPY libs/ProductsFlow.Persistence.Postgres/ProductsFlow.Persistence.Postgres.csproj libs/ProductsFlow.Persistence.Postgres/
@@ -25,6 +26,7 @@ COPY libs/ProductsFlow.Observability.Core/ProductsFlow.Observability.Core.csproj
 COPY libs/ProductsFlow.Observability/ProductsFlow.Observability.csproj libs/ProductsFlow.Observability/
 
 COPY services/Identity/src/Core/ProductsFlow.Identity.Domain/ProductsFlow.Identity.Domain.csproj services/Identity/src/Core/ProductsFlow.Identity.Domain/
+COPY services/Identity/src/Core/ProductsFlow.Identity.Contracts/ProductsFlow.Identity.Contracts.csproj services/Identity/src/Core/ProductsFlow.Identity.Contracts/
 COPY services/Identity/src/Core/ProductsFlow.Identity.Application/ProductsFlow.Identity.Application.csproj services/Identity/src/Core/ProductsFlow.Identity.Application/
 COPY services/Identity/src/Infrastructure/ProductsFlow.Identity.Persistence.Postgres/ProductsFlow.Identity.Persistence.Postgres.csproj services/Identity/src/Infrastructure/ProductsFlow.Identity.Persistence.Postgres/
 COPY services/Identity/src/Infrastructure/ProductsFlow.Identity.Keycloak/ProductsFlow.Identity.Keycloak.csproj services/Identity/src/Infrastructure/ProductsFlow.Identity.Keycloak/

@@ -75,3 +75,22 @@
   - `outbox_retention_pruned_rows_total`;
   - `dotnet_gc_*`, `dotnet_thread_pool_*` (USE).
 - [ ] Убедиться, что `/metrics` и `/health/*` **не доступны** снаружи через публичный Ingress (открыты только внутри кластера).
+
+---
+
+## 6. Storefront (`storefront-api`), внутренний gRPC (`:8081`) и Keycloak Token Exchange V2
+
+- [ ] **Keycloak Realm:** импортировать обновлённый `backend/services/Identity/keycloak/productsflow-realm.json` (scopes `bff-access`, `checkout-quote`; клиенты `productsflow-web`, `productsflow-ios`, `productsflow-bff`, `catalog-checkout`; обновлённый `order-api` с Standard Token Exchange V2).
+- [ ] **Kubernetes Secrets для Storefront:**
+  - `storefront-keycloak-secret`: ключи `web-client-secret` и `bff-client-secret`.
+  - `storefront-redis-secret`: ключ `connection-string` (Redis для зашифрованных Web-сессий и fail-open публичного кэша).
+  - `storefront-session-cipher-secret`: ключ `encryption-key` (32-байтный Base64 ключ AES-256-GCM; при ротации прежний ключ переносится в `BffRedis__PreviousSessionEncryptionKeys__v1`).
+  - `storefront-tls`: TLS-сертификат Ingress для `/api/web/v1` и `/api/ios/v1`.
+- [ ] **Внутренние gRPC-порты (`8081`, `kubernetes.io/h2c`):** проверить, что Helm-чарты `Catalog`, `Identity` и `Order` раскатаны с портом `grpc: 8081` в `Service` и `NetworkPolicy` (доступ только для подов `app.kubernetes.io/part-of: productsflow`, без экспонирования в публичный Ingress).
+- [ ] **Order БД и компактизация `idempotency_keys`:**
+  - Прогнать `Order.Host.Migrator` для применения `002_bff_checkout_and_cart_version.sql` (`carts.cart_version` и метаданные `idempotency_keys`).
+  - Проверить в `Order.Host.OutboxWorker` метрику `outbox_retention_pruned_rows_total{target="order.idempotency_keys"}` (7-дневная компактизация `request_fingerprint_v2` + 90-дневное удаление архивных строк).
+- [ ] **Order → Catalog Token Exchange V2 (опционально для строгой изоляции аудиторий):**
+  - Задать в `Order` `OrderCatalogClient__TokenExchange__Enabled=true` и смонтировать `OrderCatalogClient__TokenExchange__ClientSecret` клиента `order-api`.
+- [ ] **Helm & k6 для Storefront:** прогнать `helm lint`/`helm template` для `backend/services/Storefront/helm/storefront` и нагрузочный SLO-гейт `k6 run backend/loadtests/k6/storefront.js`.
+

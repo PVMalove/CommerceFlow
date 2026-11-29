@@ -133,6 +133,38 @@
           }
         }
       ]
+    },
+    {
+      "name": "bff-access",
+      "protocol": "openid-connect",
+      "protocolMappers": [
+        {
+          "name": "productsflow-bff",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "productsflow-bff",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "checkout-quote",
+      "protocol": "openid-connect",
+      "protocolMappers": [
+        {
+          "name": "catalog-checkout",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "catalog-checkout",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
     }
   ],
   "clients": [
@@ -192,9 +224,99 @@
       "defaultClientScopes": [
         "productsflow-subject"
       ],
+      "optionalClientScopes": [
+        "checkout-quote"
+      ],
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "attributes": {
+        "standard.token.exchange.enabled": "true",
+        "standard.token.exchange.enableRefreshRequestedTokenType": "no"
+      }
+    },
+    {
+      "clientId": "catalog-checkout",
+      "protocol": "openid-connect",
+      "enabled": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "defaultClientScopes": [
+        "productsflow-subject"
+      ],
       "optionalClientScopes": [],
       "publicClient": false,
       "bearerOnly": true
+    },
+    {
+      "clientId": "productsflow-bff",
+      "protocol": "openid-connect",
+      "enabled": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "defaultClientScopes": [
+        "productsflow-subject"
+      ],
+      "optionalClientScopes": [
+        "order-access",
+        "identity-profile"
+      ],
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "attributes": {
+        "standard.token.exchange.enabled": "true",
+        "standard.token.exchange.enableRefreshRequestedTokenType": "no"
+      }
+    },
+    {
+      "clientId": "productsflow-web",
+      "protocol": "openid-connect",
+      "enabled": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "defaultClientScopes": [
+        "productsflow-subject",
+        "bff-access"
+      ],
+      "optionalClientScopes": [],
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "redirectUris": [
+        "https://shop.example.test/api/web/v1/auth/callback"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      }
+    },
+    {
+      "clientId": "productsflow-ios",
+      "protocol": "openid-connect",
+      "enabled": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "defaultClientScopes": [
+        "productsflow-subject",
+        "bff-access"
+      ],
+      "optionalClientScopes": [],
+      "publicClient": true,
+      "redirectUris": [
+        "productsflow://auth/callback"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      }
     },
     {
       "clientId": "identity-api",

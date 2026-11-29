@@ -21,11 +21,21 @@ public sealed class Cart : Entity<CartId>
 
     private readonly List<CartLine> lines = [];
 
-    private Cart(CartId id, CustomerId userId, DateTimeOffset createdAtUtc)
+    private Cart(CartId id, CustomerId userId, DateTimeOffset createdAtUtc, Guid? version = null)
         : base(id)
     {
         UserId = userId;
         CreatedAtUtc = createdAtUtc.ToUniversalTime();
+        Version = version is { } existing && existing != Guid.Empty ? existing : Guid.NewGuid();
+    }
+
+    /// <summary>
+    /// Непрозрачный UUID версии состояния корзины; обновляется при каждой мутации состава или блокировок.
+    /// </summary>
+    public Guid Version
+    {
+        get;
+        private set;
     }
 
     /// <summary>
@@ -86,7 +96,7 @@ public sealed class Cart : Entity<CartId>
     {
         ArgumentNullException.ThrowIfNull(state);
 
-        var cart = new Cart(state.Id, state.UserId, state.CreatedAtUtc);
+        var cart = new Cart(state.Id, state.UserId, state.CreatedAtUtc, state.Version);
         for (var index = 0; index < state.Lines.Count; index++)
         {
             var line = state.Lines[index];
@@ -113,7 +123,8 @@ public sealed class Cart : Entity<CartId>
             line.Quantity,
             line.AddedAtUtc,
             line.LockedByOrderId,
-            line.UnavailableReason)).ToArray());
+            line.UnavailableReason)).ToArray(),
+        Version);
 
     /// <summary>
     /// Добавляет товар в корзину либо увеличивает количество свободной строки того же товара.
@@ -159,11 +170,13 @@ public sealed class Cart : Entity<CartId>
             }
 
             existing.Quantity = mergedQuantity.Value;
+            BumpVersion();
             return Result.Success<CartLine, DomainError>(existing);
         }
 
         var line = new CartLine(lineId, productId, quantity, occurredAtUtc);
         lines.Add(line);
+        BumpVersion();
         return Result.Success<CartLine, DomainError>(line);
     }
 
@@ -191,7 +204,12 @@ public sealed class Cart : Entity<CartId>
             return Result.Failure<CartLine, DomainError>(CartErrors.LineLocked());
         }
 
-        line.Quantity = quantity;
+        if (line.Quantity != quantity)
+        {
+            line.Quantity = quantity;
+            BumpVersion();
+        }
+
         return Result.Success<CartLine, DomainError>(line);
     }
 
@@ -214,6 +232,7 @@ public sealed class Cart : Entity<CartId>
         }
 
         lines.Remove(line);
+        BumpVersion();
         return UnitResult.Success<DomainError>();
     }
 
@@ -239,6 +258,11 @@ public sealed class Cart : Entity<CartId>
             lines[index].LockedByOrderId = orderId;
         }
 
+        if (lines.Count > 0)
+        {
+            BumpVersion();
+        }
+
         return UnitResult.Success<DomainError>();
     }
 
@@ -248,12 +272,19 @@ public sealed class Cart : Entity<CartId>
     /// <param name="orderId">Идентификатор заказа.</param>
     public void UnlockAll(OrderId orderId)
     {
+        var changed = false;
         for (var index = 0; index < lines.Count; index++)
         {
             if (lines[index].LockedByOrderId == orderId)
             {
                 lines[index].LockedByOrderId = null;
+                changed = true;
             }
+        }
+
+        if (changed)
+        {
+            BumpVersion();
         }
     }
 
@@ -267,6 +298,7 @@ public sealed class Cart : Entity<CartId>
     {
         ArgumentNullException.ThrowIfNull(confirmedProductIds);
 
+        var changed = false;
         for (var index = lines.Count - 1; index >= 0; index--)
         {
             var line = lines[index];
@@ -275,6 +307,7 @@ public sealed class Cart : Entity<CartId>
                 continue;
             }
 
+            changed = true;
             if (confirmedProductIds.Contains(line.ProductId))
             {
                 lines.RemoveAt(index);
@@ -284,6 +317,11 @@ public sealed class Cart : Entity<CartId>
                 line.LockedByOrderId = null;
                 line.UnavailableReason = InsufficientStock;
             }
+        }
+
+        if (changed)
+        {
+            BumpVersion();
         }
     }
 
@@ -325,6 +363,7 @@ public sealed class Cart : Entity<CartId>
             }
         }
 
+        var changed = false;
         for (var index = 0; index < snapshot.Count; index++)
         {
             var orderLine = snapshot[index];
@@ -333,14 +372,23 @@ public sealed class Cart : Entity<CartId>
             {
                 var cartLineId = CartLineId.Create(orderLine.Id.Value).Value;
                 lines.Add(new CartLine(cartLineId, orderLine.ProductId, orderLine.Quantity, occurredAtUtc, reason));
+                changed = true;
             }
             else if (existing.LockedByOrderId is null)
             {
                 existing.Quantity = existing.Quantity.Add(orderLine.Quantity).Value;
                 existing.UnavailableReason = reason;
+                changed = true;
             }
+        }
+
+        if (changed)
+        {
+            BumpVersion();
         }
 
         return UnitResult.Success<DomainError>();
     }
+
+    private void BumpVersion() => Version = Guid.NewGuid();
 }

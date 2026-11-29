@@ -41,6 +41,38 @@ public static class CheckoutErrors
         "Цена каталога должна быть положительной и помещаться в поле цены заказа");
 
     /// <summary>
+    /// Возвращает ошибку: Версия корзины изменилась с момента расчёта котировки.
+    /// </summary>
+    /// <returns>Ошибка с устойчивым кодом <c>cart_version_conflict</c>.</returns>
+    public static DomainError CartVersionConflict() => DomainError.Conflict(
+        "cart_version_conflict",
+        "Содержимое корзины изменилось. Перечитайте корзину и запросите новую котировку.");
+
+    /// <summary>
+    /// Возвращает ошибку: Актуальная итоговая сумма отличается от подтверждённой покупателем.
+    /// </summary>
+    /// <returns>Ошибка с устойчивым кодом <c>checkout_total_changed</c>.</returns>
+    public static DomainError CheckoutTotalChanged() => DomainError.Conflict(
+        "checkout_total_changed",
+        "Сумма заказа изменилась. Запросите новую котировку и подтвердите её.");
+
+    /// <summary>
+    /// Возвращает ошибку: Окно идемпотентного повтора POST (7 суток) по данному ключу истекло.
+    /// </summary>
+    /// <returns>Ошибка с устойчивым кодом <c>idempotency_key_expired</c>.</returns>
+    public static DomainError IdempotencyKeyExpired() => DomainError.Conflict(
+        "idempotency_key_expired",
+        "Срок повторной отправки оформления истёк. Проверьте результат по исходному ключу.");
+
+    /// <summary>
+    /// Возвращает ошибку: Заказ по указанному ключу идемпотентности сейчас недоступен.
+    /// </summary>
+    /// <returns>Ошибка с устойчивым кодом <c>checkout_result_unknown</c>.</returns>
+    public static DomainError CheckoutResultUnknown() => DomainError.NotFound(
+        "checkout_result_unknown",
+        "Результат оформления по указанному ключу сейчас недоступен.");
+
+    /// <summary>
     /// Возвращает единый отказ получения авторитетной цены при недоступности или отказе Catalog.
     /// </summary>
     /// <returns>Ошибка <c>CATALOG_UNAVAILABLE</c> без сетевых деталей и токена покупателя.</returns>

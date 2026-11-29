@@ -6,6 +6,7 @@ using ProductsFlow.Identity.Application.Decorators;
 using ProductsFlow.Identity.Host.Api.Authentication;
 using ProductsFlow.Identity.Host.Api.Endpoints;
 using ProductsFlow.Identity.Host.Api.Endpoints.Health;
+using ProductsFlow.Identity.Host.Api.Grpc;
 using ProductsFlow.Identity.Host.Api.Http;
 using ProductsFlow.Identity.Infrastructure;
 using ProductsFlow.Identity.Infrastructure.Observability;
@@ -47,7 +48,8 @@ public static class Inject
         var profile = configuration["Keycloak:ProfileAudience"] ?? "identity-profile";
         var catalog = configuration["Keycloak:CatalogAudience"] ?? "catalog-api";
         var support = configuration["Keycloak:SupportAudience"] ?? "support-api";
-        var profileParties = ResolveProfileAuthorizedParties(configuration, catalog, support);
+        var bff = configuration["Keycloak:BffAudience"] ?? "productsflow-bff";
+        var profileParties = ResolveProfileAuthorizedParties(configuration, catalog, support, bff);
         if (string.IsNullOrWhiteSpace(profile)
             || profileParties.Count == 0
             || string.Equals(profile, audience, StringComparison.Ordinal)
@@ -101,9 +103,10 @@ public static class Inject
     {
         ArgumentNullException.ThrowIfNull(services);
 
-        var parties = profileAuthorizedParties ?? new HashSet<string>(["catalog-api", "support-api"], StringComparer.Ordinal);
+        var parties = profileAuthorizedParties ?? new HashSet<string>(["catalog-api", "support-api", "productsflow-bff"], StringComparer.Ordinal);
 
         services.AddRouting();
+        services.AddGrpc();
         services.AddAuthentication()
             .AddScheme<IdentityBearerOptions, IdentityBearerHandler>(IdentityAuthSchemes.AdminScheme,
                 options => options.Audience = adminAudience)
@@ -156,6 +159,8 @@ public static class Inject
             endpoint.MapEndpoint(app);
         }
 
+        app.MapGrpcService<IdentityProfileGrpcService>();
+
         if (app.Services.GetService<IServiceProviderIsService>()?.IsService(
                 typeof(OpenTelemetry.Metrics.MeterProvider)) == true)
         {
@@ -166,7 +171,7 @@ public static class Inject
     }
 
     private static HashSet<string> ResolveProfileAuthorizedParties(
-        IConfiguration configuration, string catalog, string support)
+        IConfiguration configuration, string catalog, string support, string bff)
     {
         var configured = configuration["Keycloak:ProfileAuthorizedParties"];
         if (!string.IsNullOrWhiteSpace(configured))
@@ -185,6 +190,11 @@ public static class Inject
         if (!string.IsNullOrWhiteSpace(support))
         {
             result.Add(support);
+        }
+
+        if (!string.IsNullOrWhiteSpace(bff))
+        {
+            result.Add(bff);
         }
 
         return result;

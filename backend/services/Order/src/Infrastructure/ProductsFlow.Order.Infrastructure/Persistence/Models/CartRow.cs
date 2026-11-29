@@ -28,4 +28,13 @@ internal sealed class CartRow
         get;
         set;
     }
+
+    /// <summary>
+    /// Непрозрачная версия состояния корзины (обновляется при каждой мутации корзины).
+    /// </summary>
+    public Guid CartVersion
+    {
+        get;
+        set;
+    } = Guid.NewGuid();
 }

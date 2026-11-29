@@ -1,0 +1,116 @@
+syntax = "proto3";
+
+package productsflow.order.v1;
+
+import "google/protobuf/timestamp.proto";
+import "money.proto";
+
+option csharp_namespace = "ProductsFlow.Order.Contracts.Grpc";
+
+// Order определяет покупателя по проверенному токену из metadata.
+service OrderCustomerService {
+  rpc GetCart(GetCartRequest) returns (Cart);
+  rpc AddCartLine(AddCartLineRequest) returns (Cart);
+  rpc UpdateCartLineQuantity(UpdateCartLineQuantityRequest) returns (Cart);
+  rpc RemoveCartLine(RemoveCartLineRequest) returns (RemoveCartLineResponse);
+  rpc GetCheckoutQuote(GetCheckoutQuoteRequest) returns (CheckoutQuote);
+  rpc Checkout(CheckoutRequest) returns (CheckoutResponse);
+  rpc GetCheckoutResult(GetCheckoutResultRequest) returns (Order);
+  rpc GetOrder(GetOrderRequest) returns (Order);
+  rpc CancelOrder(CancelOrderRequest) returns (Order);
+}
+
+message GetCartRequest {}
+
+message AddCartLineRequest {
+  string product_id = 1; // UUID.
+  int32 quantity = 2; // Положительное количество.
+}
+
+message UpdateCartLineQuantityRequest {
+  string line_id = 1;
+  int32 quantity = 2;
+}
+
+message RemoveCartLineRequest {
+  string line_id = 1;
+}
+
+message RemoveCartLineResponse {}
+
+message Cart {
+  // Для несозданной корзины оба UUID отсутствуют.
+  optional string cart_id = 1;
+  optional string cart_version = 2;
+  bool has_locked_lines = 3;
+  repeated CartLine lines = 4;
+}
+
+message CartLine {
+  string line_id = 1;
+  string product_id = 2;
+  int32 quantity = 3;
+  bool locked = 4;
+  optional string unavailable_reason = 5;
+}
+
+message GetCheckoutQuoteRequest {
+  string cart_version = 1;
+}
+
+message CheckoutQuote {
+  string cart_version = 1;
+  productsflow.common.v1.Money total = 2;
+}
+
+message CheckoutRequest {
+  // Обязательные поля. BFF переносит Idempotency-Key в поле запроса.
+  string idempotency_key = 1;
+  string cart_version = 2;
+  productsflow.common.v1.Money expected_total = 3;
+  // Непрозрачный токен PSP. Исключается из логов и трасс.
+  string payment_method_token = 4;
+}
+
+message CheckoutResponse {
+  Order order = 1;
+  bool replayed = 2;
+}
+
+message GetCheckoutResultRequest {
+  // Чтение зафиксированного результата. Проверьте владельца и витрину.
+  string idempotency_key = 1;
+}
+
+message GetOrderRequest {
+  string order_id = 1;
+}
+
+message CancelOrderRequest {
+  string order_id = 1;
+}
+
+enum OrderStatus {
+  ORDER_STATUS_UNSPECIFIED = 0;
+  ORDER_STATUS_PENDING = 1;
+  ORDER_STATUS_COMPLETED = 2;
+  ORDER_STATUS_CANCELLED = 3;
+  ORDER_STATUS_EXPIRED = 4;
+  ORDER_STATUS_FAILED = 5;
+}
+
+message Order {
+  string order_id = 1;
+  OrderStatus status = 2;
+  google.protobuf.Timestamp created_at = 3;
+  productsflow.common.v1.Money total = 4;
+  optional string failure_code = 5;
+  repeated OrderLine lines = 6;
+}
+
+message OrderLine {
+  string line_id = 1;
+  string product_id = 2;
+  int32 quantity = 3;
+  productsflow.common.v1.Money unit_price = 4;
+}
