@@ -22,6 +22,14 @@ observability:
       release: kube-prometheus-stack
 ```
 
-## 2. Grafana RED / USE & SLO Dashboard
+## 2. Grafana Dashboards (LGTM + k6 Suite)
 
-Импортируйте `grafana/productsflow-highload-slo-dashboard.json` в Grafana (или подключите через ConfigMap с меткой `grafana_dashboard: "1"`). Дашборд поддерживает переключение по переменной `$service` и покрывает RED-метрики HTTP, пороги SLO, переходы Circuit Breaker, HTTP 429 и USE-метрики `.NET Runtime` (GC Heap, ThreadPool).
+Все дашборды лежат в `grafana/` и автоматически провизионируются в локальной Grafana (`http://localhost:3000`, папка **ProductsFlow**), а между ними настроена сквозная навигация в верхней панели:
+
+| Дашборд | Файл | Локальный URL | Назначение |
+| :--- | :--- | :--- | :--- |
+| **Fleet Health & Microservices Overview** | `grafana/productsflow-fleet-health-dashboard.json` | `http://localhost:3000/d/productsflow-fleet-health` | Здоровье всего флота (6 API + 13 Bulkhead-воркеров): матрица сервисов, RPS, 4xx/429/5xx, P95, CPU, RAM, GC Heap/Allocations, ThreadPool, Kestrel |
+| **Top Hotspots, Errors & Events** | `grafana/productsflow-top-hotspots-events-dashboard.json` | `http://localhost:3000/d/productsflow-top-hotspots` | Топ-N самых нагруженных, медленных и ошибочных маршрутов, топ .NET-исключений, Rate Limiter, топ CQRS/OpenSearch/Cache/Outbox-метрик, топ Tempo-спанов и зависимостей, топ категорий логов Loki и потребителей RAM |
+| **Logs (Loki) & Traces (Tempo) Explorer** | `grafana/productsflow-logs-traces-explorer-dashboard.json` | `http://localhost:3000/d/productsflow-logs-traces` | Централизованный разбор логов (фильтры `$service`, `$severity`, `$search`, авто-поток Warning/Error, кликабельный `trace_id` → Tempo), список трейсов Tempo и P95 по спанам |
+| **k6 Load Testing & Capacity** | `grafana/productsflow-k6-loadtest-dashboard.json` | `http://localhost:3000/d/productsflow-k6-loadtest` | Нагрузочное тестирование `k6` (VUs, RPS по маршрутам/статусам, P99 duration/TTFB, pass rate проверок) рядом с нагрузкой на Storefront/Catalog (2xx vs 429, P95/P99, CPU) |
+| **Highload RED / USE & SLO** | `grafana/productsflow-highload-slo-dashboard.json` | `http://localhost:3000/d/productsflow-highload-slo` | Фокусный RED/USE и SLO дашборд по выбранному сервису (`$service`) |
