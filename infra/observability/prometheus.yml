@@ -1,0 +1,23 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: otel-collector
+    static_configs:
+      - targets: ["otel-collector:8889"]
+
+  - job_name: productsflow-apis
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - "storefront-api:8080"
+          - "identity-api:8080"
+          - "catalog-api:8080"
+          - "order-api:8080"
+          - "inventory-api:8080"
+          - "support-api:8080"

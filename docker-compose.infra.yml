@@ -1,0 +1,345 @@
+# ==============================================================================
+# ProductsFlow — Базовая инфраструктура (БД, Кэш, Брокеры, Поиск, S3, Keycloak)
+# Запуск отдельно: docker compose -f docker-compose.infra.yml up -d
+# ==============================================================================
+
+networks:
+  productsflow-net:
+    name: productsflow-net
+    driver: bridge
+
+services:
+  # ----------------------------------------------------------------------------
+  # PostgreSQL 18 (Database-per-Service: identity, catalog_read, orders,
+  # order_saga, inventory, support, keycloak)
+  # ----------------------------------------------------------------------------
+  postgres:
+    image: postgres:18.0
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-productsflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: postgres
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql
+      - ./infra/postgres/init-databases.sql:/docker-entrypoint-initdb.d/01-init-databases.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-productsflow} -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - productsflow-net
+
+  # ----------------------------------------------------------------------------
+  # MS SQL Server 2022 (Catalog Event Store)
+  # ----------------------------------------------------------------------------
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${MSSQL_PORT:-1433}:1433"
+    volumes:
+      - mssql_data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q 'SELECT 1' >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    networks:
+      - productsflow-net
+
+  mssql-init:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    depends_on:
+      mssql:
+        condition: service_healthy
+    environment:
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env}
+      MSSQL_CATALOG_DB: ${MSSQL_CATALOG_DB:-ProductsFlowCatalog}
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        /opt/mssql-tools18/bin/sqlcmd -S mssql -U sa -P "$$MSSQL_SA_PASSWORD" -C \
+          -Q "IF DB_ID(N'$$MSSQL_CATALOG_DB') IS NULL CREATE DATABASE [$$MSSQL_CATALOG_DB]; ALTER DATABASE [$$MSSQL_CATALOG_DB] SET READ_COMMITTED_SNAPSHOT ON;"
+        echo "MS SQL database $$MSSQL_CATALOG_DB initialized with RCSI."
+    restart: "no"
+    networks:
+      - productsflow-net
+
+  # ----------------------------------------------------------------------------
+  # MongoDB 8.0 (Inventory CQRS Read-Model)
+  # ----------------------------------------------------------------------------
+  mongodb:
+    image: mongo:8.0
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME:-productsflow}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:?Set MONGO_INITDB_ROOT_PASSWORD in .env}
+      MONGO_INITDB_DATABASE: ${INVENTORY_MONGO_DB:-productsflow_inventory_read}
+    ports:
+      - "127.0.0.1:${MONGODB_PORT:-27017}:27017"
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    networks:
+      - productsflow-net
+
+  # ----------------------------------------------------------------------------
+  # Redis 8.2 (Storefront AES-GCM Sessions + Витрина + Support Realtime/Streams)
+  # ----------------------------------------------------------------------------
+  redis:
+    image: redis:8.2-alpine
+    restart: unless-stopped
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDISCLI_AUTH\""]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    networks:
+      - productsflow-net
+
+  # ----------------------------------------------------------------------------
+  # RabbitMQ 4.1 (Catalog / Identity / Support / MassTransit Saga transport)
+  # ----------------------------------------------------------------------------
+  rabbitmq:
+    image: rabbitmq:4.1-management
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-productsflow}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${RABBITMQ_AMQP_PORT:-5672}:5672"
+      - "127.0.0.1:${RABBITMQ_MGMT_PORT:-15672}:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    networks:
+      - productsflow-net
+
+  # ----------------------------------------------------------------------------
+  # Apache Kafka 3.9 (KRaft, без Zookeeper) + Автосоздание топиков + Kafka UI
+  # ----------------------------------------------------------------------------
+  kafka:
+    image: apache/kafka:3.9.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${KAFKA_EXTERNAL_PORT:-9094}:9094"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:${KAFKA_EXTERNAL_PORT:-9094}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_RETENTION_HOURS: 168
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+    networks:
+      - productsflow-net
+
+  kafka-init:
+    image: apache/kafka:3.9.0
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        for topic in \
+          productsflow.order.events.v1 \
+          productsflow.order.saga.commands.v1 \
+          productsflow.order.saga.replies.v1 \
+          productsflow.order.events.v1.dlq.v1 \
+          productsflow.order.saga.commands.v1.dlq.v1 \
+          productsflow.order.saga.replies.v1.dlq.v1 \
+          productsflow.inventory.events.v1 \
+          productsflow.inventory.events.v1.dlq.v1; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 \
+            --create --if-not-exists --topic "$$topic" --partitions 6 --replication-factor 1
+        done
+        echo "ProductsFlow Kafka topics initialized:"
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list
+    restart: "no"
+    networks:
+      - productsflow-net
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    restart: unless-stopped
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${KAFKA_UI_PORT:-8091}:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: productsflow-local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+    networks:
+      - productsflow-net
+
+  # ----------------------------------------------------------------------------
+  # OpenSearch 2.18 (Полнотекстовый поиск Catalog)
+  # ----------------------------------------------------------------------------
+  opensearch:
+    image: opensearchproject/opensearch:2.18.0
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+    ports:
+      - "127.0.0.1:${OPENSEARCH_PORT:-9200}:9200"
+    volumes:
+      - opensearch_data:/usr/share/opensearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9200/_cluster/health >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 25s
+    networks:
+      - productsflow-net
+
+  # ----------------------------------------------------------------------------
+  # MinIO S3 (Изображения Catalog + Аудиофайлы Support)
+  # ----------------------------------------------------------------------------
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-productsflow}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${MINIO_API_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    networks:
+      - productsflow-net
+
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-productsflow}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
+      CATALOG_S3_BUCKET: ${CATALOG_S3_BUCKET:-product-chunks}
+      SUPPORT_S3_BUCKET: ${SUPPORT_S3_BUCKET:-support-audio}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"
+        mc mb --ignore-existing "local/$$CATALOG_S3_BUCKET"
+        mc mb --ignore-existing "local/$$SUPPORT_S3_BUCKET"
+        echo "MinIO buckets ready: $$CATALOG_S3_BUCKET, $$SUPPORT_S3_BUCKET"
+    restart: "no"
+    networks:
+      - productsflow-net
+
+  # ----------------------------------------------------------------------------
+  # Keycloak 26 (OIDC / JWKS / Standard Token Exchange V2)
+  # ----------------------------------------------------------------------------
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.1
+    restart: unless-stopped
+    command: ["start-dev", "--import-realm", "--features=token-exchange-standard"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: ${POSTGRES_USER:-productsflow}
+      KC_DB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Set KEYCLOAK_ADMIN_PASSWORD in .env}
+      KC_HEALTH_ENABLED: "true"
+      KC_HTTP_ENABLED: "true"
+    ports:
+      - "127.0.0.1:${KEYCLOAK_PORT:-8180}:8080"
+    volumes:
+      - ./backend/services/Identity/keycloak/productsflow-realm.json:/opt/keycloak/data/import/productsflow-realm.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && echo -e 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 && grep -q 'UP' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 25
+      start_period: 30s
+    networks:
+      - productsflow-net
+
+  keycloak-init:
+    image: quay.io/keycloak/keycloak:26.1
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    environment:
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Set KEYCLOAK_ADMIN_PASSWORD in .env}
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM:-productsflow}
+      KEYCLOAK_WEB_CLIENT_SECRET: ${KEYCLOAK_WEB_CLIENT_SECRET:-}
+      KEYCLOAK_BFF_CLIENT_SECRET: ${KEYCLOAK_BFF_CLIENT_SECRET:-}
+      KEYCLOAK_CATALOG_CLIENT_SECRET: ${KEYCLOAK_CATALOG_CLIENT_SECRET:-}
+      KEYCLOAK_ORDER_CLIENT_SECRET: ${KEYCLOAK_ORDER_CLIENT_SECRET:-}
+      KEYCLOAK_SUPPORT_CLIENT_SECRET: ${KEYCLOAK_SUPPORT_CLIENT_SECRET:-}
+      KEYCLOAK_REVOCATION_CLIENT_SECRET: ${KEYCLOAK_REVOCATION_CLIENT_SECRET:-}
+      STOREFRONT_PUBLIC_ORIGIN: ${STOREFRONT_PUBLIC_ORIGIN:-http://localhost:8080}
+      STOREFRONT_WEB_REDIRECT_URI: ${STOREFRONT_WEB_REDIRECT_URI:-http://localhost:8080/api/web/v1/auth/callback}
+    volumes:
+      - ./infra/keycloak/init-keycloak.sh:/init-keycloak.sh:ro
+    entrypoint: ["/bin/sh", "/init-keycloak.sh"]
+    restart: "no"
+    networks:
+      - productsflow-net
+
+volumes:
+  postgres_data:
+  mssql_data:
+  mongo_data:
+  redis_data:
+  rabbitmq_data:
+  kafka_data:
+  opensearch_data:
+  minio_data:
