@@ -1,0 +1,167 @@
+{
+  "uid": "productsflow-highload-slo",
+  "title": "ProductsFlow — Highload RED / USE & SLO",
+  "description": "Unified RED (Rate, Errors, Duration), Resilience (Circuit Breaker, 429) and USE (.NET GC, ThreadPool) dashboard for Catalog, Identity, Order, Inventory and Support.",
+  "tags": ["productsflow", "highload", "slo", "dotnet"],
+  "timezone": "utc",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "templating": {
+    "list": [
+      {
+        "name": "service",
+        "type": "custom",
+        "label": "Service",
+        "query": "catalog-api,identity-api,order-api,inventory-api,support-api",
+        "current": {
+          "text": "catalog-api",
+          "value": "catalog-api"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "RED — Request Rate (RPS)",
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (http_route) (rate(http_server_request_duration_seconds_count{service_name=\"$service\"}[1m]))",
+          "legendFormat": "{{http_route}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "RED — 5xx Error Ratio (SLO < 0.5%)",
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 0.005 }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(http_server_request_duration_seconds_count{service_name=\"$service\",http_response_status_code=~\"5..\"}[5m])) / clamp_min(sum(rate(http_server_request_duration_seconds_count{service_name=\"$service\"}[5m])), 1)",
+          "legendFormat": "5xx ratio"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "RED — Latency P50 / P95 / P99 (SLO P99 < 100ms)",
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 0.1 },
+              { "color": "red", "value": 0.2 }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(http_server_request_duration_seconds_bucket{service_name=\"$service\"}[5m])))",
+          "legendFormat": "P50"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket{service_name=\"$service\"}[5m])))",
+          "legendFormat": "P95"
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(http_server_request_duration_seconds_bucket{service_name=\"$service\"}[5m])))",
+          "legendFormat": "P99"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Resilience — Circuit Breaker Open & Rejected",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (client) (increase(http_resilience_circuit_breaker_transitions_total{service_name=\"$service\",state=\"open\"}[5m]))",
+          "legendFormat": "open {{client}}"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (client) (rate(http_resilience_circuit_breaker_rejected_total{service_name=\"$service\"}[1m]))",
+          "legendFormat": "rejected/s {{client}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Edge Protection — HTTP 429 Rate Limited",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(http_server_request_duration_seconds_count{service_name=\"$service\",http_response_status_code=\"429\"}[1m]))",
+          "legendFormat": "429 req/s"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "USE — .NET GC Heap Size",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (dotnet_gc_heap_generation) (dotnet_gc_last_collection_heap_size_bytes{service_name=\"$service\"})",
+          "legendFormat": "{{dotnet_gc_heap_generation}}"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "USE — .NET ThreadPool Queue & Threads",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(dotnet_thread_pool_queue_length{service_name=\"$service\"})",
+          "legendFormat": "queue length"
+        },
+        {
+          "refId": "B",
+          "expr": "max(dotnet_thread_pool_thread_count{service_name=\"$service\"})",
+          "legendFormat": "thread count"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,81 @@
+{{- if .Values.observability.prometheusRule.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "catalog.fullname" . }}-slo
+  labels:
+    {{- include "catalog.labels" . | nindent 4 }}
+    {{- with .Values.observability.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: productsflow.catalog.slo
+      rules:
+        - alert: CatalogApiP99LatencyHigh
+          expr: |
+            histogram_quantile(
+              0.99,
+              sum by (le) (rate(http_server_request_duration_seconds_bucket{service_name="catalog-api",http_route!="/api/v1/products/search"}[5m]))
+            ) > 0.100
+          for: 5m
+          labels:
+            severity: warning
+            service: catalog-api
+          annotations:
+            summary: "Catalog API P99 latency exceeds 100ms SLO"
+            description: "Catalog API P99 latency has been above 100ms for 5 minutes."
+
+        - alert: CatalogSearchP99LatencyHigh
+          expr: |
+            histogram_quantile(
+              0.99,
+              sum by (le) (rate(http_server_request_duration_seconds_bucket{service_name="catalog-api",http_route="/api/v1/products/search"}[5m]))
+            ) > 0.200
+          for: 5m
+          labels:
+            severity: warning
+            service: catalog-api
+          annotations:
+            summary: "Catalog Search P99 latency exceeds 200ms SLO"
+            description: "Catalog search P99 latency has been above 200ms for 5 minutes."
+
+        - alert: CatalogApiErrorRateHigh
+          expr: |
+            sum(rate(http_server_request_duration_seconds_count{service_name="catalog-api",http_response_status_code=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(http_server_request_duration_seconds_count{service_name="catalog-api"}[5m])), 1)
+            > 0.005
+          for: 5m
+          labels:
+            severity: critical
+            service: catalog-api
+          annotations:
+            summary: "Catalog API 5xx error rate exceeds 0.5% SLO"
+            description: "Catalog API 5xx ratio has exceeded 0.5% for 5 minutes."
+
+        - alert: CatalogCircuitBreakerOpen
+          expr: |
+            increase(http_resilience_circuit_breaker_transitions_total{service_name="catalog-api",state="open"}[5m]) > 0
+          for: 1m
+          labels:
+            severity: warning
+            service: catalog-api
+          annotations:
+            summary: "Catalog downstream Circuit Breaker opened"
+            description: "Catalog HTTP resilience circuit breaker transitioned to open state."
+
+        - alert: CatalogRateLimitSpike
+          expr: |
+            sum(rate(http_server_request_duration_seconds_count{service_name="catalog-api",http_response_status_code="429"}[5m]))
+            /
+            clamp_min(sum(rate(http_server_request_duration_seconds_count{service_name="catalog-api"}[5m])), 1)
+            > 0.05
+          for: 5m
+          labels:
+            severity: warning
+            service: catalog-api
+          annotations:
+            summary: "Catalog API HTTP 429 rate exceeds 5%"
+            description: "Over 5% of Catalog API requests are being rate-limited (429)."
+{{- end }}

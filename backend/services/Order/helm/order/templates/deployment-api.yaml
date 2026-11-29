@@ -40,6 +40,14 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ include "order.fullname" . }}-api
+              app.kubernetes.io/instance: {{ .Release.Name }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:
@@ -85,6 +93,14 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.secrets.orderDbRuntimeSecretName }}
                   key: {{ .Values.secrets.dbConnectionStringKey }}
+            {{- if .Values.secrets.dbReadOnlyConnectionStringKey }}
+            - name: OrderPostgres__ReadOnlyConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.orderDbRuntimeSecretName }}
+                  key: {{ .Values.secrets.dbReadOnlyConnectionStringKey }}
+                  optional: true
+            {{- end }}
             - name: OrderCatalogClient__BaseAddress
               value: {{ .Values.config.catalogBaseAddress | quote }}
             {{- if .Values.config.catalogGrpcAddress }}

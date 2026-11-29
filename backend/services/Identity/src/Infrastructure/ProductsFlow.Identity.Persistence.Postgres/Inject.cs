@@ -36,6 +36,7 @@ public static class Inject
         services.TryAddSingleton(TimeProvider.System);
 
         var fallbackConnectionString = configuration.GetConnectionString("Identity");
+        var fallbackReadOnlyConnectionString = configuration.GetConnectionString("IdentityReadOnly");
 
         var optionsBuilder = services.AddOptions<IdentityPostgresOptions>()
             .Bind(configuration.GetSection(sectionName))
@@ -45,6 +46,12 @@ public static class Inject
                     && !string.IsNullOrWhiteSpace(fallbackConnectionString))
                 {
                     options.ConnectionString = fallbackConnectionString;
+                }
+
+                if (string.IsNullOrWhiteSpace(options.ReadOnlyConnectionString)
+                    && !string.IsNullOrWhiteSpace(fallbackReadOnlyConnectionString))
+                {
+                    options.ReadOnlyConnectionString = fallbackReadOnlyConnectionString;
                 }
             })
             .ValidateDataAnnotations()
@@ -62,6 +69,21 @@ public static class Inject
         {
             var options = provider.GetRequiredService<IOptionsMonitor<IdentityPostgresOptions>>().CurrentValue;
             return new NpgsqlDataSourceBuilder(options.BuildEffectiveConnectionString()).Build();
+        });
+
+        services.TryAddSingleton(provider =>
+        {
+            var options = provider.GetRequiredService<IOptionsMonitor<IdentityPostgresOptions>>().CurrentValue;
+            if (options.HasDedicatedReadReplica)
+            {
+                return new IdentityReadOnlyDataSource(
+                    new NpgsqlDataSourceBuilder(options.BuildEffectiveReadOnlyConnectionString()).Build(),
+                    ownsDataSource: true);
+            }
+
+            return new IdentityReadOnlyDataSource(
+                provider.GetRequiredService<NpgsqlDataSource>(),
+                ownsDataSource: false);
         });
 
         services.TryAddSingleton<IdentityPostgresReadinessProbe>();
@@ -92,6 +114,9 @@ public static class Inject
             var options = provider.GetRequiredService<IOptionsMonitor<IdentityPostgresOptions>>().CurrentValue;
             return new NpgsqlDataSourceBuilder(options.BuildEffectiveConnectionString()).Build();
         });
+        services.TryAddSingleton(provider => new IdentityReadOnlyDataSource(
+            provider.GetRequiredService<NpgsqlDataSource>(),
+            ownsDataSource: false));
         services.TryAddSingleton<IdentityPostgresReadinessProbe>();
         return services;
     }

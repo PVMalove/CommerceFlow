@@ -34,4 +34,28 @@ public sealed class ProductsFlowWebHardeningOptions
     /// </summary>
     [Range(0, 1000)]
     public int QueueLimit { get; set; } = 0;
+
+    /// <summary>
+    /// Включает разбор заголовков <c>X-Forwarded-For</c> и <c>X-Forwarded-Proto</c> перед Rate Limiter,
+    /// чтобы за Kubernetes Ingress лимиты считались по реальному IP клиента, а не по IP Ingress-пода.
+    /// </summary>
+    public bool EnableForwardedHeaders { get; set; } = true;
+
+    /// <summary>
+    /// Максимальное число доверенных прокси-прыжков (по умолчанию <c>1</c> для одного слоя Ingress, защита от spoofing).
+    /// </summary>
+    [Range(1, 10)]
+    public int ForwardLimit { get; set; } = 1;
+
+    /// <summary>
+    /// Список доверенных CIDR-подсетей или IP-адресов обратных прокси (по умолчанию приватные подсети RFC 1918 и loopback).
+    /// </summary>
+    public string[] KnownProxyNetworks { get; set; } =
+    [
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "127.0.0.0/8",
+        "::1/128"
+    ];
 }

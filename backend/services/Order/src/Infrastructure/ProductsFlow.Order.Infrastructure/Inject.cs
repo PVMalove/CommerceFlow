@@ -65,6 +65,8 @@ public static class Inject
             return new PostgresProcessedMessageRepository((NpgsqlConnection)context.Database.GetDbConnection(),
                 (NpgsqlTransaction)transaction.GetDbTransaction());
         });
+        services.TryAddSingleton<IOrderReadStore>(provider =>
+            new PostgresOrderReadStore(provider.GetRequiredService<NpgsqlDataSource>()));
         services.TryAddSingleton<PostgresCheckoutUnitOfWorkFactory>();
         services.TryAddSingleton<ICheckoutUnitOfWorkFactory>(provider =>
             provider.GetRequiredService<PostgresCheckoutUnitOfWorkFactory>());

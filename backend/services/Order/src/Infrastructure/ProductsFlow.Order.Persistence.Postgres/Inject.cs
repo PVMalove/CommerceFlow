@@ -43,6 +43,10 @@ public static class Inject
             .Validate(
                 options => TryCreateConnectionStringBuilder(options.ConnectionString, out _),
                 "Некорректный формат строки подключения OrderPostgres:ConnectionString.")
+            .Validate(
+                options => string.IsNullOrWhiteSpace(options.ReadOnlyConnectionString)
+                           || TryCreateConnectionStringBuilder(options.ReadOnlyConnectionString, out _),
+                "Некорректный формат строки подключения OrderPostgres:ReadOnlyConnectionString.")
             .ValidateOnStart();
 
         if (configureOptions is not null)
@@ -53,29 +57,22 @@ public static class Inject
         services.TryAddSingleton(provider =>
         {
             var options = provider.GetRequiredService<IOptionsMonitor<OrderPostgresOptions>>().CurrentValue;
-            var connectionStringBuilder = new NpgsqlConnectionStringBuilder(options.ConnectionString);
-            if (!connectionStringBuilder.ShouldSerialize("Command Timeout"))
+            return new NpgsqlDataSourceBuilder(options.BuildEffectiveConnectionString()).Build();
+        });
+
+        services.TryAddSingleton(provider =>
+        {
+            var options = provider.GetRequiredService<IOptionsMonitor<OrderPostgresOptions>>().CurrentValue;
+            if (options.HasDedicatedReadReplica)
             {
-                connectionStringBuilder.CommandTimeout = options.CommandTimeoutSeconds;
+                return new OrderReadOnlyDataSource(
+                    new NpgsqlDataSourceBuilder(options.BuildEffectiveReadOnlyConnectionString()).Build(),
+                    ownsDataSource: true);
             }
 
-            if (!connectionStringBuilder.ShouldSerialize("Maximum Pool Size"))
-            {
-                connectionStringBuilder.MaxPoolSize = options.MaxPoolSize;
-            }
-
-            if (!connectionStringBuilder.ShouldSerialize("Minimum Pool Size"))
-            {
-                connectionStringBuilder.MinPoolSize =
-                    Math.Min(options.MinPoolSize, connectionStringBuilder.MaxPoolSize);
-            }
-
-            if (!connectionStringBuilder.ShouldSerialize("Connection Idle Lifetime"))
-            {
-                connectionStringBuilder.ConnectionIdleLifetime = options.ConnectionIdleLifetimeSeconds;
-            }
-
-            return new NpgsqlDataSourceBuilder(connectionStringBuilder.ConnectionString).Build();
+            return new OrderReadOnlyDataSource(
+                provider.GetRequiredService<NpgsqlDataSource>(),
+                ownsDataSource: false);
         });
 
         services.TryAddSingleton<IOutboxTransactionFactory, PostgresOutboxFactory>();

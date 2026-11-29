@@ -30,6 +30,21 @@ pipeline {
             defaultValue: false,
             description: 'Публиковать собранные образы в container registry'
         )
+        booleanParam(
+            name: 'RUN_LOAD_TESTS',
+            defaultValue: false,
+            description: 'Запустить k6 нагрузочный SLO-гейт против стенда LOAD_BASE_URL (нужен k6 на агенте)'
+        )
+        string(
+            name: 'LOAD_BASE_URL',
+            defaultValue: '',
+            description: 'Базовый URL стенда для нагрузочных тестов (например http://catalog-service:8000)'
+        )
+        choice(
+            name: 'LOAD_PROFILE',
+            choices: ['smoke', 'load', 'stress'],
+            description: 'Профиль нагрузки k6'
+        )
         choice(
             name: 'GITOPS_ENV',
             choices: ['none', 'dev', 'prod'],
@@ -107,6 +122,30 @@ pipeline {
             post {
                 always {
                     archiveArtifacts artifacts: 'backend/TestResults/integration/**/*.trx', allowEmptyArchive: true
+                }
+            }
+        }
+
+        stage('Load Test (k6 SLO gate)') {
+            when {
+                expression { return params.RUN_LOAD_TESTS && params.LOAD_BASE_URL?.trim() }
+            }
+            steps {
+                withCredentials([string(credentialsId: 'productsflow-loadtest-token', variable: 'LOAD_BEARER_TOKEN')]) {
+                    sh '''
+                        command -v k6 >/dev/null 2>&1 || { echo "ERROR: k6 is required on Jenkins agent" >&2; exit 1; }
+                        k6 run \
+                            -e BASE_URL="${LOAD_BASE_URL}" \
+                            -e LOAD_PROFILE="${LOAD_PROFILE}" \
+                            -e BEARER_TOKEN="${LOAD_BEARER_TOKEN}" \
+                            --summary-export backend/TestResults/loadtest-catalog.json \
+                            backend/loadtests/k6/catalog.js
+                    '''
+                }
+            }
+            post {
+                always {
+                    archiveArtifacts artifacts: 'backend/TestResults/loadtest-catalog.json', allowEmptyArchive: true
                 }
             }
         }

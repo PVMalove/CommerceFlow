@@ -117,10 +117,27 @@ components:
             - $ref: '#/components/schemas/CartProduct'
             - type: 'null'
             description: Поле добавляется только при включённом обогащении.
+    CartVersion:
+      type: string
+      format: uuid
+      description: Непрозрачная версия корзины, выданная Order.
     Cart:
       type: object
+      if:
+        properties:
+          cart_id:
+            type: 'null'
+      then:
+        properties:
+          cart_version:
+            type: 'null'
+      else:
+        properties:
+          cart_version:
+            $ref: '#/components/schemas/CartVersion'
       required:
       - cart_id
+      - cart_version
       - has_locked_lines
       - lines
       properties:
@@ -129,6 +146,11 @@ components:
           - string
           - 'null'
           format: uuid
+        cart_version:
+          description: Версия текущего состояния. Равна null, если корзина ещё не создана.
+          oneOf:
+          - $ref: '#/components/schemas/CartVersion'
+          - type: 'null'
         has_locked_lines:
           type: boolean
         lines:
@@ -137,8 +159,21 @@ components:
             $ref: '#/components/schemas/CartLine'
     CartRead:
       type: object
+      if:
+        properties:
+          cart_id:
+            type: 'null'
+      then:
+        properties:
+          cart_version:
+            type: 'null'
+      else:
+        properties:
+          cart_version:
+            $ref: '#/components/schemas/CartVersion'
       required:
       - cart_id
+      - cart_version
       - has_locked_lines
       - lines
       properties:
@@ -147,6 +182,11 @@ components:
           - string
           - 'null'
           format: uuid
+        cart_version:
+          description: Версия текущего состояния. Равна null, если корзина ещё не создана.
+          oneOf:
+          - $ref: '#/components/schemas/CartVersion'
+          - type: 'null'
         has_locked_lines:
           type: boolean
         lines:
@@ -238,11 +278,40 @@ components:
         quantity:
           type: integer
           minimum: 1
+    CheckoutQuote:
+      type: object
+      required:
+      - cart_version
+      - total
+      properties:
+        cart_version:
+          $ref: '#/components/schemas/CartVersion'
+        total:
+          $ref: '#/components/schemas/Money'
+          description: Расчётная сумма Order по текущей авторитетной котировке.
+    CheckoutQuoteResponse:
+      type: object
+      required:
+      - data
+      - meta
+      properties:
+        data:
+          $ref: '#/components/schemas/CheckoutQuote'
+        meta:
+          type: object
     CheckoutRequest:
       type: object
       required:
+      - cart_version
+      - expected_total
       - payment_method_token
       properties:
+        cart_version:
+          $ref: '#/components/schemas/CartVersion'
+          description: Версия корзины, которую покупатель подтвердил. При повторе передаётся исходное значение.
+        expected_total:
+          $ref: '#/components/schemas/Money'
+          description: Сумма и валюта из котировки Order, которые подтвердил покупатель.
         payment_method_token:
           type: string
           minLength: 1
@@ -480,6 +549,14 @@ components:
         minLength: 1
         maxLength: 128
       example: кофе
+    CheckoutCartVersion:
+      name: cart_version
+      in: query
+      required: true
+      description: Версия корзины, для которой клиент запрашивает сумму.
+      schema:
+        $ref: '#/components/schemas/CartVersion'
+      example: a038583e-6eae-4442-94b9-c6206710d555
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -605,7 +682,10 @@ components:
             cart_locked:
               $ref: '#/components/examples/LockedCart_cart_locked'
     CheckoutConflict:
-      description: Конфликт состояния заказа или ключа checkout.
+      description: >-
+        Конфликт корзины, подтверждённой суммы или ключа. При cart_version_conflict перечитайте корзину.
+        При checkout_total_changed заново запросите котировку. В обоих случаях получите подтверждение
+        и используйте новый ключ. При idempotency_key_expired проверяйте результат через GET /orders/checkout-result.
       headers:
         X-Request-Id:
           $ref: '#/components/headers/RequestId'
@@ -618,6 +698,12 @@ components:
               $ref: '#/components/examples/CheckoutConflict_cart_locked'
             idempotency_key_conflict:
               $ref: '#/components/examples/CheckoutConflict_idempotency_key_conflict'
+            cart_version_conflict:
+              $ref: '#/components/examples/CheckoutConflict_cart_version_conflict'
+            idempotency_key_expired:
+              $ref: '#/components/examples/CheckoutConflict_idempotency_key_expired'
+            checkout_total_changed:
+              $ref: '#/components/examples/CheckoutConflict_checkout_total_changed'
     CancelConflict:
       description: Заказ в состоянии, в котором отмена недоступна.
       headers:
@@ -666,6 +752,14 @@ components:
           examples:
             invalid_body:
               $ref: '#/components/examples/InvalidCheckoutBody_invalid_body'
+            missing_cart_version:
+              $ref: '#/components/examples/InvalidCheckoutBody_missing_cart_version'
+            invalid_cart_version:
+              $ref: '#/components/examples/InvalidCheckoutBody_invalid_cart_version'
+            missing_expected_total:
+              $ref: '#/components/examples/InvalidCheckoutBody_missing_expected_total'
+            invalid_expected_total:
+              $ref: '#/components/examples/InvalidCheckoutBody_invalid_expected_total'
     RateLimited:
       description: Исчерпана квота клиента.
       headers:
@@ -719,8 +813,8 @@ components:
             deadline_exceeded:
               $ref: '#/components/examples/Timeout_deadline_exceeded'
     CheckoutTimeout:
-      description: Истёк дедлайн. Если запрос был отправлен, результат может быть неизвестен. Повторите с теми же
-        ключом и телом.
+      description: Истёк дедлайн, результат может быть неизвестен. Проверьте GET /orders/checkout-result
+        с исходным ключом. Повтор POST допустим только с прежним ключом и телом в пределах окна повтора.
       headers:
         X-Request-Id:
           $ref: '#/components/headers/RequestId'
@@ -835,8 +929,59 @@ components:
           examples:
             cart_locked:
               $ref: '#/components/examples/LockedCart_cart_locked'
+    CheckoutQuoteInvalidNoStore:
+      description: Проверьте версию и состояние корзины при запросе котировки.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            invalid_request:
+              $ref: '#/components/examples/InvalidInput_invalid_request'
+            empty_cart:
+              $ref: '#/components/examples/InvalidCheckout_empty_cart'
+            invalid_checkout_quote:
+              $ref: '#/components/examples/InvalidCheckout_invalid_checkout_quote'
+    CheckoutQuoteConflictNoStore:
+      description: Корзина изменилась или заблокирована.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            cart_version_conflict:
+              $ref: '#/components/examples/CheckoutConflict_cart_version_conflict'
+            cart_locked:
+              $ref: '#/components/examples/CheckoutConflict_cart_locked'
+    CheckoutResultUnknownNoStore:
+      description: Заказ не виден по этому ключу. 404 не подтверждает отсутствие заказа или оплаты.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            checkout_result_unknown:
+              $ref: '#/components/examples/CheckoutResultUnknown_checkout_result_unknown'
     CheckoutConflictNoStore:
-      description: Конфликт состояния заказа или ключа checkout.
+      description: >-
+        Конфликт корзины, подтверждённой суммы или ключа. При cart_version_conflict перечитайте корзину.
+        При checkout_total_changed заново запросите котировку. В обоих случаях получите подтверждение
+        и используйте новый ключ. При idempotency_key_expired проверяйте результат через GET /orders/checkout-result.
       headers:
         X-Request-Id:
           $ref: '#/components/headers/RequestId'
@@ -851,6 +996,12 @@ components:
               $ref: '#/components/examples/CheckoutConflict_cart_locked'
             idempotency_key_conflict:
               $ref: '#/components/examples/CheckoutConflict_idempotency_key_conflict'
+            cart_version_conflict:
+              $ref: '#/components/examples/CheckoutConflict_cart_version_conflict'
+            idempotency_key_expired:
+              $ref: '#/components/examples/CheckoutConflict_idempotency_key_expired'
+            checkout_total_changed:
+              $ref: '#/components/examples/CheckoutConflict_checkout_total_changed'
     CancelConflictNoStore:
       description: Заказ в состоянии, в котором отмена недоступна.
       headers:
@@ -907,6 +1058,14 @@ components:
           examples:
             invalid_body:
               $ref: '#/components/examples/InvalidCheckoutBody_invalid_body'
+            missing_cart_version:
+              $ref: '#/components/examples/InvalidCheckoutBody_missing_cart_version'
+            invalid_cart_version:
+              $ref: '#/components/examples/InvalidCheckoutBody_invalid_cart_version'
+            missing_expected_total:
+              $ref: '#/components/examples/InvalidCheckoutBody_missing_expected_total'
+            invalid_expected_total:
+              $ref: '#/components/examples/InvalidCheckoutBody_invalid_expected_total'
     RateLimitedNoStore:
       description: Исчерпана квота клиента.
       headers:
@@ -968,8 +1127,8 @@ components:
             deadline_exceeded:
               $ref: '#/components/examples/Timeout_deadline_exceeded'
     CheckoutTimeoutNoStore:
-      description: Истёк дедлайн. Если запрос был отправлен, результат может быть неизвестен. Повторите с теми же
-        ключом и телом.
+      description: Истёк дедлайн, результат может быть неизвестен. Проверьте GET /orders/checkout-result
+        с исходным ключом. Повтор POST допустим только с прежним ключом и телом в пределах окна повтора.
       headers:
         X-Request-Id:
           $ref: '#/components/headers/RequestId'
@@ -1086,6 +1245,16 @@ components:
         error:
           code: idempotency_key_conflict
           message: Ключ уже использован для другой попытки.
+    CheckoutConflict_cart_version_conflict:
+      value:
+        error:
+          code: cart_version_conflict
+          message: Корзина изменилась. Обновите её и подтвердите покупку заново.
+    CheckoutConflict_idempotency_key_expired:
+      value:
+        error:
+          code: idempotency_key_expired
+          message: Срок повтора попытки истёк. Проверьте результат по исходному ключу.
     CancelConflict_order_not_cancellable:
       value:
         error:
@@ -1114,6 +1283,52 @@ components:
           - field: payment_method_token
             code: required
             message: Требуется токен оплаты.
+    InvalidCheckoutBody_missing_cart_version:
+      value:
+        error:
+          code: invalid_body
+          message: Проверьте JSON.
+          details:
+          - field: cart_version
+            code: required
+            message: Требуется версия подтверждённой корзины.
+    InvalidCheckoutBody_invalid_cart_version:
+      value:
+        error:
+          code: invalid_body
+          message: Проверьте JSON.
+          details:
+          - field: cart_version
+            code: invalid_format
+            message: Ожидается UUID версии корзины.
+    CheckoutConflict_checkout_total_changed:
+      value:
+        error:
+          code: checkout_total_changed
+          message: Сумма заказа изменилась. Запросите новую котировку и подтвердите её.
+    InvalidCheckoutBody_missing_expected_total:
+      value:
+        error:
+          code: invalid_body
+          message: Проверьте JSON.
+          details:
+          - field: expected_total
+            code: required
+            message: Требуется подтверждённая сумма.
+    InvalidCheckoutBody_invalid_expected_total:
+      value:
+        error:
+          code: invalid_body
+          message: Проверьте JSON.
+          details:
+          - field: expected_total.currency
+            code: invalid_value
+            message: Поддерживается валюта RUB.
+    CheckoutResultUnknown_checkout_result_unknown:
+      value:
+        error:
+          code: checkout_result_unknown
+          message: Заказ по этой попытке пока недоступен. Проверьте результат позже.
     RateLimited_rate_limited:
       value:
         error:
@@ -1143,4 +1358,4 @@ components:
       value:
         error:
           code: deadline_exceeded
-          message: Повторите оформление с прежним ключом.
+          message: Проверьте результат оформления по исходному ключу.

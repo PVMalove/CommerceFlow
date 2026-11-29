@@ -560,6 +560,7 @@ public sealed class CatalogStep4InfrastructureTests
                     options.BaseAddress = new Uri("https://identity.local");
                     options.TimeoutSeconds = 3;
                     options.PooledConnectionLifetimeSeconds = 90;
+                    options.CacheTtlSeconds = 0;
                 })
             .ConfigurePrimaryHttpMessageHandler(() => new StubHttpMessageHandler((_, _) =>
             {

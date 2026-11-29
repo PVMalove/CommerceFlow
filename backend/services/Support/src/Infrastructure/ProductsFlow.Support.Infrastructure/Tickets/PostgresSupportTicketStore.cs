@@ -20,94 +20,144 @@ internal sealed class PostgresSupportTicketStore : ISupportTicketStore
     private readonly SupportDbContext database;
     private readonly SupportTicketQueue queue;
     private readonly ITransactionalEventOutbox outbox;
+    private readonly SupportReadOnlyDbContextFactory? readOnlyFactory;
 
     public PostgresSupportTicketStore(SupportDbContext database, SupportTicketQueue queue,
-        ITransactionalEventOutbox outbox)
+        ITransactionalEventOutbox outbox, SupportReadOnlyDbContextFactory? readOnlyFactory = null)
     {
         this.database = database;
         this.queue = queue;
         this.outbox = outbox;
+        this.readOnlyFactory = readOnlyFactory;
     }
 
     public async Task<IReadOnlyList<SupportTicketView>> ReadBoardAsync(SupportActor actor,
         CancellationToken cancellationToken)
     {
-        var query = this.database.Tickets.AsNoTracking();
-        if (!actor.IsOperator)
+        SupportDbContext? replicaContext = null;
+        try
         {
-            query = query.Where(row => row.AuthorId == actor.Id);
-        }
+            var source = ResolveReadContext(out replicaContext);
+            var query = source.Tickets.AsNoTracking();
+            if (!actor.IsOperator)
+            {
+                query = query.Where(row => row.AuthorId == actor.Id);
+            }
 
-        var result = new List<SupportTicketView>();
-        foreach (var status in Enum.GetValues<TicketStatus>())
+            var result = new List<SupportTicketView>();
+            foreach (var status in Enum.GetValues<TicketStatus>())
+            {
+                var column = await query.Where(row => row.Status == status)
+                    .OrderByDescending(row => row.CreatedAt).ThenByDescending(row => row.Id)
+                    .Take(30).ToListAsync(cancellationToken);
+                result.AddRange(column.Select(row => SupportTicketView.From(row.Restore(), row.Version)));
+            }
+
+            return result;
+        }
+        finally
         {
-            var column = await query.Where(row => row.Status == status)
-                .OrderByDescending(row => row.CreatedAt).ThenByDescending(row => row.Id)
-                .Take(30).ToListAsync(cancellationToken);
-            result.AddRange(column.Select(row => SupportTicketView.From(row.Restore(), row.Version)));
+            if (replicaContext is not null)
+            {
+                await replicaContext.DisposeAsync();
+            }
         }
-
-        return result;
     }
 
     public async Task<TicketHistoryPage<SupportTicketView>> ReadHistoryAsync(Guid? authorId, TicketPageRequest page,
         CancellationToken cancellationToken)
     {
-        var query = this.database.Tickets.AsNoTracking();
-        if (authorId is { } owner)
+        SupportDbContext? replicaContext = null;
+        try
         {
-            query = query.Where(row => row.AuthorId == owner);
-        }
+            var source = ResolveReadContext(out replicaContext);
+            var query = source.Tickets.AsNoTracking();
+            if (authorId is { } owner)
+            {
+                query = query.Where(row => row.AuthorId == owner);
+            }
 
-        var range = query;
-        if (page.After is { } after)
+            var range = query;
+            if (page.After is { } after)
+            {
+                range = range.Where(row => row.CreatedAt < after.CreatedAt ||
+                                           row.CreatedAt == after.CreatedAt && row.Id.CompareTo(after.Id) < 0);
+            }
+            else if (page.Before is { } before)
+            {
+                range = range.Where(row => row.CreatedAt > before.CreatedAt ||
+                                           row.CreatedAt == before.CreatedAt && row.Id.CompareTo(before.Id) > 0);
+            }
+
+            var rows = page.Before is null
+                ? await range.OrderByDescending(row => row.CreatedAt).ThenByDescending(row => row.Id)
+                    .Take(page.Limit).ToListAsync(cancellationToken)
+                : await range.OrderBy(row => row.CreatedAt).ThenBy(row => row.Id)
+                    .Take(page.Limit).ToListAsync(cancellationToken);
+
+            if (page.Before is not null)
+            {
+                rows.Reverse();
+            }
+
+            var items = rows.Select(row => SupportTicketView.From(row.Restore(), row.Version)).ToArray();
+            if (rows.Count == 0)
+            {
+                return new TicketHistoryPage<SupportTicketView>(items, null, null);
+            }
+
+            var first = rows[0];
+            var last = rows[^1];
+            var hasNext = await query.AnyAsync(row => row.CreatedAt < last.CreatedAt ||
+                                                      row.CreatedAt == last.CreatedAt && row.Id.CompareTo(last.Id) < 0,
+                cancellationToken);
+            var hasPrevious = await query.AnyAsync(row => row.CreatedAt > first.CreatedAt ||
+                                                          row.CreatedAt == first.CreatedAt &&
+                                                          row.Id.CompareTo(first.Id) > 0, cancellationToken);
+
+            return new TicketHistoryPage<SupportTicketView>(items,
+                hasNext ? new Cursor(last.CreatedAt, last.Id) : null,
+                hasPrevious ? new Cursor(first.CreatedAt, first.Id) : null);
+        }
+        finally
         {
-            range = range.Where(row => row.CreatedAt < after.CreatedAt ||
-                                       row.CreatedAt == after.CreatedAt && row.Id.CompareTo(after.Id) < 0);
+            if (replicaContext is not null)
+            {
+                await replicaContext.DisposeAsync();
+            }
         }
-        else if (page.Before is { } before)
-        {
-            range = range.Where(row => row.CreatedAt > before.CreatedAt ||
-                                       row.CreatedAt == before.CreatedAt && row.Id.CompareTo(before.Id) > 0);
-        }
-
-        var rows = page.Before is null
-            ? await range.OrderByDescending(row => row.CreatedAt).ThenByDescending(row => row.Id)
-                .Take(page.Limit).ToListAsync(cancellationToken)
-            : await range.OrderBy(row => row.CreatedAt).ThenBy(row => row.Id)
-                .Take(page.Limit).ToListAsync(cancellationToken);
-
-        if (page.Before is not null)
-        {
-            rows.Reverse();
-        }
-
-        var items = rows.Select(row => SupportTicketView.From(row.Restore(), row.Version)).ToArray();
-        if (rows.Count == 0)
-        {
-            return new TicketHistoryPage<SupportTicketView>(items, null, null);
-        }
-
-        var first = rows[0];
-        var last = rows[^1];
-        var hasNext = await query.AnyAsync(row => row.CreatedAt < last.CreatedAt ||
-                                                  row.CreatedAt == last.CreatedAt && row.Id.CompareTo(last.Id) < 0,
-            cancellationToken);
-        var hasPrevious = await query.AnyAsync(row => row.CreatedAt > first.CreatedAt ||
-                                                      row.CreatedAt == first.CreatedAt &&
-                                                      row.Id.CompareTo(first.Id) > 0, cancellationToken);
-
-        return new TicketHistoryPage<SupportTicketView>(items,
-            hasNext ? new Cursor(last.CreatedAt, last.Id) : null,
-            hasPrevious ? new Cursor(first.CreatedAt, first.Id) : null);
     }
 
     public async Task<TicketDetail?> ReadAsync(Guid id, SupportActor actor, TicketPageRequest page,
         CancellationToken cancellationToken)
     {
-        var row = await this.database.Tickets.AsNoTracking().SingleOrDefaultAsync(
-            ticket => ticket.Id == id && (actor.IsOperator || ticket.AuthorId == actor.Id), cancellationToken);
-        return row is null ? null : Detail(row.Restore(), row.Version, page);
+        SupportDbContext? replicaContext = null;
+        try
+        {
+            var source = ResolveReadContext(out replicaContext);
+            var row = await source.Tickets.AsNoTracking().SingleOrDefaultAsync(
+                ticket => ticket.Id == id && (actor.IsOperator || ticket.AuthorId == actor.Id), cancellationToken);
+            return row is null ? null : Detail(row.Restore(), row.Version, page);
+        }
+        finally
+        {
+            if (replicaContext is not null)
+            {
+                await replicaContext.DisposeAsync();
+            }
+        }
+    }
+
+    private SupportDbContext ResolveReadContext(out SupportDbContext? ownedReplicaContext)
+    {
+        if (this.readOnlyFactory?.UsesDedicatedReplica == true)
+        {
+            ownedReplicaContext = this.readOnlyFactory.CreateReadOnlyContext();
+            return ownedReplicaContext;
+        }
+
+        ownedReplicaContext = null;
+        return this.database;
     }
 
     public async Task<Result<TicketDetail, DomainError>> CreateAsync(Ticket ticket,

@@ -1,0 +1,67 @@
+{{- if .Values.observability.prometheusRule.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "order.fullname" . }}-slo
+  labels:
+    {{- include "order.labels" . | nindent 4 }}
+    {{- with .Values.observability.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: productsflow.order.slo
+      rules:
+        - alert: OrderCheckoutSuccessRateLow
+          expr: |
+            sum(rate(http_server_request_duration_seconds_count{service_name="order-api",http_route="/api/v1/orders/checkout",http_response_status_code=~"2.."}[5m]))
+            /
+            clamp_min(sum(rate(http_server_request_duration_seconds_count{service_name="order-api",http_route="/api/v1/orders/checkout"}[5m])), 1)
+            < 0.995
+          for: 5m
+          labels:
+            severity: critical
+            service: order-api
+          annotations:
+            summary: "Order checkout success rate dropped below 99.5% SLO"
+            description: "Checkout 2xx ratio has been below 99.5% for 5 minutes."
+
+        - alert: OrderApiP99LatencyHigh
+          expr: |
+            histogram_quantile(
+              0.99,
+              sum by (le) (rate(http_server_request_duration_seconds_bucket{service_name="order-api"}[5m]))
+            ) > 0.250
+          for: 5m
+          labels:
+            severity: warning
+            service: order-api
+          annotations:
+            summary: "Order API P99 latency exceeds 250ms SLO"
+            description: "Order API P99 latency has been above 250ms for 5 minutes."
+
+        - alert: OrderApiErrorRateHigh
+          expr: |
+            sum(rate(http_server_request_duration_seconds_count{service_name="order-api",http_response_status_code=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(http_server_request_duration_seconds_count{service_name="order-api"}[5m])), 1)
+            > 0.005
+          for: 5m
+          labels:
+            severity: critical
+            service: order-api
+          annotations:
+            summary: "Order API 5xx error rate exceeds 0.5% SLO"
+            description: "Order API 5xx ratio has exceeded 0.5% for 5 minutes."
+
+        - alert: OrderCircuitBreakerOpen
+          expr: |
+            increase(http_resilience_circuit_breaker_transitions_total{service_name="order-api",state="open"}[5m]) > 0
+          for: 1m
+          labels:
+            severity: warning
+            service: order-api
+          annotations:
+            summary: "Order Catalog quote Circuit Breaker opened"
+            description: "Order HTTP resilience circuit breaker transitioned to open state."
+{{- end }}

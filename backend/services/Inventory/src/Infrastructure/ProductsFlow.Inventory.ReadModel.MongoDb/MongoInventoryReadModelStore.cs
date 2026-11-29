@@ -202,6 +202,10 @@ public sealed class MongoInventoryReadModelStore
         ArgumentNullException.ThrowIfNull(options);
         var settings = MongoClientSettings.FromConnectionString(options.ConnectionString);
         settings.ServerSelectionTimeout = TimeSpan.FromSeconds(options.ServerSelectionTimeoutSeconds);
+        settings.MaxConnectionPoolSize = options.MaxConnectionPoolSize;
+        settings.MinConnectionPoolSize = Math.Min(options.MinConnectionPoolSize, options.MaxConnectionPoolSize);
+        settings.ConnectTimeout = TimeSpan.FromSeconds(options.ConnectTimeoutSeconds);
+        settings.SocketTimeout = TimeSpan.FromSeconds(options.SocketTimeoutSeconds);
         return settings;
     }
 

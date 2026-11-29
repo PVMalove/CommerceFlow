@@ -30,7 +30,11 @@ public static class Inject
         ArgumentException.ThrowIfNullOrWhiteSpace(sectionName);
 
         services.AddLogging();
+        services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<CatalogIdentityClientMetrics>();
+        services.TryAddSingleton<CatalogIdentityResolutionCache>(provider => new CatalogIdentityResolutionCache(
+            provider.GetRequiredService<IOptionsMonitor<CatalogIdentityClientOptions>>(),
+            provider.GetRequiredService<TimeProvider>()));
 
         // IOptionsMonitor<T> (Singleton): кэширует текущий объект и пересоздаёт его
         // только в момент реального изменения файла/секрета. Идеально для hot-reload без штрафа на каждый запрос.

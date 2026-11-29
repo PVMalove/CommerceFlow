@@ -1,4 +1,5 @@
 {{- if .Values.telegramWorker.enabled }}
+{{- $isWebhook := eq (.Values.telegramWorker.deliveryMode | default "Webhook") "Webhook" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -10,10 +11,21 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "1"
 spec:
-  # Строго 1 реплика + Recreate: два параллельных поллера вызывают Telegram 409 Conflict на getUpdates
+  {{- if $isWebhook }}
+  {{- if not .Values.telegramWorker.autoscaling.enabled }}
+  replicas: {{ .Values.telegramWorker.replicaCount }}
+  {{- end }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  {{- else }}
+  # В режиме long-polling строго 1 реплика + Recreate (исключает Telegram 409 Conflict на getUpdates)
   replicas: 1
   strategy:
-    type: {{ .Values.telegramWorker.strategy | default "Recreate" }}
+    type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/name: {{ include "support.fullname" . }}-telegram-worker
@@ -30,6 +42,14 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ include "support.fullname" . }}-telegram-worker
+              app.kubernetes.io/instance: {{ .Release.Name }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:
@@ -47,6 +67,8 @@ spec:
               value: {{ include "support.gcHeapHardLimitPercentHex" . | quote }}
             - name: Observability__ShutdownTimeoutSeconds
               value: {{ .Values.global.shutdownTimeoutSeconds | quote }}
+            - name: SupportTelegramWorker__DeliveryMode
+              value: {{ .Values.telegramWorker.deliveryMode | default "Webhook" | quote }}
             {{- if .Values.observability.otlpEndpoint }}
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: {{ .Values.observability.otlpEndpoint | quote }}
@@ -63,6 +85,10 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.secrets.telegramSecretName }}
                   key: {{ .Values.secrets.telegramBotTokenKey }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", {{ .Values.global.preStopSleepSeconds | quote }}]
           resources:
             {{- toYaml .Values.telegramWorker.resources | nindent 12 }}
           securityContext:

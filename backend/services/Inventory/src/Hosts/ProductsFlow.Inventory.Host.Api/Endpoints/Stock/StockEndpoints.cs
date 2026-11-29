@@ -7,6 +7,7 @@ using ProductsFlow.Inventory.Application.Stock.CreateZero;
 using ProductsFlow.Inventory.Host.Api.Authentication;
 using ProductsFlow.Inventory.Host.Api.Http;
 using ProductsFlow.Kernel.Platform.Cqrs;
+using ProductsFlow.Observability.Hardening;
 
 namespace ProductsFlow.Inventory.Host.Api.Endpoints.Stock;
 
@@ -20,11 +21,28 @@ public sealed class GetStockEndpoint : IEndpoint
     {
         app.MapGet("/api/v1/inventory/{productId}", static async (
                 [FromRoute] Guid productId,
+                HttpContext httpContext,
                 IQueryHandler<GetInventoryStockQuery, InventoryStockReadView> handler,
                 InventoryHttpResults results,
                 CancellationToken cancellationToken) =>
             {
                 var result = await handler.Handle(new GetInventoryStockQuery(productId), cancellationToken);
+                if (result.IsSuccess)
+                {
+                    var stock = result.Value;
+                    var etag = HttpCacheHeaders.ComputeWeakETag(
+                        $"{stock.ProductId:N}:{stock.Quantity}:{stock.Reserved}:{stock.Available}:{stock.ProjectionVersion}:{stock.UpdatedAtUtc.UtcTicks}");
+                    var notModified = HttpCacheHeaders.TryApplyPublicCache(
+                        httpContext,
+                        etag,
+                        maxAgeSeconds: 5,
+                        staleWhileRevalidateSeconds: 15);
+                    if (notModified is not null)
+                    {
+                        return notModified;
+                    }
+                }
+
                 return results.From(result);
             })
             .WithTags("Inventory")

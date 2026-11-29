@@ -14,6 +14,7 @@ internal sealed class SupportDbContext : DbContext
     public DbSet<SupportTicketRow> Tickets => Set<SupportTicketRow>();
     public DbSet<TelegramGrantRow> TelegramGrants => Set<TelegramGrantRow>();
     public DbSet<SupportNotificationRow> Notifications => Set<SupportNotificationRow>();
+    public DbSet<TelegramWebhookUpdateRow> TelegramWebhookUpdates => Set<TelegramWebhookUpdateRow>();
 
     public DbSet<DeletedSupportUser> DeletedUsers => Set<DeletedSupportUser>();
 

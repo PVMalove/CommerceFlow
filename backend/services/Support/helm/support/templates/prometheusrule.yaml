@@ -1,0 +1,67 @@
+{{- if .Values.observability.prometheusRule.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "support.fullname" . }}-slo
+  labels:
+    {{- include "support.labels" . | nindent 4 }}
+    {{- with .Values.observability.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: productsflow.support.slo
+      rules:
+        - alert: SupportApiP99LatencyHigh
+          expr: |
+            histogram_quantile(
+              0.99,
+              sum by (le) (rate(http_server_request_duration_seconds_bucket{service_name="support-api"}[5m]))
+            ) > 0.150
+          for: 5m
+          labels:
+            severity: warning
+            service: support-api
+          annotations:
+            summary: "Support API P99 latency exceeds 150ms SLO"
+            description: "Support API P99 latency has been above 150ms for 5 minutes."
+
+        - alert: SupportApiErrorRateHigh
+          expr: |
+            sum(rate(http_server_request_duration_seconds_count{service_name="support-api",http_response_status_code=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(http_server_request_duration_seconds_count{service_name="support-api"}[5m])), 1)
+            > 0.005
+          for: 5m
+          labels:
+            severity: critical
+            service: support-api
+          annotations:
+            summary: "Support API 5xx error rate exceeds 0.5% SLO"
+            description: "Support API 5xx ratio has exceeded 0.5% for 5 minutes."
+
+        - alert: SupportCircuitBreakerOpen
+          expr: |
+            increase(http_resilience_circuit_breaker_transitions_total{service_name=~"support-.*",state="open"}[5m]) > 0
+          for: 1m
+          labels:
+            severity: warning
+            service: support-api
+          annotations:
+            summary: "Support downstream Circuit Breaker opened"
+            description: "Support HTTP resilience circuit breaker (Identity/Telegram/Whisper) transitioned to open state."
+
+        - alert: SupportRateLimitSpike
+          expr: |
+            sum(rate(http_server_request_duration_seconds_count{service_name="support-api",http_response_status_code="429"}[5m]))
+            /
+            clamp_min(sum(rate(http_server_request_duration_seconds_count{service_name="support-api"}[5m])), 1)
+            > 0.05
+          for: 5m
+          labels:
+            severity: warning
+            service: support-api
+          annotations:
+            summary: "Support API HTTP 429 rate exceeds 5%"
+            description: "Over 5% of Support API requests are being rate-limited (429)."
+{{- end }}

@@ -52,4 +52,24 @@ public sealed class CatalogIdentityClientOptions
         get;
         set;
     } = 120;
+
+    /// <summary>
+    /// Время жизни короткоживущего Single-Flight кэша профилей Identity в секундах (<c>0</c> отключает кэш).
+    /// </summary>
+    [Range(0, 300)]
+    public int CacheTtlSeconds
+    {
+        get;
+        set;
+    } = 15;
+
+    /// <summary>
+    /// Максимальное число кэшируемых профилей в памяти пода (защита от неограниченного роста кучи).
+    /// </summary>
+    [Range(64, 100_000)]
+    public int CacheMaxEntries
+    {
+        get;
+        set;
+    } = 4096;
 }

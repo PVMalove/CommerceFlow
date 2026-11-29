@@ -1,7 +1,9 @@
 using System.IO.Compression;
+using System.Net;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.Extensions.Configuration;
@@ -51,6 +53,35 @@ public static class ProductsFlowWebHardeningExtensions
         else
         {
             services.AddOptions<ProductsFlowWebHardeningOptions>();
+        }
+
+        if (options.EnableForwardedHeaders)
+        {
+            services.Configure<ForwardedHeadersOptions>(forwarded =>
+            {
+                forwarded.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+                forwarded.ForwardLimit = options.ForwardLimit;
+                forwarded.KnownIPNetworks.Clear();
+                forwarded.KnownProxies.Clear();
+
+                foreach (var entry in options.KnownProxyNetworks ?? [])
+                {
+                    if (string.IsNullOrWhiteSpace(entry))
+                    {
+                        continue;
+                    }
+
+                    var trimmed = entry.Trim();
+                    if (System.Net.IPNetwork.TryParse(trimmed, out var network))
+                    {
+                        forwarded.KnownIPNetworks.Add(network);
+                    }
+                    else if (IPAddress.TryParse(trimmed, out var address))
+                    {
+                        forwarded.KnownProxies.Add(address);
+                    }
+                }
+            });
         }
 
         if (options.EnableResponseCompression)
@@ -115,13 +146,20 @@ public static class ProductsFlowWebHardeningExtensions
     }
 
     /// <summary>
-    /// Включает middleware сжатия ответов и Rate Limiting, если соответствующие сервисы зарегистрированы в DI.
+    /// Включает middleware <c>ForwardedHeaders</c> (до Rate Limiting), сжатия ответов и Rate Limiting,
+    /// если соответствующие сервисы зарегистрированы в DI.
     /// </summary>
     /// <param name="app">Собранное веб-приложение.</param>
     /// <returns>То же приложение для цепочки вызовов.</returns>
     public static WebApplication UseProductsFlowWebHardening(this WebApplication app)
     {
         ArgumentNullException.ThrowIfNull(app);
+
+        var hardeningOptions = app.Services.GetService<IOptions<ProductsFlowWebHardeningOptions>>()?.Value;
+        if (hardeningOptions is null || hardeningOptions.EnableForwardedHeaders)
+        {
+            app.UseForwardedHeaders();
+        }
 
         var serviceLookup = app.Services.GetService<IServiceProviderIsService>();
         if (serviceLookup?.IsService(typeof(IResponseCompressionProvider)) == true)

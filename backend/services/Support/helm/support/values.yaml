@@ -15,6 +15,7 @@ secrets:
   dbRuntimeSecretName: support-db-runtime-secret
   dbMigratorSecretName: support-db-migrator-secret
   dbConnectionStringKey: connection-string
+  dbReadOnlyConnectionStringKey: ""
   rabbitMqSecretName: support-rabbitmq-secret
   rabbitMqUsernameKey: username
   rabbitMqPasswordKey: password
@@ -26,6 +27,7 @@ secrets:
   audioSecretKeyKey: secret-key
   telegramSecretName: support-telegram-secret
   telegramBotTokenKey: bot-token
+  telegramWebhookSecretKey: webhook-secret
   keycloakSecretName: support-keycloak-secret
   keycloakClientSecretKey: support-client-secret
 
@@ -47,6 +49,9 @@ config:
 observability:
   otlpEndpoint: ""
   prometheusEnabled: true
+  prometheusRule:
+    enabled: false
+    labels: {}
 
 pdb:
   enabled: true
@@ -163,10 +168,17 @@ voiceWorker:
 
 telegramWorker:
   enabled: true
-  # Обязательно ровно 1 реплика со стратегией Recreate, чтобы исключить 409 getUpdates в Telegram Bot API
-  replicaCount: 1
-  strategy: Recreate
+  # По умолчанию Webhook-режим: горизонтальное масштабирование 2+ реплики, RollingUpdate, HPA и PDB без 409 getUpdates.
+  # Для локальной разработки без публичного HTTPS можно переключить на deliveryMode: Polling (1 реплика, Recreate).
+  deliveryMode: Webhook
+  replicaCount: 2
+  strategy: RollingUpdate
   imageRepository: support-telegram-worker
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
   resources:
     requests:
       cpu: 100m

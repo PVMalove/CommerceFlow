@@ -12,18 +12,20 @@ using ProductsFlow.Kernel.Domain.Errors;
 namespace ProductsFlow.Catalog.IdentityClient;
 
 /// <summary>
-/// Запрашивает актуальные полномочия у Identity без кэширования, без утечек токенов в ошибки/логи
-/// и с минимальными аллокациями на горячем пути авторизации.
+/// Запрашивает актуальные полномочия у Identity с опциональным короткоживущим Single-Flight кэшем,
+/// без утечек токенов в ошибки/логи и с минимальными аллокациями на горячем пути авторизации.
 /// </summary>
 /// <param name="client">HTTP-клиент Identity, созданный через <see cref="IHttpClientFactory"/>.</param>
 /// <param name="metrics">Опциональные метрики OpenTelemetry/Prometheus для обращений к Identity.</param>
 /// <param name="logger">Опциональный логгер неожиданных транспортных и контрактных отказов.</param>
 /// <param name="tokenExchange">Обмен токена на аудиторию профиля в режиме Keycloak.</param>
+/// <param name="cache">Опциональный Single-Flight кэш активных профилей (ключ SHA-256 от токена).</param>
 public sealed class HttpIdentityGateway(
     HttpClient client,
     CatalogIdentityClientMetrics? metrics = null,
     ILogger<HttpIdentityGateway>? logger = null,
-    KeycloakIdentityTokenExchange? tokenExchange = null) : IIdentityGateway
+    KeycloakIdentityTokenExchange? tokenExchange = null,
+    CatalogIdentityResolutionCache? cache = null) : IIdentityGateway
 {
     private const string UsersMeEndpoint = "/api/v1/users/me";
     private const string CanonicalUserRole = "user";
@@ -54,6 +56,22 @@ public sealed class HttpIdentityGateway(
             return Result.Failure<IdentityUser, DomainError>(CatalogApplicationErrors.ProductAccessDenied());
         }
 
+        if (cache is not null)
+        {
+            return await cache.GetOrFetchAsync(
+                token,
+                fetchCancellationToken => FetchFromUpstreamAsync(token, startedAt, fetchCancellationToken),
+                cancellationToken);
+        }
+
+        return await FetchFromUpstreamAsync(token, startedAt, cancellationToken);
+    }
+
+    private async Task<Result<IdentityUser, DomainError>> FetchFromUpstreamAsync(
+        string token,
+        long startedAt,
+        CancellationToken cancellationToken)
+    {
         try
         {
             if (tokenExchange is not null)

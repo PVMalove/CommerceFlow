@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Diagnostics.Metrics;
+using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -14,8 +15,9 @@ using ProductsFlow.Support.Telegram;
 namespace ProductsFlow.Support.Host.TelegramWorker;
 
 /// <summary>
-/// Параметры одноэкземплярного Telegram-воркера Support (<c>replicas: 1</c>, стратегия <c>Recreate</c> в K8s,
-/// исключающая конфликты 409 <c>getUpdates</c>).
+/// Параметры Telegram-воркера Support.
+/// Поддерживает горизонтально масштабируемый режим <c>Webhook</c> (2+ реплики, <c>RollingUpdate</c>, чтение из PostgreSQL-очереди
+/// через <c>FOR UPDATE SKIP LOCKED</c>) и резервный режим <c>Polling</c> для локальной разработки (<c>replicas: 1</c>).
 /// </summary>
 public sealed class SupportTelegramWorkerOptions
 {
@@ -23,6 +25,24 @@ public sealed class SupportTelegramWorkerOptions
     /// Имя секции конфигурации по умолчанию.
     /// </summary>
     public const string SectionName = "SupportTelegramWorker";
+
+    /// <summary>
+    /// Режим приёма обновлений Telegram: <c>Webhook</c> (рекомендуется для продакшена, 2+ реплики) либо <c>Polling</c> (локально).
+    /// </summary>
+    [Required]
+    public string DeliveryMode { get; set; } = "Webhook";
+
+    /// <summary>
+    /// Интервал опроса PostgreSQL-очереди webhook-обновлений при пустой очереди в миллисекундах.
+    /// </summary>
+    [Range(100, 60_000)]
+    public int WebhookPollIntervalMs { get; set; } = 500;
+
+    /// <summary>
+    /// Размер пакета webhook-обновлений на один цикл обработки.
+    /// </summary>
+    [Range(1, 200)]
+    public int WebhookBatchSize { get; set; } = 16;
 
     /// <summary>
     /// Интервал опроса исходящих уведомлений в Telegram в миллисекундах.
@@ -35,6 +55,11 @@ public sealed class SupportTelegramWorkerOptions
     /// </summary>
     [Range(1, 60)]
     public int RetryDelaySeconds { get; set; } = 3;
+
+    /// <summary>
+    /// Признак работы в горизонтально масштабируемом режиме <c>Webhook</c>.
+    /// </summary>
+    public bool IsWebhookMode => string.Equals(DeliveryMode, "Webhook", StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>
@@ -133,6 +158,12 @@ internal static partial class SupportTelegramWorkerLog
 
     [LoggerMessage(EventId = 7625, Level = LogLevel.Warning, Message = "Support Telegram notification transient failure for intake {IntakeId} (attempt {Attempt})")]
     internal static partial void NotificationTransientFailure(ILogger logger, Exception exception, Guid intakeId, int attempt);
+
+    [LoggerMessage(EventId = 7626, Level = LogLevel.Information, Message = "Support Telegram long-polling skipped because DeliveryMode=Webhook (horizontally scalable mode)")]
+    internal static partial void PollingSkippedInWebhookMode(ILogger logger);
+
+    [LoggerMessage(EventId = 7627, Level = LogLevel.Warning, Message = "Support Telegram webhook update {UpdateId} processing failed (attempt {Attempt}); rescheduling")]
+    internal static partial void WebhookUpdateFailed(ILogger logger, Exception exception, long updateId, int attempt);
 }
 
 /// <summary>
@@ -160,6 +191,12 @@ public sealed class SupportTelegramPollingService(
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (optionsMonitor.CurrentValue.IsWebhookMode)
+        {
+            SupportTelegramWorkerLog.PollingSkippedInWebhookMode(logger);
+            return;
+        }
+
         if (!botClient.IsEnabled)
         {
             SupportTelegramWorkerLog.PollingDisabled(logger);
@@ -302,8 +339,10 @@ public static class Inject
         services.TryAddScoped<ISupportTelegramNotificationDispatcher, PostgresSupportTelegramNotificationDispatcher>();
         services.TryAddSingleton<SupportTelegramWorkerMetrics>();
         services.TryAddSingleton<SupportTelegramPollingService>();
+        services.TryAddSingleton<SupportTelegramWebhookConsumerService>();
         services.TryAddSingleton<SupportTelegramNotificationService>();
         services.AddHostedService(sp => sp.GetRequiredService<SupportTelegramPollingService>());
+        services.AddHostedService(sp => sp.GetRequiredService<SupportTelegramWebhookConsumerService>());
         services.AddHostedService(sp => sp.GetRequiredService<SupportTelegramNotificationService>());
 
         services.AddProductsFlowObservability(

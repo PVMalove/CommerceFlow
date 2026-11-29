@@ -11,10 +11,12 @@ var services = builder.Services;
 var connectionString = settings["SupportPostgres:ConnectionString"]
     ?? settings.GetConnectionString("Support")
     ?? throw new InvalidOperationException("Configure SupportPostgres:ConnectionString or ConnectionStrings:Support.");
+var readOnlyConnectionString = settings["SupportPostgres:ReadOnlyConnectionString"]
+    ?? settings.GetConnectionString("SupportReadOnly");
 
 services.AddSupportHostApi(settings);
 services.AddSupportAllUseCases();
-services.AddSupportStorage(connectionString);
+services.AddSupportStorage(connectionString, readOnlyConnectionString);
 services.AddSupportAudio(settings);
 services.AddSupportRuntime(settings, runWorkers: false);
 

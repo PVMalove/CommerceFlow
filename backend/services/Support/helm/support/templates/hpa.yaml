@@ -26,6 +26,35 @@ spec:
     scaleDown:
       stabilizationWindowSeconds: 180
 {{- end }}
+{{- if and .Values.telegramWorker.enabled (eq (.Values.telegramWorker.deliveryMode | default "Webhook") "Webhook") .Values.telegramWorker.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "support.fullname" . }}-telegram-worker-hpa
+  labels:
+    {{- include "support.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "support.fullname" . }}-telegram-worker
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "support.fullname" . }}-telegram-worker
+  minReplicas: {{ .Values.telegramWorker.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.telegramWorker.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.telegramWorker.autoscaling.targetCPUUtilizationPercentage }}
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 180
+{{- end }}
 {{- if and .Values.ticketWorker.enabled .Values.ticketWorker.autoscaling.enabled }}
 ---
 apiVersion: autoscaling/v2
@@ -55,6 +84,35 @@ spec:
     scaleDown:
       stabilizationWindowSeconds: 180
 {{- end }}
+{{- if and .Values.telegramWorker.enabled (eq (.Values.telegramWorker.deliveryMode | default "Webhook") "Webhook") .Values.telegramWorker.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "support.fullname" . }}-telegram-worker-hpa
+  labels:
+    {{- include "support.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "support.fullname" . }}-telegram-worker
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "support.fullname" . }}-telegram-worker
+  minReplicas: {{ .Values.telegramWorker.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.telegramWorker.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.telegramWorker.autoscaling.targetCPUUtilizationPercentage }}
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 180
+{{- end }}
 {{- if and .Values.voiceWorker.enabled .Values.voiceWorker.autoscaling.enabled }}
 ---
 apiVersion: autoscaling/v2
@@ -80,6 +138,35 @@ spec:
         target:
           type: Utilization
           averageUtilization: {{ .Values.voiceWorker.autoscaling.targetCPUUtilizationPercentage }}
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 180
+{{- end }}
+{{- if and .Values.telegramWorker.enabled (eq (.Values.telegramWorker.deliveryMode | default "Webhook") "Webhook") .Values.telegramWorker.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "support.fullname" . }}-telegram-worker-hpa
+  labels:
+    {{- include "support.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "support.fullname" . }}-telegram-worker
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "support.fullname" . }}-telegram-worker
+  minReplicas: {{ .Values.telegramWorker.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.telegramWorker.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.telegramWorker.autoscaling.targetCPUUtilizationPercentage }}
   behavior:
     scaleDown:
       stabilizationWindowSeconds: 180

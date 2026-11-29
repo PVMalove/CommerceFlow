@@ -52,4 +52,22 @@ spec:
       app.kubernetes.io/name: {{ include "support.fullname" . }}-voice-worker
       app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
+{{- if and .Values.telegramWorker.enabled (eq (.Values.telegramWorker.deliveryMode | default "Webhook") "Webhook") }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "support.fullname" . }}-telegram-worker-pdb
+  labels:
+    {{- include "support.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "support.fullname" . }}-telegram-worker
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  minAvailable: {{ .Values.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "support.fullname" . }}-telegram-worker
+      app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
 {{- end }}

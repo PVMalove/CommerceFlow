@@ -6,16 +6,18 @@ using ProductsFlow.Kernel.Domain.Errors;
 namespace ProductsFlow.Identity.Infrastructure.Profile;
 
 /// <summary>
-/// Декоратор <see cref="IIdentityProfileReader"/> с коротким TTL (30 с), защитой от Cache Stampede (Single-Flight)
-/// и мгновенной явной инвалидацией при деактивации или реактивации пользователя.
+/// Декоратор <see cref="IIdentityProfileReader"/> с коротким TTL (30 с), защитой от Cache Stampede (Single-Flight),
+/// мгновенной локальной инвалидацией и опциональной межподовой рассылкой через <see cref="IIdentityProfileInvalidationPublisher"/>.
 /// </summary>
 /// <param name="inner">Основной источник профилей (PostgreSQL).</param>
 /// <param name="clock">Источник времени UTC.</param>
 /// <param name="ttl">Время жизни записи в кэше (по умолчанию 30 секунд).</param>
+/// <param name="invalidationPublisher">Опциональный издатель межподовой инвалидации.</param>
 public sealed class CachedIdentityProfileReader(
     IIdentityProfileReader inner,
     TimeProvider? clock = null,
-    TimeSpan? ttl = null) : IIdentityProfileReader, IIdentityProfileCacheInvalidator
+    TimeSpan? ttl = null,
+    IIdentityProfileInvalidationPublisher? invalidationPublisher = null) : IIdentityProfileReader, IIdentityProfileCacheInvalidator
 {
     private const int MaxEntries = 10_000;
     private static readonly TimeSpan DefaultTtl = TimeSpan.FromSeconds(30);
@@ -23,6 +25,7 @@ public sealed class CachedIdentityProfileReader(
     private readonly IIdentityProfileReader inner = inner ?? throw new ArgumentNullException(nameof(inner));
     private readonly TimeProvider clock = clock ?? TimeProvider.System;
     private readonly TimeSpan ttl = ttl ?? DefaultTtl;
+    private readonly IIdentityProfileInvalidationPublisher? invalidationPublisher = invalidationPublisher;
     private readonly ConcurrentDictionary<Guid, CacheEntry> entries = new();
     private readonly ConcurrentDictionary<Guid, Lazy<Task<Result<UserProfileView, DomainError>>>> inFlight = new();
 
@@ -48,6 +51,17 @@ public sealed class CachedIdentityProfileReader(
 
     /// <inheritdoc />
     public void Invalidate(Guid userId)
+    {
+        InvalidateLocal(userId);
+        this.invalidationPublisher?.PublishInvalidation(userId);
+    }
+
+    /// <summary>
+    /// Удаляет запись пользователя только из локального кэша текущего пода (используется при получении
+    /// межподового уведомления <c>NOTIFY</c>, чтобы избежать повторной широковещательной рассылки).
+    /// </summary>
+    /// <param name="userId">Идентификатор пользователя.</param>
+    public void InvalidateLocal(Guid userId)
     {
         this.entries.TryRemove(userId, out _);
     }

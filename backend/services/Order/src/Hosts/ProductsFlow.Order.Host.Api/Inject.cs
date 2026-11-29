@@ -64,6 +64,9 @@ public static class Inject
         services.AddOrderCartUseCases();
         services.AddOrderManagementUseCases();
         services.AddOrderPostgresPersistence(configuration);
+        services.TryAddSingleton<IOrderReadStore>(provider =>
+            new ProductsFlow.Order.Infrastructure.Repositories.PostgresOrderReadStore(
+                provider.GetRequiredService<OrderReadOnlyDataSource>().DataSource));
         services.AddOrderPostgresRepositories();
         services.AddOrderCatalogClient(configuration);
         services.AddOrderKafkaMessaging(configuration);

@@ -21,6 +21,36 @@ namespace ProductsFlow.Inventory.Infrastructure.Tests;
 public sealed class InventoryStep4InfrastructureTests
 {
     /// <summary>
+    /// Проверяет, что <see cref="MongoInventoryReadModelStore.CreateClientSettings"/> задаёт
+    /// явный пул соединений и таймауты MongoDB (Highload P2.3).
+    /// </summary>
+    [Fact]
+    public void MongoClientSettingsApplyExplicitPoolAndTimeouts()
+    {
+        var defaults = MongoInventoryReadModelStore.CreateClientSettings(new InventoryMongoOptions
+        {
+            ConnectionString = "mongodb://localhost:27017"
+        });
+        Assert.Equal(100, defaults.MaxConnectionPoolSize);
+        Assert.Equal(5, defaults.MinConnectionPoolSize);
+        Assert.Equal(TimeSpan.FromSeconds(5), defaults.ConnectTimeout);
+        Assert.Equal(TimeSpan.FromSeconds(15), defaults.SocketTimeout);
+
+        var custom = MongoInventoryReadModelStore.CreateClientSettings(new InventoryMongoOptions
+        {
+            ConnectionString = "mongodb://localhost:27017",
+            MaxConnectionPoolSize = 50,
+            MinConnectionPoolSize = 10,
+            ConnectTimeoutSeconds = 3,
+            SocketTimeoutSeconds = 12
+        });
+        Assert.Equal(50, custom.MaxConnectionPoolSize);
+        Assert.Equal(10, custom.MinConnectionPoolSize);
+        Assert.Equal(TimeSpan.FromSeconds(3), custom.ConnectTimeout);
+        Assert.Equal(TimeSpan.FromSeconds(12), custom.SocketTimeout);
+    }
+
+    /// <summary>
     /// Проверяет преобразование BSON-документов остатков и резервов MongoDB и настройки <see cref="MongoInventoryReadModelStore"/>.
     /// </summary>
     [Fact]

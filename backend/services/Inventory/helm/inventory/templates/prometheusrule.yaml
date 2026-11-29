@@ -1,0 +1,56 @@
+{{- if .Values.observability.prometheusRule.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "inventory.fullname" . }}-slo
+  labels:
+    {{- include "inventory.labels" . | nindent 4 }}
+    {{- with .Values.observability.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: productsflow.inventory.slo
+      rules:
+        - alert: InventoryApiP99LatencyHigh
+          expr: |
+            histogram_quantile(
+              0.99,
+              sum by (le) (rate(http_server_request_duration_seconds_bucket{service_name="inventory-api"}[5m]))
+            ) > 0.100
+          for: 5m
+          labels:
+            severity: warning
+            service: inventory-api
+          annotations:
+            summary: "Inventory API P99 latency exceeds 100ms SLO"
+            description: "Inventory API P99 latency has been above 100ms for 5 minutes."
+
+        - alert: InventoryApiErrorRateHigh
+          expr: |
+            sum(rate(http_server_request_duration_seconds_count{service_name="inventory-api",http_response_status_code=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(http_server_request_duration_seconds_count{service_name="inventory-api"}[5m])), 1)
+            > 0.005
+          for: 5m
+          labels:
+            severity: critical
+            service: inventory-api
+          annotations:
+            summary: "Inventory API 5xx error rate exceeds 0.5% SLO"
+            description: "Inventory API 5xx ratio has exceeded 0.5% for 5 minutes."
+
+        - alert: InventoryRateLimitSpike
+          expr: |
+            sum(rate(http_server_request_duration_seconds_count{service_name="inventory-api",http_response_status_code="429"}[5m]))
+            /
+            clamp_min(sum(rate(http_server_request_duration_seconds_count{service_name="inventory-api"}[5m])), 1)
+            > 0.05
+          for: 5m
+          labels:
+            severity: warning
+            service: inventory-api
+          annotations:
+            summary: "Inventory API HTTP 429 rate exceeds 5%"
+            description: "Over 5% of Inventory API requests are being rate-limited (429)."
+{{- end }}

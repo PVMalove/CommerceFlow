@@ -35,16 +35,57 @@ namespace ProductsFlow.Support.Infrastructure;
 public static class SupportInfrastructure
 {
     /// <summary>
-    /// Подключает PostgreSQL и транзакционную запись доменных событий.
+    /// Подключает PostgreSQL и транзакционную запись доменных событий с опциональной маршрутизацией read-only запросов
+    /// на выделенную read-replica (<paramref name="readOnlyConnectionString"/>).
     /// </summary>
-    public static void AddSupportStorage(this IServiceCollection services, string connectionString)
+    public static void AddSupportStorage(
+        this IServiceCollection services,
+        string connectionString,
+        string? readOnlyConnectionString = null)
     {
-        var connection = new NpgsqlConnectionStringBuilder(connectionString) { SearchPath = "support,public" };
-        services.AddDbContext<SupportDbContext>(options => options.UseNpgsql(connection.ConnectionString,
+        var effectivePrimary = BuildEffectiveConnectionString(connectionString);
+
+        services.AddDbContext<SupportDbContext>(options => options.UseNpgsql(effectivePrimary,
             postgres => postgres.MigrationsHistoryTable("__EFMigrationsHistory", "support")));
-        services.AddSingleton(_ => NpgsqlDataSource.Create(connection.ConnectionString));
+        services.AddSingleton(_ => NpgsqlDataSource.Create(effectivePrimary));
         services.AddSingleton<IOutboxTransactionFactory, PostgresOutboxFactory>();
         services.AddScoped<ITransactionalEventOutbox, PostgresTransactionalEventOutbox<SupportDbContext>>();
+
+        var hasReplica = !string.IsNullOrWhiteSpace(readOnlyConnectionString)
+            && !string.Equals(readOnlyConnectionString.Trim(), connectionString.Trim(), StringComparison.Ordinal);
+        if (hasReplica)
+        {
+            var effectiveReadOnly = BuildEffectiveConnectionString(readOnlyConnectionString!);
+            var readOnlyOptions = new DbContextOptionsBuilder<SupportDbContext>()
+                .UseNpgsql(effectiveReadOnly, postgres => postgres.MigrationsHistoryTable("__EFMigrationsHistory", "support"))
+                .Options;
+            services.AddSingleton(new SupportReadOnlyDbContextFactory(readOnlyOptions));
+        }
+        else
+        {
+            services.AddSingleton(new SupportReadOnlyDbContextFactory());
+        }
+    }
+
+    private static string BuildEffectiveConnectionString(string connectionString)
+    {
+        var connection = new NpgsqlConnectionStringBuilder(connectionString) { SearchPath = "support,public" };
+        if (!connection.ShouldSerialize("Maximum Pool Size"))
+        {
+            connection.MaxPoolSize = 100;
+        }
+
+        if (!connection.ShouldSerialize("Minimum Pool Size"))
+        {
+            connection.MinPoolSize = Math.Min(5, connection.MaxPoolSize);
+        }
+
+        if (!connection.ShouldSerialize("Command Timeout"))
+        {
+            connection.CommandTimeout = 30;
+        }
+
+        return connection.ConnectionString;
     }
 
     /// <summary>

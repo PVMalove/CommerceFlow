@@ -18,6 +18,8 @@ secrets:
   sagaDbRuntimeSecretName: order-saga-db-runtime-secret
   sagaDbMigratorSecretName: order-saga-db-migrator-secret
   dbConnectionStringKey: connection-string
+  # Опциональный ключ строки подключения read-replica в orderDbRuntimeSecretName (пусто = fallback на primary)
+  dbReadOnlyConnectionStringKey: ""
   # Учётные данные RabbitMQ для MassTransit SagaWorker (переходный транспорт до миграции команд саги на Kafka)
   rabbitMqSecretName: order-rabbitmq-secret
   rabbitMqUsernameKey: username
@@ -39,6 +41,9 @@ observability:
   # Оставьте пустым для локального/offline запуска без OpenTelemetry Collector
   otlpEndpoint: ""
   prometheusEnabled: true
+  prometheusRule:
+    enabled: false
+    labels: {}
 
 pdb:
   enabled: true

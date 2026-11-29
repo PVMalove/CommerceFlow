@@ -441,6 +441,7 @@ paths:
                   value:
                     data:
                       cart_id: null
+                      cart_version: null
                       has_locked_lines: false
                       lines: []
                     meta: {}
@@ -448,6 +449,7 @@ paths:
                   value:
                     data:
                       cart_id: 434de23a-4c03-4bea-9cee-0b4781cd3b01
+                      cart_version: a038583e-6eae-4442-94b9-c6206710d555
                       has_locked_lines: false
                       lines:
                       - line_id: 9105d600-15b2-4fa1-ae6c-262e92619734
@@ -460,6 +462,7 @@ paths:
                   value:
                     data:
                       cart_id: 434de23a-4c03-4bea-9cee-0b4781cd3b01
+                      cart_version: a038583e-6eae-4442-94b9-c6206710d555
                       has_locked_lines: false
                       lines:
                       - line_id: 9105d600-15b2-4fa1-ae6c-262e92619734
@@ -475,6 +478,7 @@ paths:
                   value:
                     data:
                       cart_id: 434de23a-4c03-4bea-9cee-0b4781cd3b01
+                      cart_version: a038583e-6eae-4442-94b9-c6206710d555
                       has_locked_lines: false
                       lines:
                       - line_id: 9105d600-15b2-4fa1-ae6c-262e92619734
@@ -523,6 +527,7 @@ paths:
                   value:
                     data:
                       cart_id: 434de23a-4c03-4bea-9cee-0b4781cd3b01
+                      cart_version: a038583e-6eae-4442-94b9-c6206710d555
                       has_locked_lines: false
                       lines:
                       - line_id: 9105d600-15b2-4fa1-ae6c-262e92619734
@@ -597,6 +602,7 @@ paths:
                   value:
                     data:
                       cart_id: 434de23a-4c03-4bea-9cee-0b4781cd3b01
+                      cart_version: 71fdf1d0-c8a3-4936-91cc-1b8ad594d4b9
                       has_locked_lines: false
                       lines:
                       - line_id: 9105d600-15b2-4fa1-ae6c-262e92619734
@@ -657,7 +663,7 @@ paths:
         CsrfToken: []
       responses:
         '204':
-          description: Строка удалена. Тело отсутствует.
+          description: Строка удалена. Для получения новой версии корзины вызовите GET /cart.
           headers:
             X-Request-Id:
               $ref: ./bff-v1-components.yaml#/components/headers/RequestId
@@ -691,6 +697,55 @@ paths:
           type: string
           format: uri
         example: https://shop.example
+  /orders/checkout-quote:
+    get:
+      operationId: getCheckoutQuote
+      summary: Получить сумму для подтверждения покупки
+      description: Возвращает текущую расчётную сумму для указанной версии корзины. Котировка не фиксирует цену.
+        При checkout Order сверяет сумму повторно.
+      tags:
+      - Orders
+      security:
+      - WebSession: []
+      parameters:
+      - $ref: ./bff-v1-components.yaml#/components/parameters/CheckoutCartVersion
+      responses:
+        '200':
+          description: Котировка для указанной версии корзины.
+          headers:
+            X-Request-Id:
+              $ref: ./bff-v1-components.yaml#/components/headers/RequestId
+            Cache-Control:
+              $ref: ./bff-v1-components.yaml#/components/headers/NoStore
+          content:
+            application/json:
+              schema:
+                $ref: ./bff-v1-components.yaml#/components/schemas/CheckoutQuoteResponse
+              examples:
+                quote:
+                  value:
+                    data:
+                      cart_version: a038583e-6eae-4442-94b9-c6206710d555
+                      total:
+                        amount_minor: 300000
+                        currency: RUB
+                    meta: {}
+        '400':
+          $ref: ./bff-v1-components.yaml#/components/responses/CheckoutQuoteInvalidNoStore
+        '409':
+          $ref: ./bff-v1-components.yaml#/components/responses/CheckoutQuoteConflictNoStore
+        '429':
+          $ref: ./bff-v1-components.yaml#/components/responses/RateLimitedNoStore
+        '502':
+          $ref: ./bff-v1-components.yaml#/components/responses/BadGatewayNoStore
+        '503':
+          $ref: ./bff-v1-components.yaml#/components/responses/UnavailableNoStore
+        '504':
+          $ref: ./bff-v1-components.yaml#/components/responses/TimeoutNoStore
+        '401':
+          $ref: ./bff-v1-components.yaml#/components/responses/UnauthorizedNoStore
+        '403':
+          $ref: ./bff-v1-components.yaml#/components/responses/ForbiddenNoStore
   /orders/checkout:
     post:
       operationId: checkout
@@ -775,8 +830,12 @@ paths:
           $ref: ./bff-v1-components.yaml#/components/responses/UnauthorizedNoStore
         '403':
           $ref: ./bff-v1-components.yaml#/components/responses/WebWriteForbidden
-      description: 201 подтверждает создание ресурса. При потере ответа повторите с теми же Idempotency-Key и телом.
-        Когда order_id известен, используйте GET из Location.
+      description: >-
+        Передайте cart_version и expected_total из котировки, которую подтвердил покупатель. Ошибки
+        409 cart_version_conflict и 409 checkout_total_changed требуют новой котировки, подтверждения
+        и нового ключа. При потере ответа проверьте GET /orders/checkout-result с исходным ключом.
+        Повтор POST в пределах 7 суток с первой отправки использует тот же ключ и исходное тело.
+        После получения order_id используйте GET из Location.
       parameters:
       - $ref: ./bff-v1-components.yaml#/components/parameters/IdempotencyKey
       - name: Origin
@@ -796,7 +855,95 @@ paths:
             examples:
               request:
                 value:
+                  cart_version: a038583e-6eae-4442-94b9-c6206710d555
+                  expected_total:
+                    amount_minor: 300000
+                    currency: RUB
                   payment_method_token: psp_example_payment_token
+  /orders/checkout-result:
+    get:
+      operationId: getCheckoutResult
+      summary: Найти заказ по ключу checkout
+      description: Читает зафиксированный заказ текущего покупателя по заголовку Idempotency-Key без PSP-токена
+        и запуска оплаты. Ответ 404 означает, что результат сейчас недоступен. Клиент не начинает новую покупку
+        по одному этому ответу.
+      tags:
+      - Orders
+      security:
+      - WebSession: []
+      parameters:
+      - $ref: ./bff-v1-components.yaml#/components/parameters/IdempotencyKey
+      responses:
+        '200':
+          description: Зафиксированный заказ с текущим статусом.
+          headers:
+            X-Request-Id:
+              $ref: ./bff-v1-components.yaml#/components/headers/RequestId
+            Cache-Control:
+              $ref: ./bff-v1-components.yaml#/components/headers/NoStore
+            Location:
+              description: Относительный URI заказа в API этого канала.
+              required: true
+              schema:
+                type: string
+              example: /api/web/v1/orders/143db123-bfff-4198-a0b2-fcebbd5dd0ff
+          content:
+            application/json:
+              schema:
+                $ref: ./bff-v1-components.yaml#/components/schemas/OrderResponse
+              examples:
+                pending:
+                  value:
+                    data:
+                      order_id: 143db123-bfff-4198-a0b2-fcebbd5dd0ff
+                      status: pending
+                      created_at: '2026-11-28T10:00:00Z'
+                      total:
+                        amount_minor: 300000
+                        currency: RUB
+                      failure_code: null
+                      lines:
+                      - line_id: 9105d600-15b2-4fa1-ae6c-262e92619734
+                        product_id: 67998f9a-edef-43a5-90f7-e1343cb62633
+                        quantity: 2
+                        unit_price:
+                          amount_minor: 150000
+                          currency: RUB
+                    meta: {}
+                completed:
+                  value:
+                    data:
+                      order_id: 143db123-bfff-4198-a0b2-fcebbd5dd0ff
+                      status: completed
+                      created_at: '2026-11-28T10:00:00Z'
+                      total:
+                        amount_minor: 300000
+                        currency: RUB
+                      failure_code: null
+                      lines:
+                      - line_id: 9105d600-15b2-4fa1-ae6c-262e92619734
+                        product_id: 67998f9a-edef-43a5-90f7-e1343cb62633
+                        quantity: 2
+                        unit_price:
+                          amount_minor: 150000
+                          currency: RUB
+                    meta: {}
+        '400':
+          $ref: ./bff-v1-components.yaml#/components/responses/InvalidInputNoStore
+        '404':
+          $ref: ./bff-v1-components.yaml#/components/responses/CheckoutResultUnknownNoStore
+        '429':
+          $ref: ./bff-v1-components.yaml#/components/responses/RateLimitedNoStore
+        '502':
+          $ref: ./bff-v1-components.yaml#/components/responses/BadGatewayNoStore
+        '503':
+          $ref: ./bff-v1-components.yaml#/components/responses/UnavailableNoStore
+        '504':
+          $ref: ./bff-v1-components.yaml#/components/responses/TimeoutNoStore
+        '401':
+          $ref: ./bff-v1-components.yaml#/components/responses/UnauthorizedNoStore
+        '403':
+          $ref: ./bff-v1-components.yaml#/components/responses/ForbiddenNoStore
   /orders/{order_id}:
     get:
       operationId: getOrder

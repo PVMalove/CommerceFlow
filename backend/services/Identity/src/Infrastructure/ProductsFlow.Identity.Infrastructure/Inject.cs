@@ -35,10 +35,16 @@ public static class Inject
         services.TryAddSingleton<IdentityReactivationOperations>();
         services.TryAddSingleton<IdentityKeycloakLinkService>();
         services.TryAddSingleton<IdentityKeycloakReconciliationService>();
-        services.TryAddSingleton<PostgresIdentityProfileReader>();
+        services.TryAddSingleton(provider => new PostgresIdentityProfileReader(
+            provider.GetRequiredService<ProductsFlow.Identity.Persistence.Postgres.IdentityReadOnlyDataSource>()));
+        services.TryAddSingleton<PostgresIdentityProfileInvalidationPublisher>();
+        services.TryAddSingleton<IIdentityProfileInvalidationPublisher>(provider =>
+            provider.GetRequiredService<PostgresIdentityProfileInvalidationPublisher>());
         services.TryAddSingleton<CachedIdentityProfileReader>(provider => new CachedIdentityProfileReader(
             provider.GetRequiredService<PostgresIdentityProfileReader>(),
-            provider.GetRequiredService<TimeProvider>()));
+            provider.GetRequiredService<TimeProvider>(),
+            invalidationPublisher: provider.GetService<IIdentityProfileInvalidationPublisher>()));
+        services.TryAddSingleton<PostgresIdentityProfileInvalidationListener>();
 
         services.TryAddSingleton<IIdentityDeactivationStore, PostgresIdentityDeactivationStore>();
         services.TryAddSingleton<IIdentityReactivationStore, PostgresIdentityReactivationStore>();
@@ -49,6 +55,8 @@ public static class Inject
 
         services.TryAddSingleton<IdentitySloMetricsSampler>();
         services.AddHostedService(provider => provider.GetRequiredService<IdentitySloMetricsSampler>());
+        services.AddHostedService(provider => provider.GetRequiredService<PostgresIdentityProfileInvalidationPublisher>());
+        services.AddHostedService(provider => provider.GetRequiredService<PostgresIdentityProfileInvalidationListener>());
         return services;
     }
 

@@ -3,7 +3,7 @@
 - **Дата выполнения:** 2026-11-28
 - **Предыдущие этапы:** [baseline до рефакторинга](./highload-review-before-refactoring.md), [отчет P0 + P1](./highload-refactoring-p0-p1-report.md)
 - **Область:** 5 микросервисов (**Catalog**, **Identity**, **Order**, **Inventory**, **Support**), **Payment** исключен
-- **Статус верификации:** **276 / 276 тестов PASSED**, сборка с `-p:GenerateDocumentationFile=true -warnaserror` без предупреждений и ошибок.
+- **Статус верификации:** **277 / 277 тестов PASSED**, сборка с `-p:GenerateDocumentationFile=true -warnaserror` без предупреждений и ошибок.
 
 ---
 
@@ -27,7 +27,7 @@
 **Было:** long-polling `getUpdates` требовал ровно одну реплику со стратегией `Recreate` (иначе Telegram отвечал 409). Это SPOF и простой при каждом деплое.
 
 **Сделано:**
-- [SupportTelegramWebhookStore.cs](../../backend/services/Support/src/Infrastructure/ProductsFlow.Support.Persistence.Postgres/SupportTelegramWebhookStore.cs): долговечная PostgreSQL-очередь `support.telegram_webhook_updates` с дедупликацией по `update_id`, захватом пакета через `FOR UPDATE SKIP LOCKED` (CTE + `UPDATE ... RETURNING`), арендой строк (`lease_id`) и backoff при сбоях.
+- [SupportTelegramWebhookStore.cs](../../backend/services/Support/src/Infrastructure/ProductsFlow.Support.Persistence.Postgres/SupportTelegramWebhookStore.cs): долговечная PostgreSQL-очередь `support.telegram_webhook_updates` с дедупликацией по `update_id`, захватом пакета через `FOR UPDATE SKIP LOCKED` (CTE + `UPDATE ... RETURNING`), арендой строк (`lease_id`) и backoff при сбоях. Схема таблицы и частичный индекс `ix_telegram_webhook_updates_due` вынесены в EF Core миграцию [20261129063926_SupportTelegramWebhookUpdates.cs](../../backend/services/Support/src/Infrastructure/ProductsFlow.Support.Infrastructure/Persistence/Migrations/20261129063926_SupportTelegramWebhookUpdates.cs) (runtime DDL удалён).
 - [ReceiveTelegramWebhookEndpoint.cs](../../backend/services/Support/src/Hosts/ProductsFlow.Support.Host.Api/Endpoints/Telegram/ReceiveTelegramWebhookEndpoint.cs): `POST /api/v1/support/telegram/webhook`. Секрет `X-Telegram-Bot-Api-Secret-Token` сверяется за константное время (`CryptographicOperations.FixedTimeEquals`), размер тела ограничен 64 КБ, `update_id` валидируется, постановка в очередь идемпотентна.
 - [SupportTelegramWebhookConsumerService.cs](../../backend/services/Support/src/Hosts/ProductsFlow.Support.Host.TelegramWorker/SupportTelegramWebhookConsumerService.cs): консьюмер очереди. Реплики не конфликтуют благодаря `SKIP LOCKED`.
 - [TelegramWorker/Inject.cs](../../backend/services/Support/src/Hosts/ProductsFlow.Support.Host.TelegramWorker/Inject.cs): параметр `DeliveryMode` (`Webhook` по умолчанию, `Polling` для локальной разработки). В режиме `Webhook` long-polling сервис не запускается.
@@ -57,6 +57,7 @@
 | :--- | :--- |
 | Пул и таймаут PostgreSQL, уважение явных значений строки подключения | [SupportHighloadP2Tests.cs](../../backend/services/Support/tests/ProductsFlow.Support.Infrastructure.Tests/SupportHighloadP2Tests.cs) |
 | Webhook-консьюмер: успех помечается выполненным, сбой откладывается с backoff | там же |
+| EF-модель и миграция `support.telegram_webhook_updates` без pending-расхождений и без runtime DDL | там же |
 | Режимы доставки `Webhook` / `Polling` | там же |
 | Все 19 Helm-деплойментов содержат zone `topologySpreadConstraints`, во всех Jenkinsfile есть k6-гейт и сценарий | там же |
 | Пул и таймауты MongoDB | [InventoryStep4InfrastructureTests.cs](../../backend/services/Inventory/tests/ProductsFlow.Inventory.Infrastructure.Tests/InventoryStep4InfrastructureTests.cs) |
@@ -70,7 +71,7 @@
 | `Order.Application.Tests` | 11 / 11 |
 | `Order.Infrastructure.Tests` | 79 / 79 |
 | `Inventory.Infrastructure.Tests` | 24 / 24 |
-| `Support.Infrastructure.Tests` | 25 / 25 |
+| `Support.Infrastructure.Tests` | 26 / 26 |
 | `Support.Domain.Tests` | 11 / 11 |
 | `Support.Application.Tests` | 4 / 4 |
 | `Infrastructure.IntegrationTests` (сборка) | 0 предупреждений, 0 ошибок |
@@ -91,4 +92,3 @@
 1. **Helm не проверялся:** CLI `helm` в окружении отсутствует, поэтому `helm lint` / `helm template` по новым и измененным шаблонам не запускались. Тесты проверяют только наличие и ключевые строки. Стадия `Helm Lint & Template Check` в Jenkins проверит их на агенте.
 2. **Webhook в проде:** нужен `setWebhook` в Telegram и секрет `webhook-secret` в Kubernetes.
 3. **k6 против живого стенда:** запуск и калибровка порогов под реальную нагрузку.
-4. **Миграция таблицы webhook:** `support.telegram_webhook_updates` создается лениво через `CREATE TABLE IF NOT EXISTS` при первом обращении. Для строгого GitOps стоит перенести в EF-миграцию Support.

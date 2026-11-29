@@ -17,6 +17,8 @@ secrets:
   # Секрет PostgreSQL с DDL-правами (подключается ТОЛЬКО к PreSync Job Migrator)
   identityDbMigratorSecretName: identity-db-migrator-secret
   dbConnectionStringKey: connection-string
+  # Опциональный ключ строки подключения read-replica в том же секрете (пусто = fallback на primary)
+  dbReadOnlyConnectionStringKey: ""
   # Секрет учётных данных RabbitMQ (подключается ТОЛЬКО к OutboxWorker)
   rabbitMqSecretName: identity-rabbitmq-secret
   rabbitMqUsernameKey: username
@@ -43,6 +45,9 @@ observability:
   # Оставьте пустым для локального/offline запуска без OpenTelemetry Collector
   otlpEndpoint: ""
   prometheusEnabled: true
+  prometheusRule:
+    enabled: false
+    labels: {}
 
 pdb:
   enabled: true

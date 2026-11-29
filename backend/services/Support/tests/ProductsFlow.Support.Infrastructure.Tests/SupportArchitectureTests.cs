@@ -251,7 +251,7 @@ public sealed class SupportArchitectureTests
             .Where(type => type is { IsClass: true, IsAbstract: false } && typeof(IEndpoint).IsAssignableFrom(type))
             .ToArray();
 
-        Assert.Equal(16, endpoints.Length);
+        Assert.Equal(17, endpoints.Length);
         Assert.All(endpoints, endpoint =>
         {
             Assert.True(endpoint.IsSealed, $"{endpoint.Name} must be sealed.");
@@ -276,7 +276,7 @@ public sealed class SupportArchitectureTests
             ValidateOnBuild = true,
             ValidateScopes = true
         });
-        Assert.Equal(16, provider.GetServices<IEndpoint>().Count());
+        Assert.Equal(17, provider.GetServices<IEndpoint>().Count());
     }
 
     private static void ValidateHostGraph(Action<IServiceCollection> configure, Action<ServiceProvider>? assert = null)

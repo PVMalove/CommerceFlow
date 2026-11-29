@@ -78,6 +78,12 @@ spec:
             {{- end }}
             - name: Support__PublicOrigin
               value: {{ .Values.config.publicOrigin | quote }}
+            - name: Support__TelegramWebhookSecret
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.telegramSecretName }}
+                  key: {{ .Values.secrets.telegramWebhookSecretKey }}
+                  optional: true
             - name: Identity__BaseAddress
               value: {{ .Values.config.identityBaseAddress | quote }}
             - name: Keycloak__Authority
@@ -100,6 +106,14 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.secrets.dbRuntimeSecretName }}
                   key: {{ .Values.secrets.dbConnectionStringKey }}
+            {{- if .Values.secrets.dbReadOnlyConnectionStringKey }}
+            - name: SupportPostgres__ReadOnlyConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.dbRuntimeSecretName }}
+                  key: {{ .Values.secrets.dbReadOnlyConnectionStringKey }}
+                  optional: true
+            {{- end }}
             - name: RabbitMq__Address
               value: {{ .Values.config.rabbitMqAddress | quote }}
             - name: RabbitMq__Username
