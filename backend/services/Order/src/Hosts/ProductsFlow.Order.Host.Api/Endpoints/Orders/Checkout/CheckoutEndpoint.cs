@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using ProductsFlow.Kernel.Platform.Cqrs;
 using ProductsFlow.Kernel.Platform.Http;
+using ProductsFlow.Observability.Hardening;
 using ProductsFlow.Order.Application.Checkout;
 using ProductsFlow.Order.Application.Views;
 using ProductsFlow.Order.Host.Api.Authentication;
@@ -27,6 +28,7 @@ internal sealed class CheckoutEndpoint : IEndpoint
                 return result.MatchCreated(results);
             })
             .RequireAuthorization()
+            .RequireRateLimiting(ProductsFlowRateLimitPolicies.StrictWrite)
             .WithName("CheckoutOrder")
             .WithSummary("Оформляет серверную корзину покупателя, фиксирует заказ и запускает оркестратор саги")
             .WithTags(EndpointTags.Orders)

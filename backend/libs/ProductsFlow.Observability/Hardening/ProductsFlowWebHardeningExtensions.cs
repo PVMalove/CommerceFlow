@@ -114,35 +114,81 @@ public static class ProductsFlowWebHardeningExtensions
                 };
 
                 limiter.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
-                {
-                    if (Inject.IsInfrastructureNoisePath(httpContext.Request.Path))
-                    {
-                        return RateLimitPartition.GetNoLimiter("infrastructure");
-                    }
+                    CreateFixedWindowPartition(
+                        httpContext,
+                        options,
+                        policyPrefix: "global",
+                        limitSelector: live => live.PermitLimitPerMinute,
+                        bypassInfrastructure: true));
 
-                    var liveOptions = httpContext.RequestServices
-                        .GetService<IOptionsMonitor<ProductsFlowWebHardeningOptions>>()?.CurrentValue ?? options;
-                    if (!liveOptions.EnableRateLimiting)
-                    {
-                        return RateLimitPartition.GetNoLimiter("disabled");
-                    }
+                limiter.AddPolicy(ProductsFlowRateLimitPolicies.StrictWrite, httpContext =>
+                    CreateFixedWindowPartition(
+                        httpContext,
+                        options,
+                        policyPrefix: ProductsFlowRateLimitPolicies.StrictWrite,
+                        limitSelector: live => live.StrictWritePermitLimitPerMinute,
+                        bypassInfrastructure: false));
 
-                    var key = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-                    return RateLimitPartition.GetFixedWindowLimiter(
-                        key,
-                        _ => new FixedWindowRateLimiterOptions
-                        {
-                            PermitLimit = liveOptions.PermitLimitPerMinute,
-                            Window = TimeSpan.FromMinutes(1),
-                            QueueLimit = liveOptions.QueueLimit,
-                            QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
-                            AutoReplenishment = true
-                        });
-                });
+                limiter.AddPolicy(ProductsFlowRateLimitPolicies.Search, httpContext =>
+                    CreateFixedWindowPartition(
+                        httpContext,
+                        options,
+                        policyPrefix: ProductsFlowRateLimitPolicies.Search,
+                        limitSelector: live => live.SearchPermitLimitPerMinute,
+                        bypassInfrastructure: false));
+
+                limiter.AddPolicy(ProductsFlowRateLimitPolicies.Upload, httpContext =>
+                    CreateFixedWindowPartition(
+                        httpContext,
+                        options,
+                        policyPrefix: ProductsFlowRateLimitPolicies.Upload,
+                        limitSelector: live => live.UploadPermitLimitPerMinute,
+                        bypassInfrastructure: false));
+
+                limiter.AddPolicy(ProductsFlowRateLimitPolicies.Webhook, httpContext =>
+                    CreateFixedWindowPartition(
+                        httpContext,
+                        options,
+                        policyPrefix: ProductsFlowRateLimitPolicies.Webhook,
+                        limitSelector: live => live.WebhookPermitLimitPerMinute,
+                        bypassInfrastructure: false));
             });
         }
 
         return services;
+    }
+
+    private static RateLimitPartition<string> CreateFixedWindowPartition(
+        HttpContext httpContext,
+        ProductsFlowWebHardeningOptions fallbackOptions,
+        string policyPrefix,
+        Func<ProductsFlowWebHardeningOptions, int> limitSelector,
+        bool bypassInfrastructure)
+    {
+        if (bypassInfrastructure && Inject.IsInfrastructureNoisePath(httpContext.Request.Path))
+        {
+            return RateLimitPartition.GetNoLimiter("infrastructure");
+        }
+
+        var liveOptions = httpContext.RequestServices
+            .GetService<IOptionsMonitor<ProductsFlowWebHardeningOptions>>()?.CurrentValue ?? fallbackOptions;
+        if (!liveOptions.EnableRateLimiting)
+        {
+            return RateLimitPartition.GetNoLimiter("disabled");
+        }
+
+        var ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var key = $"{policyPrefix}:{ip}";
+        return RateLimitPartition.GetFixedWindowLimiter(
+            key,
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = Math.Max(1, limitSelector(liveOptions)),
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = liveOptions.QueueLimit,
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                AutoReplenishment = true
+            });
     }
 
     /// <summary>

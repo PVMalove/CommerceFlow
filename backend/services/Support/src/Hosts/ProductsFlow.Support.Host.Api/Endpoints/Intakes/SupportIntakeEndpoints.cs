@@ -1,5 +1,6 @@
 using ProductsFlow.Kernel.Domain.Errors;
 using ProductsFlow.Kernel.Platform.Cqrs;
+using ProductsFlow.Observability.Hardening;
 using ProductsFlow.Support.Api.Authentication;
 using ProductsFlow.Support.Application.Intakes;
 using ProductsFlow.Support.Application.Intakes.Commands;
@@ -97,7 +98,8 @@ public sealed class AcceptVoiceIntakeEndpoint : IEndpoint
                     cancellationToken);
 
                 return SupportIntakeEndpointHelpers.ToAcceptedResult(result);
-            });
+            })
+            .RequireRateLimiting(ProductsFlowRateLimitPolicies.Upload);
     }
 }
 

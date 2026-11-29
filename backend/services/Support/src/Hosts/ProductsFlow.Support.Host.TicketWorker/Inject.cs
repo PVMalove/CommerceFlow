@@ -11,6 +11,7 @@ using Microsoft.Extensions.Options;
 using ProductsFlow.Kernel.Platform.Outbox;
 using ProductsFlow.Messaging.RabbitMq;
 using ProductsFlow.Observability.Core;
+using ProductsFlow.Observability.Core.Maintenance;
 using ProductsFlow.Support.Application;
 using ProductsFlow.Support.Persistence.Postgres;
 using ProductsFlow.Support.Realtime.Redis;
@@ -309,6 +310,11 @@ public static class Inject
         services.AddRabbitMqOutboxTransport();
         services.TryAddSingleton<IOutboxTransactionFactory, SupportPostgresOutboxTransactionFactory>();
         services.TryAddSingleton<IOutboxTransport, SupportRabbitMqOutboxTransport>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IOutboxRetentionPruner, ProductsFlow.Persistence.Postgres.Outbox.PostgresOutboxRetentionPruner>(provider =>
+            new ProductsFlow.Persistence.Postgres.Outbox.PostgresOutboxRetentionPruner(
+                cancellationToken => provider.GetRequiredService<ISupportPostgresConnectionFactory>().OpenConnectionAsync(cancellationToken),
+                "support.outbox_messages")));
+        services.AddOutboxRetentionCleanup(configuration);
         services.TryAddSingleton<SupportTicketWorkerMetrics>();
         services.TryAddSingleton<SupportTicketOutboxRelayService>();
         services.TryAddSingleton<SupportReadyIntakeProcessorService>();

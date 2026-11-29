@@ -8,6 +8,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using ProductsFlow.Observability.Core;
+using ProductsFlow.Observability.Core.Maintenance;
 using ProductsFlow.Support.Application;
 using ProductsFlow.Support.Persistence.Postgres;
 using ProductsFlow.Support.Telegram;
@@ -337,6 +338,8 @@ public static class Inject
         services.AddSupportTelegramClient(configuration);
         services.TryAddScoped<ISupportTelegramUpdateHandler, PostgresSupportTelegramUpdateHandler>();
         services.TryAddScoped<ISupportTelegramNotificationDispatcher, PostgresSupportTelegramNotificationDispatcher>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<ProductsFlow.Kernel.Platform.Outbox.IOutboxRetentionPruner, SupportTelegramWebhookRetentionPruner>());
+        services.AddOutboxRetentionCleanup(configuration);
         services.TryAddSingleton<SupportTelegramWorkerMetrics>();
         services.TryAddSingleton<SupportTelegramPollingService>();
         services.TryAddSingleton<SupportTelegramWebhookConsumerService>();

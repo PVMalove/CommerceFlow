@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using ProductsFlow.Observability.Hardening;
 using ProductsFlow.Support.Persistence.Postgres;
 
 namespace ProductsFlow.Support.Host.Api.Endpoints.Telegram;
@@ -84,7 +85,8 @@ public sealed class ReceiveTelegramWebhookEndpoint : IEndpoint
             var rawJson = Encoding.UTF8.GetString(rawBytes);
             await webhookStore.EnqueueAsync(updateId, rawJson, cancellationToken);
             return Results.Ok(new { status = "accepted", update_id = updateId });
-        });
+        })
+        .RequireRateLimiting(ProductsFlowRateLimitPolicies.Webhook);
     }
 
     private static bool ConstantTimeEquals(string expected, string actual)

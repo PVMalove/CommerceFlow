@@ -4,6 +4,7 @@ using ProductsFlow.Identity.Host.Api.Authentication;
 using ProductsFlow.Identity.Host.Api.Http;
 using ProductsFlow.Kernel.Platform.Cqrs;
 using ProductsFlow.Kernel.Platform.Http;
+using ProductsFlow.Observability.Hardening;
 
 namespace ProductsFlow.Identity.Host.Api.Endpoints.Deactivation.RequestDeactivation;
 
@@ -32,6 +33,7 @@ internal sealed class RequestDeactivationEndpoint : IEndpoint
                     new DeactivationAcceptedResponse(outcome.Value, userId, "pending")));
             })
             .RequireAuthorization(IdentityAuthSchemes.AdminScheme)
+            .RequireRateLimiting(ProductsFlowRateLimitPolicies.StrictWrite)
             .WithName("RequestUserDeactivation")
             .WithSummary("Запускает двухфазную деактивацию пользователя (барьер Catalog + отзыв сессий Keycloak)")
             .WithTags(EndpointTags.Deactivation)

@@ -36,6 +36,30 @@ public sealed class ProductsFlowWebHardeningOptions
     public int QueueLimit { get; set; } = 0;
 
     /// <summary>
+    /// Лимит запросов в минуту на IP для политики <see cref="ProductsFlowRateLimitPolicies.StrictWrite"/> (checkout, деактивация).
+    /// </summary>
+    [Range(1, 1_000_000)]
+    public int StrictWritePermitLimitPerMinute { get; set; } = 60;
+
+    /// <summary>
+    /// Лимит запросов в минуту на IP для политики <see cref="ProductsFlowRateLimitPolicies.Search"/> (полнотекстовый поиск).
+    /// </summary>
+    [Range(1, 1_000_000)]
+    public int SearchPermitLimitPerMinute { get; set; } = 120;
+
+    /// <summary>
+    /// Лимит запросов в минуту на IP для политики <see cref="ProductsFlowRateLimitPolicies.Upload"/> (загрузка аудио и изображений).
+    /// </summary>
+    [Range(1, 1_000_000)]
+    public int UploadPermitLimitPerMinute { get; set; } = 30;
+
+    /// <summary>
+    /// Лимит запросов в минуту на IP для политики <see cref="ProductsFlowRateLimitPolicies.Webhook"/> (входящий Telegram Webhook).
+    /// </summary>
+    [Range(1, 1_000_000)]
+    public int WebhookPermitLimitPerMinute { get; set; } = 300;
+
+    /// <summary>
     /// Включает разбор заголовков <c>X-Forwarded-For</c> и <c>X-Forwarded-Proto</c> перед Rate Limiter,
     /// чтобы за Kubernetes Ingress лимиты считались по реальному IP клиента, а не по IP Ingress-пода.
     /// </summary>

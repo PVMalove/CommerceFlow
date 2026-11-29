@@ -4,7 +4,10 @@ using ProductsFlow.Catalog.Infrastructure;
 using ProductsFlow.Catalog.Persistence.SqlServer;
 using ProductsFlow.Kernel.Platform.Outbox;
 using ProductsFlow.Messaging.RabbitMq;
+using ProductsFlow.Observability.Core.Maintenance;
 using ProductsFlow.Persistence.Postgres.Outbox;
+using ProductsFlow.Persistence.SqlServer.Configuration;
+using ProductsFlow.Persistence.SqlServer.Outbox;
 using RabbitMQ.Client;
 
 namespace ProductsFlow.Catalog.OutboxWorker;
@@ -31,6 +34,13 @@ public static class Inject
         services.AddCatalogSqlServerPersistence()
             .AddRabbitMqEventConsumers()
             .AddRabbitMqOutboxTransport();
+        services.AddSingleton<IOutboxRetentionPruner>(provider =>
+        {
+            var catalogOptions = provider.GetRequiredService<IOptionsMonitor<CatalogSqlServerOptions>>().CurrentValue;
+            var persistenceOptions = provider.GetService<IOptionsMonitor<SqlServerPersistenceOptions>>();
+            return new SqlServerOutboxRetentionPruner(catalogOptions.ConnectionString, persistenceOptions);
+        });
+        services.AddOutboxRetentionCleanup();
 
         return services.AddOutboxWorkerCore(configure);
     }
@@ -57,6 +67,9 @@ public static class Inject
             .AddRabbitMqOutboxTransport();
         services.AddSingleton(_ => NpgsqlDataSource.Create(connectionString));
         services.AddSingleton<IOutboxTransactionFactory, PostgresOutboxFactory>();
+        services.AddSingleton<IOutboxRetentionPruner>(provider =>
+            new PostgresOutboxRetentionPruner(provider.GetRequiredService<NpgsqlDataSource>(), "catalog.outbox_messages"));
+        services.AddOutboxRetentionCleanup();
 
         return services.AddOutboxWorkerCore(configure);
     }

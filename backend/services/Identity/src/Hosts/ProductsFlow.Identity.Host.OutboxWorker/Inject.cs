@@ -3,12 +3,16 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Npgsql;
 using ProductsFlow.Identity.Infrastructure;
 using ProductsFlow.Identity.Infrastructure.Observability;
 using ProductsFlow.Identity.Persistence.Postgres;
 using ProductsFlow.Kernel.Platform.Messaging;
+using ProductsFlow.Kernel.Platform.Outbox;
 using ProductsFlow.Messaging.RabbitMq;
 using ProductsFlow.Observability.Core;
+using ProductsFlow.Observability.Core.Maintenance;
+using ProductsFlow.Persistence.Postgres.Outbox;
 using RabbitMQ.Client;
 
 namespace ProductsFlow.Identity.Host.OutboxWorker;
@@ -33,6 +37,7 @@ public static class Inject
         services.AddIdentityPostgresPersistence(configuration);
         services.AddIdentityOutboxWorkerCore(options =>
             configuration.GetSection(IdentityOutboxWorkerOptions.SectionName).Bind(options));
+        services.AddOutboxRetentionCleanup(configuration);
 
         services.AddProductsFlowObservability(
             configuration,
@@ -107,6 +112,8 @@ public static class Inject
 
         services.AddIdentityOutboxInfrastructure();
         services.AddRabbitMqEventConsumers().AddRabbitMqOutboxTransport();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IOutboxRetentionPruner, PostgresOutboxRetentionPruner>(provider =>
+            new PostgresOutboxRetentionPruner(provider.GetRequiredService<NpgsqlDataSource>(), "identity.outbox_messages")));
         services.TryAddSingleton<IdentityDeactivationWorker>();
         services.AddHostedService(provider => provider.GetRequiredService<IdentityDeactivationWorker>());
         return services;

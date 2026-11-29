@@ -39,6 +39,7 @@ internal sealed class SearchProductsEndpoint : IEndpoint
 
                 return result.MatchSearchPage(results);
             })
+            .RequireRateLimiting(ProductsFlowRateLimitPolicies.Search)
             .WithName("SearchProducts")
             .WithSummary("Полнотекстовый поиск активных товаров через OpenSearch и Redis")
             .WithTags(EndpointTags.ProductSearch)

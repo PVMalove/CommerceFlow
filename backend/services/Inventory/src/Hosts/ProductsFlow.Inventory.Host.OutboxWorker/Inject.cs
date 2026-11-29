@@ -5,11 +5,14 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Npgsql;
 using ProductsFlow.Inventory.Infrastructure;
 using ProductsFlow.Inventory.Messaging.Kafka;
 using ProductsFlow.Inventory.Persistence.Postgres;
 using ProductsFlow.Kernel.Platform.Outbox;
 using ProductsFlow.Observability.Core;
+using ProductsFlow.Observability.Core.Maintenance;
+using ProductsFlow.Persistence.Postgres.Outbox;
 
 namespace ProductsFlow.Inventory.Host.OutboxWorker;
 
@@ -195,6 +198,10 @@ public static class Inject
         {
             services.AddInventoryInfrastructure(connectionString);
         }
+
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IOutboxRetentionPruner, PostgresOutboxRetentionPruner>(provider =>
+            new PostgresOutboxRetentionPruner(provider.GetRequiredService<NpgsqlDataSource>(), "inventory.outbox_messages")));
+        services.AddOutboxRetentionCleanup(configuration);
 
         services.TryAddSingleton<InventoryOutboxWorkerService>();
         services.AddHostedService(provider => provider.GetRequiredService<InventoryOutboxWorkerService>());

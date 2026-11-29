@@ -5,6 +5,7 @@ using ProductsFlow.Catalog.Application.Images.Commands;
 using ProductsFlow.Catalog.Domain.ValueObjects;
 using ProductsFlow.Kernel.Platform.Cqrs;
 using ProductsFlow.Kernel.Platform.Http;
+using ProductsFlow.Observability.Hardening;
 
 namespace ProductsFlow.Catalog.Api.Endpoints.Images.UpsertProductImage;
 
@@ -35,6 +36,7 @@ internal sealed class UpsertProductImageEndpoint : IEndpoint
                 return result.MatchImageMutation(results);
             })
             .RequireAuthorization()
+            .RequireRateLimiting(ProductsFlowRateLimitPolicies.Upload)
             .WithMetadata(new RequestSizeLimitAttribute(MaxUploadEnvelopeBytes))
             .WithName("UpsertProductImage")
             .WithSummary("Загружает или заменяет изображение товара без временных файлов и LOH")

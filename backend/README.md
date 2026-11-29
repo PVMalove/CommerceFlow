@@ -18,23 +18,25 @@ backend/
 ├── Directory.Packages.props         # Central Package Management (CPM + Transitive Pinning против CVE)
 ├── libs/                            # Платформенные библиотеки (НЕ зависят от конкретных сервисов!)
 │   ├── ProductsFlow.Kernel.Domain/          # DomainError, IDomainEvent, EventSourcedAggregate, Enumeration (Smart Enum)
-│   ├── ProductsFlow.Kernel.Platform/        # CQRS-контракты, мост FluentValidation (Application), BFF-конверты, Cursor, Outbox/Inbox, EventSourcing, Actor
+│   ├── ProductsFlow.Kernel.Platform/        # CQRS-контракты, мост FluentValidation (Application), BFF-конверты, Cursor, Outbox/Inbox + Retention, EventSourcing, HTTP Resilience (Circuit Breaker + Backoff)
 │   ├── ProductsFlow.Order.Contracts/        # Внешние wire-контракты распределённой саги Order <-> Inventory <-> Payment
-│   ├── ProductsFlow.Persistence.Postgres/   # EF Core / Outbox (SKIP LOCKED) / Inbox / EventStore / SAVEPOINT для PostgreSQL
-│   ├── ProductsFlow.Persistence.SqlServer/  # EF Core / Outbox (UPDLOCK, READPAST) / Inbox / EventStore для MS SQL Server (Catalog)
+│   ├── ProductsFlow.Persistence.Postgres/   # EF Core / Outbox (SKIP LOCKED) + Retention Pruner / Inbox / EventStore / SAVEPOINT для PostgreSQL
+│   ├── ProductsFlow.Persistence.SqlServer/  # EF Core / Outbox (UPDLOCK, READPAST) + Retention Pruner / Inbox / EventStore для MS SQL Server (Catalog)
 │   ├── ProductsFlow.Messaging.Kafka/        # Идемпотентный продюсер, DLQ, заголовки и OTel-спаны для Apache Kafka (Order, Inventory)
-│   ├── ProductsFlow.Messaging.RabbitMq/     # Топология, publisher confirms, retry-лестница, DLQ (Catalog, Identity)
+│   ├── ProductsFlow.Messaging.RabbitMq/     # Топология, publisher confirms, retry-лестница, DLQ (Catalog, Identity, Support)
 │   ├── ProductsFlow.Security.Identity/      # Верификация JWT по OIDC/JWKS (Keycloak + legacy Identity)
-│   ├── ProductsFlow.Observability.Core/     # OpenTelemetry 1.21 (Traces/Metrics/Logs OTLP gRPC) + ShutdownTimeout для чистых worker/job-хостов (dotnet/runtime:10.0)
-│   ├── ProductsFlow.Observability/          # Веб-наблюдаемость (ASP.NET Core, фильтр /health/* и /metrics, Prometheus scrape, zero-alloc RequestContextMiddleware)
+│   ├── ProductsFlow.Observability.Core/     # OpenTelemetry (Traces/Metrics/Logs OTLP gRPC + JSON Console) + OutboxRetentionCleanupService + ShutdownTimeout для worker/job-хостов (dotnet/runtime:10.0)
+│   ├── ProductsFlow.Observability/          # Веб-наблюдаемость (ASP.NET Core, /metrics, RequestContextMiddleware) + WebHardening (ForwardedHeaders, Brotli/Gzip, дифференцированный Rate Limiting, HTTP ETag/Cache-Control)
 │   └── ProductsFlow.TestSupport/            # Testcontainers фабрики (MS SQL Server, PostgreSQL, RabbitMQ, Redis) для интеграционных тестов
-├── services/                        # Независимые микросервисы (НЕ ссылаются на проекты друг друга! 4 из 6 перенесены, 2 на паузе)
+├── loadtests/k6/                    # Нагрузочные сценарии k6 (smoke/load/stress) и SLO-гейты для всех 5 сервисов
+├── observability/                   # Единый Grafana RED/USE + SLO дашборд и документация по PrometheusRule
+├── services/                        # Независимые микросервисы (НЕ ссылаются на проекты друг друга! 5 из 6 перенесены, Payment на паузе)
 │   ├── Catalog/                     # [Перенесён — эталон] 6 хостов: MS SQL Server (ES) + PostgreSQL Read-Model + OpenSearch + Redis + MinIO + RabbitMQ
-│   ├── Order/                       # [Перенесён] 4 хоста: PostgreSQL + MassTransit Saga + Apache Kafka + CatalogClient
+│   ├── Order/                       # [Перенесён] 4 хоста: PostgreSQL (primary + read-replica) + MassTransit Saga + Apache Kafka + batch gRPC CatalogClient
 │   ├── Inventory/                   # [Перенесён] 5 хостов: PostgreSQL (Write DB) + MongoDB (Read-Model) + Apache Kafka + MassTransit Saga
-│   ├── Identity/                    # [Перенесён] 4 хоста: PostgreSQL + Keycloak Admin + RabbitMQ Catalog barrier
-│   ├── Payment/                     # [На паузе] Ожидает переноса на 3-зонную архитектуру (PostgreSQL + PSP)
-│   └── Support/                     # [На паузе] Ожидает переноса на 3-зонную архитектуру (PostgreSQL + MinIO + Telegram)
+│   ├── Identity/                    # [Перенесён] 4 хоста: PostgreSQL (primary + read-replica + LISTEN/NOTIFY cache invalidation) + Keycloak Admin + RabbitMQ
+│   ├── Support/                     # [Перенесён] 5 хостов: PostgreSQL (primary + read-replica + Webhook queue) + MinIO + Whisper + Redis + RabbitMQ + Telegram
+│   └── Payment/                     # [На паузе] Ожидает переноса на 3-зонную архитектуру (PostgreSQL + PSP)
 └── tests/                           # Межсервисные и общие инфраструктурные тесты
 ```
 
@@ -167,7 +169,14 @@ services.AddOptions<CatalogSearchOptions>()
 ### 4.4. Тонкие REPR-эндпоинты и валидация в CQRS-пайплайне `Application`
 - **Вся валидация команд и запросов живёт строго в `Core/<Service>.Application`:** `Singleton`-валидаторы `FluentValidation` (`MustBeValueObject` / `WithDomainError` из `ProductsFlow.Kernel.Platform`) автоматически исполняются в `Validation*HandlerDecorator` внутри 3-слойного конвейера `Scrutor` (`Logging → Metrics → Validation → Handler`) — единая точка проверки для HTTP, gRPC, воркеров и тестов.
 - **Тонкие `Host.Api` эндпоинты:** каждый `IEndpoint` — `sealed`-класс с единственным методом `MapEndpoint` и inline `static async` лямбдой (без методов `Handle`, без `IHttpContextAccessor`, без `FluentValidation` и `*RequestValidator` в `Host.Api`). Эндпоинт только маппит HTTP-вход в `Command`/`Query`, вызывает `handler.Handle(...)` и переводит `Result` в HTTP-конверт (`400` для `ErrorType.Validation`, `422` для транспортных ошибок привязки JSON/GUID).
-- Соблюдение этих правил автоматически контролируется архитектурными тестами (`CatalogArchitectureTests`, `OrderArchitectureTests`, `InventoryArchitectureTests`, `IdentityArchitectureTests`).
+- Соблюдение этих правил автоматически контролируется архитектурными тестами (`CatalogArchitectureTests`, `OrderArchitectureTests`, `InventoryArchitectureTests`, `IdentityArchitectureTests`, `SupportArchitectureTests`).
+
+### 4.5. Highload-фундамент платформы (P0–P4)
+- **Web Hardening (`ProductsFlow.Observability.Hardening`):** во всех 5 `Host.Api` включены `ForwardedHeadersMiddleware` (`X-Forwarded-For` с доверенными RFC 1918 сетями и `ForwardLimit = 1`), Brotli/Gzip сжатие, глобальный per-IP Rate Limiter и дифференцированные политики (`strict-write`, `search`, `upload`, `webhook`), а также `HttpCacheHeaders` (`Cache-Control`, `ETag`, `304 Not Modified`) на публичных GET-эндпоинтах `Catalog` и `Inventory`.
+- **HTTP Resilience (`ProductsFlow.Kernel.Platform.Resilience`):** все межсервисные HTTP-клиенты защищены Circuit Breaker + Exponential Backoff с Full Jitter (`ProductsFlowHttpResilienceHandler`).
+- **Read-Replicas (R/W split):** `Identity`, `Order` и `Support` поддерживают опциональную `ReadOnlyConnectionString` с безопасным fallback на primary.
+- **Retention/Pruning (`OutboxRetentionCleanupService`):** все outbox-воркеры и `Support.Host.TelegramWorker` периодически батчами (`LIMIT 1000`, `FOR UPDATE SKIP LOCKED` / `ROWLOCK, READPAST`) очищают обработанные записи старше `OutboxRetention:RetentionDays` (по умолчанию 7 дней).
+- **Отчёты и Runbook выкатки:** см. `docs/refactoring/` (`highload-refactoring-p0-p1-report.md`, `p2`, `p3`, `p4` и `production-rollout-checklist.md`).
 
 ---
 

@@ -63,6 +63,19 @@ public interface ISupportTelegramWebhookStore
         int attempts,
         DateTimeOffset nextAvailableAt,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Удаляет до <paramref name="batchSize"/> обработанных webhook-обновлений старше <paramref name="olderThanUtc"/>
+    /// через <c>FOR UPDATE SKIP LOCKED</c> без блокировки активных записей.
+    /// </summary>
+    /// <param name="olderThanUtc">Верхняя граница времени обработки (UTC).</param>
+    /// <param name="batchSize">Максимальный размер пакета удаления.</param>
+    /// <param name="cancellationToken">Токен отмены операции.</param>
+    /// <returns>Количество удалённых строк.</returns>
+    Task<int> PruneProcessedAsync(
+        DateTimeOffset olderThanUtc,
+        int batchSize,
+        CancellationToken cancellationToken = default) => Task.FromResult(0);
 }
 
 /// <summary>
@@ -195,5 +208,35 @@ public sealed class PostgresSupportTelegramWebhookStore(
         command.Parameters.AddWithValue("updateId", updateId);
         command.Parameters.AddWithValue("leaseId", leaseId);
         await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task<int> PruneProcessedAsync(
+        DateTimeOffset olderThanUtc,
+        int batchSize,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(batchSize, 1);
+
+        await using var connection = await connections.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            """
+            WITH victims AS (
+                SELECT update_id
+                FROM support.telegram_webhook_updates
+                WHERE processed_at IS NOT NULL
+                  AND processed_at < @olderThan
+                ORDER BY update_id
+                LIMIT @batchSize
+                FOR UPDATE SKIP LOCKED
+            )
+            DELETE FROM support.telegram_webhook_updates target
+            USING victims
+            WHERE target.update_id = victims.update_id
+            """,
+            connection);
+        command.Parameters.AddWithValue("olderThan", olderThanUtc.ToUniversalTime());
+        command.Parameters.AddWithValue("batchSize", batchSize);
+        return await command.ExecuteNonQueryAsync(cancellationToken);
     }
 }

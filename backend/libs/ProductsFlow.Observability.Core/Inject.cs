@@ -97,7 +97,8 @@ public static class Inject
                 metrics
                     .AddRuntimeInstrumentation()
                     .AddHttpClientInstrumentation()
-                    .AddMeter("ProductsFlow.Http.Resilience");
+                    .AddMeter("ProductsFlow.Http.Resilience")
+                    .AddMeter("ProductsFlow.Outbox.Retention");
 
                 if (meterNames is not null)
                 {
