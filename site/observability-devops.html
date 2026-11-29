@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Observability, Docker, Helm, ArgoCD и CI — ProductsFlow Academy</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="observability-devops">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:10px;">
+      <button type="button" class="btn menu-toggle" id="menuToggle">☰ Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow Academy</span>
+        <span class="brand-sub">Глава 7</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <span class="search-icon">⌕</span>
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по темам (Ctrl+K)..." autocomplete="off" />
+        <div class="search-results" id="searchResults"></div>
+      </div>
+      <button type="button" class="btn" id="themeToggle">◐ Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Глава 7 · Эксплуатация, наблюдаемость и GitOps</div>
+          <h1>Observability (OpenTelemetry, Prometheus, Grafana), Docker, Helm, ArgoCD и Jenkins</h1>
+          <p class="muted">
+            Как доставлять изменения без даунтайма (Zero-Downtime), измерять здоровье системы по методам RED и USE,
+            разносить поды по зонам доступности и автоматически останавливать деградирующие релизы через k6 SLO-гейты.
+          </p>
+          <div class="toc">
+            <a href="#otel">OpenTelemetry, RED/USE и PrometheusRule</a>
+            <a href="#k8s">Docker, Kubernetes, Helm и ArgoCD</a>
+            <a href="#ci">Jenkins Pipeline и k6 SLO Gate</a>
+          </div>
+        </section>
+
+        <h2 id="otel">1. Наблюдаемость: OpenTelemetry, RED vs USE и SLO-алерты</h2>
+        <p>
+          <strong>Теория:</strong> в высоконагруженных системах логи не отвечают на вопрос «почему выросла задержка у 1% пользователей».
+          Нужны три столпа Observability, склеенные общим <code>trace_id</code> (W3C <code>traceparent</code>):
+        </p>
+        <div class="grid-2">
+          <div class="card">
+            <span class="pill pill-blue">RED (для API и gRPC)</span>
+            <ul>
+              <li><strong>Rate:</strong> RPS по маршрутам (<code>http_server_request_duration_seconds_count</code>).</li>
+              <li><strong>Errors:</strong> доля 5xx (SLO &lt; 0.5%) и 429 (Rate Limited).</li>
+              <li><strong>Duration:</strong> гистограммы P50 / P95 / P99 (витрина P99 &lt; 200 мс, checkout P99 &lt; 700 мс).</li>
+            </ul>
+          </div>
+          <div class="card">
+            <span class="pill pill-purple">USE (для ресурсов и воркеров)</span>
+            <ul>
+              <li><strong>Utilization:</strong> загрузка CPU/памяти, <code>dotnet_gc_heap_size</code>.</li>
+              <li><strong>Saturation:</strong> очередь <code>dotnet_thread_pool_queue_length</code>, отказы Circuit Breaker.</li>
+              <li><strong>Errors:</strong> ошибки пулов БД, DLQ брокеров, число очищенных строк <code>outbox_retention_pruned_rows_total</code>.</li>
+            </ul>
+          </div>
+        </div>
+        <p>
+          Все 6 сервисов (включая <code>storefront-api</code>) экспортируют OTLP gRPC телеметрию, публикуют внутренний <code>/metrics</code>
+          (недоступный из внешнего Ingress!), имеют собственные CRD <code>PrometheusRule</code> в Helm-чартах и объединены в
+          едином Grafana-дашборде <code>backend/observability/grafana/productsflow-highload-slo-dashboard.json</code>.
+        </p>
+
+        <h2 id="k8s">2. Production Docker, Kubernetes и GitOps (Helm + ArgoCD)</h2>
+
+        <div class="diagram-card">
+          <div class="diagram-title">
+            <span>Схема 7.1 — GitOps конвейер выкатки: Git → Jenkins → Registry → ArgoCD PreSync Migrator → RollingUpdate</span>
+            <span class="pill pill-green">Zero-Downtime Delivery</span>
+          </div>
+          <svg class="diagram-svg" viewBox="0 0 880 185" role="img" aria-label="Схема CI/CD и GitOps">
+            <defs>
+              <marker id="a7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--green)" />
+              </marker>
+            </defs>
+
+            <rect class="svg-box" x="14" y="42" width="132" height="92" />
+            <text x="80" y="72" text-anchor="middle" font-size="12.5" font-weight="700">1. Jenkins CI</text>
+            <text class="svg-muted" x="80" y="92" text-anchor="middle" font-size="10">Build -warnaserror</text>
+            <text class="svg-muted" x="80" y="108" text-anchor="middle" font-size="10">xUnit + helm lint</text>
+            <text class="svg-muted" x="80" y="124" text-anchor="middle" font-size="10">Docker build/push</text>
+
+            <rect class="svg-box-amber" x="184" y="42" width="150" height="92" />
+            <text x="259" y="72" text-anchor="middle" font-size="12.5" font-weight="700">2. ArgoCD PreSync</text>
+            <text class="svg-muted" x="259" y="92" text-anchor="middle" font-size="10">K8s Job: *-migrator</text>
+            <text class="svg-muted" x="259" y="108" text-anchor="middle" font-size="10">pg_advisory_xact_lock</text>
+            <text class="svg-muted" x="259" y="124" text-anchor="middle" font-size="10">DDL-роль БД</text>
+
+            <rect class="svg-box-accent" x="372" y="42" width="160" height="92" />
+            <text x="452" y="72" text-anchor="middle" font-size="12.5" font-weight="700">3. RollingUpdate</text>
+            <text class="svg-muted" x="452" y="92" text-anchor="middle" font-size="10">maxUnavailable: 0</text>
+            <text class="svg-muted" x="452" y="108" text-anchor="middle" font-size="10">topologySpread (AZ)</text>
+            <text class="svg-muted" x="452" y="124" text-anchor="middle" font-size="10">HPA + PDB + preStop</text>
+
+            <rect class="svg-box-purple" x="570" y="42" width="136" height="92" />
+            <text x="638" y="72" text-anchor="middle" font-size="12.5" font-weight="700">4. k6 SLO Gate</text>
+            <text class="svg-muted" x="638" y="92" text-anchor="middle" font-size="10">smoke / load / stress</text>
+            <text class="svg-muted" x="638" y="108" text-anchor="middle" font-size="10">P99 &amp; 5xx thresholds</text>
+
+            <rect class="svg-box-green" x="744" y="42" width="122" height="92" />
+            <text x="805" y="72" text-anchor="middle" font-size="12.5" font-weight="700">5. Production</text>
+            <text class="svg-muted" x="805" y="92" text-anchor="middle" font-size="10">PrometheusRule</text>
+            <text class="svg-muted" x="805" y="108" text-anchor="middle" font-size="10">Grafana SLO</text>
+
+            <path class="svg-line-green" d="M 146 88 L 182 88" marker-end="url(#a7)" />
+            <path class="svg-line-green" d="M 334 88 L 370 88" marker-end="url(#a7)" />
+            <path class="svg-line-green" d="M 532 88 L 568 88" marker-end="url(#a7)" />
+            <path class="svg-line-green" d="M 706 88 L 742 88" marker-end="url(#a7)" />
+          </svg>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Kubernetes / Docker практика</th><th>Реализация в ProductsFlow</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Non-root + ReadOnly RootFS</strong></td>
+                <td><code>USER $APP_UID</code>, <code>runAsNonRoot: true</code>, <code>readOnlyRootFilesystem: true</code>, <code>capabilities.drop: ["ALL"]</code>, <code>seccompProfile: RuntimeDefault</code>.</td>
+              </tr>
+              <tr>
+                <td><strong>Разнесение по зонам (P2.1)</strong></td>
+                <td><code>topologySpreadConstraints</code> по <code>topology.kubernetes.io/zone</code> с <code>whenUnsatisfiable: ScheduleAnyway</code> во всех 20 деплойментах (отказоустойчивость в multi-AZ и отсутствие зависания в однозонном dev).</td>
+              </tr>
+              <tr>
+                <td><strong>Graceful Shutdown</strong></td>
+                <td><code>preStop: sleep 5</code> (даёт kube-proxy вывести под из endpoints) + <code>Observability__ShutdownTimeoutSeconds=20</code> + <code>terminationGracePeriodSeconds: 30</code>.</td>
+              </tr>
+              <tr>
+                <td><strong>Сетевая изоляция</strong></td>
+                <td><code>NetworkPolicy</code> разрешает внутренние gRPC-порты <code>:8081</code> (<code>kubernetes.io/h2c</code>) в <code>Catalog</code>, <code>Identity</code> и <code>Order</code> <em>только</em> для подов <code>app.kubernetes.io/part-of: productsflow</code>.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2 id="ci">3. Jenkinsfile и нагрузочный SLO-гейт k6</h2>
+        <p>
+          В каждом сервисе есть декларативный <code>ci/Jenkinsfile</code> с едиными стадиями:
+          <code>Restore &amp; Build (-warnaserror)</code> → <code>Unit &amp; Contract Tests</code> → <code>Helm Lint &amp; Template Check</code>
+          → <code>Build Container Image</code> → <code>Load Test (k6 SLO gate)</code>.
+        </p>
+
+        <div class="code-block">
+          <div class="code-header">
+            <span>backend/loadtests/k6/storefront.js — весовой микс трафика и жёсткие SLO-пороги</span>
+            <button type="button" class="copy-btn">Копировать</button>
+          </div>
+          <pre><code>// 45% каталог, 20% поиск, 15% корзина, 10% профиль, 5% recovery, 5% checkout
+export const options = {
+  vus: p.vus,
+  duration: p.duration,
+  thresholds: {
+    http_req_failed: ['rate&lt;0.005'],                      // 5xx &lt; 0.5%
+    'http_req_duration{route:catalog}': ['p(95)&lt;100', 'p(99)&lt;200'],
+    'http_req_duration{route:search}': ['p(95)&lt;150', 'p(99)&lt;300'],
+    'http_req_duration{route:cart_write}': ['p(95)&lt;200', 'p(99)&lt;400'],
+    'http_req_duration{route:checkout}': ['p(95)&lt;350', 'p(99)&lt;700'],
+    checks: ['rate&gt;0.995'],
+  },
+};</code></pre>
+        </div>
+
+        <div class="chapter-footer">
+          <a class="btn" href="highload-p0-p4.html">← Глава 6: Highload P0–P4</a>
+          <a class="btn btn-primary" href="testing-practice.html">Глава 8: Тестирование и Практический квиз →</a>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

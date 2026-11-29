@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Чистая архитектура и Bulkhead-хосты — ProductsFlow Academy</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="architecture">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:10px;">
+      <button type="button" class="btn menu-toggle" id="menuToggle">☰ Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow Academy</span>
+        <span class="brand-sub">Глава 2</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <span class="search-icon">⌕</span>
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по темам (Ctrl+K)..." autocomplete="off" />
+        <div class="search-results" id="searchResults"></div>
+      </div>
+      <button type="button" class="btn" id="themeToggle">◐ Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Глава 2 · Фундамент кода и процессов</div>
+          <h1>Чистая архитектура, 3-зонная структура, Bulkhead-хосты и DI</h1>
+          <p class="muted">
+            Почему каждый микросервис ProductsFlow разделён на <code>Core</code>, <code>Infrastructure</code> и независимые <code>Hosts</code>,
+            как Dependency Inversion защищает бизнес-логику от деградации и как компилятор + автотесты гарантируют эти границы.
+          </p>
+          <div class="toc">
+            <a href="#zones">3-зонная структура</a>
+            <a href="#bulkhead">Bulkhead-изоляция хостов</a>
+            <a href="#di">DI: Inject.cs и ValidateOnBuild</a>
+            <a href="#standards">Инженерные стандарты .NET 10</a>
+          </div>
+        </section>
+
+        <h2 id="zones">1. Теория: 3-зонная структура и Dependency Inversion</h2>
+        <p>
+          В типовом enterprise-проекте главная причина «гниения» кодовой базы — протекание инфраструктурных деталей
+          (EF Core, HTTP-контекста, атрибутов JSON, клиентов Kafka/RabbitMQ) в бизнес-правила. Через полгода
+          невозможно ни протестировать домен без базы данных, ни сменить брокер или ORM, ни вынести воркер в отдельный контейнер.
+        </p>
+        <p>
+          В <strong>ProductsFlow</strong> каждый микросервис (эталон — <code>Catalog</code>, а также <code>Order</code>,
+          <code>Inventory</code>, <code>Identity</code>, <code>Support</code>, <code>Storefront</code>) строго разделён на <strong>3 зоны</strong>:
+        </p>
+        <ul>
+          <li><strong><code>Core/</code></strong> — <code>Domain</code> (агрегаты, Value Objects, инварианты, 0 инфраструктурных пакетов), <code>Contracts</code> (внешние wire-схемы `.proto` и события без ссылки на `Domain`) и <code>Application</code> (CQRS-обработчики, порты-интерфейсы, FluentValidation).</li>
+          <li><strong><code>Infrastructure/</code></strong> — независимые адаптеры к внешнему миру: <code>Persistence.Postgres</code>, <code>Persistence.SqlServer</code>, <code>ReadModel.*</code>, <code>Messaging.Kafka</code>, <code>Search</code>, <code>Storage</code>, <code>CatalogClient</code>. Каждый адаптер реализует порты из <code>Application</code>.</li>
+          <li><strong><code>Hosts/</code></strong> — Composition Root. Только хосты собирают DI-контейнер и запускают Kestrel, воркеры или одноразовые миграции.</li>
+        </ul>
+
+        <div class="diagram-card">
+          <div class="diagram-title">
+            <span>Схема 2.1 — Направление зависимостей (Dependency Inversion) и запрет межсервисных ссылок</span>
+            <span class="pill pill-blue">Clean Architecture</span>
+          </div>
+          <svg class="diagram-svg" viewBox="0 0 880 280" role="img" aria-label="Схема зависимостей 3-зонной архитектуры">
+            <defs>
+              <marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--accent)" />
+              </marker>
+              <marker id="a2-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--red)" />
+              </marker>
+            </defs>
+
+            <!-- Zones -->
+            <rect class="svg-box-green" x="20" y="24" width="230" height="230" />
+            <text x="135" y="50" text-anchor="middle" font-size="14" font-weight="800">Зона 1: Core/</text>
+            <rect class="svg-box" x="40" y="68" width="190" height="46" />
+            <text x="135" y="88" text-anchor="middle" font-size="12.5" font-weight="700">*.Domain</text>
+            <text class="svg-muted" x="135" y="105" text-anchor="middle" font-size="10.5">0 ORM / 0 DI / 0 ASP.NET</text>
+
+            <rect class="svg-box" x="40" y="128" width="190" height="46" />
+            <text x="135" y="148" text-anchor="middle" font-size="12.5" font-weight="700">*.Application</text>
+            <text class="svg-muted" x="135" y="165" text-anchor="middle" font-size="10.5">CQRS Handlers + Ports</text>
+
+            <rect class="svg-box-cyan" x="40" y="188" width="190" height="46" />
+            <text x="135" y="208" text-anchor="middle" font-size="12.5" font-weight="700">*.Contracts</text>
+            <text class="svg-muted" x="135" y="225" text-anchor="middle" font-size="10.5">.proto / Events (без Domain)</text>
+
+            <rect class="svg-box-amber" x="310" y="24" width="240" height="230" />
+            <text x="430" y="50" text-anchor="middle" font-size="14" font-weight="800">Зона 2: Infrastructure/</text>
+            <rect class="svg-box" x="330" y="70" width="200" height="36" />
+            <text x="430" y="93" text-anchor="middle" font-size="12" font-weight="600">Persistence.Postgres / SqlServer</text>
+            <rect class="svg-box" x="330" y="116" width="200" height="36" />
+            <text x="430" y="139" text-anchor="middle" font-size="12" font-weight="600">ReadModel / Search / Storage</text>
+            <rect class="svg-box" x="330" y="162" width="200" height="36" />
+            <text x="430" y="185" text-anchor="middle" font-size="12" font-weight="600">Messaging.Kafka / RabbitMQ</text>
+            <rect class="svg-box" x="330" y="208" width="200" height="32" />
+            <text x="430" y="229" text-anchor="middle" font-size="11.5" font-weight="600">Typed gRPC / HTTP Clients</text>
+
+            <rect class="svg-box-purple" x="610" y="24" width="250" height="230" />
+            <text x="735" y="50" text-anchor="middle" font-size="14" font-weight="800">Зона 3: Hosts/</text>
+            <rect class="svg-box" x="630" y="70" width="210" height="44" />
+            <text x="735" y="90" text-anchor="middle" font-size="12" font-weight="700">Host.Api (aspnet:10.0)</text>
+            <text class="svg-muted" x="735" y="106" text-anchor="middle" font-size="10.5">HTTP :8080 + gRPC :8081</text>
+            <rect class="svg-box" x="630" y="126" width="210" height="44" />
+            <text x="735" y="146" text-anchor="middle" font-size="12" font-weight="700">Host.*Worker (runtime:10.0)</text>
+            <text class="svg-muted" x="735" y="162" text-anchor="middle" font-size="10.5">Outbox / Saga / ReadModel</text>
+            <rect class="svg-box" x="630" y="182" width="210" height="44" />
+            <text x="735" y="202" text-anchor="middle" font-size="12" font-weight="700">Host.Migrator (K8s Job)</text>
+            <text class="svg-muted" x="735" y="218" text-anchor="middle" font-size="10.5">PreSync DDL + Advisory Lock</text>
+
+            <!-- Allowed Arrows (Right -> Left) -->
+            <path class="svg-line-accent" d="M 310 135 L 234 150" marker-end="url(#a2)" />
+            <path class="svg-line-accent" d="M 610 135 L 552 135" marker-end="url(#a2)" />
+            <path class="svg-line-accent" d="M 135 128 L 135 116" marker-end="url(#a2)" />
+
+            <!-- Forbidden Arrow -->
+            <path class="svg-line-red" d="M 232 95 L 308 95" marker-end="url(#a2-red)" />
+            <text x="270" y="86" text-anchor="middle" font-size="11" font-weight="800" style="fill:var(--red)">✕ Запрещено</text>
+          </svg>
+        </div>
+
+        <h2 id="bulkhead">2. Паттерн Bulkhead: почему хосты разделены на процессы</h2>
+        <p>
+          В монолитном ASP.NET Core сервисе часто запускают фоновые <code>BackgroundService</code> (поллинг outbox,
+          обработка очереди RabbitMQ, транскрибация аудио Whisper, переиндексация OpenSearch) в том же процессе, что и HTTP API.
+          Под высокой нагрузкой это приводит к катастрофе:
+        </p>
+        <div class="grid-2">
+          <div class="card">
+            <span class="pill pill-red">Антипаттерн: всё в одном процессе</span>
+            <ul>
+              <li>Всплеск сообщений в брокере съедает <code>ThreadPool</code> и CPU → растёт P99 HTTP API.</li>
+              <li>Большие буферы загрузки/индексации провоцируют паузы GC Gen2 на живых запросах покупателей.</li>
+              <li>Нельзя масштабировать API на 10 подов, не запустив 10 лишних воркеров.</li>
+              <li>Миграции при старте пода гоняются между репликами и требуют DDL-прав у runtime-пользователя БД.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <span class="pill pill-green">Паттерн Bulkhead в ProductsFlow</span>
+            <ul>
+              <li><strong>Разные процессы и образы:</strong> <code>Host.Api</code> использует <code>aspnet:10.0</code>, а воркеры и миграторы — более лёгкий <code>runtime:10.0</code> без ASP.NET Core!</li>
+              <li><strong>Разные права БД:</strong> у <code>Migrator</code> (PreSync Job) — DDL-роль, у <code>Api</code> и воркеров — только DML.</li>
+              <li><strong>Независимый HPA:</strong> <code>Catalog.Host.Api</code> масштабируется по RPS, <code>SearchWorker</code> — по лагу очереди.</li>
+              <li><strong>Изоляция зависимостей:</strong> <code>Order.Host.OutboxWorker</code> вообще не ссылается на MassTransit и RabbitMQ!</li>
+            </ul>
+          </div>
+        </div>
+
+        <h2 id="di">3. Практика: модульный DI (<code>Inject.cs</code>) и <code>ValidateOnBuild</code></h2>
+        <p>
+          В каждом проекте ProductsFlow точка регистрации зависимостей называется строго <code>Inject.cs</code>.
+          Ошибка «забыли зарегистрировать сервис или перепутали Scoped и Singleton» ловится <strong>не в продакшене при первом запросе</strong>,
+          а в модульных архитектурных тестах с флагами <code>ValidateScopes = true</code> и <code>ValidateOnBuild = true</code>.
+        </p>
+
+        <div class="code-block">
+          <div class="code-header">
+            <span>backend/services/Order/tests/ProductsFlow.Order.Infrastructure.Tests/OrderArchitectureTests.cs</span>
+            <button type="button" class="copy-btn">Копировать</button>
+          </div>
+          <pre><code>// Проверяем валидность DI-графов ВСЕХ 4 хостов Order без запуска Docker:
+var options = new ServiceProviderOptions
+{
+    ValidateScopes = true,
+    ValidateOnBuild = true
+};
+
+using (var apiProvider = new ServiceCollection()
+           .AddLogging()
+           .AddOrderApi(configuration)
+           .BuildServiceProvider(options))
+{
+    Assert.NotNull(apiProvider.GetRequiredService&lt;ICommandHandler&lt;CheckoutCommand, OrderView&gt;&gt;());
+    Assert.NotNull(apiProvider.GetRequiredService&lt;IOrderPostgresReadinessProbe&gt;());
+}
+
+using (var outboxProvider = new ServiceCollection()
+           .AddLogging()
+           .AddOrderOutboxWorker(configuration)
+           .BuildServiceProvider(options))
+{
+    Assert.NotNull(outboxProvider.GetRequiredService&lt;OrderOutboxWorker&gt;());
+}</code></pre>
+        </div>
+
+        <h2 id="standards">4. Инженерные стандарты .NET 10 в проекте</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Правило</th>
+                <th>Зачем это нужно на практике</th>
+                <th>Как проверяется</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>sealed</code> по умолчанию</td>
+                <td>Позволяет RyuJIT выполнять <strong>девиртуализацию и инлайнинг</strong> (Dynamic PGO), убирая лишние переходы по vtable.</td>
+                <td>Архитектурный тест проверяет все <code>IEndpoint</code> и <code>*Options</code>.</td>
+              </tr>
+              <tr>
+                <td>Запрет <code>IHttpContextAccessor</code></td>
+                <td><code>IHttpContextAccessor</code> использует <code>AsyncLocal&lt;T&gt;</code>, добавляя накладные расходы при каждом переключении <code>await</code>. Вместо него — O(1) чтение из <code>HttpContext.Features</code>.</td>
+                <td>Рефлексионный тест по всем сборкам <code>Host.Api</code>.</td>
+              </tr>
+              <tr>
+                <td>Централизованный CPM + Pinning</td>
+                <td><code>Directory.Packages.props</code> с <code>CentralPackageTransitivePinningEnabled=true</code> фиксирует единые версии NuGet на все 95 проектов и закрывает транзитивные CVE.</td>
+                <td><code>dotnet build -warnaserror</code></td>
+              </tr>
+              <tr>
+                <td>Обязательная XML-документация (<code>CS1591</code>)</td>
+                <td>Каждый публичный тип, метод и контракт документирован на русском, включая инварианты и ошибки — документация не отстаёт от кода.</td>
+                <td><code>-p:GenerateDocumentationFile=true -warnaserror</code></td>
+              </tr>
+              <tr>
+                <td>1 публичный тип = 1 файл, полное имя <code>cancellationToken</code></td>
+                <td>Предсказуемая навигация и чистые git diff; гарантированный проброс отмены во все I/O операции.</td>
+                <td><code>.editorconfig</code> и ревью</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout warn">
+          <div class="callout-title">Практическое задание к главе 2</div>
+          Открой <code>backend/services/Order/tests/ProductsFlow.Order.Infrastructure.Tests/OrderArchitectureTests.cs</code> и посмотри,
+          какие сборки запрещены для <code>ProductsFlow.Order.Domain</code> и <code>ProductsFlow.Order.Host.OutboxWorker</code>.
+          Подумай: что сломалось бы в Docker-образе воркера, если бы кто-то случайно подключил туда <code>ProductsFlow.Observability</code> вместо <code>ProductsFlow.Observability.Core</code>?
+        </div>
+
+        <div class="chapter-footer">
+          <a class="btn" href="index.html">← Глава 1: Карта платформы</a>
+          <a class="btn btn-primary" href="ddd-cqrs-es.html">Глава 3: DDD, CQRS и Event Sourcing →</a>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

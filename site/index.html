@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ProductsFlow Academy — Архитектура и Highload на .NET 10</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="index">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:10px;">
+      <button type="button" class="btn menu-toggle" id="menuToggle">☰ Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow Academy</span>
+        <span class="brand-sub">.NET 10 Highload</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <span class="search-icon">⌕</span>
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по темам (Ctrl+K)..." autocomplete="off" />
+        <div class="search-results" id="searchResults"></div>
+      </div>
+      <button type="button" class="btn" id="themeToggle">◐ Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Учебный портал по реальной кодовой базе · GitHub Pages</div>
+          <h1>ProductsFlow: Highload-микросервисы на .NET 10 от теории до продакшена</h1>
+          <p class="muted" style="font-size:16px;margin-bottom:16px;">
+            Полный учебник по всем архитектурным решениям, паттернам и инженерным практикам проекта <strong>ProductsFlow</strong>:
+            Clean Architecture, DDD, CQRS без MediatR, Event Sourcing, Polyglot Persistence, Transactional Outbox/Inbox,
+            распределённые саги MassTransit, Storefront API (Web OIDC PKCE + iOS Bearer), gRPC Rich Errors, Keycloak Token Exchange V2,
+            highload-рефакторинг P0–P4, Kubernetes/Helm/ArgoCD, OpenTelemetry и тестирование с Testcontainers.
+          </p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;">
+            <a class="btn btn-primary" href="architecture.html">Начать обучение →</a>
+            <a class="btn" href="storefront-auth.html">Storefront &amp; gRPC</a>
+            <a class="btn" href="highload-p0-p4.html">Highload P0–P4</a>
+            <a class="btn" href="testing-practice.html#quiz">Пройти квиз (10 вопросов)</a>
+          </div>
+        </section>
+
+        <div class="stats-grid">
+          <div class="stat-card">
+            <div class="stat-value">6 + 1</div>
+            <div class="stat-label">Микросервисов (5 доменных + Storefront готовы, Payment на паузе)</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-value">95</div>
+            <div class="stat-label">Проектов в ProductsFlow.sln (.NET 10 LTS, 0 предупреждений)</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-value">461</div>
+            <div class="stat-label">Модульных, контрактных и архитектурных тестов (без Docker)</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-value">20+</div>
+            <div class="stat-label">Изолированных Kubernetes-хостов (Bulkhead, HPA, PDB, SLO)</div>
+          </div>
+        </div>
+
+        <h2 id="topology">1. Общая архитектурная схема платформы ProductsFlow</h2>
+        <p>
+          Платформа построена по принципу <strong>строгой изоляции границ</strong>: внешний трафик браузера и iOS входит
+          через единый периметр <code>Storefront</code> (<code>storefront-api</code>), который никогда не обращается напрямую
+          к базам данных или брокерам доменных сервисов. Все внутренние вызовы идут по <strong>gRPC поверх HTTP/2 (h2c)</strong>
+          на выделенный внутренний порт <code>:8081</code>, а межсервисная синхронизация и оркестрация выполняются асинхронно
+          через <strong>Transactional Outbox → RabbitMQ / Apache Kafka</strong>.
+        </p>
+
+        <div class="diagram-card">
+          <div class="diagram-title">
+            <span>Схема 1.1 — Топология ProductsFlow (Клиенты → Storefront → Внутренний gRPC → Домены → Хранилища и Брокеры)</span>
+            <span class="pill pill-blue">SVG · Векторная схема</span>
+          </div>
+          <svg class="diagram-svg" viewBox="0 0 920 500" role="img" aria-label="Общая архитектура ProductsFlow">
+            <defs>
+              <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--border-strong)" />
+              </marker>
+              <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--accent)" />
+              </marker>
+              <marker id="arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--green)" />
+              </marker>
+              <marker id="arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--amber)" />
+              </marker>
+            </defs>
+
+            <!-- Clients -->
+            <rect class="svg-box-cyan" x="18" y="34" width="145" height="62" />
+            <text x="90" y="60" text-anchor="middle" font-size="13" font-weight="700">Web SPA</text>
+            <text class="svg-muted" x="90" y="79" text-anchor="middle" font-size="11">Cookie + CSRF</text>
+
+            <rect class="svg-box-cyan" x="18" y="120" width="145" height="62" />
+            <text x="90" y="146" text-anchor="middle" font-size="13" font-weight="700">iOS App</text>
+            <text class="svg-muted" x="90" y="165" text-anchor="middle" font-size="11">Bearer JWT (azp)</text>
+
+            <!-- Ingress + Storefront -->
+            <rect class="svg-box-purple" x="210" y="54" width="195" height="106" />
+            <text x="307" y="80" text-anchor="middle" font-size="14" font-weight="800">Storefront API</text>
+            <text class="svg-muted" x="307" y="99" text-anchor="middle" font-size="11">/api/web/v1 &amp; /api/ios/v1</text>
+            <text class="svg-muted" x="307" y="117" text-anchor="middle" font-size="11">PKCE · Token Exchange V2</text>
+            <text class="svg-muted" x="307" y="135" text-anchor="middle" font-size="11">Retry Budget 5% · Bulkhead</text>
+
+            <!-- Keycloak & Redis -->
+            <rect class="svg-box-amber" x="210" y="205" width="195" height="58" />
+            <text x="307" y="230" text-anchor="middle" font-size="13" font-weight="700">Keycloak (OIDC / JWKS)</text>
+            <text class="svg-muted" x="307" y="248" text-anchor="middle" font-size="11">Standard Token Exchange V2</text>
+
+            <rect class="svg-box-amber" x="18" y="205" width="145" height="58" />
+            <text x="90" y="230" text-anchor="middle" font-size="13" font-weight="700">Redis 8.2</text>
+            <text class="svg-muted" x="90" y="248" text-anchor="middle" font-size="11">AES-GCM Sessions + Cache</text>
+
+            <!-- Domain Services -->
+            <rect class="svg-box-accent" x="475" y="22" width="185" height="72" />
+            <text x="567" y="46" text-anchor="middle" font-size="13.5" font-weight="800">Catalog (6 хостов)</text>
+            <text class="svg-muted" x="567" y="64" text-anchor="middle" font-size="11">gRPC :8081 · ES + CQRS</text>
+            <text class="svg-muted" x="567" y="80" text-anchor="middle" font-size="10.5">MS SQL · PG · OpenSearch · S3</text>
+
+            <rect class="svg-box-accent" x="475" y="112" width="185" height="72" />
+            <text x="567" y="136" text-anchor="middle" font-size="13.5" font-weight="800">Order (4 хоста)</text>
+            <text class="svg-muted" x="567" y="154" text-anchor="middle" font-size="11">gRPC :8081 · Checkout v2</text>
+            <text class="svg-muted" x="567" y="170" text-anchor="middle" font-size="10.5">PostgreSQL R/W · MassTransit</text>
+
+            <rect class="svg-box-accent" x="475" y="202" width="185" height="72" />
+            <text x="567" y="226" text-anchor="middle" font-size="13.5" font-weight="800">Identity (4 хоста)</text>
+            <text class="svg-muted" x="567" y="244" text-anchor="middle" font-size="11">gRPC :8081 · Profile &amp; RBAC</text>
+            <text class="svg-muted" x="567" y="260" text-anchor="middle" font-size="10.5">PostgreSQL R/W + LISTEN/NOTIFY</text>
+
+            <rect class="svg-box-green" x="475" y="294" width="185" height="68" />
+            <text x="567" y="318" text-anchor="middle" font-size="13.5" font-weight="800">Inventory (5 хостов)</text>
+            <text class="svg-muted" x="567" y="336" text-anchor="middle" font-size="11">Stock Reserve / Allocate</text>
+            <text class="svg-muted" x="567" y="352" text-anchor="middle" font-size="10.5">PostgreSQL + MongoDB Read</text>
+
+            <rect class="svg-box-green" x="475" y="380" width="185" height="68" />
+            <text x="567" y="404" text-anchor="middle" font-size="13.5" font-weight="800">Support (5 хостов)</text>
+            <text class="svg-muted" x="567" y="422" text-anchor="middle" font-size="11">Tickets · Voice · Webhook</text>
+            <text class="svg-muted" x="567" y="438" text-anchor="middle" font-size="10.5">PostgreSQL R/W · MinIO · Whisper</text>
+
+            <!-- Brokers & Observability -->
+            <rect class="svg-box" x="720" y="54" width="182" height="86" />
+            <text x="811" y="80" text-anchor="middle" font-size="13" font-weight="700">RabbitMQ 4.1</text>
+            <text class="svg-muted" x="811" y="99" text-anchor="middle" font-size="11">Catalog / Identity / Support</text>
+            <text class="svg-muted" x="811" y="117" text-anchor="middle" font-size="11">Publisher Confirms + DLQ</text>
+
+            <rect class="svg-box" x="720" y="170" width="182" height="86" />
+            <text x="811" y="196" text-anchor="middle" font-size="13" font-weight="700">Apache Kafka</text>
+            <text class="svg-muted" x="811" y="215" text-anchor="middle" font-size="11">Order ↔ Inventory Events</text>
+            <text class="svg-muted" x="811" y="233" text-anchor="middle" font-size="11">Idempotent Producer + DLQ</text>
+
+            <rect class="svg-box-purple" x="720" y="294" width="182" height="154" />
+            <text x="811" y="324" text-anchor="middle" font-size="13" font-weight="800">Observability</text>
+            <text class="svg-muted" x="811" y="348" text-anchor="middle" font-size="11">OpenTelemetry OTLP gRPC</text>
+            <text class="svg-muted" x="811" y="368" text-anchor="middle" font-size="11">Prometheus /metrics + Rules</text>
+            <text class="svg-muted" x="811" y="388" text-anchor="middle" font-size="11">Grafana RED / USE / SLO</text>
+            <text class="svg-muted" x="811" y="408" text-anchor="middle" font-size="11">W3C traceparent сквозной</text>
+            <text class="svg-muted" x="811" y="428" text-anchor="middle" font-size="11">k6 SLO Gate в Jenkins</text>
+
+            <!-- Payment note -->
+            <rect class="svg-box-red" x="18" y="318" width="387" height="130" />
+            <text x="211" y="344" text-anchor="middle" font-size="13.5" font-weight="800">Единый Highload-фундамент (P0–P4)</text>
+            <text class="svg-muted" x="36" y="370" font-size="11.5">• Outbox + Inbox (SKIP LOCKED / UPDLOCK) + Retention Pruning</text>
+            <text class="svg-muted" x="36" y="390" font-size="11.5">• ForwardedHeaders + Rate Limiting (strict-write / search / upload)</text>
+            <text class="svg-muted" x="36" y="410" font-size="11.5">• Read-Replica R/W Split · LISTEN/NOTIFY Cache Invalidation</text>
+            <text class="svg-muted" x="36" y="430" font-size="11.5">• Server GC + DATAS (0x4B) · topologySpreadConstraints · HPA/PDB</text>
+
+            <!-- Arrows -->
+            <path class="svg-line-accent" d="M 163 65 L 208 86" marker-end="url(#arr-blue)" />
+            <path class="svg-line-accent" d="M 163 151 L 208 130" marker-end="url(#arr-blue)" />
+            <path class="svg-line-amber" d="M 307 160 L 307 203" marker-end="url(#arr-amber)" />
+            <path class="svg-line-amber" d="M 210 140 L 130 203" marker-end="url(#arr-amber)" />
+
+            <path class="svg-line-accent" d="M 405 84 L 473 58" marker-end="url(#arr-blue)" />
+            <path class="svg-line-accent" d="M 405 110 L 473 148" marker-end="url(#arr-blue)" />
+            <path class="svg-line-accent" d="M 405 136 L 473 236" marker-end="url(#arr-blue)" />
+            <text class="svg-muted" x="438" y="88" text-anchor="middle" font-size="10" font-weight="700">gRPC h2c</text>
+
+            <path class="svg-line-green" d="M 567 112 L 567 96" marker-end="url(#arr-green)" />
+            <path class="svg-line" d="M 660 58 L 718 85" marker-end="url(#arr)" />
+            <path class="svg-line" d="M 660 238 L 718 115" marker-end="url(#arr)" />
+            <path class="svg-line" d="M 660 414 L 718 128" marker-end="url(#arr)" />
+            <path class="svg-line-green" d="M 660 154 L 718 198" marker-end="url(#arr-green)" />
+            <path class="svg-line-green" d="M 660 328 L 718 228" marker-end="url(#arr-green)" />
+          </svg>
+        </div>
+
+        <h2 id="services">2. Карта сервисов и общих библиотек</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Сервис / Слой</th>
+                <th>Хосты (Bulkhead)</th>
+                <th>Хранилища и транспорт</th>
+                <th>Ключевая роль</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Storefront</strong><br><span class="pill pill-purple">storefront-api</span></td>
+                <td><code>Host.Api</code></td>
+                <td>Redis 8.2 (AES-256-GCM + fail-open cache), gRPC h2c, Keycloak OIDC + Token Exchange V2</td>
+                <td>Единая точка входа Web (<code>/api/web/v1</code>) и iOS (<code>/api/ios/v1</code>), защита от CSRF/Origin, кэш витрины, обогащение корзины</td>
+              </tr>
+              <tr>
+                <td><strong>Catalog</strong><br><span class="pill pill-blue">Эталон</span></td>
+                <td><code>Api</code>, <code>Migrator</code>, <code>OwnerWorker</code>, <code>OutboxWorker</code>, <code>SearchWorker</code>, <code>ReadModelWorker</code></td>
+                <td>MS SQL Server (Event Store), PostgreSQL (Read-Model + Dapper), OpenSearch, Redis, MinIO S3, RabbitMQ, gRPC <code>:8081</code></td>
+                <td>Управление товарами (Event Sourcing), публичная витрина, поиск, медиафайлы, авторитетные котировки checkout</td>
+              </tr>
+              <tr>
+                <td><strong>Order</strong><br><span class="pill pill-blue">Saga + v2</span></td>
+                <td><code>Api</code>, <code>Migrator</code>, <code>SagaWorker</code>, <code>OutboxWorker</code></td>
+                <td>PostgreSQL (Primary + Read-Replica), MassTransit Saga, Apache Kafka, gRPC <code>:8081</code>, Token Exchange V2 → Catalog</td>
+                <td>Серверная корзина с <code>cart_version</code>, 3-фазный checkout v2, 7d/90d идемпотентность, оркестрация саги оформления</td>
+              </tr>
+              <tr>
+                <td><strong>Inventory</strong><br><span class="pill pill-green">Polyglot</span></td>
+                <td><code>Api</code>, <code>Migrator</code>, <code>SagaWorker</code>, <code>OutboxWorker</code>, <code>ReadModelWorker</code></td>
+                <td>PostgreSQL (Write DB), MongoDB (Read-Model), Apache Kafka, MassTransit</td>
+                <td>Учёт остатков, резервирование, выделение (allocation) и возврат при отмене/истечении заказа</td>
+              </tr>
+              <tr>
+                <td><strong>Identity</strong><br><span class="pill pill-green">IAM</span></td>
+                <td><code>Api</code>, <code>Migrator</code>, <code>OutboxWorker</code>, <code>KeycloakWorker</code></td>
+                <td>PostgreSQL (Primary + Read-Replica + <code>LISTEN/NOTIFY</code>), Keycloak Admin API, RabbitMQ, gRPC <code>:8081</code></td>
+                <td>Профиль и роли субъектов, деактивация с барьерным подтверждением, отзыв сессий в Keycloak, кросс-под инвалидация кэша</td>
+              </tr>
+              <tr>
+                <td><strong>Support</strong><br><span class="pill pill-green">Omnichannel</span></td>
+                <td><code>Api</code>, <code>Migrator</code>, <code>TicketWorker</code>, <code>VoiceWorker</code>, <code>TelegramWorker</code></td>
+                <td>PostgreSQL (Primary + Read-Replica + Webhook Queue), MinIO, Whisper, Redis Realtime, RabbitMQ, Telegram Bot API</td>
+                <td>Тикеты поддержки, голосовые обращения, масштабируемый Telegram Webhook на 2+ репликах (<code>SKIP LOCKED</code>)</td>
+              </tr>
+              <tr>
+                <td><strong>backend/libs/</strong><br><span class="pill pill-amber">11 библиотек</span></td>
+                <td>Не зависят от сервисов</td>
+                <td><code>Kernel.Domain</code>, <code>Kernel.Platform</code>, <code>Contracts.Grpc</code>, <code>Order.Contracts</code>, <code>Persistence.Postgres</code>, <code>Persistence.SqlServer</code>, <code>Messaging.Kafka</code>, <code>Messaging.RabbitMq</code>, <code>Security.Identity</code>, <code>Observability.Core</code>, <code>Observability</code>, <code>TestSupport</code></td>
+                <td>Общий инженерный фундамент: Outbox/Inbox, Retention, Circuit Breaker, JWT/JWKS, gRPC Rich Status, OTel, Web Hardening</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>3. Содержание учебного курса</h2>
+        <div class="grid-2">
+          <a class="card card-link" href="architecture.html">
+            <span class="pill pill-blue">Глава 2</span>
+            <h3 style="margin-top:6px;">Чистая архитектура и Bulkhead-хосты</h3>
+            <p class="muted">3-зонная структура Core/Infrastructure/Hosts, Dependency Inversion, ValidateOnBuild, sealed-классы и JIT-оптимизации .NET 10.</p>
+          </a>
+          <a class="card card-link" href="ddd-cqrs-es.html">
+            <span class="pill pill-purple">Глава 3</span>
+            <h3 style="margin-top:6px;">DDD, CQRS без MediatR и Event Sourcing</h3>
+            <p class="muted">Агрегаты, Value Objects, Result&lt;T, DomainError&gt;, пайплайн декораторов Scrutor, 3-фазный Checkout и Keyset-пагинация.</p>
+          </a>
+          <a class="card card-link" href="messaging-sagas.html">
+            <span class="pill pill-green">Глава 4</span>
+            <h3 style="margin-top:6px;">Outbox, Inbox, Саги, Kafka и RabbitMQ</h3>
+            <p class="muted">Решение Dual-Write, SKIP LOCKED / UPDLOCK READPAST, MassTransit-сага, точка невозврата, компенсации и Telegram Webhook Queue.</p>
+          </a>
+          <a class="card card-link" href="storefront-auth.html">
+            <span class="pill pill-cyan">Глава 5</span>
+            <h3 style="margin-top:6px;">Storefront API, gRPC и Keycloak</h3>
+            <p class="muted">Web OIDC PKCE + AES-256-GCM cookie vs iOS Bearer, Token Exchange V2, google.rpc.Status, cart_version и 7d/90d идемпотентность.</p>
+          </a>
+          <a class="card card-link" href="highload-p0-p4.html">
+            <span class="pill pill-amber">Глава 6</span>
+            <h3 style="margin-top:6px;">Highload P0–P4: Кэш, БД, Resilience, GC</h3>
+            <p class="muted">Circuit Breaker, 5% Retry Budget, ForwardedHeaders, Rate Limiting, LISTEN/NOTIFY, Read-Replicas, Retention Pruning и Server GC DATAS.</p>
+          </a>
+          <a class="card card-link" href="observability-devops.html">
+            <span class="pill pill-blue">Глава 7</span>
+            <h3 style="margin-top:6px;">Observability, Docker, Helm, ArgoCD, CI</h3>
+            <p class="muted">OpenTelemetry, RED/USE метрики, PrometheusRule, Grafana, multi-stage Dockerfile, HPA/PDB/topologySpreadConstraints и k6 SLO-гейты.</p>
+          </a>
+          <a class="card card-link" href="testing-practice.html" style="grid-column: 1 / -1;">
+            <span class="pill pill-green">Глава 8 · Практикум + Квиз</span>
+            <h3 style="margin-top:6px;">Пирамида тестирования, Architecture Guardrails, Testcontainers и 10 задач</h3>
+            <p class="muted">Как устроены 461 быстрый тест без Docker, интеграционные тесты PostgreSQL 18 / Redis 8.2 и интерактивный тест-квиз для самопроверки.</p>
+          </a>
+        </div>
+
+        <div class="callout tip">
+          <div class="callout-title">Как работать с учебником</div>
+          Каждая глава включает <strong>теорию</strong> (почему проблема возникает под нагрузкой), <strong>векторные схемы</strong>,
+          <strong>реальные фрагменты кода</strong> из репозитория <code>ProductsFlow</code> и <strong>практические вопросы</strong>.
+          Отмечайте изученные главы в левой панели — прогресс сохраняется в браузере.
+        </div>
+
+        <div class="chapter-footer">
+          <span class="muted">ProductsFlow Academy · .NET 10 LTS</span>
+          <a class="btn btn-primary" href="architecture.html">Глава 2: Чистая архитектура и Bulkhead →</a>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Outbox, Inbox, Саги, Kafka и RabbitMQ — ProductsFlow Academy</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="messaging-sagas">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:10px;">
+      <button type="button" class="btn menu-toggle" id="menuToggle">☰ Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow Academy</span>
+        <span class="brand-sub">Глава 4</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <span class="search-icon">⌕</span>
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по темам (Ctrl+K)..." autocomplete="off" />
+        <div class="search-results" id="searchResults"></div>
+      </div>
+      <button type="button" class="btn" id="themeToggle">◐ Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Глава 4 · Надёжная доставка и распределённые транзакции</div>
+          <h1>Transactional Outbox, Inbox, Саги, Kafka, RabbitMQ и Webhook Queue</h1>
+          <p class="muted">
+            Как гарантировать доставку событий без 2PC (двухфазного коммита), безопасно оркестрировать оформление заказа
+            между Order, Inventory и Payment и масштабировать Telegram-бота на несколько реплик без конфликта long-polling.
+          </p>
+          <div class="toc">
+            <a href="#outbox">Dual-Write и Transactional Outbox/Inbox</a>
+            <a href="#saga">Распределённая сага Order (MassTransit)</a>
+            <a href="#brokers">Kafka vs RabbitMQ</a>
+            <a href="#webhook">Telegram Webhook Queue (P2.2)</a>
+          </div>
+        </section>
+
+        <h2 id="outbox">1. Проблема Dual-Write и Transactional Outbox + Idempotent Inbox</h2>
+        <p>
+          <strong>Теория:</strong> если сервис сохранил заказ в PostgreSQL, а следующей строкой вызвал <code>kafka.Produce(OrderCreated)</code>,
+          любой сбой между этими двумя шагами (перезапуск пода, сетевой обрыв брокера) оставит систему в рассинхронизированном состоянии:
+          заказ в БД есть, но склад о нём никогда не узнает.
+        </p>
+        <p>
+          <strong>Решение в ProductsFlow:</strong>
+        </p>
+        <ul>
+          <li><strong>Transactional Outbox:</strong> бизнес-данные и запись в таблицу <code>outbox_messages</code> сохраняются <strong>в одной локальной ACID-транзакции БД</strong>.</li>
+          <li><strong>Lock-free Poller (<code>OutboxWorker</code>):</strong> забирает пачку неопубликованных записей с помощью <code>FOR UPDATE SKIP LOCKED</code> (PostgreSQL) или <code>WITH (UPDLOCK, READPAST)</code> (MS SQL Server), благодаря чему несколько реплик воркера работают параллельно без взаимных блокировок.</li>
+          <li><strong>At-least-once + Idempotent Inbox:</strong> так как Outbox гарантирует доставку <em>как минимум один раз</em> (возможны дубли при сбое после отправки в брокер до <code>UPDATE published_at</code>), каждый потребитель проверяет <code>inbox_messages</code> / <code>processed_messages</code> в той же транзакции, что и бизнес-эффект.</li>
+        </ul>
+
+        <div class="diagram-card">
+          <div class="diagram-title">
+            <span>Схема 4.1 — Полный цикл Transactional Outbox → Broker → Idempotent Inbox (с пробросом W3C traceparent)</span>
+            <span class="pill pill-green">Exactly-Once Effect</span>
+          </div>
+          <svg class="diagram-svg" viewBox="0 0 880 205" role="img" aria-label="Схема Transactional Outbox и Inbox">
+            <defs>
+              <marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--accent)" />
+              </marker>
+            </defs>
+
+            <rect class="svg-box-accent" x="14" y="28" width="180" height="146" />
+            <text x="104" y="54" text-anchor="middle" font-size="13" font-weight="800">Сервис-отправитель</text>
+            <rect class="svg-box" x="28" y="68" width="152" height="40" />
+            <text x="104" y="92" text-anchor="middle" font-size="11.5" font-weight="600">1. INSERT orders</text>
+            <rect class="svg-box-green" x="28" y="118" width="152" height="42" />
+            <text x="104" y="137" text-anchor="middle" font-size="11.5" font-weight="600">2. INSERT outbox</text>
+            <text class="svg-muted" x="104" y="152" text-anchor="middle" font-size="10">(единая транзакция!)</text>
+
+            <rect class="svg-box-amber" x="234" y="58" width="160" height="86" />
+            <text x="314" y="86" text-anchor="middle" font-size="12.5" font-weight="700">Host.OutboxWorker</text>
+            <text class="svg-muted" x="314" y="106" text-anchor="middle" font-size="10.5">FOR UPDATE SKIP LOCKED</text>
+            <text class="svg-muted" x="314" y="124" text-anchor="middle" font-size="10.5">Batch + Exponential Retry</text>
+
+            <rect class="svg-box-purple" x="434" y="58" width="150" height="86" />
+            <text x="509" y="86" text-anchor="middle" font-size="12.5" font-weight="700">Kafka / RabbitMQ</text>
+            <text class="svg-muted" x="509" y="106" text-anchor="middle" font-size="10.5">Publisher Confirms</text>
+            <text class="svg-muted" x="509" y="124" text-anchor="middle" font-size="10.5">+ DLQ + traceparent</text>
+
+            <rect class="svg-box-green" x="624" y="28" width="242" height="146" />
+            <text x="745" y="54" text-anchor="middle" font-size="13" font-weight="800">Сервис-потребитель</text>
+            <rect class="svg-box" x="640" y="68" width="210" height="40" />
+            <text x="745" y="92" text-anchor="middle" font-size="11.5" font-weight="600">INSERT inbox ON CONFLICT</text>
+            <rect class="svg-box-accent" x="640" y="118" width="210" height="42" />
+            <text x="745" y="137" text-anchor="middle" font-size="11.5" font-weight="600">Применить бизнес-эффект</text>
+            <text class="svg-muted" x="745" y="152" text-anchor="middle" font-size="10">Дубль → безопасный skip</text>
+
+            <path class="svg-line-accent" d="M 194 101 L 232 101" marker-end="url(#a4)" />
+            <path class="svg-line-accent" d="M 394 101 L 432 101" marker-end="url(#a4)" />
+            <path class="svg-line-accent" d="M 584 101 L 622 101" marker-end="url(#a4)" />
+          </svg>
+        </div>
+
+        <h2 id="saga">2. Распределённая сага оформления заказа (<code>OrderSagaStateMachine</code>)</h2>
+        <p>
+          При оформлении заказа нужно согласовать три независимых сервиса с разными БД: <strong>Order</strong>, <strong>Inventory</strong>
+          и <strong>Payment</strong>. В ProductsFlow используется <strong>оркестрационная сага на MassTransit</strong>
+          с персистентным состоянием в схеме <code>order_saga</code>, сохраняемыми таймаутами (<code>OrderSagaTimeoutWorker</code>)
+          и защитой от поздних/дублированных ответов (<code>CompensationVersion</code>).
+        </p>
+
+        <div class="diagram-card">
+          <div class="diagram-title">
+            <span>Схема 4.2 — Конечный автомат саги Order: прямой путь, точка невозврата и ветки компенсаций</span>
+            <span class="pill pill-purple">MassTransit State Machine</span>
+          </div>
+          <svg class="diagram-svg" viewBox="0 0 900 280" role="img" aria-label="Конечный автомат саги Order">
+            <defs>
+              <marker id="a4g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--green)" />
+              </marker>
+              <marker id="a4r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--red)" />
+              </marker>
+            </defs>
+
+            <!-- Happy path -->
+            <rect class="svg-box-accent" x="15" y="42" width="135" height="60" />
+            <text x="82" y="68" text-anchor="middle" font-size="12" font-weight="700">1. Reserving</text>
+            <text class="svg-muted" x="82" y="86" text-anchor="middle" font-size="10">Inventory Reserve</text>
+
+            <rect class="svg-box-accent" x="186" y="42" width="145" height="60" />
+            <text x="258" y="68" text-anchor="middle" font-size="12" font-weight="700">2. Authorizing</text>
+            <text class="svg-muted" x="258" y="86" text-anchor="middle" font-size="10">Payment Hold (PSP)</text>
+
+            <rect class="svg-box-amber" x="368" y="42" width="145" height="60" />
+            <text x="440" y="68" text-anchor="middle" font-size="12" font-weight="700">3. Allocating</text>
+            <text class="svg-muted" x="440" y="86" text-anchor="middle" font-size="10">Inventory Commit</text>
+
+            <rect class="svg-box-purple" x="550" y="42" width="150" height="60" />
+            <text x="625" y="68" text-anchor="middle" font-size="12" font-weight="700">4. AwaitingCapture</text>
+            <text class="svg-muted" x="625" y="86" text-anchor="middle" font-size="10">Точка невозврата!</text>
+
+            <rect class="svg-box-green" x="738" y="42" width="145" height="60" />
+            <text x="810" y="68" text-anchor="middle" font-size="12.5" font-weight="800">Completed</text>
+            <text class="svg-muted" x="810" y="86" text-anchor="middle" font-size="10">Kafka OrderCompleted</text>
+
+            <path class="svg-line-green" d="M 150 72 L 184 72" marker-end="url(#a4g)" />
+            <path class="svg-line-green" d="M 331 72 L 366 72" marker-end="url(#a4g)" />
+            <path class="svg-line-green" d="M 513 72 L 548 72" marker-end="url(#a4g)" />
+            <path class="svg-line-green" d="M 700 72 L 736 72" marker-end="url(#a4g)" />
+
+            <!-- Point of no return vertical dashed line -->
+            <line x1="532" y1="16" x2="532" y2="256" class="svg-line-red" />
+            <text x="532" y="12" text-anchor="middle" font-size="10.5" font-weight="800" style="fill:var(--red)">Отмена покупателем запрещена →</text>
+
+            <!-- Compensation boxes -->
+            <rect class="svg-box-red" x="150" y="175" width="215" height="68" />
+            <text x="257" y="201" text-anchor="middle" font-size="12" font-weight="700">Компенсация: Release + Void</text>
+            <text class="svg-muted" x="257" y="220" text-anchor="middle" font-size="10.5">Снятие резерва + отмена холда PSP</text>
+            <text class="svg-muted" x="257" y="235" text-anchor="middle" font-size="10.5">Возврат строк в корзину (Unlock)</text>
+
+            <rect class="svg-box" x="405" y="175" width="110" height="68" />
+            <text x="460" y="204" text-anchor="middle" font-size="12" font-weight="700">Failed /</text>
+            <text x="460" y="222" text-anchor="middle" font-size="12" font-weight="700">Cancelled /</text>
+            <text class="svg-muted" x="460" y="238" text-anchor="middle" font-size="10.5">Expired</text>
+
+            <path class="svg-line-red" d="M 258 102 L 258 173" marker-end="url(#a4r)" />
+            <path class="svg-line-red" d="M 440 102 L 320 173" marker-end="url(#a4r)" />
+            <path class="svg-line-red" d="M 365 209 L 403 209" marker-end="url(#a4r)" />
+          </svg>
+        </div>
+
+        <h2 id="brokers">3. Почему в проекте используются и RabbitMQ, и Apache Kafka</h2>
+        <div class="grid-2">
+          <div class="card">
+            <span class="pill pill-amber">RabbitMQ 4.1 (Catalog, Identity, Support)</span>
+            <ul>
+              <li>Гибкая маршрутизация по topic/direct exchanges, per-message retry-лестница и Dead-Letter Queue (DLQ).</li>
+              <li><strong>Publisher Confirms</strong>: <code>OutboxWorker</code> помечает строку <code>published_at</code> только после подтверждения записи брокером.</li>
+              <li>Отлично подходит для команд деактивации, барьерного подтверждения владельцев и фоновых задач (Whisper, проекции).</li>
+            </ul>
+          </div>
+          <div class="card">
+            <span class="pill pill-green">Apache Kafka (Order ↔ Inventory)</span>
+            <ul>
+              <li>Высокая пропускная способность и строгое партиционирование по <code>order_id</code> (гарантия порядка событий одного заказа).</li>
+              <li><strong>Idempotent Producer</strong> (`EnableIdempotence = true`), ручной commit offset после сохранения в БД, DLQ при poison messages.</li>
+              <li>Повторное проигрывание лога событий (replay) для построения новых read-проекций и аналитики.</li>
+            </ul>
+          </div>
+        </div>
+
+        <h2 id="webhook">4. Кейс из Highload P2.2: Telegram Webhook Queue вместо Long-Polling</h2>
+        <p>
+          <strong>Проблема:</strong> Telegram Bot API запрещает двум подам одновременно вызывать <code>getUpdates</code> (long-polling)
+          с одним токеном бота — возвращается ошибка <code>409 Conflict</code>. Из-за этого <code>Support.Host.TelegramWorker</code>
+          был зажат на <strong>1 реплике</strong> со стратегией <code>Recreate</code> (даунтайм при каждом деплое!).
+        </p>
+        <p>
+          <strong>Решение в ProductsFlow:</strong>
+        </p>
+        <ol>
+          <li><code>Support.Host.Api</code> принимает <code>POST /api/v1/support/telegram/webhook</code>, проверяет заголовок <code>X-Telegram-Bot-Api-Secret-Token</code> за константное время (<code>FixedTimeEquals</code>) и атомарно записывает <code>update_id</code> в таблицу <code>support.telegram_webhook_updates</code> (<code>ON CONFLICT DO NOTHING</code> → дедупликация повторов Telegram).</li>
+          <li><strong>2+ реплики</strong> <code>Support.Host.TelegramWorker</code> забирают обновления конкурентно через <code>FOR UPDATE SKIP LOCKED</code>, поддерживают <code>RollingUpdate</code>, HPA и PDB без единого конфликта!</li>
+          <li>Локальная разработка при этом сохраняет удобный режим <code>DeliveryMode = Polling</code> без публичного HTTPS.</li>
+        </ol>
+
+        <div class="code-block">
+          <div class="code-header">
+            <span>Миграция схемы очереди: 20261129063926_SupportTelegramWebhookUpdates.cs</span>
+            <button type="button" class="copy-btn">Копировать</button>
+          </div>
+          <pre><code>-- Частичный индекс ускоряет захват необработанных обновлений через FOR UPDATE SKIP LOCKED:
+CREATE INDEX ix_telegram_webhook_updates_due
+    ON support.telegram_webhook_updates (next_attempt_at, update_id)
+    WHERE processed_at IS NULL;
+
+-- Параллельный захват батча воркером без блокировок между репликами:
+SELECT update_id, payload, attempts
+FROM support.telegram_webhook_updates
+WHERE processed_at IS NULL AND next_attempt_at &lt;= now()
+ORDER BY next_attempt_at, update_id
+LIMIT @batchSize
+FOR UPDATE SKIP LOCKED;</code></pre>
+        </div>
+
+        <div class="chapter-footer">
+          <a class="btn" href="ddd-cqrs-es.html">← Глава 3: DDD, CQRS и Event Sourcing</a>
+          <a class="btn btn-primary" href="storefront-auth.html">Глава 5: Storefront, gRPC и Keycloak →</a>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DDD, CQRS без MediatR, Event Sourcing — ProductsFlow Academy</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="ddd-cqrs-es">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:10px;">
+      <button type="button" class="btn menu-toggle" id="menuToggle">☰ Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow Academy</span>
+        <span class="brand-sub">Глава 3</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <span class="search-icon">⌕</span>
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по темам (Ctrl+K)..." autocomplete="off" />
+        <div class="search-results" id="searchResults"></div>
+      </div>
+      <button type="button" class="btn" id="themeToggle">◐ Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Глава 3 · Доменная модель, CQRS и данные</div>
+          <h1>DDD, CQRS без MediatR, Event Sourcing и Polyglot Persistence</h1>
+          <p class="muted">
+            Как выражать бизнес-инварианты без исключений на доменном потоке, строить нулевой по аллокациям пайплайн декораторов
+            через <code>Scrutor</code>, разделять запись и чтение в <code>Catalog</code> и оформлять заказ в 3 фазы без удержания транзакций БД.
+          </p>
+          <div class="toc">
+            <a href="#ddd">DDD и Railway-Oriented Errors</a>
+            <a href="#cqrs">CQRS-декораторы через Scrutor</a>
+            <a href="#es">Event Sourcing и Polyglot CQRS</a>
+            <a href="#checkout-3phase">3-фазный Checkout</a>
+            <a href="#cursor">Keyset-пагинация vs OFFSET</a>
+          </div>
+        </section>
+
+        <h2 id="ddd">1. DDD: Агрегаты, Value Objects и <code>Result&lt;T, DomainError&gt;</code></h2>
+        <p>
+          <strong>Теория:</strong> в Domain-Driven Design <em>Агрегат</em> (Aggregate Root) — это граница консистентности.
+          Внешний код не имеет права менять свойства агрегата напрямую через <code>set</code>; любое изменение проходит через
+          метод поведения (<code>cart.AddLine(...)</code>, <code>order.Cancel(...)</code>), который проверяет инварианты.
+        </p>
+        <p>
+          <strong>Почему не <code>throw new BusinessException()</code>?</strong> В .NET создание исключения захватывает
+          <code>StackTrace</code>, что дорого по CPU и памяти под высоким RPS (например, при массовых ошибках валидации или конфликтах корзины).
+          Поэтому все ожидаемые доменные отказы в ProductsFlow возвращаются как значения <code>Result&lt;T, DomainError&gt;</code>
+          (<code>CSharpFunctionalExtensions</code>) через именованные фабрики ошибок (<code>CartErrors.LineLocked()</code>, <code>CheckoutErrors.CartVersionConflict()</code>).
+        </p>
+
+        <div class="code-block">
+          <div class="code-header">
+            <span>Пример доменного агрегата: Cart.cs (версионирование и защита инвариантов)</span>
+            <button type="button" class="copy-btn">Копировать</button>
+          </div>
+          <pre><code>public sealed class Cart
+{
+    public CartId Id { get; }
+    public CustomerId UserId { get; }
+    // Каждая мутация корзины генерирует новый непрозрачный UUID cart_version
+    public Guid Version { get; private set; }
+
+    public UnitResult&lt;DomainError&gt; UpdateLineQuantity(CartLineId lineId, LineQuantity newQuantity)
+    {
+        var line = lines.FirstOrDefault(item =&gt; item.Id == lineId);
+        if (line is null)
+            return UnitResult.Failure(CartErrors.LineNotFound());
+
+        if (line.LockedByOrderId is not null)
+            return UnitResult.Failure(CartErrors.LineLocked());
+
+        if (line.Quantity != newQuantity)
+        {
+            line.SetQuantity(newQuantity);
+            BumpVersion(); // Version = Guid.NewGuid();
+        }
+
+        return UnitResult.Success&lt;DomainError&gt;();
+    }
+}</code></pre>
+        </div>
+
+        <h2 id="cqrs">2. CQRS без MediatR: 3-слойный конвейер декораторов Scrutor</h2>
+        <p>
+          Вместо <code>MediatR</code> (который добавляет лишний слой динамической диспетчеризации и закрывает стек вызовов)
+          ProductsFlow использует прямые интерфейсы <code>ICommandHandler&lt;TCommand, TResponse&gt;</code> и
+          <code>IQueryHandler&lt;TQuery, TResponse&gt;</code> в <code>ProductsFlow.Kernel.Platform</code>, обёрнутые
+          статически при старте контейнера через <strong>Scrutor</strong>.
+        </p>
+
+        <div class="diagram-card">
+          <div class="diagram-title">
+            <span>Схема 3.1 — Конвейер декораторов CQRS (Logging → Metrics → Validation → Handler)</span>
+            <span class="pill pill-purple">Zero-MediatR · Scrutor</span>
+          </div>
+          <svg class="diagram-svg" viewBox="0 0 880 145" role="img" aria-label="Пайплайн декораторов CQRS">
+            <defs>
+              <marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--accent)" />
+              </marker>
+            </defs>
+
+            <rect class="svg-box" x="15" y="34" width="125" height="72" />
+            <text x="77" y="65" text-anchor="middle" font-size="12.5" font-weight="700">Endpoint / gRPC</text>
+            <text class="svg-muted" x="77" y="84" text-anchor="middle" font-size="10.5">Minimal API</text>
+
+            <rect class="svg-box-accent" x="175" y="34" width="145" height="72" />
+            <text x="247" y="64" text-anchor="middle" font-size="12.5" font-weight="700">1. Logging</text>
+            <text class="svg-muted" x="247" y="84" text-anchor="middle" font-size="10.5">[LoggerMessage] 0 alloc</text>
+
+            <rect class="svg-box-purple" x="355" y="34" width="145" height="72" />
+            <text x="427" y="64" text-anchor="middle" font-size="12.5" font-weight="700">2. Metrics</text>
+            <text class="svg-muted" x="427" y="84" text-anchor="middle" font-size="10.5">OTel Duration/Count</text>
+
+            <rect class="svg-box-amber" x="535" y="34" width="145" height="72" />
+            <text x="607" y="64" text-anchor="middle" font-size="12.5" font-weight="700">3. Validation</text>
+            <text class="svg-muted" x="607" y="84" text-anchor="middle" font-size="10.5">Singleton FluentVal</text>
+
+            <rect class="svg-box-green" x="715" y="34" width="150" height="72" />
+            <text x="790" y="64" text-anchor="middle" font-size="12.5" font-weight="800">4. Handler</text>
+            <text class="svg-muted" x="790" y="84" text-anchor="middle" font-size="10.5">Domain + UoW</text>
+
+            <path class="svg-line-accent" d="M 140 70 L 173 70" marker-end="url(#a3)" />
+            <path class="svg-line-accent" d="M 320 70 L 353 70" marker-end="url(#a3)" />
+            <path class="svg-line-accent" d="M 500 70 L 533 70" marker-end="url(#a3)" />
+            <path class="svg-line-accent" d="M 680 70 L 713 70" marker-end="url(#a3)" />
+          </svg>
+        </div>
+
+        <div class="code-block">
+          <div class="code-header">
+            <span>backend/services/Order/src/Core/ProductsFlow.Order.Application/Inject.cs</span>
+            <button type="button" class="copy-btn">Копировать</button>
+          </div>
+          <pre><code>// Валидаторы FluentValidation регистрируются как Singleton: Expression Trees компилируются 1 раз за жизнь процесса!
+services.Scan(scan =&gt; scan
+    .FromAssemblies(typeof(Inject).Assembly)
+    .AddClasses(classes =&gt; classes.AssignableTo(typeof(IValidator&lt;&gt;)), publicOnly: false)
+    .AsImplementedInterfaces()
+    .WithSingletonLifetime());
+
+// Порядок вызовов при обработке: Logging -&gt; Metrics -&gt; Validation -&gt; Handler
+private static void DecorateCommand&lt;TCommand, TResponse&gt;(IServiceCollection services)
+    where TCommand : ICommand&lt;TResponse&gt;
+{
+    services.Decorate&lt;ICommandHandler&lt;TCommand, TResponse&gt;, ValidationCommandHandlerDecorator&lt;TCommand, TResponse&gt;&gt;();
+    services.Decorate&lt;ICommandHandler&lt;TCommand, TResponse&gt;, MetricsCommandHandlerDecorator&lt;TCommand, TResponse&gt;&gt;();
+    services.Decorate&lt;ICommandHandler&lt;TCommand, TResponse&gt;, LoggingCommandHandlerDecorator&lt;TCommand, TResponse&gt;&gt;();
+}</code></pre>
+        </div>
+
+        <h2 id="es">3. Event Sourcing и Polyglot Persistence (эталон — <code>Catalog</code>)</h2>
+        <p>
+          <strong>Теория:</strong> нагрузка на чтение витрины (каталог + поиск) в e-commerce превышает нагрузку на запись
+          (создание/редактирование товара продавцом) в <strong>50–200 раз</strong>. Хранить и сложные бизнес-аудиты, и
+          полнотекстовый поиск, и быстрые фильтры витрины в одной реляционной таблице — путь к блокировкам и деградации.
+        </p>
+        <p>
+          В <code>Catalog</code> реализована полная <strong>Polyglot CQRS + Event Sourcing</strong> архитектура:
+        </p>
+        <div class="diagram-card">
+          <div class="diagram-title">
+            <span>Схема 3.2 — Поток данных Polyglot CQRS / Event Sourcing в Catalog</span>
+            <span class="pill pill-green">Write ES → Read Projections</span>
+          </div>
+          <svg class="diagram-svg" viewBox="0 0 880 260" role="img" aria-label="Event Sourcing и Polyglot Persistence в Catalog">
+            <defs>
+              <marker id="a3g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--green)" />
+              </marker>
+            </defs>
+
+            <rect class="svg-box-accent" x="16" y="88" width="145" height="72" />
+            <text x="88" y="118" text-anchor="middle" font-size="13" font-weight="700">Command API</text>
+            <text class="svg-muted" x="88" y="138" text-anchor="middle" font-size="11">Create / Edit Product</text>
+
+            <rect class="svg-box-amber" x="200" y="64" width="185" height="120" />
+            <text x="292" y="92" text-anchor="middle" font-size="13" font-weight="800">MS SQL Server (Write)</text>
+            <text class="svg-muted" x="292" y="114" text-anchor="middle" font-size="11">1. EventStore (поток событий)</text>
+            <text class="svg-muted" x="292" y="134" text-anchor="middle" font-size="11">2. Snapshots + Audit</text>
+            <text class="svg-muted" x="292" y="154" text-anchor="middle" font-size="11">3. outbox_messages (1 TX!)</text>
+
+            <rect class="svg-box" x="425" y="88" width="145" height="72" />
+            <text x="497" y="116" text-anchor="middle" font-size="12.5" font-weight="700">OutboxWorker</text>
+            <text class="svg-muted" x="497" y="136" text-anchor="middle" font-size="11">→ RabbitMQ</text>
+
+            <rect class="svg-box-green" x="620" y="20" width="242" height="64" />
+            <text x="741" y="46" text-anchor="middle" font-size="12.5" font-weight="700">ReadModelWorker → PostgreSQL</text>
+            <text class="svg-muted" x="741" y="66" text-anchor="middle" font-size="10.5">Dapper денормализованные карточки + остатки</text>
+
+            <rect class="svg-box-purple" x="620" y="100" width="242" height="64" />
+            <text x="741" y="126" text-anchor="middle" font-size="12.5" font-weight="700">SearchWorker → OpenSearch</text>
+            <text class="svg-muted" x="741" y="146" text-anchor="middle" font-size="10.5">Полнотекстовый поиск + Redis Cache</text>
+
+            <rect class="svg-box-cyan" x="620" y="180" width="242" height="64" />
+            <text x="741" y="206" text-anchor="middle" font-size="12.5" font-weight="700">MinIO S3 (Object Storage)</text>
+            <text class="svg-muted" x="741" y="226" text-anchor="middle" font-size="10.5">Потоковый MultipartReader + Presigned URL</text>
+
+            <path class="svg-line-green" d="M 161 124 L 198 124" marker-end="url(#a3g)" />
+            <path class="svg-line-green" d="M 385 124 L 423 124" marker-end="url(#a3g)" />
+            <path class="svg-line-green" d="M 570 108 L 618 52" marker-end="url(#a3g)" />
+            <path class="svg-line-green" d="M 570 128 L 618 132" marker-end="url(#a3g)" />
+            <path class="svg-line-dashed" d="M 88 160 L 88 212 L 618 212" marker-end="url(#a3g)" />
+          </svg>
+        </div>
+
+        <h2 id="checkout-3phase">4. Практика Highload: 3-фазный Checkout вне транзакции БД</h2>
+        <p>
+          <strong>Классическая ошибка под нагрузкой:</strong> открыть транзакцию PostgreSQL с <code>SELECT ... FOR UPDATE</code> на корзине,
+          затем сделать сетевой gRPC/HTTP запрос цен в <code>Catalog</code> (50–300 мс), и только потом сделать <code>COMMIT</code>.
+          При 300 RPS и пуле 100 соединений БД такая транзакция мгновенно исчерпает пул соединений и положит весь сервис заказов!
+        </p>
+        <p>
+          В <code>CheckoutCommandHandler.cs</code> (<code>Order.Application</code>) реализован <strong>3-фазный паттерн</strong>:
+        </p>
+        <ol>
+          <li><strong>Фаза 1 (короткое чтение БД, ~2 мс):</strong> проверяем ключ идемпотентности (fast-replay до чтения корзины!), читаем снимок корзины и <code>cart_version</code>, <strong>закрываем транзакцию и возвращаем соединение в пул</strong>.</li>
+          <li><strong>Фаза 2 (сетевой I/O строго ВНЕ транзакции):</strong> пакетным gRPC-вызовом <code>GetCheckoutQuotesBatchAsync</code> получаем авторитетные цены всех товаров корзины за 1 roundtrip и сверяем <code>expected_total</code>.</li>
+          <li><strong>Фаза 3 (короткая write-транзакция без сети, ~3 мс):</strong> берём <code>FOR UPDATE</code> на корзине, перепроверяем <code>cart_version</code> и идемпотентность, сохраняем <code>Order</code>, <code>IdempotencyKeyRecord</code>, блокируем корзину и ставим <code>StartOrderSaga</code> в outbox — всё атомарно!</li>
+        </ol>
+
+        <h2 id="cursor">5. Keyset (курсорная) пагинация вместо <code>OFFSET</code></h2>
+        <p>
+          SQL-запрос <code>OFFSET 100000 LIMIT 20</code> заставляет PostgreSQL прочитать и выбросить 100 000 строк (сложность <strong>O(N)</strong>)
+          и страдает от дублей/пропусков при вставке новых товаров.
+        </p>
+        <p>
+          В ProductsFlow (<code>ProductsFlow.Kernel.Platform/Pagination/Cursor.cs</code> и <code>CatalogReadGrpcService</code>) используется
+          <strong>непрозрачный курсор</strong> (подписанный/закодированный кортеж <code>(sort_value, product_id)</code>) с предикатом
+          <code>WHERE (created_at, id) &lt; (@cursorDate, @cursorId)</code> — стабильное время <strong>O(log N)</strong> по B-Tree индексу
+          даже на 10 000-й странице.
+        </p>
+
+        <div class="callout tip">
+          <div class="callout-title">Запомни на собеседование</div>
+          Никогда не держи открытую DB-транзакцию во время сетевого вызова в другой микросервис. Используй
+          <strong>оптимистичную проверку версии (<code>cart_version</code> / <code>etag</code>)</strong> между короткой фазой чтения,
+          внешним сетевым вызовом и короткой атомарной фазой записи.
+        </div>
+
+        <div class="chapter-footer">
+          <a class="btn" href="architecture.html">← Глава 2: Архитектура и Bulkhead</a>
+          <a class="btn btn-primary" href="messaging-sagas.html">Глава 4: Outbox, Inbox, Саги и брокеры →</a>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

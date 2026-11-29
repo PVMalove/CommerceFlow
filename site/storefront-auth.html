@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Storefront API, gRPC Rich Errors и Keycloak — ProductsFlow Academy</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="storefront-auth">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:10px;">
+      <button type="button" class="btn menu-toggle" id="menuToggle">☰ Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow Academy</span>
+        <span class="brand-sub">Глава 5</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <span class="search-icon">⌕</span>
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по темам (Ctrl+K)..." autocomplete="off" />
+        <div class="search-results" id="searchResults"></div>
+      </div>
+      <button type="button" class="btn" id="themeToggle">◐ Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Глава 5 · Клиентский периметр, безопасность и gRPC</div>
+          <h1>Storefront API, OIDC PKCE, Token Exchange V2, gRPC Rich Errors и Checkout v2</h1>
+          <p class="muted">
+            Как безопасно обслуживать браузер и мобильное приложение из одного сервиса <code>storefront-api</code>,
+            почему токены нельзя хранить в <code>localStorage</code>, как изолировать аудитории через RFC 8693
+            и как защитить оформление заказа от гонок цены и повторных списаний.
+          </p>
+          <div class="toc">
+            <a href="#channels">Каналы /api/web/v1 и /api/ios/v1</a>
+            <a href="#token-exchange">OIDC PKCE и Token Exchange V2</a>
+            <a href="#redis-cipher">AES-256-GCM и деградация Redis</a>
+            <a href="#grpc-errors">gRPC Rich Errors (google.rpc.Status)</a>
+            <a href="#checkout-v2">Checkout v2: 7d replay / 90d recovery</a>
+          </div>
+        </section>
+
+        <h2 id="channels">1. Два канала в одном сервисе: Web vs iOS</h2>
+        <p>
+          Вместо создания двух разных репозиториев или смешивания cookie и Bearer на одном URL, <strong>Storefront</strong>
+          публикует два изолированных префикса с общим набором 13 клиентских маршрутов:
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Характеристика</th>
+                <th>Web (<code>/api/web/v1</code>)</th>
+                <th>iOS (<code>/api/ios/v1</code>)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Аутентификация</td>
+                <td>Cookie <code>__Host-pf_session</code> (<code>Secure; HttpOnly; SameSite=Lax; Path=/</code>) → токены живут только на сервере в Redis (AES-256-GCM)</td>
+                <td><code>Authorization: Bearer &lt;JWT&gt;</code>, проверка JWKS (<code>aud=productsflow-bff</code>) и строгого <code>azp=productsflow-ios</code></td>
+              </tr>
+              <tr>
+                <td>Маршруты входа</td>
+                <td>4 маршрута: <code>GET /auth/login</code>, <code>GET /auth/callback</code>, <code>GET /auth/session</code>, <code>POST /auth/logout</code></td>
+                <td>Отсутствуют (системная OIDC-сессия в Keycloak напрямую из iOS)</td>
+              </tr>
+              <tr>
+                <td>Защита от CSRF</td>
+                <td>Обязательны строгий белый список <code>Origin</code> + <code>X-CSRF-Token</code> (<code>FixedTimeEquals</code>) → <code>403 csrf_failed</code></td>
+                <td>Не требуется (Bearer-токен не отправляется браузером автоматически)</td>
+              </tr>
+              <tr>
+                <td>Отказ Redis</td>
+                <td>Web-сессии возвращают <code>503 upstream_unavailable</code>; публичный каталог продолжает работать (fail-open)</td>
+                <td><strong>Полностью продолжает работать</strong> по валидному Bearer JWT; <code>/health/ready</code> не выводит под из ротации!</td>
+              </tr>
+              <tr>
+                <td>Заголовок <code>401</code> / <code>Location</code></td>
+                <td><code>Location: /api/web/v1/orders/{id}</code>, <code>Cache-Control: no-store</code></td>
+                <td><code>WWW-Authenticate: Bearer</code>, <code>Location: /api/ios/v1/orders/{id}</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2 id="token-exchange">2. OIDC PKCE S256 и Keycloak Standard Token Exchange V2 (RFC 8693)</h2>
+        <p>
+          <strong>Почему нельзя пробрасывать один «супер-токен» во все микросервисы?</strong> Если токен покупателя содержит
+          сразу все аудитории (<code>order-api</code>, <code>catalog-api</code>, <code>identity-profile</code>), компрометация
+          одного сервиса позволяет ему вызывать все остальные от имени пользователя (проблема <em>Confused Deputy</em>).
+        </p>
+        <p>
+          В ProductsFlow реализована строгая <strong>цепочка делегирования с узкими аудиториями</strong> (Keycloak Standard Token Exchange V2):
+        </p>
+
+        <div class="diagram-card">
+          <div class="diagram-title">
+            <span>Схема 5.1 — Цепочка изоляции аудиторий через Keycloak Token Exchange V2 (Single-Flight кэш по SHA-256)</span>
+            <span class="pill pill-cyan">Zero-Trust · RFC 8693</span>
+          </div>
+          <svg class="diagram-svg" viewBox="0 0 900 220" role="img" aria-label="Схема Token Exchange V2">
+            <defs>
+              <marker id="a5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--accent)" />
+              </marker>
+            </defs>
+
+            <rect class="svg-box-cyan" x="14" y="64" width="150" height="86" />
+            <text x="89" y="92" text-anchor="middle" font-size="12.5" font-weight="700">Web / iOS</text>
+            <text class="svg-muted" x="89" y="112" text-anchor="middle" font-size="10.5">aud = productsflow-bff</text>
+            <text class="svg-muted" x="89" y="129" text-anchor="middle" font-size="10">azp = web / ios</text>
+
+            <rect class="svg-box-purple" x="210" y="54" width="190" height="106" />
+            <text x="305" y="80" text-anchor="middle" font-size="13" font-weight="800">Storefront API</text>
+            <text class="svg-muted" x="305" y="100" text-anchor="middle" font-size="10.5">client_id: productsflow-bff</text>
+            <text class="svg-muted" x="305" y="118" text-anchor="middle" font-size="10.5">Exchange → order-access</text>
+            <text class="svg-muted" x="305" y="136" text-anchor="middle" font-size="10.5">Exchange → identity-profile</text>
+
+            <rect class="svg-box-accent" x="455" y="20" width="185" height="72" />
+            <text x="547" y="45" text-anchor="middle" font-size="12.5" font-weight="700">Order gRPC :8081</text>
+            <text class="svg-muted" x="547" y="63" text-anchor="middle" font-size="10.5">aud = order-api</text>
+            <text class="svg-muted" x="547" y="79" text-anchor="middle" font-size="10">Exchange → checkout-quote</text>
+
+            <rect class="svg-box-green" x="455" y="126" width="185" height="68" />
+            <text x="547" y="152" text-anchor="middle" font-size="12.5" font-weight="700">Identity gRPC :8081</text>
+            <text class="svg-muted" x="547" y="170" text-anchor="middle" font-size="10.5">aud = identity-profile</text>
+            <text class="svg-muted" x="547" y="185" text-anchor="middle" font-size="10">azp ∈ {catalog,support,bff}</text>
+
+            <rect class="svg-box-amber" x="695" y="20" width="190" height="72" />
+            <text x="790" y="45" text-anchor="middle" font-size="12.5" font-weight="700">Catalog Quote :8081</text>
+            <text class="svg-muted" x="790" y="63" text-anchor="middle" font-size="10.5">aud = catalog-checkout</text>
+            <text class="svg-muted" x="790" y="79" text-anchor="middle" font-size="10">BatchGetCheckoutQuotes</text>
+
+            <path class="svg-line-accent" d="M 164 107 L 208 107" marker-end="url(#a5)" />
+            <path class="svg-line-accent" d="M 400 84 L 453 56" marker-end="url(#a5)" />
+            <path class="svg-line-accent" d="M 400 132 L 453 160" marker-end="url(#a5)" />
+            <path class="svg-line-accent" d="M 640 56 L 693 56" marker-end="url(#a5)" />
+          </svg>
+        </div>
+
+        <p>
+          Чтобы не бомбардировать Keycloak при каждом запросе, <code>KeycloakBffTokenExchangeClient</code> и
+          <code>KeycloakOrderCatalogTokenProvider</code> кэшируют делегированный токен в памяти по ключу
+          <code>SHA-256(subject_token) + audience + scope</code> с защитой <strong>Single-Flight</strong> (8 одновременных запросов
+          делают ровно 1 сетевой вызов) и временем жизни <code>min(sourceExp, targetExp) - 15s</code>.
+        </p>
+
+        <h2 id="redis-cipher">3. Шифрование Web-сессий в Redis (AES-256-GCM) и деградация обогащения</h2>
+        <p>
+          Даже при компрометации дампа Redis злоумышленник не получит access/refresh токены покупателей:
+          <code>BffSessionCipher</code> шифрует каждую сессию и OIDC-состояние алгоритмом <strong>AES-256-GCM</strong>
+          с 12-байтным случайным nonce, 16-байтным тегом аутентификации и префиксом версии ключа (<code>v1:nonce:tag:cipher</code>).
+          Поле <code>PreviousSessionEncryptionKeys</code> позволяет без даунтайма ротировать ключи шифрования.
+        </p>
+        <p>
+          <strong>Graceful Degradation на <code>GET /cart</code>:</strong> при чтении корзины <code>Storefront</code> пакетно
+          обогащает строки названиями и картинками через <code>CatalogReadService.BatchGetCartProducts</code>. Если <code>Catalog</code>
+          временно недоступен, покупатель всё равно видит свою корзину: каждая строка получает <code>"product": null</code>,
+          а в <code>meta</code> добавляется <code>"product_details_status": "unavailable"</code>.
+        </p>
+
+        <h2 id="grpc-errors">4. gRPC Rich Error Model (<code>google.rpc.Status</code>)</h2>
+        <p>
+          Стандартные коды gRPC (<code>NotFound</code>, <code>Aborted</code>, <code>FailedPrecondition</code>) слишком грубые,
+          чтобы отличить <code>cart_version_conflict</code> от <code>checkout_total_changed</code> или <code>line_locked</code>.
+          При этом парсить человекочитаемые строки <code>Status.Detail</code> — антипаттерн!
+        </p>
+        <p>
+          В <code>ProductsFlow.Contracts.Grpc/GrpcRichStatus.cs</code> реализован wire-совместимый кодек
+          <strong><code>google.rpc.Status</code> + <code>google.rpc.ErrorInfo</code> + <code>google.rpc.BadRequest</code></strong>
+          в бинарном трейлере <code>grpc-status-details-bin</code>. Переводчик <code>BffGrpcErrorTranslator</code> сопоставляет
+          только <em>известные</em> пары <code>(domain, reason)</code> в публичный HTTP-контракт, а любую неизвестную ошибку
+          апстрима безопасно закрывает кодом <code>502 bad_gateway</code> без утечки внутренних деталей.
+        </p>
+
+        <div class="code-block">
+          <div class="code-header">
+            <span>Пример кодирования и перевода ошибки: OrderCustomerGrpcService → BffGrpcErrorTranslator</span>
+            <button type="button" class="copy-btn">Копировать</button>
+          </div>
+          <pre><code>// В Order (gRPC-сервер, порт 8081):
+throw GrpcRichStatus.CreateException(
+    StatusCode.Aborted,
+    "Сумма заказа изменилась. Запросите новую котировку.",
+    domain: "productsflow.order.v1",
+    reason: "CHECKOUT_TOTAL_CHANGED");
+
+// В Storefront (BffGrpcErrorTranslator):
+if (GrpcRichStatus.TryReadError(rpcException, out var rich) &amp;&amp; rich is not null)
+{
+    // ("productsflow.order.v1", "CHECKOUT_TOTAL_CHANGED") -&gt; HTTP 409 { "error": { "code": "checkout_total_changed", ... } }
+    // Любая неизвестная пара (domain, reason) -&gt; HTTP 502 { "error": { "code": "bad_gateway", ... } }
+}</code></pre>
+        </div>
+
+        <h2 id="checkout-v2">5. Checkout v2: <code>cart_version</code>, HMAC-SHA256 и 7d/90d идемпотентность</h2>
+        <p>
+          Чтобы покупатель не оплатил случайно изменившуюся цену и чтобы мобильный клиент мог безопасно переотправить запрос
+          после обрыва связи в метро, реализован двухшаговый протокол <code>GET /orders/checkout-quote</code> → <code>POST /orders/checkout</code>:
+        </p>
+
+        <div class="diagram-card">
+          <div class="diagram-title">
+            <span>Схема 5.2 — Жизненный цикл ключа идемпотентности Checkout v2 (0–7 дней → 7–90 дней → &gt;90 дней)</span>
+            <span class="pill pill-amber">HMAC-SHA256 + 2-stage Retention</span>
+          </div>
+          <svg class="diagram-svg" viewBox="0 0 880 185" role="img" aria-label="Жизненный цикл ключа идемпотентности">
+            <defs>
+              <marker id="a5a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--amber)" />
+              </marker>
+            </defs>
+
+            <rect class="svg-box-green" x="15" y="28" width="255" height="128" />
+            <text x="142" y="54" text-anchor="middle" font-size="13" font-weight="800">Окно 0–7 суток (Active Replay)</text>
+            <text class="svg-muted" x="29" y="78" font-size="11">• Хранится HMAC-SHA256 отпечаток v2</text>
+            <text class="svg-muted" x="29" y="96" font-size="11">• POST с тем же ключом и телом → 201 replay</text>
+            <text class="svg-muted" x="29" y="114" font-size="11">• POST с другим телом → 409 conflict</text>
+            <text class="svg-muted" x="29" y="132" font-size="11">• GET /checkout-result → 200 + Location</text>
+
+            <rect class="svg-box-amber" x="312" y="28" width="265" height="128" />
+            <text x="444" y="54" text-anchor="middle" font-size="13" font-weight="800">Окно 7–90 суток (Compacted)</text>
+            <text class="svg-muted" x="326" y="78" font-size="11">• Pruner ставит compacted_at = now()</text>
+            <text class="svg-muted" x="326" y="96" font-size="11">• request_fingerprint_v2 = NULL</text>
+            <text class="svg-muted" x="326" y="114" font-size="11">• POST → 409 idempotency_key_expired</text>
+            <text class="svg-muted" x="326" y="132" font-size="11">• GET /checkout-result → 200 (живёт!)</text>
+
+            <rect class="svg-box" x="618" y="28" width="246" height="128" />
+            <text x="741" y="54" text-anchor="middle" font-size="13" font-weight="800">&gt; 90 суток (Pruned)</text>
+            <text class="svg-muted" x="632" y="82" font-size="11">• Lock-free DELETE (SKIP LOCKED)</text>
+            <text class="svg-muted" x="632" y="102" font-size="11">• Таблица не раздувается</text>
+            <text class="svg-muted" x="632" y="122" font-size="11">• GET → 404 checkout_result_unknown</text>
+
+            <path class="svg-line-amber" d="M 270 92 L 310 92" marker-end="url(#a5a)" />
+            <path class="svg-line-amber" d="M 577 92 L 616 92" marker-end="url(#a5a)" />
+          </svg>
+        </div>
+
+        <div class="callout tip">
+          <div class="callout-title">Почему в <code>CheckoutCommandHandler</code> проверка ключа идемпотентности идёт ДО чтения корзины?</div>
+          После успешного первого checkout корзина уже заблокирована или очищена! Если проверять <code>cart.Lines.Count == 0</code>
+          или <code>cart.Version</code> раньше поиска <code>idempotency_key</code>, повторный запрос покупателя после сетевого сбоя
+          получил бы ложный <code>409 empty_cart</code> вместо возврата созданного заказа.
+        </div>
+
+        <div class="chapter-footer">
+          <a class="btn" href="messaging-sagas.html">← Глава 4: Outbox, Inbox и Саги</a>
+          <a class="btn btn-primary" href="highload-p0-p4.html">Глава 6: Highload P0–P4: Кэш, БД, Resilience, GC →</a>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

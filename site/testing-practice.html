@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Тестирование, Testcontainers и Практикум — ProductsFlow Academy</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="testing-practice">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:10px;">
+      <button type="button" class="btn menu-toggle" id="menuToggle">☰ Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow Academy</span>
+        <span class="brand-sub">Глава 8 · Практикум</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <span class="search-icon">⌕</span>
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по темам (Ctrl+K)..." autocomplete="off" />
+        <div class="search-results" id="searchResults"></div>
+      </div>
+      <button type="button" class="btn" id="themeToggle">◐ Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Глава 8 · Проверка качества и закрепление</div>
+          <h1>Пирамида тестирования, Architecture Guardrails, Testcontainers и Квиз</h1>
+          <p class="muted">
+            Как устроены 461 быстрый тест без Docker, настоящие интеграционные тесты с Testcontainers (PostgreSQL 18,
+            MS SQL 2022, RabbitMQ 4.1, Redis 8.2), лабораторные задания и интерактивный квиз из 10 вопросов по всему проекту.
+          </p>
+          <div class="toc">
+            <a href="#pyramid">Пирамида тестирования</a>
+            <a href="#testcontainers">Testcontainers на практике</a>
+            <a href="#labs">Практические лабораторные</a>
+            <a href="#quiz">Интерактивный квиз (10 вопросов)</a>
+          </div>
+        </section>
+
+        <h2 id="pyramid">1. Пирамида тестирования в ProductsFlow</h2>
+        <div class="grid-3">
+          <div class="card">
+            <span class="pill pill-green">Уровень 1 · Unit &amp; Domain</span>
+            <h4>~180 тестов · &lt; 0.3 сек</h4>
+            <p class="muted">Чистая доменная логика агрегатов, Value Objects, HMAC-отпечатки, <code>BffRetryBudget</code>, <code>BffSessionCipher</code>, <code>GrpcRichStatus</code>.</p>
+          </div>
+          <div class="card">
+            <span class="pill pill-blue">Уровень 2 · Guardrails &amp; In-Process</span>
+            <h4>~280 тестов · ~4 сек</h4>
+            <p class="muted">Архитектурные тесты зависимостей, <code>ValidateOnBuild</code> всех хостов, реальный in-process Kestrel HTTP для Storefront/Order/Identity/Catalog/Support, проверки Helm/Dockerfile/Keycloak.</p>
+          </div>
+          <div class="card">
+            <span class="pill pill-purple">Уровень 3 · Testcontainers &amp; k6</span>
+            <h4>Docker / Staging</h4>
+            <p class="muted">Реальные PostgreSQL 18, MS SQL 2022, RabbitMQ 4.1 и Redis 8.2 в <code>ProductsFlow.Infrastructure.IntegrationTests</code> + 6 сценариев <code>k6</code>.</p>
+          </div>
+        </div>
+
+        <h2 id="testcontainers">2. Интеграционные тесты с Testcontainers</h2>
+        <p>
+          Моки EF Core не проверяют реальные SQL-миграции, частичные индексы, блокировки <code>FOR UPDATE SKIP LOCKED</code>
+          и шифрование в реальном Redis. Поэтому критичные пути покрыты тестами на настоящих контейнерах через общую фабрику
+          <code>ProductsFlow.TestSupport.Containers.TestInfrastructure</code>:
+        </p>
+
+        <div class="tabs">
+          <div class="tab-list">
+            <button type="button" class="tab-btn active">PostgreSQL 18 (Order миграция + компактизация)</button>
+            <button type="button" class="tab-btn">Redis 8.2 (AES-256-GCM + Single-Flight)</button>
+          </div>
+          <div class="tab-panel active">
+            <div class="code-block">
+              <div class="code-header">
+                <span>backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderBffMigrationIntegrationTests.cs</span>
+                <button type="button" class="copy-btn">Копировать</button>
+              </div>
+              <pre><code>await using var postgres = TestInfrastructure.PostgreSql("order_bff_test");
+await postgres.StartAsync();
+
+// Двойной прогон мигратора проверяет идемпотентность 001 + 002 и pg_advisory_xact_lock
+await runner.MigrateAsync();
+await runner.MigrateAsync();
+
+// Проверяем 7-дневную компактизацию (request_fingerprint_v2 = NULL, но key_uuid -&gt; order_id жив!)
+// и 90-дневное удаление архивных строк:
+var affected = await pruner.PruneAsync(now.AddDays(-7), batchSize: 100);
+var compacted = await unit.IdempotencyKeys.GetByUuidAsync(userId, compactKey);
+Assert.Equal(orderId, compacted!.OrderId);
+Assert.Null(compacted.RequestFingerprintV2);
+Assert.NotNull(compacted.CompactedAt);</code></pre>
+            </div>
+          </div>
+          <div class="tab-panel">
+            <div class="code-block">
+              <div class="code-header">
+                <span>backend/tests/ProductsFlow.Infrastructure.IntegrationTests/StorefrontRedisIntegrationTests.cs</span>
+                <button type="button" class="copy-btn">Копировать</button>
+              </div>
+              <pre><code>await using var redisContainer = TestInfrastructure.Redis();
+await redisContainer.StartAsync();
+
+// Проверяем, что сырое значение в Redis не содержит plaintext-токенов:
+var rawRedisValue = (await multiplexer.GetDatabase().StringGetAsync("bff:web:session:v1:sess-1")).ToString();
+Assert.StartsWith("v1:", rawRedisValue, StringComparison.Ordinal);
+Assert.DoesNotContain(secretAccessToken, rawRedisValue, StringComparison.Ordinal);
+
+// 6 параллельных обращений к публичному кэшу вызывают фабрику ровно 1 раз (Single-Flight):
+Assert.Equal(1, factoryCalls);</code></pre>
+            </div>
+          </div>
+        </div>
+
+        <h2 id="labs">3. Практические задания для самостоятельной работы</h2>
+        <div class="grid-2">
+          <div class="card">
+            <span class="pill pill-blue">Лабораторная 1</span>
+            <h4>Проверить все тесты локально</h4>
+            <p class="muted">Запусти полную сборку со строгими правилами документации и прогони тесты <code>Storefront</code> и <code>Order</code>:</p>
+            <div class="code-block" style="margin-bottom:0;">
+              <div class="code-header"><span>bash</span><button type="button" class="copy-btn">Копировать</button></div>
+              <pre><code>cd backend
+dotnet build ProductsFlow.sln -p:GenerateDocumentationFile=true -warnaserror
+dotnet test services/Storefront/tests/ProductsFlow.Storefront.Tests
+dotnet test services/Order/tests/ProductsFlow.Order.Application.Tests</code></pre>
+            </div>
+          </div>
+          <div class="card">
+            <span class="pill pill-purple">Лабораторная 2</span>
+            <h4>Добавить новый gRPC-метод и маршрут</h4>
+            <p class="muted">
+              Попробуй самостоятельно спроектировать маршрут <code>GET /orders</code> (история заказов покупателя с курсорной пагинацией):
+              1) опиши RPC в <code>order_customer.proto</code>, 2) реализуй ReadOnly-запрос в <code>Order</code> через <code>OrderReadOnlyDataSource</code>,
+              3) подключи оба префикса <code>/api/web/v1/orders</code> и <code>/api/ios/v1/orders</code> в <code>Storefront</code> и покрой тестами.
+            </p>
+          </div>
+        </div>
+
+        <h2 id="quiz">4. Интерактивный квиз по архитектуре ProductsFlow (10 вопросов)</h2>
+        <p class="muted">Проверь, насколько глубоко ты усвоил теорию и реальные инженерные решения проекта. Выбери ответ — сразу появится разбор.</p>
+        <div class="callout" id="quizScore" style="font-weight:700;">Результат: ответь на вопросы ниже (0 из 10)</div>
+
+        <div class="quiz-q">
+          <strong>1. Почему в <code>CheckoutCommandHandler</code> запрос цен в <code>Catalog</code> выполняется строго между двумя короткими транзакциями БД?</strong>
+          <div class="quiz-options">
+            <button type="button" class="quiz-opt" data-correct="false">Потому что EF Core не поддерживает HTTP-запросы внутри транзакции.</button>
+            <button type="button" class="quiz-opt" data-correct="true">Чтобы не удерживать соединения пула PostgreSQL и блокировки <code>FOR UPDATE</code> на время сетевого I/O.</button>
+            <button type="button" class="quiz-opt" data-correct="false">Чтобы обойти проверку <code>cart_version</code>.</button>
+          </div>
+          <div class="quiz-explain"><strong>Верно:</strong> удержание транзакции БД на время сетевого вызова (50–300 мс) под высоким RPS мгновенно исчерпывает пул соединений БД и создаёт очереди блокировок. 3-фазная схема держит БД занятой лишь 2–3 мс.</div>
+        </div>
+
+        <div class="quiz-q">
+          <strong>2. Что произойдёт в <code>Storefront</code> при полном отказе Redis?</strong>
+          <div class="quiz-options">
+            <button type="button" class="quiz-opt" data-correct="false">Упадут все маршруты — и Web, и iOS, и каталог; Kubernetes убьёт под по <code>/health/ready</code>.</button>
+            <button type="button" class="quiz-opt" data-correct="true">Web-сессии вернут <code>503</code>, публичный каталог продолжит работать (fail-open), а iOS продолжит полностью работать по Bearer JWT.</button>
+            <button type="button" class="quiz-opt" data-correct="false">Storefront начнёт хранить Web-сессии в cookie в открытом виде.</button>
+          </div>
+          <div class="quiz-explain"><strong>Верно:</strong> изоляция каналов — ключевое требование <code>bff-spec.md</code>. Публичный кэш работает fail-open, iOS проверяет JWT локально по JWKS без Redis, а <code>/health/ready</code> отдаёт статус <code>degraded</code> с HTTP 200, не выводя под из ротации.</div>
+        </div>
+
+        <div class="quiz-q">
+          <strong>3. Зачем в <code>ProductsFlow</code> нужны <code>FOR UPDATE SKIP LOCKED</code> (PostgreSQL) и <code>WITH (UPDLOCK, READPAST)</code> (MS SQL)?</strong>
+          <div class="quiz-options">
+            <button type="button" class="quiz-opt" data-correct="true">Чтобы несколько реплик воркеров (Outbox, Retention, Telegram Webhook) разбирали очереди параллельно без взаимных блокировок и дублей.</button>
+            <button type="button" class="quiz-opt" data-correct="false">Чтобы ускорить миграции схемы DDL.</button>
+            <button type="button" class="quiz-opt" data-correct="false">Чтобы отключить транзакции в базе данных.</button>
+          </div>
+          <div class="quiz-explain"><strong>Верно:</strong> <code>SKIP LOCKED</code> / <code>READPAST</code> пропускают строки, уже захваченные другой репликой воркера, обеспечивая линейное горизонтальное масштабирование.</div>
+        </div>
+
+        <div class="quiz-q">
+          <strong>4. Зачем <code>UseForwardedHeaders()</code> обязан вызываться строго ДО <code>UseRateLimiter()</code>?</strong>
+          <div class="quiz-options">
+            <button type="button" class="quiz-opt" data-correct="false">Иначе не работает Swagger.</button>
+            <button type="button" class="quiz-opt" data-correct="true">Иначе Rate Limiter увидит IP-адрес NGINX Ingress вместо реального IP клиента, и один пользователь исчерпает лимит для всех.</button>
+            <button type="button" class="quiz-opt" data-correct="false">Иначе не будет сжиматься ответ Brotli.</button>
+          </div>
+          <div class="quiz-explain"><strong>Верно:</strong> <code>ForwardedHeaders</code> восстанавливает реальный <code>RemoteIpAddress</code> из доверенных прокси (с проверкой <code>KnownProxyNetworks</code> и <code>ForwardLimit</code> против спуфинга), после чего Rate Limiter корректно партиционирует квоты по клиентам.</div>
+        </div>
+
+        <div class="quiz-q">
+          <strong>5. Что делает <code>BffGrpcErrorTranslator</code>, если внутренний gRPC-сервис вернул неизвестную пару <code>(domain, reason)</code>?</strong>
+          <div class="quiz-options">
+            <button type="button" class="quiz-opt" data-correct="false">Пробрасывает исходный текст сообщения <code>Status.Detail</code> прямо в браузер.</button>
+            <button type="button" class="quiz-opt" data-correct="true">Возвращает безопасный <code>502 bad_gateway</code> без утечки внутренних деталей апстрима.</button>
+            <button type="button" class="quiz-opt" data-correct="false">Возвращает <code>200 OK</code> с пустым телом.</button>
+          </div>
+          <div class="quiz-explain"><strong>Верно:</strong> публичный периметр использует белый список пар <code>(domain, reason)</code>. Всё неизвестное закрывается <code>502 bad_gateway</code> — внутренние имена таблиц и трассировки никогда не утекают наружу.</div>
+        </div>
+
+        <div class="quiz-q">
+          <strong>6. Почему через 8 дней после успешного checkout повторный <code>POST /orders/checkout</code> с тем же ключом возвращает <code>409 idempotency_key_expired</code>, а <code>GET /orders/checkout-result</code> продолжает возвращать <code>200 OK</code>?</strong>
+          <div class="quiz-options">
+            <button type="button" class="quiz-opt" data-correct="true">Потому что 7-дневный pruner компактизирует <code>request_fingerprint_v2</code> (закрывая POST replay), но сохраняет лёгкую привязку <code>(user_id, key_uuid) → order_id</code> на 90 суток для recovery.</button>
+            <button type="button" class="quiz-opt" data-correct="false">Потому что <code>GET</code> читает данные из кэша браузера.</button>
+            <button type="button" class="quiz-opt" data-correct="false">Это баг синхронизации часов.</button>
+          </div>
+          <div class="quiz-explain"><strong>Верно:</strong> двухступенчатый <code>PostgresOrderIdempotencyRetentionPruner</code> разделяет короткое окно повторного POST (7 дней) и длинное окно безопасного восстановления результата (90 дней).</div>
+        </div>
+
+        <div class="quiz-q">
+          <strong>7. Для чего в <code>Storefront</code> и <code>Order.CatalogClient</code> применяется Keycloak Standard Token Exchange V2?</strong>
+          <div class="quiz-options">
+            <button type="button" class="quiz-opt" data-correct="false">Чтобы увеличить срок жизни токена до 30 дней.</button>
+            <button type="button" class="quiz-opt" data-correct="true">Чтобы изолировать аудитории (<code>productsflow-bff → order-api → catalog-checkout</code>) и предотвратить атаку Confused Deputy.</button>
+            <button type="button" class="quiz-opt" data-correct="false">Чтобы отказаться от HTTPS.</button>
+          </div>
+          <div class="quiz-explain"><strong>Верно:</strong> каждый сервис принимает только токены со своей узкой аудиторией <code>aud</code>. Single-Flight кэш по <code>SHA-256(subject_token)</code> исключает лишнюю нагрузку на Keycloak.</div>
+        </div>
+
+        <div class="quiz-q">
+          <strong>8. Почему в <code>Storefront</code> автоматический 1 повтор (Retry) ограничен 5% бюджетом и запрещён на мутациях?</strong>
+          <div class="quiz-options">
+            <button type="button" class="quiz-opt" data-correct="true">Чтобы избежать Retry Storm на деградирующем апстриме и исключить побочные эффекты неидемпотентных/тяжёлых записей.</button>
+            <button type="button" class="quiz-opt" data-correct="false">Потому что gRPC не поддерживает повторы на POST-запросах.</button>
+            <button type="button" class="quiz-opt" data-correct="false">Чтобы сэкономить оперативную память в браузере.</button>
+          </div>
+          <div class="quiz-explain"><strong>Верно:</strong> без retry budget массовые повторы умножают нагрузку на падающий сервис. На checkout повтором управляет клиент с явным <code>Idempotency-Key</code>.</div>
+        </div>
+
+        <div class="quiz-q">
+          <strong>9. Что означает переменная окружения <code>DOTNET_GCHeapHardLimitPercent=0x4B</code> в контейнерах ProductsFlow?</strong>
+          <div class="quiz-options">
+            <button type="button" class="quiz-opt" data-correct="false">Выключает сборщик мусора.</button>
+            <button type="button" class="quiz-opt" data-correct="true">Ограничивает управляемую кучу .NET 75% (<code>0x4B</code> в hex) от лимита памяти cgroup, оставляя 25% под нативную память и защиту от OOMKill.</button>
+            <button type="button" class="quiz-opt" data-correct="false">Задаёт максимальный размер HTTP-запроса 4B.</button>
+          </div>
+          <div class="quiz-explain"><strong>Верно:</strong> в .NET переменные <code>DOTNET_GCHeapHardLimitPercent</code> задаются в шестнадцатеричном формате (`0x4B` = 75%). В паре с DATAS (`DOTNET_GCDynamicAdaptationMode=1`) это защищает поды от OOMKill.</div>
+        </div>
+
+        <div class="quiz-q">
+          <strong>10. Зачем в <code>Identity</code> используется PostgreSQL <code>LISTEN/NOTIFY</code> вместе с кэшем <code>CatalogIdentityResolutionCache</code>?</strong>
+          <div class="quiz-options">
+            <button type="button" class="quiz-opt" data-correct="true">Чтобы при смене роли или деактивации пользователя все реплики подов мгновенно сбросили кэш, не дожидаясь истечения TTL.</button>
+            <button type="button" class="quiz-opt" data-correct="false">Чтобы заменить Apache Kafka для саги заказов.</button>
+            <button type="button" class="quiz-opt" data-correct="false">Чтобы рассылать уведомления в Telegram.</button>
+          </div>
+          <div class="quiz-explain"><strong>Верно:</strong> локальный in-memory кэш даёт микросекундную задержку на чтениях, а <code>LISTEN/NOTIFY</code> обеспечивает практически мгновенную кросс-под инвалидацию прав и статуса пользователя.</div>
+        </div>
+
+        <div class="chapter-footer">
+          <a class="btn" href="observability-devops.html">← Глава 7: Observability, Docker, Helm и CI</a>
+          <a class="btn btn-primary" href="index.html">Вернуться на главную ↺</a>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

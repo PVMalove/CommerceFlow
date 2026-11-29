@@ -3,7 +3,9 @@
 Этот файл — корневая шпаргалка по правилам, структуре и инженерным стандартам всей серверной части **ProductsFlow** (микросервисы `Catalog`, `Identity`, `Inventory`, `Order`, `Payment`, `Support` и общие библиотеки `libs/`).
 
 > Сквозной интерактивный справочник с разбором внутренностей .NET (стек, куча, GC, JIT, многопоточность):
-> [`_learning-catalog-dotnet/handbook.html`](../_learning-catalog-dotnet/handbook.html).
+> [`_learning-catalog-dotnet/handbook.html`](../_learning-catalog-dotnet/handbook.html).  
+> Учебный GitHub Pages сайт (`github.io`) по всей архитектуре и highload-практике ProductsFlow:
+> [`site/index.html`](../site/index.html) (автодеплой через [`.github/workflows/pages.yml`](../.github/workflows/pages.yml)).
 
 ---
 
