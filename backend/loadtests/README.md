@@ -7,6 +7,7 @@
 
 | Файл | Сервис | Что проверяет |
 | :--- | :--- | :--- |
+| `storefront.js` | Storefront (BFF) | Сквозной сценарий витрины: каталог, поиск, корзина, профиль, checkout (P95/P99 SLO) |
 | `catalog.js` | Catalog | Витрина (keyset) P99 < 100ms, поиск (Redis Single-Flight) P99 < 200ms |
 | `identity.js` | Identity | `GET /api/v1/users/me` (кэш 30с) P99 < 100ms |
 | `order.js` | Order | Корзина P99 < 100ms, идемпотентный checkout P99 < 500ms, успех > 99.5% |
@@ -26,3 +27,7 @@ k6 run -e BASE_URL=http://localhost:8080 -e LOAD_PROFILE=smoke -e BEARER_TOKEN=<
 
 В `Jenkinsfile` каждого сервиса стадия включается параметром `RUN_LOAD_TESTS` (по умолчанию выключена):
 нужны `k6` на агенте, `LOAD_BASE_URL` целевого стенда и credentials `productsflow-loadtest-token`.
+
+## Отчёты прогонов
+
+- [LOADTEST_REPORT.md](LOADTEST_REPORT.md) — сводная статистика 5-минутного (20 VUs) и 2-минутного (25 VUs) прогонов `storefront.js`, серверная телеметрия Prometheus/LGTM и инженерные выводы по готовности к highload.
