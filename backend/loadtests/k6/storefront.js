@@ -7,7 +7,7 @@
 // - checkout: p95 < 350ms, p99 < 700ms
 import http from 'k6/http';
 import { check, sleep } from 'k6';
-import { BASE_URL, authHeaders, profile } from '../lib/common.js';
+import { BASE_URL, authHeaders, profile } from './lib/common.js';
 
 const p = profile();
 

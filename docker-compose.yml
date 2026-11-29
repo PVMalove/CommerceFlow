@@ -1,16 +1,10 @@
 # ==============================================================================
-# ProductsFlow — Главный корневой Docker Compose (Compose Spec `include`)
-#
-# Примеры запуска (или используйте `make help`):
-#   docker compose up -d                                        # Только инфраструктура
-#   docker compose --profile apis up -d                         # Инфраструктура + миграции + 6 API
-#   docker compose --profile workers --profile obs up -d        # Полная платформа + Observability
-#   docker compose --profile workers --profile voice up -d      # + Support Whisper & VoiceWorker
+# ProductsFlow — Точка входа по умолчанию (делегирует в DEV окружение)
+# Для явного выбора стенда используйте:
+#   docker-compose.dev.yml   (make dev-up)
+#   docker-compose.test.yml  (make test-up / make test-load)
+#   docker-compose.prod.yml  (make prod-migrate / make prod-up)
 # ==============================================================================
 
-name: ${COMPOSE_PROJECT_NAME:-productsflow}
-
 include:
-  - docker-compose.infra.yml
-  - docker-compose.services.yml
-  - docker-compose.observability.yml
+  - docker-compose.dev.yml

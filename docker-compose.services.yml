@@ -3,9 +3,10 @@
 # Payment намеренно исключён (на паузе).
 #
 # Профили:
-#   apis    — Migrators + 6 API-хостов (Storefront, Identity, Catalog, Order, Inventory, Support + Web)
-#   workers — Все изолированные фоновые воркеры (Outbox, Saga, ReadModel, Search, Owner, Keycloak, Ticket, Telegram)
-#   voice   — Support Whisper + Support VoiceWorker (опционально, скачивает модель Whisper)
+#   migrate — Одноразовые миграторы БД (запускаются через `run --rm`, удаляются сразу после работы!)
+#   apis    — 6 API-хостов (Storefront, Identity, Catalog, Order, Inventory, Support + Web)
+#   workers — 6 API + все изолированные фоновые воркеры (Outbox, Saga, ReadModel, Search, Owner, Keycloak, Ticket, Telegram)
+#   voice   — Support Whisper + Support VoiceWorker
 # ==============================================================================
 
 x-dotnet-runtime: &dotnet-runtime
@@ -16,10 +17,14 @@ x-dotnet-runtime: &dotnet-runtime
   Observability__PrometheusEnabled: "true"
   OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
   OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+  SSL_CERT_FILE: /etc/ssl/certs/productsflow-keycloak.crt
+
+x-keycloak-ca: &keycloak-ca
+  - ./infra/keycloak/certs/keycloak.crt:/etc/ssl/certs/productsflow-keycloak.crt:ro
 
 networks:
   productsflow-net:
-    name: productsflow-net
+    name: ${NETWORK_NAME:-productsflow-net}
     driver: bridge
 
 services:
@@ -27,16 +32,13 @@ services:
   # 1. IDENTITY (Migrator + API + OutboxWorker + KeycloakWorker)
   # ============================================================================
   identity-migrator:
-    profiles: [apis, workers]
-    image: productsflow/identity-migrator:${IMAGE_TAG:-local}
+    profiles: [migrate]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}identity-migrator:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: services/Identity/Dockerfile
       target: migrator
     command: ["--migrate"]
-    depends_on:
-      postgres:
-        condition: service_healthy
     environment:
       DOTNET_gcServer: "0"
       DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
@@ -47,17 +49,17 @@ services:
 
   identity-api:
     profiles: [apis, workers]
-    image: productsflow/identity-api:${IMAGE_TAG:-local}
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}identity-api:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: services/Identity/Dockerfile
       target: api
     restart: unless-stopped
     depends_on:
-      identity-migrator:
-        condition: service_completed_successfully
-      keycloak-init:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
     ports:
       - "127.0.0.1:${IDENTITY_HTTP_PORT:-5001}:8080"
     environment:
@@ -66,25 +68,26 @@ services:
       IdentityApi__HttpPort: "8080"
       IdentityApi__GrpcPort: "8081"
       ConnectionStrings__Identity: Host=postgres;Port=5432;Database=identity;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
-      Keycloak__Authority: http://keycloak:8080/realms/${KEYCLOAK_REALM:-productsflow}
+      Keycloak__Authority: https://keycloak:8443/realms/${KEYCLOAK_REALM:-productsflow}
       Keycloak__IdentityAudience: identity-api
       Keycloak__ProfileAudience: identity-profile
       Keycloak__CatalogAudience: catalog-api
       Keycloak__SupportAudience: support-api
+    volumes: *keycloak-ca
     networks:
       - productsflow-net
 
   identity-outbox-worker:
     profiles: [workers]
-    image: productsflow/identity-outbox-worker:${IMAGE_TAG:-local}
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}identity-outbox-worker:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: services/Identity/Dockerfile
       target: outbox-worker
     restart: unless-stopped
     depends_on:
-      identity-migrator:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
       rabbitmq:
         condition: service_healthy
     environment:
@@ -101,24 +104,25 @@ services:
 
   identity-keycloak-worker:
     profiles: [workers]
-    image: productsflow/identity-keycloak-worker:${IMAGE_TAG:-local}
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}identity-keycloak-worker:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: services/Identity/Dockerfile
       target: keycloak-worker
     restart: unless-stopped
     depends_on:
-      identity-migrator:
-        condition: service_completed_successfully
-      keycloak-init:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
     environment:
       <<: *dotnet-runtime
       DOTNET_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
       ConnectionStrings__Identity: Host=postgres;Port=5432;Database=identity;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
-      Keycloak__Authority: http://keycloak:8080/realms/${KEYCLOAK_REALM:-productsflow}
+      Keycloak__Authority: https://keycloak:8443/realms/${KEYCLOAK_REALM:-productsflow}
       Keycloak__RevocationClientId: identity-revocation
       Keycloak__RevocationClientSecret: ${KEYCLOAK_REVOCATION_CLIENT_SECRET}
+    volumes: *keycloak-ca
     networks:
       - productsflow-net
 
@@ -126,22 +130,13 @@ services:
   # 2. CATALOG (Migrator + API + Owner + Outbox + Search + ReadModel)
   # ============================================================================
   catalog-migrator:
-    profiles: [apis, workers]
-    image: productsflow/catalog-migrator:${IMAGE_TAG:-local}
+    profiles: [migrate]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}catalog-migrator:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: services/Catalog/Dockerfile
       target: migrator
     command: ["--migrate"]
-    depends_on:
-      mssql-init:
-        condition: service_completed_successfully
-      postgres:
-        condition: service_healthy
-      opensearch:
-        condition: service_healthy
-      minio-init:
-        condition: service_completed_successfully
     environment:
       DOTNET_gcServer: "0"
       DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
@@ -160,27 +155,33 @@ services:
 
   catalog-api:
     profiles: [apis, workers]
-    image: productsflow/catalog-api:${IMAGE_TAG:-local}
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}catalog-api:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: services/Catalog/Dockerfile
       target: api
     restart: unless-stopped
     depends_on:
-      catalog-migrator:
-        condition: service_completed_successfully
+      mssql:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      opensearch:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
       redis:
         condition: service_healthy
-      keycloak-init:
-        condition: service_completed_successfully
+      keycloak:
+        condition: service_healthy
     ports:
       - "127.0.0.1:${CATALOG_HTTP_PORT:-5002}:8080"
     environment:
       <<: *dotnet-runtime
       ASPNETCORE_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
-      Identity__BaseAddress: http://identity-api:8080
+      Identity__BaseAddress: https://identity-api:8443
       CatalogApi__AllowLegacyIdentityTokens: "false"
-      Keycloak__Authority: http://keycloak:8080/realms/${KEYCLOAK_REALM:-productsflow}
+      Keycloak__Authority: https://keycloak:8443/realms/${KEYCLOAK_REALM:-productsflow}
       Keycloak__CatalogClientSecret: ${KEYCLOAK_CATALOG_CLIENT_SECRET}
       CatalogSqlServer__ConnectionString: Server=mssql,1433;Database=${MSSQL_CATALOG_DB:-ProductsFlowCatalog};User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True;Encrypt=False
       CatalogReadModelPostgres__ConnectionString: Host=postgres;Port=5432;Database=catalog_read;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
@@ -193,20 +194,21 @@ services:
       CatalogStorage__BucketName: ${CATALOG_S3_BUCKET:-product-chunks}
       CatalogStorage__AccessKey: ${MINIO_ROOT_USER:-productsflow}
       CatalogStorage__SecretKey: ${MINIO_ROOT_PASSWORD}
+    volumes: *keycloak-ca
     networks:
       - productsflow-net
 
   catalog-owner-worker:
     profiles: [workers]
-    image: productsflow/catalog-owner-worker:${IMAGE_TAG:-local}
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}catalog-owner-worker:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: services/Catalog/Dockerfile
       target: owner-worker
     restart: unless-stopped
     depends_on:
-      catalog-migrator:
-        condition: service_completed_successfully
+      mssql:
+        condition: service_healthy
       rabbitmq:
         condition: service_healthy
     environment:
@@ -221,15 +223,15 @@ services:
 
   catalog-outbox-worker:
     profiles: [workers]
-    image: productsflow/catalog-outbox-worker:${IMAGE_TAG:-local}
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}catalog-outbox-worker:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: services/Catalog/Dockerfile
       target: outbox-worker
     restart: unless-stopped
     depends_on:
-      catalog-migrator:
-        condition: service_completed_successfully
+      mssql:
+        condition: service_healthy
       rabbitmq:
         condition: service_healthy
     environment:
@@ -243,15 +245,15 @@ services:
 
   catalog-search-worker:
     profiles: [workers]
-    image: productsflow/catalog-search-worker:${IMAGE_TAG:-local}
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}catalog-search-worker:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: services/Catalog/Dockerfile
       target: search-worker
     restart: unless-stopped
     depends_on:
-      catalog-migrator:
-        condition: service_completed_successfully
+      mssql:
+        condition: service_healthy
       rabbitmq:
         condition: service_healthy
       opensearch:
@@ -269,15 +271,15 @@ services:
 
   catalog-readmodel-worker:
     profiles: [workers]
-    image: productsflow/catalog-readmodel-worker:${IMAGE_TAG:-local}
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}catalog-readmodel-worker:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: services/Catalog/Dockerfile
       target: readmodel-worker
     restart: unless-stopped
     depends_on:
-      catalog-migrator:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
       rabbitmq:
         condition: service_healthy
     environment:
@@ -293,16 +295,13 @@ services:
   # 3. ORDER (Migrator + API + OutboxWorker + SagaWorker)
   # ============================================================================
   order-migrator:
-    profiles: [apis, workers]
-    image: productsflow/order-migrator:${IMAGE_TAG:-local}
+    profiles: [migrate]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}order-migrator:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: services/Order/Dockerfile
       target: migrator
     command: ["--migrate"]
-    depends_on:
-      postgres:
-        condition: service_healthy
     environment:
       DOTNET_gcServer: "0"
       DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
@@ -314,19 +313,19 @@ services:
 
   order-api:
     profiles: [apis, workers]
-    image: productsflow/order-api:${IMAGE_TAG:-local}
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}order-api:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: services/Order/Dockerfile
       target: api
     restart: unless-stopped
     depends_on:
-      order-migrator:
-        condition: service_completed_successfully
-      kafka-init:
-        condition: service_completed_successfully
-      keycloak-init:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
     ports:
       - "127.0.0.1:${ORDER_HTTP_PORT:-5003}:8080"
     environment:
@@ -336,9 +335,9 @@ services:
       OrderApi__GrpcPort: "8081"
       OrderApi__AllowLegacyIdentityTokens: "false"
       OrderApi__AllowLoopbackHttp: "true"
-      Keycloak__Authority: http://keycloak:8080/realms/${KEYCLOAK_REALM:-productsflow}
+      Keycloak__Authority: https://keycloak:8443/realms/${KEYCLOAK_REALM:-productsflow}
       Keycloak__OrderAudience: order-api
-      Identity__BaseAddress: http://identity-api:8080
+      Identity__BaseAddress: https://identity-api:8443
       OrderPostgres__ConnectionString: Host=postgres;Port=5432;Database=orders;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
       OrderCatalogClient__BaseAddress: http://catalog-api:8080
       OrderCatalogClient__GrpcAddress: http://catalog-api:8081
@@ -346,22 +345,23 @@ services:
       OrderCatalogClient__TokenExchange__ClientSecret: ${KEYCLOAK_ORDER_CLIENT_SECRET}
       OrderKafka__BootstrapServers: kafka:9092
       OrderKafka__ClientId: order-api
+    volumes: *keycloak-ca
     networks:
       - productsflow-net
 
   order-outbox-worker:
     profiles: [workers]
-    image: productsflow/order-outbox-worker:${IMAGE_TAG:-local}
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}order-outbox-worker:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: services/Order/Dockerfile
       target: outbox-worker
     restart: unless-stopped
     depends_on:
-      order-migrator:
-        condition: service_completed_successfully
-      kafka-init:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
     environment:
       <<: *dotnet-runtime
       OrderPostgres__ConnectionString: Host=postgres;Port=5432;Database=orders;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
@@ -374,17 +374,17 @@ services:
 
   order-saga-worker:
     profiles: [workers]
-    image: productsflow/order-saga-worker:${IMAGE_TAG:-local}
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}order-saga-worker:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: services/Order/Dockerfile
       target: saga-worker
     restart: unless-stopped
     depends_on:
-      order-migrator:
-        condition: service_completed_successfully
-      kafka-init:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
       rabbitmq:
         condition: service_healthy
     environment:
@@ -404,18 +404,13 @@ services:
   # 4. INVENTORY (Migrator + API + OutboxWorker + SagaWorker + ReadModelWorker)
   # ============================================================================
   inventory-migrator:
-    profiles: [apis, workers]
-    image: productsflow/inventory-migrator:${IMAGE_TAG:-local}
+    profiles: [migrate]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}inventory-migrator:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: services/Inventory/Dockerfile
       target: migrator
     command: ["--migrate", "--bootstrap-readmodel"]
-    depends_on:
-      postgres:
-        condition: service_healthy
-      mongodb:
-        condition: service_healthy
     environment:
       DOTNET_gcServer: "0"
       DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
@@ -428,19 +423,21 @@ services:
 
   inventory-api:
     profiles: [apis, workers]
-    image: productsflow/inventory-api:${IMAGE_TAG:-local}
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}inventory-api:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: services/Inventory/Dockerfile
       target: api
     restart: unless-stopped
     depends_on:
-      inventory-migrator:
-        condition: service_completed_successfully
-      kafka-init:
-        condition: service_completed_successfully
-      keycloak-init:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
     ports:
       - "127.0.0.1:${INVENTORY_HTTP_PORT:-5004}:8080"
     environment:
@@ -448,29 +445,30 @@ services:
       ASPNETCORE_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
       InventoryApi__HttpPort: "8080"
       InventoryApi__AllowLoopbackHttp: "true"
-      Keycloak__Authority: http://keycloak:8080/realms/${KEYCLOAK_REALM:-productsflow}
+      Keycloak__Authority: https://keycloak:8443/realms/${KEYCLOAK_REALM:-productsflow}
       Keycloak__InventoryAudience: inventory-api
       InventoryPostgres__ConnectionString: Host=postgres;Port=5432;Database=inventory;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
       InventoryMongo__ConnectionString: mongodb://${MONGO_INITDB_ROOT_USERNAME:-productsflow}:${MONGO_INITDB_ROOT_PASSWORD}@mongodb:27017/?authSource=admin
       InventoryMongo__DatabaseName: ${INVENTORY_MONGO_DB:-productsflow_inventory_read}
       InventoryKafka__BootstrapServers: kafka:9092
       InventoryKafka__ClientId: inventory-api
+    volumes: *keycloak-ca
     networks:
       - productsflow-net
 
   inventory-outbox-worker:
     profiles: [workers]
-    image: productsflow/inventory-outbox-worker:${IMAGE_TAG:-local}
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}inventory-outbox-worker:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: services/Inventory/Dockerfile
       target: outbox-worker
     restart: unless-stopped
     depends_on:
-      inventory-migrator:
-        condition: service_completed_successfully
-      kafka-init:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
     environment:
       <<: *dotnet-runtime
       DOTNET_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
@@ -482,17 +480,17 @@ services:
 
   inventory-saga-worker:
     profiles: [workers]
-    image: productsflow/inventory-saga-worker:${IMAGE_TAG:-local}
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}inventory-saga-worker:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: services/Inventory/Dockerfile
       target: saga-worker
     restart: unless-stopped
     depends_on:
-      inventory-migrator:
-        condition: service_completed_successfully
-      kafka-init:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
       rabbitmq:
         condition: service_healthy
     environment:
@@ -509,17 +507,17 @@ services:
 
   inventory-readmodel-worker:
     profiles: [workers]
-    image: productsflow/inventory-readmodel-worker:${IMAGE_TAG:-local}
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}inventory-readmodel-worker:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: services/Inventory/Dockerfile
       target: readmodel-worker
     restart: unless-stopped
     depends_on:
-      inventory-migrator:
-        condition: service_completed_successfully
-      kafka-init:
-        condition: service_completed_successfully
+      mongodb:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
     environment:
       <<: *dotnet-runtime
       DOTNET_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
@@ -534,22 +532,21 @@ services:
   # 5. SUPPORT (Migrator + API + Web + Ticket + Telegram + [optional Voice])
   # ============================================================================
   support-migrator:
-    profiles: [apis, workers, voice]
-    image: productsflow/support-migrator:${IMAGE_TAG:-local}
+    profiles: [migrate]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}support-migrator:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: services/Support/Dockerfile
       target: migrator
     command: ["--migrate", "--prepare-audio"]
-    depends_on:
-      postgres:
-        condition: service_healthy
-      minio-init:
-        condition: service_completed_successfully
     environment:
       DOTNET_gcServer: "0"
       DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
       SupportPostgres__ConnectionString: Host=postgres;Port=5432;Database=support;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
+      Audio__Endpoint: http://minio:9000
+      Audio__AccessKey: ${MINIO_ROOT_USER:-productsflow}
+      Audio__SecretKey: ${MINIO_ROOT_PASSWORD}
+      Audio__Bucket: ${SUPPORT_S3_BUCKET:-support-audio}
       SupportAudio__Endpoint: http://minio:9000
       SupportAudio__AccessKey: ${MINIO_ROOT_USER:-productsflow}
       SupportAudio__SecretKey: ${MINIO_ROOT_PASSWORD}
@@ -560,21 +557,23 @@ services:
 
   support-api:
     profiles: [apis, workers]
-    image: productsflow/support-api:${IMAGE_TAG:-local}
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}support-api:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: services/Support/Dockerfile
       target: api
     restart: unless-stopped
     depends_on:
-      support-migrator:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
       rabbitmq:
         condition: service_healthy
       redis:
         condition: service_healthy
-      keycloak-init:
-        condition: service_completed_successfully
+      minio:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
     ports:
       - "127.0.0.1:${SUPPORT_HTTP_PORT:-5005}:8080"
     environment:
@@ -582,8 +581,8 @@ services:
       ASPNETCORE_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
       Support__PublicOrigin: ${SUPPORT_PUBLIC_ORIGIN:-http://localhost:5006}
       Support__TelegramWebhookSecret: ${SUPPORT_TELEGRAM_WEBHOOK_SECRET:-}
-      Identity__BaseAddress: http://identity-api:8080
-      Keycloak__Authority: http://keycloak:8080/realms/${KEYCLOAK_REALM:-productsflow}
+      Identity__BaseAddress: https://identity-api:8443
+      Keycloak__Authority: https://keycloak:8443/realms/${KEYCLOAK_REALM:-productsflow}
       Keycloak__SupportAudience: support-api
       Keycloak__IdentityAudience: identity-api
       Keycloak__ProfileAudience: identity-profile
@@ -598,7 +597,9 @@ services:
       Audio__Endpoint: http://minio:9000
       Audio__AccessKey: ${MINIO_ROOT_USER:-productsflow}
       Audio__SecretKey: ${MINIO_ROOT_PASSWORD}
+      Audio__Bucket: ${SUPPORT_S3_BUCKET:-support-audio}
       SupportAudio__BucketName: ${SUPPORT_S3_BUCKET:-support-audio}
+    volumes: *keycloak-ca
     networks:
       productsflow-net:
         aliases:
@@ -606,15 +607,15 @@ services:
 
   support-ticket-worker:
     profiles: [workers]
-    image: productsflow/support-ticket-worker:${IMAGE_TAG:-local}
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}support-ticket-worker:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: services/Support/Dockerfile
       target: ticket-worker
     restart: unless-stopped
     depends_on:
-      support-migrator:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
       rabbitmq:
         condition: service_healthy
       redis:
@@ -633,15 +634,15 @@ services:
 
   support-telegram-worker:
     profiles: [workers]
-    image: productsflow/support-telegram-worker:${IMAGE_TAG:-local}
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}support-telegram-worker:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: services/Support/Dockerfile
       target: telegram-worker
     restart: unless-stopped
     depends_on:
-      support-migrator:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
     environment:
       <<: *dotnet-runtime
       DOTNET_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
@@ -653,7 +654,7 @@ services:
 
   support-whisper:
     profiles: [voice]
-    image: productsflow/support-whisper:${IMAGE_TAG:-local}
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}support-whisper:${IMAGE_TAG:-local}
     build:
       context: ./backend/services/Support/src/ProductsFlow.Support.Whisper
     restart: unless-stopped
@@ -671,15 +672,15 @@ services:
 
   support-voice-worker:
     profiles: [voice]
-    image: productsflow/support-voice-worker:${IMAGE_TAG:-local}
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}support-voice-worker:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: services/Support/Dockerfile
       target: voice-worker
     restart: unless-stopped
     depends_on:
-      support-migrator:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
       redis:
         condition: service_healthy
       support-whisper:
@@ -690,6 +691,10 @@ services:
       SupportPostgres__ConnectionString: Host=postgres;Port=5432;Database=support;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
       SupportRedis__ConnectionString: redis:6379,password=${REDIS_PASSWORD},abortConnect=false
       SupportRedis__VoiceStreamKey: support:voice:jobs
+      Audio__Endpoint: http://minio:9000
+      Audio__AccessKey: ${MINIO_ROOT_USER:-productsflow}
+      Audio__SecretKey: ${MINIO_ROOT_PASSWORD}
+      Audio__Bucket: ${SUPPORT_S3_BUCKET:-support-audio}
       SupportAudio__Endpoint: http://minio:9000
       SupportAudio__AccessKey: ${MINIO_ROOT_USER:-productsflow}
       SupportAudio__SecretKey: ${MINIO_ROOT_PASSWORD}
@@ -700,7 +705,7 @@ services:
 
   support-web:
     profiles: [apis, workers]
-    image: productsflow/support-web:${IMAGE_TAG:-local}
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}support-web:${IMAGE_TAG:-local}
     build:
       context: ./backend/services/Support/web
     restart: unless-stopped
@@ -717,7 +722,7 @@ services:
   # ============================================================================
   storefront-api:
     profiles: [apis, workers]
-    image: productsflow/storefront-api:${IMAGE_TAG:-local}
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}storefront-api:${IMAGE_TAG:-local}
     build:
       context: ./backend
       dockerfile: services/Storefront/Dockerfile
@@ -726,8 +731,8 @@ services:
     depends_on:
       redis:
         condition: service_healthy
-      keycloak-init:
-        condition: service_completed_successfully
+      keycloak:
+        condition: service_healthy
       identity-api:
         condition: service_started
       catalog-api:
@@ -741,11 +746,11 @@ services:
       ASPNETCORE_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
       BffApi__HttpPort: "8080"
       Bff__EnableCartEnrichment: "true"
-      Bff__DefaultTenantId: default
+      Bff__DefaultTenantId: ${STOREFRONT_DEFAULT_TENANT_ID:-11111111-1111-1111-1111-111111111111}
       BffGrpc__CatalogAddress: http://catalog-api:8081
       BffGrpc__OrderAddress: http://order-api:8081
       BffGrpc__IdentityAddress: http://identity-api:8081
-      BffKeycloak__Authority: http://keycloak:8080/realms/${KEYCLOAK_REALM:-productsflow}
+      BffKeycloak__Authority: https://keycloak:8443/realms/${KEYCLOAK_REALM:-productsflow}
       BffKeycloak__PublicAuthority: http://localhost:${KEYCLOAK_PORT:-8180}/realms/${KEYCLOAK_REALM:-productsflow}
       BffKeycloak__WebRedirectUri: ${STOREFRONT_WEB_REDIRECT_URI:-http://localhost:8080/api/web/v1/auth/callback}
       BffApi__AllowedWebOrigins__0: ${STOREFRONT_PUBLIC_ORIGIN:-http://localhost:8080}
@@ -753,6 +758,7 @@ services:
       BffRedis__SessionEncryptionKey: ${STOREFRONT_SESSION_ENCRYPTION_KEY}
       BffKeycloak__WebClientSecret: ${KEYCLOAK_WEB_CLIENT_SECRET}
       BffKeycloak__BffClientSecret: ${KEYCLOAK_BFF_CLIENT_SECRET}
+    volumes: *keycloak-ca
     networks:
       - productsflow-net
 

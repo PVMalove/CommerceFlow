@@ -1,0 +1,16 @@
+# ==============================================================================
+# ProductsFlow — DEV окружение (локальная разработка)
+# Инфраструктура + 6 сервисов + LGTM (Loki, Tempo, Prometheus, Grafana).
+# Одноразовые init/migrator контейнеры запускаются через `scripts/compose-bootstrap.sh`
+# (`docker compose run --rm`) и автоматически удаляются сразу после завершения!
+#
+# Запуск: make dev-up  (или make dev-up-apis)
+# ==============================================================================
+
+name: ${COMPOSE_PROJECT_NAME:-productsflow-dev}
+
+include:
+  - docker-compose.infra.yml
+  - docker-compose.services.yml
+  - docker-compose.observability.yml
+  - docker-compose.ci.yml

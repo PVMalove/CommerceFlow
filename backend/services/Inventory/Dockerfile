@@ -13,6 +13,7 @@ WORKDIR /src
 
 COPY global.json Directory.Build.props Directory.Packages.props ./
 
+COPY libs/ProductsFlow.Contracts.Grpc/ProductsFlow.Contracts.Grpc.csproj libs/ProductsFlow.Contracts.Grpc/
 COPY libs/ProductsFlow.Kernel.Domain/ProductsFlow.Kernel.Domain.csproj libs/ProductsFlow.Kernel.Domain/
 COPY libs/ProductsFlow.Kernel.Platform/ProductsFlow.Kernel.Platform.csproj libs/ProductsFlow.Kernel.Platform/
 COPY libs/ProductsFlow.Messaging.Kafka/ProductsFlow.Messaging.Kafka.csproj libs/ProductsFlow.Messaging.Kafka/

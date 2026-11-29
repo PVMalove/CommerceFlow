@@ -46,8 +46,9 @@ RUN dotnet restore services/Order/src/Hosts/ProductsFlow.Order.Host.Api/Products
  && dotnet restore services/Order/src/Hosts/ProductsFlow.Order.Host.SagaWorker/ProductsFlow.Order.Host.SagaWorker.csproj \
  && dotnet restore services/Order/src/Hosts/ProductsFlow.Order.Host.OutboxWorker/ProductsFlow.Order.Host.OutboxWorker.csproj
 
-# Копируем исходный код библиотек и сервиса Order
+# Копируем исходный код библиотек, контрактов Catalog и сервиса Order
 COPY libs/ libs/
+COPY services/Catalog/src/Core/ProductsFlow.Catalog.Contracts/ services/Catalog/src/Core/ProductsFlow.Catalog.Contracts/
 COPY services/Order/src/ services/Order/src/
 
 # ==============================================================================

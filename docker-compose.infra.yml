@@ -5,7 +5,7 @@
 
 networks:
   productsflow-net:
-    name: productsflow-net
+    name: ${NETWORK_NAME:-productsflow-net}
     driver: bridge
 
 services:
@@ -57,6 +57,7 @@ services:
       - productsflow-net
 
   mssql-init:
+    profiles: [init]
     image: mcr.microsoft.com/mssql/server:2022-latest
     depends_on:
       mssql:
@@ -172,6 +173,7 @@ services:
       - productsflow-net
 
   kafka-init:
+    profiles: [init]
     image: apache/kafka:3.9.0
     depends_on:
       kafka:
@@ -235,10 +237,12 @@ services:
       - productsflow-net
 
   # ----------------------------------------------------------------------------
-  # MinIO S3 (Изображения Catalog + Аудиофайлы Support)
+  # MinIO S3 (Изображения Catalog + Аудиофайлы Support, сборка из исходников)
   # ----------------------------------------------------------------------------
   minio:
-    image: minio/minio:latest
+    image: productsflow/minio:${IMAGE_TAG:-local}
+    build:
+      context: ./backend/services/Support/infra/minio
     restart: unless-stopped
     command: server /data --console-address ":9001"
     environment:
@@ -250,7 +254,7 @@ services:
     volumes:
       - minio_data:/data
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /minio/health/live HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 && grep -q '200 OK' <&3"]
       interval: 5s
       timeout: 3s
       retries: 15
@@ -258,21 +262,24 @@ services:
       - productsflow-net
 
   minio-init:
-    image: minio/mc:latest
+    profiles: [init]
+    image: amazon/aws-cli:latest
     depends_on:
       minio:
         condition: service_healthy
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-productsflow}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-productsflow}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
+      AWS_DEFAULT_REGION: us-east-1
       CATALOG_S3_BUCKET: ${CATALOG_S3_BUCKET:-product-chunks}
       SUPPORT_S3_BUCKET: ${SUPPORT_S3_BUCKET:-support-audio}
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
-        mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"
-        mc mb --ignore-existing "local/$$CATALOG_S3_BUCKET"
-        mc mb --ignore-existing "local/$$SUPPORT_S3_BUCKET"
+        for bucket in "$$CATALOG_S3_BUCKET" "$$SUPPORT_S3_BUCKET"; do
+          aws --endpoint-url http://minio:9000 s3api head-bucket --bucket "$$bucket" 2>/dev/null \
+            || aws --endpoint-url http://minio:9000 s3 mb "s3://$$bucket"
+        done
         echo "MinIO buckets ready: $$CATALOG_S3_BUCKET, $$SUPPORT_S3_BUCKET"
     restart: "no"
     networks:
@@ -284,7 +291,7 @@ services:
   keycloak:
     image: quay.io/keycloak/keycloak:26.1
     restart: unless-stopped
-    command: ["start-dev", "--import-realm", "--features=token-exchange-standard"]
+    command: ["start-dev", "--import-realm", "--features=token-exchange"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -297,12 +304,17 @@ services:
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Set KEYCLOAK_ADMIN_PASSWORD in .env}
       KC_HEALTH_ENABLED: "true"
       KC_HTTP_ENABLED: "true"
+      KC_HTTP_MANAGEMENT_SCHEME: http
+      KC_HTTPS_CERTIFICATE_FILE: /opt/keycloak/certs/keycloak.crt
+      KC_HTTPS_CERTIFICATE_KEY_FILE: /opt/keycloak/certs/keycloak.key
     ports:
       - "127.0.0.1:${KEYCLOAK_PORT:-8180}:8080"
+      - "127.0.0.1:${KEYCLOAK_HTTPS_PORT:-8443}:8443"
     volumes:
       - ./backend/services/Identity/keycloak/productsflow-realm.json:/opt/keycloak/data/import/productsflow-realm.json:ro
+      - ./infra/keycloak/certs:/opt/keycloak/certs:ro
     healthcheck:
-      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && echo -e 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 && grep -q 'UP' <&3"]
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /realms/master/.well-known/openid-configuration HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 && grep -q '200 OK' <&3"]
       interval: 10s
       timeout: 5s
       retries: 25
@@ -311,6 +323,7 @@ services:
       - productsflow-net
 
   keycloak-init:
+    profiles: [init]
     image: quay.io/keycloak/keycloak:26.1
     depends_on:
       keycloak:
