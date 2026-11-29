@@ -42,7 +42,7 @@ services:
     environment:
       DOTNET_gcServer: "0"
       DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
-      ConnectionStrings__Identity: Host=postgres;Port=5432;Database=identity;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
+      ConnectionStrings__Identity: Host=identity-db;Port=5432;Database=identity;Username=${IDENTITY_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${IDENTITY_DB_PASSWORD:-${POSTGRES_PASSWORD}}
     restart: "no"
     networks:
       - productsflow-net
@@ -56,7 +56,7 @@ services:
       target: api
     restart: unless-stopped
     depends_on:
-      postgres:
+      identity-db:
         condition: service_healthy
       keycloak:
         condition: service_healthy
@@ -67,7 +67,7 @@ services:
       ASPNETCORE_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
       IdentityApi__HttpPort: "8080"
       IdentityApi__GrpcPort: "8081"
-      ConnectionStrings__Identity: Host=postgres;Port=5432;Database=identity;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
+      ConnectionStrings__Identity: Host=identity-db;Port=5432;Database=identity;Username=${IDENTITY_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${IDENTITY_DB_PASSWORD:-${POSTGRES_PASSWORD}}
       Keycloak__Authority: https://keycloak:8443/realms/${KEYCLOAK_REALM:-productsflow}
       Keycloak__IdentityAudience: identity-api
       Keycloak__ProfileAudience: identity-profile
@@ -86,14 +86,14 @@ services:
       target: outbox-worker
     restart: unless-stopped
     depends_on:
-      postgres:
+      identity-db:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
     environment:
       <<: *dotnet-runtime
       DOTNET_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
-      ConnectionStrings__Identity: Host=postgres;Port=5432;Database=identity;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
+      ConnectionStrings__Identity: Host=identity-db;Port=5432;Database=identity;Username=${IDENTITY_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${IDENTITY_DB_PASSWORD:-${POSTGRES_PASSWORD}}
       RabbitMq__Address: amqp://rabbitmq:5672/
       RabbitMq__CatalogOwnerQueue: catalog.user-events
       RabbitMq__Username: ${RABBITMQ_USER:-productsflow}
@@ -111,14 +111,14 @@ services:
       target: keycloak-worker
     restart: unless-stopped
     depends_on:
-      postgres:
+      identity-db:
         condition: service_healthy
       keycloak:
         condition: service_healthy
     environment:
       <<: *dotnet-runtime
       DOTNET_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
-      ConnectionStrings__Identity: Host=postgres;Port=5432;Database=identity;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
+      ConnectionStrings__Identity: Host=identity-db;Port=5432;Database=identity;Username=${IDENTITY_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${IDENTITY_DB_PASSWORD:-${POSTGRES_PASSWORD}}
       Keycloak__Authority: https://keycloak:8443/realms/${KEYCLOAK_REALM:-productsflow}
       Keycloak__RevocationClientId: identity-revocation
       Keycloak__RevocationClientSecret: ${KEYCLOAK_REVOCATION_CLIENT_SECRET}
@@ -141,7 +141,7 @@ services:
       DOTNET_gcServer: "0"
       DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
       CatalogSqlServer__ConnectionString: Server=mssql,1433;Database=${MSSQL_CATALOG_DB:-ProductsFlowCatalog};User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True;Encrypt=False
-      CatalogReadModelPostgres__ConnectionString: Host=postgres;Port=5432;Database=catalog_read;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
+      CatalogReadModelPostgres__ConnectionString: Host=catalog-db;Port=5432;Database=catalog_read;Username=${CATALOG_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${CATALOG_DB_PASSWORD:-${POSTGRES_PASSWORD}}
       CatalogSearch__OpenSearchAddress: http://opensearch:9200
       CatalogSearch__IndexAlias: catalog-products
       CatalogStorage__Endpoint: http://minio:9000
@@ -164,7 +164,7 @@ services:
     depends_on:
       mssql:
         condition: service_healthy
-      postgres:
+      catalog-db:
         condition: service_healthy
       opensearch:
         condition: service_healthy
@@ -184,7 +184,7 @@ services:
       Keycloak__Authority: https://keycloak:8443/realms/${KEYCLOAK_REALM:-productsflow}
       Keycloak__CatalogClientSecret: ${KEYCLOAK_CATALOG_CLIENT_SECRET}
       CatalogSqlServer__ConnectionString: Server=mssql,1433;Database=${MSSQL_CATALOG_DB:-ProductsFlowCatalog};User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True;Encrypt=False
-      CatalogReadModelPostgres__ConnectionString: Host=postgres;Port=5432;Database=catalog_read;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
+      CatalogReadModelPostgres__ConnectionString: Host=catalog-db;Port=5432;Database=catalog_read;Username=${CATALOG_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${CATALOG_DB_PASSWORD:-${POSTGRES_PASSWORD}}
       CatalogSearch__OpenSearchAddress: http://opensearch:9200
       CatalogSearch__IndexAlias: catalog-products
       CatalogSearch__EnableRedisCache: "true"
@@ -278,13 +278,13 @@ services:
       target: readmodel-worker
     restart: unless-stopped
     depends_on:
-      postgres:
+      catalog-db:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
     environment:
       <<: *dotnet-runtime
-      CatalogReadModelPostgres__ConnectionString: Host=postgres;Port=5432;Database=catalog_read;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
+      CatalogReadModelPostgres__ConnectionString: Host=catalog-db;Port=5432;Database=catalog_read;Username=${CATALOG_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${CATALOG_DB_PASSWORD:-${POSTGRES_PASSWORD}}
       CatalogReadModelWorker__RabbitMqAddress: amqp://rabbitmq:5672/
       CatalogReadModelWorker__RabbitMqUsername: ${RABBITMQ_USER:-productsflow}
       CatalogReadModelWorker__RabbitMqPassword: ${RABBITMQ_PASSWORD}
@@ -305,8 +305,8 @@ services:
     environment:
       DOTNET_gcServer: "0"
       DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
-      OrderPostgres__ConnectionString: Host=postgres;Port=5432;Database=orders;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
-      OrderMigrator__SagaConnectionString: Host=postgres;Port=5432;Database=order_saga;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
+      OrderPostgres__ConnectionString: Host=order-db;Port=5432;Database=orders;Username=${ORDER_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${ORDER_DB_PASSWORD:-${POSTGRES_PASSWORD}}
+      OrderMigrator__SagaConnectionString: Host=order-saga-db;Port=5432;Database=order_saga;Username=${ORDER_SAGA_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${ORDER_SAGA_DB_PASSWORD:-${POSTGRES_PASSWORD}}
     restart: "no"
     networks:
       - productsflow-net
@@ -320,7 +320,7 @@ services:
       target: api
     restart: unless-stopped
     depends_on:
-      postgres:
+      order-db:
         condition: service_healthy
       kafka:
         condition: service_healthy
@@ -338,7 +338,7 @@ services:
       Keycloak__Authority: https://keycloak:8443/realms/${KEYCLOAK_REALM:-productsflow}
       Keycloak__OrderAudience: order-api
       Identity__BaseAddress: https://identity-api:8443
-      OrderPostgres__ConnectionString: Host=postgres;Port=5432;Database=orders;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
+      OrderPostgres__ConnectionString: Host=order-db;Port=5432;Database=orders;Username=${ORDER_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${ORDER_DB_PASSWORD:-${POSTGRES_PASSWORD}}
       OrderCatalogClient__BaseAddress: http://catalog-api:8080
       OrderCatalogClient__GrpcAddress: http://catalog-api:8081
       OrderCatalogClient__TokenExchange__Enabled: "true"
@@ -358,13 +358,13 @@ services:
       target: outbox-worker
     restart: unless-stopped
     depends_on:
-      postgres:
+      order-db:
         condition: service_healthy
       kafka:
         condition: service_healthy
     environment:
       <<: *dotnet-runtime
-      OrderPostgres__ConnectionString: Host=postgres;Port=5432;Database=orders;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
+      OrderPostgres__ConnectionString: Host=order-db;Port=5432;Database=orders;Username=${ORDER_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${ORDER_DB_PASSWORD:-${POSTGRES_PASSWORD}}
       OrderKafka__BootstrapServers: kafka:9092
       OrderKafka__ClientId: order-outbox-worker
       OrderOutboxWorker__Enabled: "true"
@@ -381,7 +381,9 @@ services:
       target: saga-worker
     restart: unless-stopped
     depends_on:
-      postgres:
+      order-db:
+        condition: service_healthy
+      order-saga-db:
         condition: service_healthy
       kafka:
         condition: service_healthy
@@ -389,11 +391,11 @@ services:
         condition: service_healthy
     environment:
       <<: *dotnet-runtime
-      OrderPostgres__ConnectionString: Host=postgres;Port=5432;Database=orders;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
+      OrderPostgres__ConnectionString: Host=order-db;Port=5432;Database=orders;Username=${ORDER_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${ORDER_DB_PASSWORD:-${POSTGRES_PASSWORD}}
       OrderKafka__BootstrapServers: kafka:9092
       OrderKafka__ClientId: order-saga-worker
       OrderSagaWorker__EnableKafkaReplyConsumer: "false"
-      OrderSagaWorker__ConnectionString: Host=postgres;Port=5432;Database=order_saga;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
+      OrderSagaWorker__ConnectionString: Host=order-saga-db;Port=5432;Database=order_saga;Username=${ORDER_SAGA_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${ORDER_SAGA_DB_PASSWORD:-${POSTGRES_PASSWORD}}
       OrderSagaWorker__RabbitMqAddress: amqp://rabbitmq:5672/
       OrderSagaWorker__RabbitMqUsername: ${RABBITMQ_USER:-productsflow}
       OrderSagaWorker__RabbitMqPassword: ${RABBITMQ_PASSWORD}
@@ -414,7 +416,7 @@ services:
     environment:
       DOTNET_gcServer: "0"
       DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
-      InventoryPostgres__ConnectionString: Host=postgres;Port=5432;Database=inventory;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
+      InventoryPostgres__ConnectionString: Host=inventory-db;Port=5432;Database=inventory;Username=${INVENTORY_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${INVENTORY_DB_PASSWORD:-${POSTGRES_PASSWORD}}
       InventoryMongo__ConnectionString: mongodb://${MONGO_INITDB_ROOT_USERNAME:-productsflow}:${MONGO_INITDB_ROOT_PASSWORD}@mongodb:27017/?authSource=admin
       InventoryMongo__DatabaseName: ${INVENTORY_MONGO_DB:-productsflow_inventory_read}
     restart: "no"
@@ -430,7 +432,7 @@ services:
       target: api
     restart: unless-stopped
     depends_on:
-      postgres:
+      inventory-db:
         condition: service_healthy
       mongodb:
         condition: service_healthy
@@ -447,7 +449,7 @@ services:
       InventoryApi__AllowLoopbackHttp: "true"
       Keycloak__Authority: https://keycloak:8443/realms/${KEYCLOAK_REALM:-productsflow}
       Keycloak__InventoryAudience: inventory-api
-      InventoryPostgres__ConnectionString: Host=postgres;Port=5432;Database=inventory;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
+      InventoryPostgres__ConnectionString: Host=inventory-db;Port=5432;Database=inventory;Username=${INVENTORY_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${INVENTORY_DB_PASSWORD:-${POSTGRES_PASSWORD}}
       InventoryMongo__ConnectionString: mongodb://${MONGO_INITDB_ROOT_USERNAME:-productsflow}:${MONGO_INITDB_ROOT_PASSWORD}@mongodb:27017/?authSource=admin
       InventoryMongo__DatabaseName: ${INVENTORY_MONGO_DB:-productsflow_inventory_read}
       InventoryKafka__BootstrapServers: kafka:9092
@@ -465,14 +467,14 @@ services:
       target: outbox-worker
     restart: unless-stopped
     depends_on:
-      postgres:
+      inventory-db:
         condition: service_healthy
       kafka:
         condition: service_healthy
     environment:
       <<: *dotnet-runtime
       DOTNET_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
-      InventoryPostgres__ConnectionString: Host=postgres;Port=5432;Database=inventory;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
+      InventoryPostgres__ConnectionString: Host=inventory-db;Port=5432;Database=inventory;Username=${INVENTORY_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${INVENTORY_DB_PASSWORD:-${POSTGRES_PASSWORD}}
       InventoryKafka__BootstrapServers: kafka:9092
       InventoryKafka__ClientId: inventory-outbox-worker
     networks:
@@ -487,7 +489,7 @@ services:
       target: saga-worker
     restart: unless-stopped
     depends_on:
-      postgres:
+      inventory-db:
         condition: service_healthy
       kafka:
         condition: service_healthy
@@ -496,7 +498,7 @@ services:
     environment:
       <<: *dotnet-runtime
       DOTNET_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
-      InventoryPostgres__ConnectionString: Host=postgres;Port=5432;Database=inventory;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
+      InventoryPostgres__ConnectionString: Host=inventory-db;Port=5432;Database=inventory;Username=${INVENTORY_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${INVENTORY_DB_PASSWORD:-${POSTGRES_PASSWORD}}
       InventoryKafka__BootstrapServers: kafka:9092
       InventoryKafka__ClientId: inventory-saga-worker
       InventorySagaWorker__RabbitMqAddress: amqp://rabbitmq:5672/
@@ -542,7 +544,7 @@ services:
     environment:
       DOTNET_gcServer: "0"
       DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
-      SupportPostgres__ConnectionString: Host=postgres;Port=5432;Database=support;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
+      SupportPostgres__ConnectionString: Host=support-db;Port=5432;Database=support;Username=${SUPPORT_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${SUPPORT_DB_PASSWORD:-${POSTGRES_PASSWORD}}
       Audio__Endpoint: http://minio:9000
       Audio__AccessKey: ${MINIO_ROOT_USER:-productsflow}
       Audio__SecretKey: ${MINIO_ROOT_PASSWORD}
@@ -564,7 +566,7 @@ services:
       target: api
     restart: unless-stopped
     depends_on:
-      postgres:
+      support-db:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
@@ -588,7 +590,7 @@ services:
       Keycloak__ProfileAudience: identity-profile
       Keycloak__ProfileScope: identity-profile
       Keycloak__SupportClientSecret: ${KEYCLOAK_SUPPORT_CLIENT_SECRET}
-      SupportPostgres__ConnectionString: Host=postgres;Port=5432;Database=support;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
+      SupportPostgres__ConnectionString: Host=support-db;Port=5432;Database=support;Username=${SUPPORT_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${SUPPORT_DB_PASSWORD:-${POSTGRES_PASSWORD}}
       RabbitMq__Address: amqp://rabbitmq:5672/
       RabbitMq__Username: ${RABBITMQ_USER:-productsflow}
       RabbitMq__Password: ${RABBITMQ_PASSWORD}
@@ -614,7 +616,7 @@ services:
       target: ticket-worker
     restart: unless-stopped
     depends_on:
-      postgres:
+      support-db:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
@@ -623,7 +625,7 @@ services:
     environment:
       <<: *dotnet-runtime
       DOTNET_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
-      SupportPostgres__ConnectionString: Host=postgres;Port=5432;Database=support;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
+      SupportPostgres__ConnectionString: Host=support-db;Port=5432;Database=support;Username=${SUPPORT_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${SUPPORT_DB_PASSWORD:-${POSTGRES_PASSWORD}}
       SupportRedis__ConnectionString: redis:6379,password=${REDIS_PASSWORD},abortConnect=false
       SupportRedis__BoardChannel: support:board:events
       RabbitMq__Address: amqp://rabbitmq:5672/
@@ -641,13 +643,13 @@ services:
       target: telegram-worker
     restart: unless-stopped
     depends_on:
-      postgres:
+      support-db:
         condition: service_healthy
     environment:
       <<: *dotnet-runtime
       DOTNET_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
       SupportTelegramWorker__DeliveryMode: ${SUPPORT_TELEGRAM_DELIVERY_MODE:-Webhook}
-      SupportPostgres__ConnectionString: Host=postgres;Port=5432;Database=support;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
+      SupportPostgres__ConnectionString: Host=support-db;Port=5432;Database=support;Username=${SUPPORT_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${SUPPORT_DB_PASSWORD:-${POSTGRES_PASSWORD}}
       SupportTelegram__BotToken: ${SUPPORT_TELEGRAM_BOT_TOKEN:-}
     networks:
       - productsflow-net
@@ -679,7 +681,7 @@ services:
       target: voice-worker
     restart: unless-stopped
     depends_on:
-      postgres:
+      support-db:
         condition: service_healthy
       redis:
         condition: service_healthy
@@ -688,7 +690,7 @@ services:
     environment:
       <<: *dotnet-runtime
       DOTNET_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
-      SupportPostgres__ConnectionString: Host=postgres;Port=5432;Database=support;Username=${POSTGRES_USER:-productsflow};Password=${POSTGRES_PASSWORD}
+      SupportPostgres__ConnectionString: Host=support-db;Port=5432;Database=support;Username=${SUPPORT_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${SUPPORT_DB_PASSWORD:-${POSTGRES_PASSWORD}}
       SupportRedis__ConnectionString: redis:6379,password=${REDIS_PASSWORD},abortConnect=false
       SupportRedis__VoiceStreamKey: support:voice:jobs
       Audio__Endpoint: http://minio:9000

@@ -30,4 +30,4 @@ k6 run -e BASE_URL=http://localhost:8080 -e LOAD_PROFILE=smoke -e BEARER_TOKEN=<
 
 ## Отчёты прогонов
 
-- [LOADTEST_REPORT.md](LOADTEST_REPORT.md) — сводная статистика 5-минутного (20 VUs) и 2-минутного (25 VUs) прогонов `storefront.js`, серверная телеметрия Prometheus/LGTM и инженерные выводы по готовности к highload.
+- [LOADTEST_REPORT.md](LOADTEST_REPORT.md) — сводная статистика всех 3 прогонов `storefront.js` (5 мин / 20 VUs и 2 мин / 25 VUs на общем PostgreSQL + 5 мин / 25 VUs на 7 изолированных PostgreSQL 18), детальный разбор `.NET 10` runtime (CPU, Memory/DATAS, GC Gen0–Gen2/LOH/POH, ThreadPool & Lock Contention) и инженерные выводы по готовности к highload.

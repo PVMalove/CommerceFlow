@@ -1,24 +1,96 @@
-# ProductsFlow на C#
+# ProductsFlow (.NET 10 Highload Microservices Platform)
 
-Поэтапный перенос backend [ProductsFlow](https://github.com/PVMalove/ProductsFlow) на .NET 10. Текущий источник: локальный `/home/malove/Projects/Code/Python/ProductsFlow`, ветка `integration/order-service`, коммит `eacc743d420b86aded9b7db2a22deafaa03bb118`. Цель checkout описана в issue #363. Исходная ветка и сам epic находятся в разработке.
+Микросервисная e-commerce платформа на **.NET 10** с единым BFF-периметром (`Storefront`), Bulkhead-изоляцией фоновых воркеров, честным **Database-per-Service** (7 изолированных контейнеров PostgreSQL 18 + MS SQL Server 2022 + MongoDB 8 + OpenSearch 2.18 + Redis 8.2 + MinIO S3), полноценным LGTM-стеком наблюдаемости, многосредовым Docker Compose (`dev` / `test` / `prod`), CI/CD в Jenkins и нагрузочным тестированием `k6`.
 
-## Структура
+> **Статус сервисов:** активно развиваются и полностью работают **6 сервисов** (`Storefront`, `Identity`, `Catalog`, `Order`, `Inventory`, `Support`). Сервис `Payment` намеренно оставлен на паузе.
 
-Backend расположен в `backend/`:
+---
+
+## Быстрый старт (Docker Compose + Makefile)
+
+Платформа разделена на **3 изолированных окружения** (все одноразовые `init` и `migrator` контейнеры запускаются через [`scripts/compose-bootstrap.sh`](scripts/compose-bootstrap.sh) с `--rm` и **автоматически удаляются** сразу после отработки):
+
+| Окружение | Файлы | Порты | Команды |
+| :--- | :--- | :--- | :--- |
+| **DEV** (локальная разработка) | `docker-compose.dev.yml` + `.env` | Storefront `:8080`, APIs `:5001–5006`, 7× PostgreSQL `:5432–5438`, Grafana `:3000`, Jenkins `:8090` | `make dev-up`, `make dev-up-apis`, `make dev-up-ci`, `make dev-down` |
+| **TEST** (изолированный стенд + `k6`) | `docker-compose.test.yml` + `.env.test` | Смещённые порты: Storefront `:18080`, APIs `:15001–15006`, 7× PG `:15432–15438`, Grafana `:13000` (можно держать параллельно с DEV) | `make test-up`, `make test-load K6_DURATION=5m K6_VUS=25`, `make test-down` |
+| **PROD** (hardened production) | `docker-compose.prod.yml` + `.env.prod` | Внешний порт открыт **только** у Storefront (`read_only: true`, `cap_drop: [ALL]`, лимиты CPU/RAM, immutable images) | `make prod-check`, `make prod-migrate`, `make prod-up`, `make prod-up-ci` |
+
+```bash
+# 1. Создать .env / .env.test, dev TLS-сертификаты Keycloak и провалидировать все 3 окружения
+make env certs check-all
+
+# 2. Собрать образы (последовательно, без OOM BuildKit) и поднять полный DEV-стенд (41 контейнер)
+make build
+make dev-up
+
+# 3. Запустить нагрузочный тест k6 (метрики стримятся в Prometheus/Grafana)
+make loadtest K6_DURATION=5m K6_VUS=25
+```
+
+---
+
+## Изолированные БД (Database-per-Service) и Polyglot Persistence
+
+В [`docker-compose.infra.yml`](docker-compose.infra.yml) каждый сервис владеет **собственным контейнером PostgreSQL 18** и отдельным томом:
+
+| Владелец | PostgreSQL 18 контейнер | БД (`POSTGRES_DB`) | DEV / TEST порт | Дополнительные хранилища |
+| :--- | :--- | :--- | :---: | :--- |
+| **Identity** | `identity-db` | `identity` | `5432` / `15432` | Keycloak 26 (HTTPS `:8443`), RabbitMQ |
+| **Catalog** | `catalog-db` | `catalog_read` | `5433` / `15433` | MS SQL Server 2022 (Event Store + RCSI), OpenSearch 2.18, Redis 8.2, MinIO S3 |
+| **Order** | `order-db` | `orders` | `5434` / `15434` | Kafka 3.9 (KRaft) |
+| **Order Saga** | `order-saga-db` | `order_saga` | `5435` / `15435` | RabbitMQ (MassTransit Saga) |
+| **Inventory** | `inventory-db` | `inventory` | `5436` / `15436` | MongoDB 8.0 (CQRS Read-Model), Kafka 3.9, RabbitMQ |
+| **Support** | `support-db` | `support` | `5437` / `15437` | Redis 8.2 (Streams/Realtime), RabbitMQ, MinIO S3, опц. Whisper |
+| **Keycloak** | `keycloak-db` | `keycloak` | `5438` / `15438` | — |
+| **Storefront (BFF)** | — (stateless) | — | `:8080` / `:18080` | Redis 8.2 (AES-256-GCM сессии + кэш витрины), gRPC `h2c` к API |
+
+---
+
+## Observability (LGTM-стек + 5 дашбордов Grafana)
+
+Все 19 `.NET 10` хостов (6 API + 13 Bulkhead-воркеров) отправляют метрики, логи и трейсы по OTLP gRPC в **OpenTelemetry Collector → Prometheus / Loki / Tempo → Grafana** (`http://localhost:3000`). Подробнее — в [`backend/observability/README.md`](backend/observability/README.md).
+
+Автоматически провизионируемые дашборды (папка **ProductsFlow**):
+1. **Fleet Health & Microservices Overview** (`http://localhost:3000/d/productsflow-fleet-health`) — единая матрица всех 19 хостов: RPS, 4xx/429/5xx, P95, CPU, RAM, GC, ThreadPool, Kestrel.
+2. **Top Hotspots, Errors & Events** (`http://localhost:3000/d/productsflow-top-hotspots`) — Топ-N маршрутов, ошибок, `.NET`-исключений, CQRS/OpenSearch/Cache/Outbox-метрик, Tempo-спанов и категорий логов Loki.
+3. **Logs (Loki) & Traces (Tempo) Explorer** (`http://localhost:3000/d/productsflow-logs-traces`) — централизованный поиск логов с кликабельным переходом по `trace_id` в Tempo.
+4. **k6 Load Testing & Capacity** (`http://localhost:3000/d/productsflow-k6-loadtest`) — клиентские метрики `k6` (VUs, RPS, P99, checks) рядом с серверной нагрузкой Storefront/Catalog.
+5. **Highload RED / USE & SLO** (`http://localhost:3000/d/productsflow-highload-slo`) — фокусный SLO-дашборд по выбранному сервису.
+
+---
+
+## Нагрузочное тестирование (`k6`) и CI/CD (`Jenkinsfile`)
+
+- **Актуальный отчёт по прогонам и CLR-профилированию (CPU, Memory, GC, ThreadPool):** [`backend/loadtests/LOADTEST_REPORT.md`](backend/loadtests/LOADTEST_REPORT.md) (3 прогона, включая 5-минутный тест `25 VUs` на 7 изолированных PostgreSQL: **37 131** запросов @ **123.76 RPS**, **0 `5xx`**, `expected_response:true` P95 **5.10 ms**, GC Gen2 = **0**, ThreadPool Queue = **0**, суммарный RAM всех 7 PostgreSQL **~185 MiB**).
+- **CI/CD пайплайн:** корневой [`Jenkinsfile`](Jenkinsfile) поддерживает режимы `TARGET_ENV=test|dev|prod` (сборка, `.NET 10` unit/arch тесты, `helm lint`, эфемерный test-стенд с автоудалением init/migrator, k6 SLO Gate и гарантированная очистка `down -v`). Локальный Jenkins Controller поднимается через `make dev-up-ci` / `make prod-up-ci`.
+- **Образовательный портал документации (41 глава, тренажёр, глоссарий, калькулятор нагрузки):** исходники в `site/`, локальный предпросмотр через `make site-serve` (`http://localhost:8888`), автодеплой в GitHub Pages настроен в `.github/workflows/pages.yml`.
+
+---
+
+## Структура репозитория
 
 ```text
-backend/
-├── ProductsFlow.sln
-├── libs/                 # общие библиотеки
-├── services/
-│   ├── Identity/
-│   │   └── src/          # проекты только этого сервиса
-│   ├── Inventory/
-│   │   ├── src/
-│   │   └── tests/        # тесты только этого сервиса
-│   └── ...               # Catalog, Order, Payment, Support
-└── tests/                # общие и межсервисные тесты
+.
+├── docker-compose.{dev,test,prod,infra,services,observability,ci}.yml
+├── Makefile / Jenkinsfile / scripts/compose-bootstrap.sh
+├── infra/                    # OTel, Prometheus, Loki, Tempo, Grafana, Keycloak, Jenkins
+├── site/                     # Статический портал документации (41 глава)
+├── docs/                     # Архитектурные спецификации и ADR
+└── backend/
+    ├── ProductsFlow.sln
+    ├── libs/                 # общие библиотеки (Kernel, Observability, Security, Contracts)
+    ├── observability/        # 5 Grafana-дашбордов и документация SLI/SLO
+    ├── loadtests/            # k6-сценарии + LOADTEST_REPORT.md
+    ├── services/             # Storefront, Identity, Catalog, Order, Inventory, Support (+ Payment на паузе)
+    └── tests/                # общие и межсервисные тесты
 ```
+
+---
+
+## Исторические заметки переноса (C# / .NET 10)
+
+Первоначальный источник переноса: локальный `/home/malove/Projects/Code/Python/ProductsFlow`, ветка `integration/order-service`, коммит `eacc743d420b86aded9b7db2a22deafaa03bb118` (issue #363).
 
 Сервисы не ссылаются на проекты других сервисов; общие библиотеки не зависят от сервисов. Внутри доменных проектов типы распределены по назначению: `Aggregates`, `Entities`, `ValueObjects`, `DomainEvents`, `Repositories` и другим папкам. Каждый публичный тип размещается в отдельном файле с соответствующим именем; приватные поля именуются в camelCase без префикса `_`. Пространства имён отражают назначение папок.
 

@@ -118,6 +118,7 @@ dev-urls: ## [DEV] Показать адреса сервисов и LGTM-даш
 	@echo "  Identity / Catalog / Order:http://localhost:5001 / :5002 / :5003"
 	@echo "  Inventory / Support / Web: http://localhost:5004 / :5005 / :5006"
 	@echo "=== DEV Инфра & LGTM ==="
+	@echo "  PostgreSQL (7 DBs):        127.0.0.1:5432..5438 (identity,catalog,order,saga,inventory,support,keycloak)"
 	@echo "  Keycloak (HTTP / HTTPS):   http://localhost:8180 / https://localhost:8443"
 	@echo "  RabbitMQ / Kafka UI / S3:  http://localhost:15672 / :8091 / :9001"
 	@echo "  Grafana / Prom / Loki / T: http://localhost:3000 / :9090 / :3100 / :3200"
