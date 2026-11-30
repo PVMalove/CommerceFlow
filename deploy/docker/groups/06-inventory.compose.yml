@@ -1,0 +1,187 @@
+# ==============================================================================
+# Группа 06: Inventory (inventory-db, mongodb, inventory-api + 3 воркера)
+# ==============================================================================
+
+name: ${COMPOSE_GROUP_PREFIX:-productsflow}-inventory
+
+x-dotnet-runtime: &dotnet-runtime
+  DOTNET_gcServer: "1"
+  DOTNET_GCDynamicAdaptationMode: ${DOTNET_GC_DATAS:-1}
+  DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
+  Observability__ShutdownTimeoutSeconds: ${SHUTDOWN_TIMEOUT_SECONDS:-20}
+  Observability__PrometheusEnabled: "true"
+  Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command: ${EF_CORE_SQL_LOG_LEVEL:-Warning}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+  OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+  SSL_CERT_FILE: /etc/ssl/certs/productsflow-keycloak.crt
+
+x-keycloak-ca: &keycloak-ca
+  - ../../../infra/keycloak/certs/keycloak.crt:/etc/ssl/certs/productsflow-keycloak.crt:ro
+
+networks:
+  productsflow-net:
+    name: ${NETWORK_NAME:-productsflow-net}
+    external: true
+
+services:
+  inventory-db:
+    container_name: ${CONTAINER_PREFIX:-pf}-inventory-db
+    image: postgres:18.0
+    restart: unless-stopped
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=100", "-c", "work_mem=4MB"]
+    environment:
+      POSTGRES_USER: ${INVENTORY_DB_USER:-${POSTGRES_USER:-productsflow}}
+      POSTGRES_PASSWORD: ${INVENTORY_DB_PASSWORD:-${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}}
+      POSTGRES_DB: inventory
+    ports:
+      - "127.0.0.1:${INVENTORY_DB_PORT:-5436}:5432"
+    volumes:
+      - inventory_pg_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${INVENTORY_DB_USER:-${POSTGRES_USER:-productsflow}} -d inventory"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - productsflow-net
+
+  mongodb:
+    container_name: ${CONTAINER_PREFIX:-pf}-inventory-mongodb
+    image: mongo:8.0
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME:-productsflow}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:?Set MONGO_INITDB_ROOT_PASSWORD in .env}
+      MONGO_INITDB_DATABASE: ${INVENTORY_MONGO_DB:-productsflow_inventory_read}
+    ports:
+      - "127.0.0.1:${MONGODB_PORT:-27017}:27017"
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    networks:
+      - productsflow-net
+
+  inventory-migrator:
+    profiles: [migrate]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}inventory-migrator:${IMAGE_TAG:-local}
+    build:
+      context: ../../../backend
+      dockerfile: services/Inventory/Dockerfile
+      target: migrator
+    command: ["--migrate", "--bootstrap-readmodel"]
+    environment:
+      DOTNET_gcServer: "0"
+      DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
+      InventoryPostgres__ConnectionString: Host=inventory-db;Port=5432;Database=inventory;Username=${INVENTORY_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${INVENTORY_DB_PASSWORD:-${POSTGRES_PASSWORD}}
+      InventoryMongo__ConnectionString: mongodb://${MONGO_INITDB_ROOT_USERNAME:-productsflow}:${MONGO_INITDB_ROOT_PASSWORD}@mongodb:27017/?authSource=admin
+      InventoryMongo__DatabaseName: ${INVENTORY_MONGO_DB:-productsflow_inventory_read}
+    restart: "no"
+    networks:
+      - productsflow-net
+
+  inventory-api:
+    container_name: ${CONTAINER_PREFIX:-pf}-inventory-api
+    profiles: [apis, workers]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}inventory-api:${IMAGE_TAG:-local}
+    build:
+      context: ../../../backend
+      dockerfile: services/Inventory/Dockerfile
+      target: api
+    restart: unless-stopped
+    depends_on:
+      inventory-db:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${INVENTORY_HTTP_PORT:-5004}:8080"
+    environment:
+      <<: *dotnet-runtime
+      ASPNETCORE_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
+      InventoryApi__HttpPort: "8080"
+      InventoryApi__AllowLoopbackHttp: "true"
+      Keycloak__Authority: https://keycloak:8443/realms/${KEYCLOAK_REALM:-productsflow}
+      Keycloak__InventoryAudience: inventory-api
+      InventoryPostgres__ConnectionString: Host=inventory-db;Port=5432;Database=inventory;Username=${INVENTORY_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${INVENTORY_DB_PASSWORD:-${POSTGRES_PASSWORD}}
+      InventoryMongo__ConnectionString: mongodb://${MONGO_INITDB_ROOT_USERNAME:-productsflow}:${MONGO_INITDB_ROOT_PASSWORD}@mongodb:27017/?authSource=admin
+      InventoryMongo__DatabaseName: ${INVENTORY_MONGO_DB:-productsflow_inventory_read}
+      InventoryKafka__BootstrapServers: kafka:9092
+      InventoryKafka__ClientId: inventory-api
+    volumes: *keycloak-ca
+    networks:
+      - productsflow-net
+
+  inventory-outbox-worker:
+    container_name: ${CONTAINER_PREFIX:-pf}-inventory-outbox-worker
+    profiles: [workers]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}inventory-outbox-worker:${IMAGE_TAG:-local}
+    build:
+      context: ../../../backend
+      dockerfile: services/Inventory/Dockerfile
+      target: outbox-worker
+    restart: unless-stopped
+    depends_on:
+      inventory-db:
+        condition: service_healthy
+    environment:
+      <<: *dotnet-runtime
+      DOTNET_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
+      InventoryPostgres__ConnectionString: Host=inventory-db;Port=5432;Database=inventory;Username=${INVENTORY_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${INVENTORY_DB_PASSWORD:-${POSTGRES_PASSWORD}}
+      InventoryKafka__BootstrapServers: kafka:9092
+      InventoryKafka__ClientId: inventory-outbox-worker
+    networks:
+      - productsflow-net
+
+  inventory-saga-worker:
+    container_name: ${CONTAINER_PREFIX:-pf}-inventory-saga-worker
+    profiles: [workers]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}inventory-saga-worker:${IMAGE_TAG:-local}
+    build:
+      context: ../../../backend
+      dockerfile: services/Inventory/Dockerfile
+      target: saga-worker
+    restart: unless-stopped
+    depends_on:
+      inventory-db:
+        condition: service_healthy
+    environment:
+      <<: *dotnet-runtime
+      DOTNET_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
+      InventoryPostgres__ConnectionString: Host=inventory-db;Port=5432;Database=inventory;Username=${INVENTORY_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${INVENTORY_DB_PASSWORD:-${POSTGRES_PASSWORD}}
+      InventoryKafka__BootstrapServers: kafka:9092
+      InventoryKafka__ClientId: inventory-saga-worker
+      InventorySagaWorker__RabbitMqAddress: amqp://rabbitmq:5672/
+      InventorySagaWorker__RabbitMqUsername: ${RABBITMQ_USER:-productsflow}
+      InventorySagaWorker__RabbitMqPassword: ${RABBITMQ_PASSWORD}
+    networks:
+      - productsflow-net
+
+  inventory-readmodel-worker:
+    container_name: ${CONTAINER_PREFIX:-pf}-inventory-readmodel-worker
+    profiles: [workers]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}inventory-readmodel-worker:${IMAGE_TAG:-local}
+    build:
+      context: ../../../backend
+      dockerfile: services/Inventory/Dockerfile
+      target: readmodel-worker
+    restart: unless-stopped
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    environment:
+      <<: *dotnet-runtime
+      DOTNET_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
+      InventoryMongo__ConnectionString: mongodb://${MONGO_INITDB_ROOT_USERNAME:-productsflow}:${MONGO_INITDB_ROOT_PASSWORD}@mongodb:27017/?authSource=admin
+      InventoryMongo__DatabaseName: ${INVENTORY_MONGO_DB:-productsflow_inventory_read}
+      InventoryKafka__BootstrapServers: kafka:9092
+      InventoryKafka__ClientId: inventory-readmodel-worker
+    networks:
+      - productsflow-net
+
+volumes:
+  inventory_pg_data:
+  mongo_data:

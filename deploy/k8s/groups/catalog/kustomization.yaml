@@ -1,0 +1,20 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: productsflow-catalog
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: productsflow
+      productsflow.io/group: catalog
+
+resources:
+  - ../../../../backend/services/Catalog/k8s/deployment-api.yaml
+  - ../../../../backend/services/Catalog/k8s/deployment-owner-worker.yaml
+  - ../../../../backend/services/Catalog/k8s/deployment-outbox-worker.yaml
+  - ../../../../backend/services/Catalog/k8s/deployment-search-worker.yaml
+  - ../../../../backend/services/Catalog/k8s/deployment-readmodel-worker.yaml
+  - ../../../../backend/services/Catalog/k8s/service-api.yaml
+  - ../../../../backend/services/Catalog/k8s/hpa-api.yaml
+  - ../../../../backend/services/Catalog/k8s/pdb.yaml
+  - ../../../../backend/services/Catalog/k8s/ingress.yaml
+  - ../../../../backend/services/Catalog/k8s/networkpolicy.yaml

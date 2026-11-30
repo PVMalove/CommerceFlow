@@ -1,0 +1,20 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: productsflow-identity
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: productsflow
+      productsflow.io/group: identity
+
+# Повторно используем существующие манифесты backend/services/Identity/k8s без дублирования.
+# Примечание: job-migrator.yaml запускается отдельно (PreSync / CI) из-за иммутабельности K8s Job.
+resources:
+  - ../../../../backend/services/Identity/k8s/deployment-api.yaml
+  - ../../../../backend/services/Identity/k8s/deployment-outbox-worker.yaml
+  - ../../../../backend/services/Identity/k8s/deployment-keycloak-worker.yaml
+  - ../../../../backend/services/Identity/k8s/service-api.yaml
+  - ../../../../backend/services/Identity/k8s/hpa-api.yaml
+  - ../../../../backend/services/Identity/k8s/pdb.yaml
+  - ../../../../backend/services/Identity/k8s/ingress.yaml
+  - ../../../../backend/services/Identity/k8s/networkpolicy.yaml

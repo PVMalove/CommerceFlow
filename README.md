@@ -6,23 +6,33 @@
 
 ---
 
-## Быстрый старт (Docker Compose + Makefile)
+## Быстрый старт (Групповой Docker Compose / Kubernetes / Jenkins + Makefile)
 
-Платформа разделена на **3 изолированных окружения** (все одноразовые `init` и `migrator` контейнеры запускаются через [`scripts/compose-bootstrap.sh`](scripts/compose-bootstrap.sh) с `--rm` и **автоматически удаляются** сразу после отработки):
+Платформа разделена на **9 логических групп (+ `10-loadtest`)**, синхронизированных 1-к-1 между **Docker Compose** (`deploy/docker/`), **Kubernetes Namespaces + Kustomize + ArgoCD** (`deploy/k8s/`) и **Jenkins JCasC + Job DSL** (`deploy/jenkins/`). Подробная матрица групп, правила именования, команды и верификация описаны в [`deploy/README.md`](deploy/README.md):
 
-| Окружение | Файлы | Порты | Команды |
+- **Имена Docker-контейнеров без суффикса `-1`:** `pf-<service>` (`pf-keycloak`, `pf-catalog-api`, `pf-catalog-db`, `pf-grafana` и т.д.; в `test` — `pf-test-*`, в `prod` — `pf-prod-*`).
+- **Группы Docker Compose (проекты) и Kubernetes Namespaces:** `productsflow-infra`, `productsflow-observability`, `productsflow-identity`, `productsflow-catalog`, `productsflow-order`, `productsflow-inventory`, `productsflow-support`, `productsflow-storefront`, `productsflow-ci` (+ одноразовый `productsflow-loadtest`).
+- **Папки Jenkins UI (автопровизионинг через JCasC + Job DSL):** `productsFlow/platform`, `productsFlow/infra`, `productsFlow/services`.
+- Все одноразовые `init` и `migrator` задачи запускаются через [`deploy/docker/scripts/bootstrap-group.sh`](deploy/docker/scripts/bootstrap-group.sh) с `--rm` и **автоматически удаляются** сразу после отработки.
+
+| Окружение | Файлы и оркестратор | Порты | Команды |
 | :--- | :--- | :--- | :--- |
-| **DEV** (локальная разработка) | `docker-compose.dev.yml` + `.env` | Storefront `:8080`, APIs `:5001–5006`, 7× PostgreSQL `:5432–5438`, Grafana `:3000`, Jenkins `:8090` | `make dev-up`, `make dev-up-apis`, `make dev-up-ci`, `make dev-down` |
-| **TEST** (изолированный стенд + `k6`) | `docker-compose.test.yml` + `.env.test` | Смещённые порты: Storefront `:18080`, APIs `:15001–15006`, 7× PG `:15432–15438`, Grafana `:13000` (можно держать параллельно с DEV) | `make test-up`, `make test-load K6_DURATION=5m K6_VUS=25`, `make test-down` |
-| **PROD** (hardened production) | `docker-compose.prod.yml` + `.env.prod` | Внешний порт открыт **только** у Storefront (`read_only: true`, `cap_drop: [ALL]`, лимиты CPU/RAM, immutable images) | `make prod-check`, `make prod-migrate`, `make prod-up`, `make prod-up-ci` |
+| **DEV** (локальная разработка) | `deploy/docker/groups/01..10.compose.yml` + `.env` | Storefront `:8080`, APIs `:5001–5006`, 7× PostgreSQL `:5432–5438`, Grafana `:3000`, Jenkins `:8090` | `make dev-up`, `make dev-up-group GROUP=catalog`, `make dev-down-group GROUP=catalog`, `make ci-up` |
+| **TEST** (изолированный стенд + `k6`) | `deploy/docker/groups/01..10.compose.yml` + `.env.test` | Смещённые порты: Storefront `:18080`, APIs `:15001–15006`, 7× PG `:15432–15438`, Grafana `:13000` (параллельно с DEV) | `make test-up`, `make test-up-group GROUP=infra,identity,catalog`, `make test-load K6_DURATION=5m K6_VUS=25`, `make test-down` |
+| **PROD** (hardened production) | `deploy/docker/prod/03..09.prod.yml` + `.env.prod` | Внешний порт открыт **только** у Storefront (`read_only: true`, `cap_drop: [ALL]`, лимиты CPU/RAM, immutable images) | `make prod-check`, `make prod-migrate`, `make prod-up`, `make prod-up-group GROUP=catalog` |
+| **Kubernetes / ArgoCD** | `deploy/k8s/{namespaces,network-policies,groups,argocd,overlays}` | 9 изолированных Namespaces `productsflow-*`, Cross-Namespace NetworkPolicies, App-of-Apps с `sync-wave` 0..4 | `make k8s-check`, `make k8s-apply-group GROUP=catalog ENV=dev` |
 
 ```bash
-# 1. Создать .env / .env.test, dev TLS-сертификаты Keycloak и провалидировать все 3 окружения
+# 1. Создать .env / .env.test, dev TLS-сертификаты Keycloak и провалидировать все 17 Compose-групп + K8s/Jenkins YAML
 make env certs check-all
 
-# 2. Собрать образы (последовательно, без OOM BuildKit) и поднять полный DEV-стенд (41 контейнер)
+# 2. Собрать образы (последовательно, без OOM BuildKit) и поднять все 8 активных DEV-групп (41 контейнер `pf-*`)
 make build
 make dev-up
+
+# Или поднять / перезапустить только выбранную группу:
+make dev-up-group GROUP=catalog
+make dev-logs-group GROUP=catalog SVC=catalog-api
 
 # 3. Запустить нагрузочный тест k6 (метрики стримятся в Prometheus/Grafana)
 make loadtest K6_DURATION=5m K6_VUS=25
@@ -73,9 +83,12 @@ make loadtest K6_DURATION=5m K6_VUS=25
 
 ```text
 .
-├── docker-compose.{dev,test,prod,infra,services,observability,ci}.yml
-├── Makefile / Jenkinsfile / scripts/compose-bootstrap.sh
-├── infra/                    # OTel, Prometheus, Loki, Tempo, Grafana, Keycloak, Jenkins
+├── deploy/
+│   ├── docker/{groups,prod,scripts}/   # 10 DEV/TEST + 7 PROD групп (`pf-*`), stack.sh, bootstrap-group.sh
+│   ├── k8s/{namespaces,network-policies,groups,argocd,overlays}/  # 9 K8s Namespaces + App-of-Apps
+│   └── jenkins/{casc,dsl,pipelines}/   # JCasC, Job DSL (`productsFlow/*`) и групповые Jenkinsfile
+├── Makefile / Jenkinsfile
+├── infra/                    # OTel, Prometheus, Loki, Tempo, Grafana, Keycloak, Jenkins Dockerfile
 ├── site/                     # Статический портал документации (41 глава)
 ├── docs/                     # Архитектурные спецификации и ADR
 └── backend/

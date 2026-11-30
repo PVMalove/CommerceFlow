@@ -1,0 +1,228 @@
+# ==============================================================================
+# Группа 07: Support (support-db, support-api, support-web, воркеры + опц. voice)
+# ==============================================================================
+
+name: ${COMPOSE_GROUP_PREFIX:-productsflow}-support
+
+x-dotnet-runtime: &dotnet-runtime
+  DOTNET_gcServer: "1"
+  DOTNET_GCDynamicAdaptationMode: ${DOTNET_GC_DATAS:-1}
+  DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
+  Observability__ShutdownTimeoutSeconds: ${SHUTDOWN_TIMEOUT_SECONDS:-20}
+  Observability__PrometheusEnabled: "true"
+  Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command: ${EF_CORE_SQL_LOG_LEVEL:-Warning}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+  OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+  SSL_CERT_FILE: /etc/ssl/certs/productsflow-keycloak.crt
+
+x-keycloak-ca: &keycloak-ca
+  - ../../../infra/keycloak/certs/keycloak.crt:/etc/ssl/certs/productsflow-keycloak.crt:ro
+
+networks:
+  productsflow-net:
+    name: ${NETWORK_NAME:-productsflow-net}
+    external: true
+
+services:
+  support-db:
+    container_name: ${CONTAINER_PREFIX:-pf}-support-db
+    image: postgres:18.0
+    restart: unless-stopped
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=100", "-c", "work_mem=4MB"]
+    environment:
+      POSTGRES_USER: ${SUPPORT_DB_USER:-${POSTGRES_USER:-productsflow}}
+      POSTGRES_PASSWORD: ${SUPPORT_DB_PASSWORD:-${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}}
+      POSTGRES_DB: support
+    ports:
+      - "127.0.0.1:${SUPPORT_DB_PORT:-5437}:5432"
+    volumes:
+      - support_pg_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SUPPORT_DB_USER:-${POSTGRES_USER:-productsflow}} -d support"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - productsflow-net
+
+  support-migrator:
+    profiles: [migrate]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}support-migrator:${IMAGE_TAG:-local}
+    build:
+      context: ../../../backend
+      dockerfile: services/Support/Dockerfile
+      target: migrator
+    command: ["--migrate", "--prepare-audio"]
+    environment:
+      DOTNET_gcServer: "0"
+      DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
+      SupportPostgres__ConnectionString: Host=support-db;Port=5432;Database=support;Username=${SUPPORT_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${SUPPORT_DB_PASSWORD:-${POSTGRES_PASSWORD}}
+      Audio__Endpoint: http://minio:9000
+      Audio__AccessKey: ${MINIO_ROOT_USER:-productsflow}
+      Audio__SecretKey: ${MINIO_ROOT_PASSWORD}
+      Audio__Bucket: ${SUPPORT_S3_BUCKET:-support-audio}
+      SupportAudio__Endpoint: http://minio:9000
+      SupportAudio__AccessKey: ${MINIO_ROOT_USER:-productsflow}
+      SupportAudio__SecretKey: ${MINIO_ROOT_PASSWORD}
+      SupportAudio__BucketName: ${SUPPORT_S3_BUCKET:-support-audio}
+    restart: "no"
+    networks:
+      - productsflow-net
+
+  support-api:
+    container_name: ${CONTAINER_PREFIX:-pf}-support-api
+    profiles: [apis, workers]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}support-api:${IMAGE_TAG:-local}
+    build:
+      context: ../../../backend
+      dockerfile: services/Support/Dockerfile
+      target: api
+    restart: unless-stopped
+    depends_on:
+      support-db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${SUPPORT_HTTP_PORT:-5005}:8080"
+    environment:
+      <<: *dotnet-runtime
+      ASPNETCORE_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
+      Support__PublicOrigin: ${SUPPORT_PUBLIC_ORIGIN:-http://localhost:5006}
+      Support__TelegramWebhookSecret: ${SUPPORT_TELEGRAM_WEBHOOK_SECRET:-}
+      Identity__BaseAddress: https://identity-api:8443
+      Keycloak__Authority: https://keycloak:8443/realms/${KEYCLOAK_REALM:-productsflow}
+      Keycloak__SupportAudience: support-api
+      Keycloak__IdentityAudience: identity-api
+      Keycloak__ProfileAudience: identity-profile
+      Keycloak__ProfileScope: identity-profile
+      Keycloak__SupportClientSecret: ${KEYCLOAK_SUPPORT_CLIENT_SECRET}
+      SupportPostgres__ConnectionString: Host=support-db;Port=5432;Database=support;Username=${SUPPORT_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${SUPPORT_DB_PASSWORD:-${POSTGRES_PASSWORD}}
+      RabbitMq__Address: amqp://rabbitmq:5672/
+      RabbitMq__Username: ${RABBITMQ_USER:-productsflow}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD}
+      Redis__Connection: redis:6379,password=${REDIS_PASSWORD},abortConnect=false
+      SupportRedis__ConnectionString: redis:6379,password=${REDIS_PASSWORD},abortConnect=false
+      Audio__Endpoint: http://minio:9000
+      Audio__AccessKey: ${MINIO_ROOT_USER:-productsflow}
+      Audio__SecretKey: ${MINIO_ROOT_PASSWORD}
+      Audio__Bucket: ${SUPPORT_S3_BUCKET:-support-audio}
+      SupportAudio__BucketName: ${SUPPORT_S3_BUCKET:-support-audio}
+    volumes: *keycloak-ca
+    networks:
+      productsflow-net:
+        aliases:
+          - api
+
+  support-ticket-worker:
+    container_name: ${CONTAINER_PREFIX:-pf}-support-ticket-worker
+    profiles: [workers]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}support-ticket-worker:${IMAGE_TAG:-local}
+    build:
+      context: ../../../backend
+      dockerfile: services/Support/Dockerfile
+      target: ticket-worker
+    restart: unless-stopped
+    depends_on:
+      support-db:
+        condition: service_healthy
+    environment:
+      <<: *dotnet-runtime
+      DOTNET_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
+      SupportPostgres__ConnectionString: Host=support-db;Port=5432;Database=support;Username=${SUPPORT_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${SUPPORT_DB_PASSWORD:-${POSTGRES_PASSWORD}}
+      SupportRedis__ConnectionString: redis:6379,password=${REDIS_PASSWORD},abortConnect=false
+      SupportRedis__BoardChannel: support:board:events
+      RabbitMq__Address: amqp://rabbitmq:5672/
+      RabbitMq__Username: ${RABBITMQ_USER:-productsflow}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD}
+    networks:
+      - productsflow-net
+
+  support-telegram-worker:
+    container_name: ${CONTAINER_PREFIX:-pf}-support-telegram-worker
+    profiles: [workers]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}support-telegram-worker:${IMAGE_TAG:-local}
+    build:
+      context: ../../../backend
+      dockerfile: services/Support/Dockerfile
+      target: telegram-worker
+    restart: unless-stopped
+    depends_on:
+      support-db:
+        condition: service_healthy
+    environment:
+      <<: *dotnet-runtime
+      DOTNET_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
+      SupportTelegramWorker__DeliveryMode: ${SUPPORT_TELEGRAM_DELIVERY_MODE:-Webhook}
+      SupportPostgres__ConnectionString: Host=support-db;Port=5432;Database=support;Username=${SUPPORT_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${SUPPORT_DB_PASSWORD:-${POSTGRES_PASSWORD}}
+      SupportTelegram__BotToken: ${SUPPORT_TELEGRAM_BOT_TOKEN:-}
+    networks:
+      - productsflow-net
+
+  support-whisper:
+    container_name: ${CONTAINER_PREFIX:-pf}-support-whisper
+    profiles: [voice]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}support-whisper:${IMAGE_TAG:-local}
+    build:
+      context: ../../../backend/services/Support/src/ProductsFlow.Support.Whisper
+    restart: unless-stopped
+    environment:
+      WHISPER_MODEL: ${SUPPORT_WHISPER_MODEL:-small}
+    volumes:
+      - support_whisper_models:/models
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8090/healthz')"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - productsflow-net
+
+  support-voice-worker:
+    container_name: ${CONTAINER_PREFIX:-pf}-support-voice-worker
+    profiles: [voice]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}support-voice-worker:${IMAGE_TAG:-local}
+    build:
+      context: ../../../backend
+      dockerfile: services/Support/Dockerfile
+      target: voice-worker
+    restart: unless-stopped
+    depends_on:
+      support-db:
+        condition: service_healthy
+      support-whisper:
+        condition: service_healthy
+    environment:
+      <<: *dotnet-runtime
+      DOTNET_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
+      SupportPostgres__ConnectionString: Host=support-db;Port=5432;Database=support;Username=${SUPPORT_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${SUPPORT_DB_PASSWORD:-${POSTGRES_PASSWORD}}
+      SupportRedis__ConnectionString: redis:6379,password=${REDIS_PASSWORD},abortConnect=false
+      SupportRedis__VoiceStreamKey: support:voice:jobs
+      Audio__Endpoint: http://minio:9000
+      Audio__AccessKey: ${MINIO_ROOT_USER:-productsflow}
+      Audio__SecretKey: ${MINIO_ROOT_PASSWORD}
+      Audio__Bucket: ${SUPPORT_S3_BUCKET:-support-audio}
+      SupportAudio__Endpoint: http://minio:9000
+      SupportAudio__AccessKey: ${MINIO_ROOT_USER:-productsflow}
+      SupportAudio__SecretKey: ${MINIO_ROOT_PASSWORD}
+      SupportAudio__BucketName: ${SUPPORT_S3_BUCKET:-support-audio}
+      SupportAudio__WhisperBaseAddress: http://support-whisper:8090
+    networks:
+      - productsflow-net
+
+  support-web:
+    container_name: ${CONTAINER_PREFIX:-pf}-support-web
+    profiles: [apis, workers]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}support-web:${IMAGE_TAG:-local}
+    build:
+      context: ../../../backend/services/Support/web
+    restart: unless-stopped
+    depends_on:
+      support-api:
+        condition: service_started
+    ports:
+      - "127.0.0.1:${SUPPORT_WEB_PORT:-5006}:80"
+    networks:
+      - productsflow-net
+
+volumes:
+  support_pg_data:
+  support_whisper_models:

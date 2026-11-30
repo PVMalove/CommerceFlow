@@ -1,41 +1,43 @@
 # ==============================================================================
-# ProductsFlow — Единый Makefile для DEV, TEST и PROD окружений,
-# автоудаляемых init/migrator задач (`run --rm`), .NET 10, Helm, k6 и сайта.
+# ProductsFlow — Единый Makefile для групповых стеков Docker Compose, Kubernetes,
+# Jenkins CI, автоудаляемых init/migrator задач (`run --rm`), .NET 10, Helm и k6.
+#
+# Группы (9 + loadtest, без суффикса `-1` в именах контейнеров `pf-*`):
+#   infra, observability, identity, catalog, order, inventory, support, storefront, ci, loadtest
 # ==============================================================================
 
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
-DEV_COMPOSE   := docker compose -f docker-compose.dev.yml --env-file .env
-TEST_COMPOSE  := docker compose -f docker-compose.test.yml --env-file .env.test
-PROD_COMPOSE  := docker compose -f docker-compose.prod.yml --env-file .env.prod
-
-ALL_PROFILES  := --profile apis --profile workers --profile obs --profile voice --profile ci --profile init --profile migrate --profile loadtest
+STACK_SH      := bash deploy/docker/scripts/stack.sh
 BACKEND_DIR   := backend
 SLN           := $(BACKEND_DIR)/ProductsFlow.sln
-SVC           ?= storefront-api
+GROUP         ?= all
+SVC           ?=
+ENV           ?= dev
 SITE_PORT     ?= 8888
 K6_SCRIPT     ?= storefront.js
 K6_VUS        ?= 25
 K6_DURATION   ?= 5m
 
-.PHONY: help env certs check-all \
-        dev-up dev-up-apis dev-up-infra dev-up-obs dev-up-ci dev-init dev-migrate dev-ps dev-logs dev-logs-svc dev-restart dev-down dev-clean dev-urls \
-        test-up test-up-apis test-load test-ps test-logs test-down \
-        prod-check prod-migrate prod-up prod-up-ci prod-ps prod-logs prod-down \
-        build build-svc dotnet-build test test-integration lint-helm site-serve \
+.PHONY: help env certs check-all k8s-check k8s-apply-group \
+        dev-up dev-up-apis dev-up-infra dev-up-obs dev-up-group dev-up-ci ci-up ci-down \
+        dev-init dev-migrate dev-ps dev-logs dev-logs-group dev-logs-svc dev-restart dev-restart-group dev-down dev-down-group dev-clean dev-urls \
+        test-up test-up-apis test-up-group test-load test-ps test-logs test-down \
+        prod-check prod-migrate prod-migrate-group prod-up prod-up-group prod-up-ci prod-ps prod-logs prod-down prod-down-group \
+        build build-group dotnet-build test test-integration lint-helm site-serve \
         up up-all up-apis up-infra up-obs down clean ps logs loadtest urls
 
 # ------------------------------------------------------------------------------
-# Справка, окружение и сертификаты
+# Справка, окружение, сертификаты и полная валидация
 # ------------------------------------------------------------------------------
 
 help: ## Показать список всех команд
 	@echo ""
-	@echo "ProductsFlow — команды Make (DEV / TEST / PROD):"
+	@echo "ProductsFlow — команды Make (группы: infra, observability, identity, catalog, order, inventory, support, storefront, ci):"
 	@echo ""
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
-		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
+		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-22s\033[0m %s\n", $$1, $$2}'
 	@echo ""
 
 env: ## Создать .env (dev) и .env.test из шаблонов, если отсутствуют
@@ -54,66 +56,89 @@ certs: ## Сгенерировать локальный dev/test TLS-серти�
 		echo "Создан dev TLS сертификат Keycloak."; \
 	fi
 
-check-all: env ## Провалидировать синтаксис всех 3 окружений (dev, test, prod + ci)
-	@$(DEV_COMPOSE) --profile workers --profile obs --profile ci --profile init --profile migrate config -q
-	@echo "OK: docker-compose.dev.yml (+ ci)"
-	@$(TEST_COMPOSE) --profile workers --profile obs --profile init --profile migrate --profile loadtest config -q
-	@echo "OK: docker-compose.test.yml"
-	@docker compose -f docker-compose.prod.yml --env-file .env.prod.example --profile migrate --profile ci config -q
-	@echo "OK: docker-compose.prod.yml (+ ci)"
+check-all: env k8s-check ## Провалидировать все 10 DEV/TEST и 7 PROD Compose-групп + K8s/Jenkins YAML
+	@$(STACK_SH) dev check all
+	@$(STACK_SH) test check all
+	@$(STACK_SH) prod check all
+
+k8s-check: ## Проверить YAML синтаксис deploy/k8s/* и deploy/jenkins/casc/* (+ kustomize при наличии kubectl)
+	@python3 -c "import glob, yaml; files = sorted(glob.glob('deploy/k8s/**/*.yaml', recursive=True) + glob.glob('deploy/jenkins/casc/*.yaml')); [list(yaml.safe_load_all(open(f))) for f in files]; print(f'OK: {len(files)} YAML manifests valid')"
+	@if command -v kubectl >/dev/null 2>&1; then \
+		for g in infra observability identity catalog order inventory support storefront ci; do \
+			kubectl kustomize "deploy/k8s/groups/$$g" >/dev/null && echo "OK: kustomize group $$g"; \
+		done; \
+	fi
+
+k8s-apply-group: ## Применить группу в Kubernetes: make k8s-apply-group GROUP=catalog ENV=dev
+	@test "$(GROUP)" != "all" || (echo "Укажите GROUP=<group> (или примените deploy/k8s/overlays/$(ENV))" && exit 1)
+	kubectl apply -f deploy/k8s/namespaces/namespaces.yaml
+	kubectl apply -k "deploy/k8s/groups/$(GROUP)"
 
 # ------------------------------------------------------------------------------
-# DEV окружение (docker-compose.dev.yml + .env)
-# Все init и migrator контейнеры запускаются с `--rm` и удаляются автоматически!
+# DEV окружение (deploy/docker/groups/* + .env, имена контейнеров `pf-*`)
 # ------------------------------------------------------------------------------
 
-dev-up-infra: env certs ## [DEV] Поднять инфраструктуру + выполнить init-задачи (с автоудалением)
-	$(DEV_COMPOSE) up -d --wait
-	bash scripts/compose-bootstrap.sh docker-compose.dev.yml .env init
+dev-up-infra: env certs ## [DEV] Поднять группу infra + init-задачи (--rm)
+	$(STACK_SH) dev up infra
 
-dev-up-obs: env ## [DEV] Поднять LGTM-стек Observability (OTel, Prometheus, Loki, Tempo, Grafana)
-	$(DEV_COMPOSE) --profile obs up -d
+dev-up-obs: env ## [DEV] Поднять группу observability (LGTM)
+	$(STACK_SH) dev up observability
 
-dev-up-ci: env ## [DEV] Поднять опциональный локальный Jenkins (http://localhost:8090)
-	$(DEV_COMPOSE) --profile ci up -d --build
-	@echo "Jenkins UI: http://localhost:$${JENKINS_HTTP_PORT:-8090}"
-	@echo "Начальный пароль: docker exec $$(docker ps -qf name=jenkins) cat /var/jenkins_home/secrets/initialAdminPassword"
+dev-up-group: env certs ## [DEV] Поднять одну или несколько групп: make dev-up-group GROUP=catalog
+	$(STACK_SH) dev up "$(GROUP)"
 
-dev-init: env certs ## [DEV] Выполнить одноразовые init-задачи (MSSQL, Kafka, MinIO, Keycloak) с автоудалением
-	bash scripts/compose-bootstrap.sh docker-compose.dev.yml .env init
-
-dev-migrate: env ## [DEV] Выполнить все 5 миграторов БД с автоудалением контейнеров
-	bash scripts/compose-bootstrap.sh docker-compose.dev.yml .env migrate
-
-dev-up-apis: dev-up-infra dev-migrate ## [DEV] Поднять infra + миграции (--rm) + 6 API + Support Web
-	$(DEV_COMPOSE) --profile apis up -d
+dev-up-apis: env certs ## [DEV] Поднять все группы в режиме API (infra + LGTM + БД + миграции + 6 API, без workers)
+	$(STACK_SH) dev up-apis all
 	@$(MAKE) dev-urls
 
-dev-up: dev-up-infra dev-migrate ## [DEV] Поднять ВЕСЬ dev-проект (infra + 6 API + все воркеры + LGTM)
-	$(DEV_COMPOSE) --profile workers --profile obs up -d
+dev-up: env certs ## [DEV] Поднять ВСЕ 8 активных групп (infra + LGTM + 6 доменов с API и workers)
+	$(STACK_SH) dev up all
 	@$(MAKE) dev-urls
 
-dev-ps: ## [DEV] Статус всех контейнеров dev-стенда
-	$(DEV_COMPOSE) $(ALL_PROFILES) ps -a
+ci-up: env ## [DEV] Поднять группу ci (Jenkins Controller с JCasC/DSL на http://localhost:8090)
+	$(STACK_SH) dev up ci
+	@echo "Jenkins UI: http://localhost:$${JENKINS_HTTP_PORT:-8090} (папка productsFlow/)"
 
-dev-logs: ## [DEV] Логи dev-стенда (follow)
-	$(DEV_COMPOSE) $(ALL_PROFILES) logs -f --tail=100
+ci-down: ## [DEV] Остановить группу ci (Jenkins)
+	$(STACK_SH) dev down ci
 
-dev-logs-svc: ## [DEV] Логи одного сервиса: make dev-logs-svc SVC=storefront-api
-	$(DEV_COMPOSE) $(ALL_PROFILES) logs -f --tail=200 $(SVC)
+dev-up-ci: ci-up ## [DEV] Алиас для ci-up
 
-dev-restart: ## [DEV] Перезапустить сервис: make dev-restart SVC=order-api
-	$(DEV_COMPOSE) $(ALL_PROFILES) restart $(SVC)
+dev-init: env certs ## [DEV] Выполнить одноразовые init-задачи (--rm) для GROUP (по умолчанию all)
+	$(STACK_SH) dev init "$(GROUP)"
 
-dev-down: ## [DEV] Остановить dev-стенд (тома сохраняются)
-	$(DEV_COMPOSE) $(ALL_PROFILES) down --remove-orphans
+dev-migrate: env ## [DEV] Выполнить одноразовые миграторы БД (--rm) для GROUP (по умолчанию all)
+	$(STACK_SH) dev migrate "$(GROUP)"
 
-dev-clean: ## [DEV] Полная очистка dev-стенда (контейнеры + тома)
-	$(DEV_COMPOSE) $(ALL_PROFILES) down -v --remove-orphans
+dev-ps: ## [DEV] Статус контейнеров всех DEV-групп (или GROUP=catalog)
+	$(STACK_SH) dev ps "$(GROUP)"
 
-dev-urls: ## [DEV] Показать адреса сервисов и LGTM-дашбордов
+dev-logs-group: ## [DEV] Логи одной группы: make dev-logs-group GROUP=catalog [SVC=catalog-api]
+	SVC="$(SVC)" $(STACK_SH) dev logs "$(GROUP)"
+
+dev-logs: ## [DEV] Логи группы (укажите GROUP=catalog, по умолчанию storefront)
+	$(STACK_SH) dev logs "$(if $(filter all,$(GROUP)),storefront,$(GROUP))"
+
+dev-logs-svc: ## [DEV] Логи одного сервиса в группе: make dev-logs-svc GROUP=catalog SVC=catalog-api
+	SVC="$(SVC)" $(STACK_SH) dev logs "$(if $(filter all,$(GROUP)),storefront,$(GROUP))"
+
+dev-restart-group: ## [DEV] Перезапустить группу (или SVC внутри): make dev-restart-group GROUP=catalog
+	SVC="$(SVC)" $(STACK_SH) dev restart "$(GROUP)"
+
+dev-restart: dev-restart-group ## [DEV] Алиас для dev-restart-group
+
+dev-down-group: ## [DEV] Остановить одну или несколько групп: make dev-down-group GROUP=catalog
+	$(STACK_SH) dev down "$(GROUP)"
+
+dev-down: ## [DEV] Остановить все 8 активных DEV-групп (тома сохраняются)
+	$(STACK_SH) dev down all
+
+dev-clean: ## [DEV] Полная очистка всех DEV-групп (контейнеры + тома + сеть)
+	$(STACK_SH) dev clean all
+
+dev-urls: ## [DEV] Показать адреса сервисов, групп и LGTM-дашбордов
 	@echo ""
-	@echo "=== DEV API ==="
+	@echo "=== DEV API (контейнеры pf-*, без -1) ==="
 	@echo "  Storefront (BFF):          http://localhost:8080"
 	@echo "  Identity / Catalog / Order:http://localhost:5001 / :5002 / :5003"
 	@echo "  Inventory / Support / Web: http://localhost:5004 / :5005 / :5006"
@@ -122,89 +147,84 @@ dev-urls: ## [DEV] Показать адреса сервисов и LGTM-даш
 	@echo "  Keycloak (HTTP / HTTPS):   http://localhost:8180 / https://localhost:8443"
 	@echo "  RabbitMQ / Kafka UI / S3:  http://localhost:15672 / :8091 / :9001"
 	@echo "  Grafana / Prom / Loki / T: http://localhost:3000 / :9090 / :3100 / :3200"
+	@echo "  Jenkins (make ci-up):      http://localhost:8090"
 	@echo ""
 
 # ------------------------------------------------------------------------------
-# TEST стенд (docker-compose.test.yml + .env.test, порты 18080 / 15001-15006)
+# TEST стенд (deploy/docker/groups/* + .env.test, порты 18080 / 15001-15006)
 # ------------------------------------------------------------------------------
 
-test-up-apis: env certs ## [TEST] Поднять тестовый стенд (infra + init/migrate с --rm + 6 API + LGTM)
-	$(TEST_COMPOSE) up -d --wait
-	bash scripts/compose-bootstrap.sh docker-compose.test.yml .env.test all
-	$(TEST_COMPOSE) --profile apis --profile obs up -d
+test-up-group: env certs ## [TEST] Поднять выбранные группы тестового стенда: make test-up-group GROUP=infra,identity,catalog
+	$(STACK_SH) test up "$(GROUP)"
+
+test-up-apis: env certs ## [TEST] Поднять тестовый стенд (API + LGTM, без workers)
+	$(STACK_SH) test up-apis all
 	@echo "TEST Storefront: http://localhost:18080 | TEST Grafana: http://localhost:13000"
 
-test-up: env certs ## [TEST] Поднять полный тестовый стенд (infra + init/migrate --rm + API + workers + LGTM)
-	$(TEST_COMPOSE) up -d --wait
-	bash scripts/compose-bootstrap.sh docker-compose.test.yml .env.test all
-	$(TEST_COMPOSE) --profile workers --profile obs up -d
+test-up: env certs ## [TEST] Поднять полный тестовый стенд (все 8 групп + LGTM)
+	$(STACK_SH) test up all
 	@echo "TEST Storefront: http://localhost:18080 | TEST Grafana: http://localhost:13000"
 
 test-load: env ## [TEST] Запустить k6 на тестовом стенде (--rm): make test-load K6_DURATION=5m K6_VUS=25
-	K6_SCRIPT=$(K6_SCRIPT) K6_VUS=$(K6_VUS) K6_DURATION=$(K6_DURATION) \
-		$(TEST_COMPOSE) --profile loadtest run --rm k6
+	K6_SCRIPT=$(K6_SCRIPT) K6_VUS=$(K6_VUS) K6_DURATION=$(K6_DURATION) $(STACK_SH) test loadtest
 
 test-ps: ## [TEST] Статус контейнеров тестового стенда
-	$(TEST_COMPOSE) $(ALL_PROFILES) ps -a
+	$(STACK_SH) test ps "$(GROUP)"
 
-test-logs: ## [TEST] Логи тестового стенда
-	$(TEST_COMPOSE) $(ALL_PROFILES) logs -f --tail=100
+test-logs: ## [TEST] Логи группы тестового стенда: make test-logs GROUP=catalog
+	SVC="$(SVC)" $(STACK_SH) test logs "$(if $(filter all,$(GROUP)),storefront,$(GROUP))"
 
 test-down: ## [TEST] Остановить и полностью очистить тестовый стенд (-v)
-	$(TEST_COMPOSE) $(ALL_PROFILES) down -v --remove-orphans
+	$(STACK_SH) test clean all
 
 # ------------------------------------------------------------------------------
-# PROD окружение (docker-compose.prod.yml + .env.prod)
+# PROD окружение (deploy/docker/prod/* + .env.prod)
 # ------------------------------------------------------------------------------
 
-prod-check: ## [PROD] Проверить .env.prod и конфиг docker-compose.prod.yml
+prod-check: ## [PROD] Проверить .env.prod и все 7 production-групп
 	@test -f .env.prod || (echo "Создайте .env.prod из .env.prod.example" && exit 1)
-	@$(PROD_COMPOSE) --profile migrate config -q
-	@echo "OK: prod compose валиден."
+	@$(STACK_SH) prod check all
 
-prod-migrate: prod-check ## [PROD] Прогнать все 5 миграторов БД (каждый контейнер удаляется через --rm)
-	bash scripts/compose-bootstrap.sh docker-compose.prod.yml .env.prod migrate
+prod-migrate-group: prod-check ## [PROD] Прогнать мигратор выбранной группы (--rm): make prod-migrate-group GROUP=catalog
+	$(STACK_SH) prod migrate "$(GROUP)"
 
-prod-up: prod-check ## [PROD] Поднять production-сервисы (immutable images, read-only, limits)
-	$(PROD_COMPOSE) up -d --pull always
+prod-migrate: prod-check ## [PROD] Прогнать все 5 миграторов БД (--rm)
+	$(STACK_SH) prod migrate all
 
-prod-up-ci: prod-check ## [PROD] Поднять production-сервисы + Jenkins Controller (профиль ci)
-	$(PROD_COMPOSE) --profile ci up -d --pull always
+prod-up-group: prod-check ## [PROD] Поднять production-группу: make prod-up-group GROUP=catalog
+	$(STACK_SH) prod up "$(GROUP)"
+
+prod-up: prod-check ## [PROD] Поднять все production-группы (immutable images, read-only, limits)
+	$(STACK_SH) prod up all
+
+prod-up-ci: prod-check ## [PROD] Поднять production-группы + Jenkins Controller (группа ci)
+	$(STACK_SH) prod up all
+	$(STACK_SH) prod up ci
 
 prod-ps: ## [PROD] Статус production-контейнеров
-	$(PROD_COMPOSE) ps
+	$(STACK_SH) prod ps "$(GROUP)"
 
-prod-logs: ## [PROD] Логи production-контейнеров
-	$(PROD_COMPOSE) logs -f --tail=100
+prod-logs: ## [PROD] Логи production-группы: make prod-logs GROUP=storefront
+	SVC="$(SVC)" $(STACK_SH) prod logs "$(if $(filter all,$(GROUP)),storefront,$(GROUP))"
 
-prod-down: ## [PROD] Остановить production-контейнеры (БД внешние, тома не трогаются)
-	$(PROD_COMPOSE) down --remove-orphans
+prod-down-group: ## [PROD] Остановить production-группу: make prod-down-group GROUP=catalog
+	$(STACK_SH) prod down "$(GROUP)"
+
+prod-down: ## [PROD] Остановить все production-группы
+	$(STACK_SH) prod down all
 
 # ------------------------------------------------------------------------------
 # Сборка образов, .NET 10 тесты, Helm lint, k6 на DEV и локальный сайт
 # ------------------------------------------------------------------------------
 
-build: env ## Собрать все Docker-образы поочерёдно (без OOM BuildKit на 8 ГБ RAM)
-	for svc in \
-		storefront-api \
-		identity-migrator identity-api identity-outbox-worker identity-keycloak-worker \
-		catalog-migrator catalog-api catalog-owner-worker catalog-outbox-worker catalog-search-worker catalog-readmodel-worker \
-		order-migrator order-api order-outbox-worker order-saga-worker \
-		inventory-migrator inventory-api inventory-outbox-worker inventory-saga-worker inventory-readmodel-worker \
-		support-migrator support-api support-ticket-worker support-telegram-worker support-web; do \
-		echo "=== Building $$svc ==="; \
-		DOCKER_BUILDKIT=1 $(DEV_COMPOSE) --profile workers --profile migrate build "$$svc" || exit 1; \
-	done
+build: env ## Собрать Docker-образы всех групп поочерёдно (без OOM BuildKit)
+	$(STACK_SH) dev build all
 
-build-svc: env ## Собрать один образ: make build-svc SVC=inventory-migrator
-	DOCKER_BUILDKIT=1 $(DEV_COMPOSE) --profile workers --profile migrate build $(SVC)
+build-group: env ## Собрать Docker-образы одной группы: make build-group GROUP=catalog
+	$(STACK_SH) dev build "$(GROUP)"
 
 loadtest: env ## [DEV] Запустить k6 против DEV Storefront (--rm): make loadtest K6_DURATION=5m K6_VUS=25
-	docker run --rm --network productsflow-net \
-		-v "$(CURDIR)/$(BACKEND_DIR)/loadtests:/loadtests:ro" \
-		-e BASE_URL=http://storefront-api:8080 \
-		-e K6_PROMETHEUS_RW_SERVER_URL=http://prometheus:9090/api/v1/write \
-		grafana/k6:latest run -o experimental-prometheus-rw --vus $(K6_VUS) --duration $(K6_DURATION) /loadtests/k6/$(K6_SCRIPT)
+	K6_SCRIPT=$(K6_SCRIPT) K6_VUS=$(K6_VUS) K6_DURATION=$(K6_DURATION) $(STACK_SH) dev loadtest
 
 dotnet-build: ## Собрать ProductsFlow.sln в Release с 0 предупреждений (-warnaserror)
 	dotnet build $(SLN) -c Release -p:GenerateDocumentationFile=true -warnaserror

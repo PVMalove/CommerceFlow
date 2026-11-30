@@ -1,0 +1,104 @@
+// =============================================================================
+// ProductsFlow — Универсальный пайплайн одной группы (productsFlow/infra/*, productsFlow/services/*)
+// Делегирует управление контейнерами в `deploy/docker/scripts/stack.sh`.
+// =============================================================================
+
+pipeline {
+    agent any
+
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '20'))
+        timeout(time: 30, unit: 'MINUTES')
+    }
+
+    parameters {
+        choice(
+            name: 'GROUP',
+            choices: ['catalog', 'identity', 'order', 'inventory', 'support', 'storefront', 'infra', 'observability', 'ci'],
+            description: 'Целевая группа ProductsFlow'
+        )
+        choice(
+            name: 'TARGET_ENV',
+            choices: ['dev', 'test', 'prod'],
+            description: 'Окружение (dev / test / prod)'
+        )
+        choice(
+            name: 'ACTION',
+            choices: ['up', 'up-apis', 'migrate', 'restart', 'down', 'check'],
+            description: 'Операция над группой'
+        )
+        booleanParam(name: 'RUN_TESTS', defaultValue: true, description: 'Запустить быстрые .NET-тесты группы перед сборкой')
+        booleanParam(name: 'BUILD_IMAGES', defaultValue: true, description: 'Пересобрать Docker-образы группы (для dev/test)')
+        string(name: 'IMAGE_TAG', defaultValue: 'local', description: 'Тег Docker-образов (для prod — неизменяемый semver/sha)')
+    }
+
+    environment {
+        DOCKER_BUILDKIT = '1'
+        DOTNET_NOLOGO   = '1'
+    }
+
+    stages {
+        stage('Validate Group Config') {
+            steps {
+                sh '''
+                    set -euo pipefail
+                    make env certs
+                    bash deploy/docker/scripts/stack.sh "${TARGET_ENV}" check "${GROUP}"
+                '''
+            }
+        }
+
+        stage('Unit Tests (.NET 10)') {
+            when {
+                expression {
+                    return params.RUN_TESTS &&
+                        ['identity', 'catalog', 'order', 'inventory', 'support', 'storefront'].contains(params.GROUP)
+                }
+            }
+            steps {
+                sh '''
+                    set -euo pipefail
+                    SVC_FILTER="$(echo "${GROUP}" | awk '{print toupper(substr($0,1,1)) tolower(substr($0,2))}')"
+                    if command -v dotnet >/dev/null 2>&1; then
+                        dotnet test backend/ProductsFlow.sln -c Release \
+                            --filter "FullyQualifiedName~${SVC_FILTER}&FullyQualifiedName!~IntegrationTests"
+                    else
+                        echo "dotnet SDK не найден на агенте — прогон в mcr.microsoft.com/dotnet/sdk:10.0"
+                        docker run --rm -v "$PWD/backend:/src" -w /src mcr.microsoft.com/dotnet/sdk:10.0 \
+                            dotnet test ProductsFlow.sln -c Release \
+                            --filter "FullyQualifiedName~${SVC_FILTER}&FullyQualifiedName!~IntegrationTests"
+                    fi
+                '''
+            }
+        }
+
+        stage('Build Group Images') {
+            when { expression { return params.BUILD_IMAGES && params.TARGET_ENV != 'prod' && (params.ACTION == 'up' || params.ACTION == 'up-apis') } }
+            steps {
+                sh '''
+                    set -euo pipefail
+                    IMAGE_TAG="${IMAGE_TAG}" bash deploy/docker/scripts/stack.sh "${TARGET_ENV}" build "${GROUP}"
+                '''
+            }
+        }
+
+        stage('PROD Approval Gate') {
+            when { expression { return params.TARGET_ENV == 'prod' && params.ACTION != 'check' } }
+            steps {
+                input message: "Подтвердите действие '${params.ACTION}' для группы productsflow-${params.GROUP} (IMAGE_TAG=${params.IMAGE_TAG}) в PROD?", ok: 'Подтвердить'
+            }
+        }
+
+        stage('Apply Group Action') {
+            steps {
+                sh '''
+                    set -euo pipefail
+                    IMAGE_TAG="${IMAGE_TAG}" bash deploy/docker/scripts/stack.sh "${TARGET_ENV}" "${ACTION}" "${GROUP}"
+                    bash deploy/docker/scripts/stack.sh "${TARGET_ENV}" ps "${GROUP}"
+                '''
+            }
+        }
+    }
+}

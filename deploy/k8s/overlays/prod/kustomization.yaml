@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Production кластер ProductsFlow (управляемая инфраструктура внешняя, применяются доменные и edge-группы + политики)
+labels:
+  - pairs:
+      productsflow.io/environment: prod
+
+resources:
+  - ../../namespaces/namespaces.yaml
+  - ../../network-policies/cross-namespace-policies.yaml
+  - ../../groups/observability
+  - ../../groups/identity
+  - ../../groups/catalog
+  - ../../groups/order
+  - ../../groups/inventory
+  - ../../groups/support
+  - ../../groups/storefront

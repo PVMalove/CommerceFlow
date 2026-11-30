@@ -1,0 +1,166 @@
+# ==============================================================================
+# ProductsFlow — Cross-Namespace NetworkPolicies (Zero-Trust межгрупповая матрица)
+#
+# Разрешённые потоки:
+#   - productsflow-storefront -> productsflow-identity, productsflow-catalog, productsflow-order (gRPC :8081)
+#   - productsflow-order      -> productsflow-catalog (:8080/:8081), productsflow-identity (:8443)
+#   - productsflow-catalog    -> productsflow-identity (:8443)
+#   - productsflow-support    -> productsflow-identity (:8443)
+#   - все domain/edge группы  -> productsflow-infra (брокеры, кэш, S3, OpenSearch)
+#   - все domain/edge группы  -> productsflow-observability (OTel :4317/:4318)
+#   - productsflow-observability -> все domain/edge группы (Prometheus scrape :8080 /metrics)
+# ==============================================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-productsflow-to-infra
+  namespace: productsflow-infra
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: productsflow
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-otlp-to-observability
+  namespace: productsflow-observability
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: productsflow
+      ports:
+        - protocol: TCP
+          port: 4317
+        - protocol: TCP
+          port: 4318
+        - protocol: TCP
+          port: 9090
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-domain-to-identity
+  namespace: productsflow-identity
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: api
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              productsflow.io/group: storefront
+        - namespaceSelector:
+            matchLabels:
+              productsflow.io/group: catalog
+        - namespaceSelector:
+            matchLabels:
+              productsflow.io/group: order
+        - namespaceSelector:
+            matchLabels:
+              productsflow.io/group: support
+        - namespaceSelector:
+            matchLabels:
+              productsflow.io/group: observability
+      ports:
+        - protocol: TCP
+          port: 8080
+        - protocol: TCP
+          port: 8081
+        - protocol: TCP
+          port: 8443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-storefront-and-order-to-catalog
+  namespace: productsflow-catalog
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: api
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              productsflow.io/group: storefront
+        - namespaceSelector:
+            matchLabels:
+              productsflow.io/group: order
+        - namespaceSelector:
+            matchLabels:
+              productsflow.io/group: observability
+      ports:
+        - protocol: TCP
+          port: 8080
+        - protocol: TCP
+          port: 8081
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-storefront-to-order
+  namespace: productsflow-order
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: api
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              productsflow.io/group: storefront
+        - namespaceSelector:
+            matchLabels:
+              productsflow.io/group: observability
+      ports:
+        - protocol: TCP
+          port: 8080
+        - protocol: TCP
+          port: 8081
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-observability-to-inventory
+  namespace: productsflow-inventory
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              productsflow.io/group: observability
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-observability-to-support
+  namespace: productsflow-support
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              productsflow.io/group: observability
+      ports:
+        - protocol: TCP
+          port: 8080

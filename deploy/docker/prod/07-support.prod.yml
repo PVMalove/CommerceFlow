@@ -1,0 +1,142 @@
+# ==============================================================================
+# ProductsFlow PROD — Группа 07: Support (hardened production Compose)
+# ==============================================================================
+
+name: ${COMPOSE_GROUP_PREFIX:-productsflow-prod}-support
+
+x-prod-logging: &prod-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+x-prod-hardening: &prod-hardening
+  restart: always
+  read_only: true
+  tmpfs:
+    - /tmp:size=64m,noexec,nosuid
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  stop_grace_period: 30s
+  logging: *prod-logging
+
+x-prod-api-limits: &prod-api-limits
+  deploy:
+    resources:
+      limits:
+        cpus: "1.0"
+        memory: 512M
+      reservations:
+        cpus: "0.25"
+        memory: 256M
+
+x-prod-worker-limits: &prod-worker-limits
+  deploy:
+    resources:
+      limits:
+        cpus: "0.5"
+        memory: 384M
+      reservations:
+        cpus: "0.1"
+        memory: 192M
+
+x-prod-dotnet-env: &prod-dotnet-env
+  ASPNETCORE_ENVIRONMENT: Production
+  DOTNET_ENVIRONMENT: Production
+  DOTNET_EnableDiagnostics: "0"
+  DOTNET_gcServer: "1"
+  DOTNET_GCDynamicAdaptationMode: "1"
+  DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
+  Observability__ShutdownTimeoutSeconds: ${SHUTDOWN_TIMEOUT_SECONDS:-20}
+  Observability__PrometheusEnabled: "true"
+  Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command: "Warning"
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:?Set OTEL_EXPORTER_OTLP_ENDPOINT in .env.prod}
+  OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+
+networks:
+  productsflow-prod-net:
+    name: ${NETWORK_NAME:-productsflow-prod-net}
+    external: true
+
+services:
+  support-migrator:
+    profiles: [migrate]
+    image: ${IMAGE_REGISTRY_PREFIX:?Set IMAGE_REGISTRY_PREFIX}support-migrator:${IMAGE_TAG:?Set IMAGE_TAG}
+    pull_policy: always
+    command: ["--migrate", "--prepare-audio"]
+    read_only: true
+    tmpfs: ["/tmp:size=32m,noexec,nosuid"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    environment:
+      DOTNET_gcServer: "0"
+      DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
+      SupportPostgres__ConnectionString: ${SUPPORT_DB_MIGRATOR_CONN:?Set SUPPORT_DB_MIGRATOR_CONN}
+      Audio__Endpoint: ${S3_ENDPOINT:?Set S3_ENDPOINT}
+      Audio__AccessKey: ${S3_ACCESS_KEY:?Set S3_ACCESS_KEY}
+      Audio__SecretKey: ${S3_SECRET_KEY:?Set S3_SECRET_KEY}
+      Audio__Bucket: ${SUPPORT_S3_BUCKET:-support-audio}
+    restart: "no"
+    networks: [productsflow-prod-net]
+
+  support-api:
+    <<: [*prod-hardening, *prod-api-limits]
+    container_name: ${CONTAINER_PREFIX:-pf-prod}-support-api
+    image: ${IMAGE_REGISTRY_PREFIX:?Set IMAGE_REGISTRY_PREFIX}support-api:${IMAGE_TAG:?Set IMAGE_TAG}
+    pull_policy: always
+    environment:
+      <<: *prod-dotnet-env
+      Support__PublicOrigin: ${SUPPORT_PUBLIC_ORIGIN:?Set SUPPORT_PUBLIC_ORIGIN}
+      Support__TelegramWebhookSecret: ${SUPPORT_TELEGRAM_WEBHOOK_SECRET:-}
+      Identity__BaseAddress: https://identity-api:8443
+      Keycloak__Authority: ${KEYCLOAK_AUTHORITY:?Set KEYCLOAK_AUTHORITY}
+      Keycloak__SupportAudience: support-api
+      Keycloak__IdentityAudience: identity-api
+      Keycloak__ProfileAudience: identity-profile
+      Keycloak__ProfileScope: identity-profile
+      Keycloak__SupportClientSecret: ${KEYCLOAK_SUPPORT_CLIENT_SECRET:?Set KEYCLOAK_SUPPORT_CLIENT_SECRET}
+      SupportPostgres__ConnectionString: ${SUPPORT_DB_RUNTIME_CONN:?Set SUPPORT_DB_RUNTIME_CONN}
+      SupportPostgres__ReadOnlyConnectionString: ${SUPPORT_DB_READONLY_CONN:-}
+      RabbitMq__Address: ${RABBITMQ_ADDRESS:?Set RABBITMQ_ADDRESS}
+      RabbitMq__Username: ${RABBITMQ_USER:?Set RABBITMQ_USER}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}
+      Redis__Connection: ${REDIS_CONN:?Set REDIS_CONN}
+      SupportRedis__ConnectionString: ${REDIS_CONN:?Set REDIS_CONN}
+      Audio__Endpoint: ${S3_ENDPOINT:?Set S3_ENDPOINT}
+      Audio__AccessKey: ${S3_ACCESS_KEY:?Set S3_ACCESS_KEY}
+      Audio__SecretKey: ${S3_SECRET_KEY:?Set S3_SECRET_KEY}
+      Audio__Bucket: ${SUPPORT_S3_BUCKET:-support-audio}
+      SupportAudio__BucketName: ${SUPPORT_S3_BUCKET:-support-audio}
+    networks:
+      productsflow-prod-net:
+        aliases:
+          - api
+
+  support-ticket-worker:
+    <<: [*prod-hardening, *prod-worker-limits]
+    container_name: ${CONTAINER_PREFIX:-pf-prod}-support-ticket-worker
+    image: ${IMAGE_REGISTRY_PREFIX:?Set IMAGE_REGISTRY_PREFIX}support-ticket-worker:${IMAGE_TAG:?Set IMAGE_TAG}
+    pull_policy: always
+    environment:
+      <<: *prod-dotnet-env
+      SupportPostgres__ConnectionString: ${SUPPORT_DB_RUNTIME_CONN:?Set SUPPORT_DB_RUNTIME_CONN}
+      SupportRedis__ConnectionString: ${REDIS_CONN:?Set REDIS_CONN}
+      SupportRedis__BoardChannel: support:board:events
+      RabbitMq__Address: ${RABBITMQ_ADDRESS:?Set RABBITMQ_ADDRESS}
+      RabbitMq__Username: ${RABBITMQ_USER:?Set RABBITMQ_USER}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}
+    networks: [productsflow-prod-net]
+
+  support-telegram-worker:
+    <<: [*prod-hardening, *prod-worker-limits]
+    container_name: ${CONTAINER_PREFIX:-pf-prod}-support-telegram-worker
+    image: ${IMAGE_REGISTRY_PREFIX:?Set IMAGE_REGISTRY_PREFIX}support-telegram-worker:${IMAGE_TAG:?Set IMAGE_TAG}
+    pull_policy: always
+    environment:
+      <<: *prod-dotnet-env
+      SupportTelegramWorker__DeliveryMode: Webhook
+      SupportPostgres__ConnectionString: ${SUPPORT_DB_RUNTIME_CONN:?Set SUPPORT_DB_RUNTIME_CONN}
+      SupportTelegram__BotToken: ${SUPPORT_TELEGRAM_BOT_TOKEN:-}
+    networks: [productsflow-prod-net]

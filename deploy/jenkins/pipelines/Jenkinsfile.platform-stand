@@ -1,0 +1,156 @@
+// =============================================================================
+// ProductsFlow — Платформенный пайплайн эфемерного тестового стенда + k6 SLO Gate
+// Поддерживает запуск всей платформы (`TARGET_GROUPS=all`) или подмножества групп
+// (например `infra,observability,identity,catalog,storefront`) с уникальным
+// префиксом `productsflow-ci-${BUILD_NUMBER}` и без суффикса `-1`.
+// =============================================================================
+
+pipeline {
+    agent any
+
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '20', artifactNumToKeepStr: '10'))
+        timeout(time: 45, unit: 'MINUTES')
+    }
+
+    parameters {
+        string(
+            name: 'TARGET_GROUPS',
+            defaultValue: 'all',
+            description: 'Группы для запуска: all или список через запятую (например: infra,observability,identity,catalog,storefront)'
+        )
+        booleanParam(name: 'RUN_UNIT_TESTS', defaultValue: true, description: 'Запустить быстрые тесты .NET 10')
+        booleanParam(name: 'BUILD_IMAGES', defaultValue: true, description: 'Собрать Docker-образы выбранных групп поочерёдно')
+        booleanParam(name: 'RUN_LOAD_TEST', defaultValue: true, description: 'Запустить нагрузочный тест k6 (SLO Quality Gate)')
+        choice(name: 'K6_SCRIPT', choices: ['storefront.js', 'catalog.js', 'order.js', 'inventory.js', 'identity.js', 'support.js'], description: 'Сценарий k6')
+        string(name: 'K6_VUS', defaultValue: '25', description: 'Количество виртуальных пользователей (VUs)')
+        string(name: 'K6_DURATION', defaultValue: '5m', description: 'Длительность теста k6')
+        string(name: 'IMAGE_TAG', defaultValue: 'local', description: 'Тег Docker-образов')
+    }
+
+    environment {
+        DOCKER_BUILDKIT      = '1'
+        DOTNET_NOLOGO        = '1'
+        COMPOSE_GROUP_PREFIX = "productsflow-ci-${env.BUILD_NUMBER}"
+        CONTAINER_PREFIX     = "pf-ci-${env.BUILD_NUMBER}"
+        NETWORK_NAME         = "productsflow-ci-net-${env.BUILD_NUMBER}"
+        K6_SUMMARY_FILE      = "k6-summary-${env.BUILD_NUMBER}.json"
+    }
+
+    stages {
+        stage('Preflight & Config Validation') {
+            steps {
+                sh '''
+                    set -euo pipefail
+                    make env certs
+                    bash deploy/docker/scripts/stack.sh test check "${TARGET_GROUPS}"
+                '''
+            }
+        }
+
+        stage('Build & Fast Tests (.NET 10)') {
+            when { expression { return params.RUN_UNIT_TESTS } }
+            steps {
+                sh '''
+                    set -euo pipefail
+                    if command -v dotnet >/dev/null 2>&1; then
+                        make dotnet-build
+                        make test
+                    else
+                        docker run --rm -v "$PWD/backend:/src" -w /src mcr.microsoft.com/dotnet/sdk:10.0 \
+                            sh -c "dotnet build ProductsFlow.sln -c Release -p:GenerateDocumentationFile=true -warnaserror && dotnet test ProductsFlow.sln -c Release --no-build --filter 'FullyQualifiedName!~IntegrationTests'"
+                    fi
+                '''
+            }
+        }
+
+        stage('Build Selected Group Images') {
+            when { expression { return params.BUILD_IMAGES } }
+            steps {
+                sh '''
+                    set -euo pipefail
+                    IMAGE_TAG="${IMAGE_TAG}" bash deploy/docker/scripts/stack.sh test build "${TARGET_GROUPS}"
+                '''
+            }
+        }
+
+        stage('Start Ephemeral Grouped Stand') {
+            steps {
+                sh '''
+                    set -euo pipefail
+                    IMAGE_TAG="${IMAGE_TAG}" bash deploy/docker/scripts/stack.sh test up "${TARGET_GROUPS}"
+                    bash deploy/docker/scripts/stack.sh test ps "${TARGET_GROUPS}"
+                '''
+            }
+        }
+
+        stage('Readiness Gate') {
+            steps {
+                sh '''
+                    set -euo pipefail
+                    check_port() {
+                        local port="$1"
+                        echo "Checking http://127.0.0.1:${port}/health/live ..."
+                        for i in $(seq 1 30); do
+                            if curl -fsS "http://127.0.0.1:${port}/health/live" >/dev/null 2>&1; then
+                                echo "OK :${port}"
+                                return 0
+                            fi
+                            sleep 2
+                        done
+                        echo "FAIL: service on port ${port} did not become live"
+                        return 1
+                    }
+
+                    if [ "${TARGET_GROUPS}" = "all" ]; then
+                        for p in 18080 15001 15002 15003 15004 15005; do check_port "$p"; done
+                    else
+                        echo ",${TARGET_GROUPS}," | grep -q ",storefront," && check_port 18080 || true
+                        echo ",${TARGET_GROUPS}," | grep -q ",identity,"   && check_port 15001 || true
+                        echo ",${TARGET_GROUPS}," | grep -q ",catalog,"    && check_port 15002 || true
+                        echo ",${TARGET_GROUPS}," | grep -q ",order,"      && check_port 15003 || true
+                        echo ",${TARGET_GROUPS}," | grep -q ",inventory,"  && check_port 15004 || true
+                        echo ",${TARGET_GROUPS}," | grep -q ",support,"    && check_port 15005 || true
+                    fi
+                '''
+            }
+        }
+
+        stage('k6 Load Test (SLO Gate)') {
+            when { expression { return params.RUN_LOAD_TEST } }
+            steps {
+                sh '''
+                    set -euo pipefail
+                    mkdir -p reports
+                    docker run --rm --network "${NETWORK_NAME}" \
+                        -v "$PWD/backend/loadtests:/loadtests:ro" \
+                        -v "$PWD/reports:/reports" \
+                        -e BASE_URL=http://storefront-api:8080 \
+                        -e K6_PROMETHEUS_RW_SERVER_URL=http://prometheus:9090/api/v1/write \
+                        grafana/k6:latest run \
+                        -o experimental-prometheus-rw \
+                        --summary-export "/reports/${K6_SUMMARY_FILE}" \
+                        --vus "${K6_VUS}" \
+                        --duration "${K6_DURATION}" \
+                        "/loadtests/k6/${K6_SCRIPT}"
+                '''
+            }
+        }
+    }
+
+    post {
+        always {
+            script {
+                if (fileExists("reports/${env.K6_SUMMARY_FILE}")) {
+                    archiveArtifacts artifacts: "reports/${env.K6_SUMMARY_FILE}", fingerprint: true
+                }
+                sh '''
+                    set +e
+                    bash deploy/docker/scripts/stack.sh test clean "${TARGET_GROUPS}"
+                '''
+            }
+        }
+    }
+}

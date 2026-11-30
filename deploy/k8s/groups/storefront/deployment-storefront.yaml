@@ -1,0 +1,93 @@
+# ==============================================================================
+# Группа storefront (productsflow-storefront) — Внешний BFF-периметр
+# ==============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: storefront-api
+  labels:
+    app.kubernetes.io/name: storefront-api
+    app.kubernetes.io/component: api
+spec:
+  replicas: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: storefront-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: storefront-api
+        app.kubernetes.io/component: api
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
+    spec:
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: storefront-api
+          image: productsflow/storefront-api:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: ASPNETCORE_ENVIRONMENT
+              value: Production
+            - name: DOTNET_gcServer
+              value: "1"
+            - name: DOTNET_GCDynamicAdaptationMode
+              value: "1"
+            - name: DOTNET_GCHeapHardLimitPercent
+              value: "0x4B"
+            - name: Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command
+              value: Warning
+            - name: Observability__PrometheusEnabled
+              value: "true"
+            - name: Observability__ShutdownTimeoutSeconds
+              value: "20"
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: http://otel-collector.productsflow-observability.svc.cluster.local:4317
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: grpc
+            - name: BffApi__HttpPort
+              value: "8080"
+            - name: BffGrpc__IdentityAddress
+              value: http://identity-api.productsflow-identity.svc.cluster.local:8081
+            - name: BffGrpc__CatalogAddress
+              value: http://catalog-api.productsflow-catalog.svc.cluster.local:8081
+            - name: BffGrpc__OrderAddress
+              value: http://order-api.productsflow-order.svc.cluster.local:8081
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: 1000m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

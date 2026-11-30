@@ -1,0 +1,35 @@
+# ==============================================================================
+# Группа 10: LoadTest (одноразовый контейнер k6, запускается через `run --rm`)
+# ==============================================================================
+
+name: ${COMPOSE_GROUP_PREFIX:-productsflow}-loadtest
+
+networks:
+  productsflow-net:
+    name: ${NETWORK_NAME:-productsflow-net}
+    external: true
+
+services:
+  k6:
+    image: grafana/k6:latest
+    environment:
+      BASE_URL: ${K6_BASE_URL:-http://storefront-api:8080}
+      LOAD_PROFILE: ${K6_PROFILE:-load}
+      BEARER_TOKEN: ${K6_BEARER_TOKEN:-}
+      TENANT_ID: ${STOREFRONT_DEFAULT_TENANT_ID:-11111111-1111-1111-1111-111111111111}
+      K6_PROMETHEUS_RW_SERVER_URL: http://prometheus:9090/api/v1/write
+    volumes:
+      - ../../../backend/loadtests:/loadtests:ro
+    entrypoint: ["k6"]
+    command:
+      - run
+      - -o
+      - experimental-prometheus-rw
+      - --vus
+      - "${K6_VUS:-25}"
+      - --duration
+      - "${K6_DURATION:-5m}"
+      - /loadtests/k6/${K6_SCRIPT:-storefront.js}
+    restart: "no"
+    networks:
+      - productsflow-net

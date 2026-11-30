@@ -1,0 +1,97 @@
+# ==============================================================================
+# Группа ci (productsflow-ci) — Jenkins Controller с JCasC и RBAC для деплоя
+# ==============================================================================
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: jenkins-controller
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: productsflow-jenkins-deployer
+rules:
+  - apiGroups: ["", "apps", "batch", "networking.k8s.io", "autoscaling", "policy"]
+    resources: ["deployments", "services", "configmaps", "secrets", "jobs", "pods", "ingresses", "horizontalpodautoscalers", "poddisruptionbudgets", "networkpolicies"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: productsflow-jenkins-deployer-binding
+subjects:
+  - kind: ServiceAccount
+    name: jenkins-controller
+    namespace: productsflow-ci
+roleRef:
+  kind: ClusterRole
+  name: productsflow-jenkins-deployer
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jenkins
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: jenkins
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: jenkins
+    spec:
+      serviceAccountName: jenkins-controller
+      securityContext:
+        fsGroup: 1000
+        runAsUser: 1000
+      containers:
+        - name: jenkins
+          image: productsflow/jenkins:local
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: agent
+              containerPort: 50000
+          env:
+            - name: JAVA_OPTS
+              value: "-Djenkins.install.runSetupWizard=false -Xmx1536m"
+            - name: CASC_JENKINS_CONFIG
+              value: "/var/jenkins_casc/jenkins.yaml"
+          readinessProbe:
+            httpGet:
+              path: /login
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /login
+              port: http
+            initialDelaySeconds: 60
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 500m
+              memory: 512Mi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: jenkins
+spec:
+  selector:
+    app.kubernetes.io/name: jenkins
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+    - name: agent
+      port: 50000
+      targetPort: agent

@@ -1,0 +1,123 @@
+# ==============================================================================
+# ProductsFlow PROD — Группа 03: Identity (hardened production Compose)
+# ==============================================================================
+
+name: ${COMPOSE_GROUP_PREFIX:-productsflow-prod}-identity
+
+x-prod-logging: &prod-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+x-prod-hardening: &prod-hardening
+  restart: always
+  read_only: true
+  tmpfs:
+    - /tmp:size=64m,noexec,nosuid
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  stop_grace_period: 30s
+  logging: *prod-logging
+
+x-prod-api-limits: &prod-api-limits
+  deploy:
+    resources:
+      limits:
+        cpus: "1.0"
+        memory: 512M
+      reservations:
+        cpus: "0.25"
+        memory: 256M
+
+x-prod-worker-limits: &prod-worker-limits
+  deploy:
+    resources:
+      limits:
+        cpus: "0.5"
+        memory: 384M
+      reservations:
+        cpus: "0.1"
+        memory: 192M
+
+x-prod-dotnet-env: &prod-dotnet-env
+  ASPNETCORE_ENVIRONMENT: Production
+  DOTNET_ENVIRONMENT: Production
+  DOTNET_EnableDiagnostics: "0"
+  DOTNET_gcServer: "1"
+  DOTNET_GCDynamicAdaptationMode: "1"
+  DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
+  Observability__ShutdownTimeoutSeconds: ${SHUTDOWN_TIMEOUT_SECONDS:-20}
+  Observability__PrometheusEnabled: "true"
+  Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command: "Warning"
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:?Set OTEL_EXPORTER_OTLP_ENDPOINT in .env.prod}
+  OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+
+networks:
+  productsflow-prod-net:
+    name: ${NETWORK_NAME:-productsflow-prod-net}
+    external: true
+
+services:
+  identity-migrator:
+    profiles: [migrate]
+    image: ${IMAGE_REGISTRY_PREFIX:?Set IMAGE_REGISTRY_PREFIX}identity-migrator:${IMAGE_TAG:?Set IMAGE_TAG}
+    pull_policy: always
+    command: ["--migrate"]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    environment:
+      DOTNET_gcServer: "0"
+      DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
+      ConnectionStrings__Identity: ${IDENTITY_DB_MIGRATOR_CONN:?Set IDENTITY_DB_MIGRATOR_CONN}
+    restart: "no"
+    networks: [productsflow-prod-net]
+
+  identity-api:
+    <<: [*prod-hardening, *prod-api-limits]
+    container_name: ${CONTAINER_PREFIX:-pf-prod}-identity-api
+    image: ${IMAGE_REGISTRY_PREFIX:?Set IMAGE_REGISTRY_PREFIX}identity-api:${IMAGE_TAG:?Set IMAGE_TAG}
+    pull_policy: always
+    environment:
+      <<: *prod-dotnet-env
+      IdentityApi__HttpPort: "8080"
+      IdentityApi__GrpcPort: "8081"
+      ConnectionStrings__Identity: ${IDENTITY_DB_RUNTIME_CONN:?Set IDENTITY_DB_RUNTIME_CONN}
+      IdentityPostgres__ReadOnlyConnectionString: ${IDENTITY_DB_READONLY_CONN:-}
+      Keycloak__Authority: ${KEYCLOAK_AUTHORITY:?Set KEYCLOAK_AUTHORITY}
+      Keycloak__IdentityAudience: identity-api
+      Keycloak__ProfileAudience: identity-profile
+      Keycloak__CatalogAudience: catalog-api
+      Keycloak__SupportAudience: support-api
+    networks: [productsflow-prod-net]
+
+  identity-outbox-worker:
+    <<: [*prod-hardening, *prod-worker-limits]
+    container_name: ${CONTAINER_PREFIX:-pf-prod}-identity-outbox-worker
+    image: ${IMAGE_REGISTRY_PREFIX:?Set IMAGE_REGISTRY_PREFIX}identity-outbox-worker:${IMAGE_TAG:?Set IMAGE_TAG}
+    pull_policy: always
+    environment:
+      <<: *prod-dotnet-env
+      ConnectionStrings__Identity: ${IDENTITY_DB_RUNTIME_CONN:?Set IDENTITY_DB_RUNTIME_CONN}
+      RabbitMq__Address: ${RABBITMQ_ADDRESS:?Set RABBITMQ_ADDRESS}
+      RabbitMq__CatalogOwnerQueue: catalog.user-events
+      RabbitMq__Username: ${RABBITMQ_USER:?Set RABBITMQ_USER}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}
+      RabbitMq__DeactivationProofKey: ${DEACTIVATION_PROOF_KEY:?Set DEACTIVATION_PROOF_KEY}
+    networks: [productsflow-prod-net]
+
+  identity-keycloak-worker:
+    <<: [*prod-hardening, *prod-worker-limits]
+    container_name: ${CONTAINER_PREFIX:-pf-prod}-identity-keycloak-worker
+    image: ${IMAGE_REGISTRY_PREFIX:?Set IMAGE_REGISTRY_PREFIX}identity-keycloak-worker:${IMAGE_TAG:?Set IMAGE_TAG}
+    pull_policy: always
+    environment:
+      <<: *prod-dotnet-env
+      ConnectionStrings__Identity: ${IDENTITY_DB_RUNTIME_CONN:?Set IDENTITY_DB_RUNTIME_CONN}
+      Keycloak__Authority: ${KEYCLOAK_AUTHORITY:?Set KEYCLOAK_AUTHORITY}
+      Keycloak__RevocationClientId: identity-revocation
+      Keycloak__RevocationClientSecret: ${KEYCLOAK_REVOCATION_CLIENT_SECRET:?Set KEYCLOAK_REVOCATION_CLIENT_SECRET}
+    networks: [productsflow-prod-net]

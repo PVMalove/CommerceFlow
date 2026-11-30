@@ -1,0 +1,56 @@
+# ==============================================================================
+# ProductsFlow PROD — Группа 09: CI (опциональный Jenkins Controller за TLS proxy)
+# ==============================================================================
+
+name: ${COMPOSE_GROUP_PREFIX:-productsflow-prod}-ci
+
+x-prod-logging: &prod-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+networks:
+  productsflow-prod-net:
+    name: ${NETWORK_NAME:-productsflow-prod-net}
+    external: true
+
+services:
+  jenkins:
+    container_name: ${CONTAINER_PREFIX:-pf-prod}-jenkins
+    image: ${IMAGE_REGISTRY_PREFIX:?Set IMAGE_REGISTRY_PREFIX}jenkins:${IMAGE_TAG:?Set IMAGE_TAG}
+    pull_policy: always
+    restart: always
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 45s
+    logging: *prod-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2048M
+        reservations:
+          cpus: "0.5"
+          memory: 512M
+    ports:
+      - "${JENKINS_BIND_ADDR:-127.0.0.1}:${JENKINS_HTTP_PORT:-8090}:8080"
+      - "${JENKINS_BIND_ADDR:-127.0.0.1}:${JENKINS_AGENT_PORT:-50000}:50000"
+    environment:
+      JAVA_OPTS: "-Djenkins.install.runSetupWizard=false -Xmx1536m"
+      JENKINS_OPTS: "--prefix=${JENKINS_PREFIX:-}"
+      CASC_JENKINS_CONFIG: /var/jenkins_casc/jenkins.yaml
+    volumes:
+      - jenkins_prod_home:/var/jenkins_home
+      - ../../jenkins/casc:/var/jenkins_casc:ro
+      - ../../jenkins/dsl:/var/jenkins_dsl:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/login >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 45s
+    networks: [productsflow-prod-net]
+
+volumes:
+  jenkins_prod_home:

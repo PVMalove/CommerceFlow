@@ -1,0 +1,26 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: productsflow-order
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+  labels:
+    app.kubernetes.io/part-of: productsflow
+    productsflow.io/group: order
+spec:
+  project: productsflow
+  source:
+    repoURL: https://git.productsflow.internal/productsflow/backend.git
+    targetRevision: main
+    path: backend/services/Order/helm/order
+    helm:
+      releaseName: productsflow-order
+      valueFiles:
+        - values.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: productsflow-order
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=true

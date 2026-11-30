@@ -1,0 +1,240 @@
+# ==============================================================================
+# Группа 04: Catalog (catalog-db, mssql, catalog-api + 4 Bulkhead-воркера)
+# ==============================================================================
+
+name: ${COMPOSE_GROUP_PREFIX:-productsflow}-catalog
+
+x-dotnet-runtime: &dotnet-runtime
+  DOTNET_gcServer: "1"
+  DOTNET_GCDynamicAdaptationMode: ${DOTNET_GC_DATAS:-1}
+  DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
+  Observability__ShutdownTimeoutSeconds: ${SHUTDOWN_TIMEOUT_SECONDS:-20}
+  Observability__PrometheusEnabled: "true"
+  Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command: ${EF_CORE_SQL_LOG_LEVEL:-Warning}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+  OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+  SSL_CERT_FILE: /etc/ssl/certs/productsflow-keycloak.crt
+
+x-keycloak-ca: &keycloak-ca
+  - ../../../infra/keycloak/certs/keycloak.crt:/etc/ssl/certs/productsflow-keycloak.crt:ro
+
+networks:
+  productsflow-net:
+    name: ${NETWORK_NAME:-productsflow-net}
+    external: true
+
+services:
+  catalog-db:
+    container_name: ${CONTAINER_PREFIX:-pf}-catalog-db
+    image: postgres:18.0
+    restart: unless-stopped
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=100", "-c", "work_mem=4MB"]
+    environment:
+      POSTGRES_USER: ${CATALOG_DB_USER:-${POSTGRES_USER:-productsflow}}
+      POSTGRES_PASSWORD: ${CATALOG_DB_PASSWORD:-${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}}
+      POSTGRES_DB: catalog_read
+    ports:
+      - "127.0.0.1:${CATALOG_DB_PORT:-5433}:5432"
+    volumes:
+      - catalog_pg_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${CATALOG_DB_USER:-${POSTGRES_USER:-productsflow}} -d catalog_read"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - productsflow-net
+
+  mssql:
+    container_name: ${CONTAINER_PREFIX:-pf}-catalog-mssql
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${MSSQL_PORT:-1433}:1433"
+    volumes:
+      - mssql_data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q 'SELECT 1' >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    networks:
+      - productsflow-net
+
+  mssql-init:
+    profiles: [init]
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    depends_on:
+      mssql:
+        condition: service_healthy
+    environment:
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env}
+      MSSQL_CATALOG_DB: ${MSSQL_CATALOG_DB:-ProductsFlowCatalog}
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        /opt/mssql-tools18/bin/sqlcmd -S mssql -U sa -P "$$MSSQL_SA_PASSWORD" -C \
+          -Q "IF DB_ID(N'$$MSSQL_CATALOG_DB') IS NULL CREATE DATABASE [$$MSSQL_CATALOG_DB]; ALTER DATABASE [$$MSSQL_CATALOG_DB] SET READ_COMMITTED_SNAPSHOT ON;"
+        echo "MS SQL database $$MSSQL_CATALOG_DB initialized with RCSI."
+    restart: "no"
+    networks:
+      - productsflow-net
+
+  catalog-migrator:
+    profiles: [migrate]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}catalog-migrator:${IMAGE_TAG:-local}
+    build:
+      context: ../../../backend
+      dockerfile: services/Catalog/Dockerfile
+      target: migrator
+    command: ["--migrate"]
+    environment:
+      DOTNET_gcServer: "0"
+      DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
+      CatalogSqlServer__ConnectionString: Server=mssql,1433;Database=${MSSQL_CATALOG_DB:-ProductsFlowCatalog};User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True;Encrypt=False
+      CatalogReadModelPostgres__ConnectionString: Host=catalog-db;Port=5432;Database=catalog_read;Username=${CATALOG_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${CATALOG_DB_PASSWORD:-${POSTGRES_PASSWORD}}
+      CatalogSearch__OpenSearchAddress: http://opensearch:9200
+      CatalogSearch__IndexAlias: catalog-products
+      CatalogStorage__Endpoint: http://minio:9000
+      CatalogStorage__PublicEndpoint: http://localhost:${MINIO_API_PORT:-9000}
+      CatalogStorage__BucketName: ${CATALOG_S3_BUCKET:-product-chunks}
+      CatalogStorage__AccessKey: ${MINIO_ROOT_USER:-productsflow}
+      CatalogStorage__SecretKey: ${MINIO_ROOT_PASSWORD}
+    restart: "no"
+    networks:
+      - productsflow-net
+
+  catalog-api:
+    container_name: ${CONTAINER_PREFIX:-pf}-catalog-api
+    profiles: [apis, workers]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}catalog-api:${IMAGE_TAG:-local}
+    build:
+      context: ../../../backend
+      dockerfile: services/Catalog/Dockerfile
+      target: api
+    restart: unless-stopped
+    depends_on:
+      mssql:
+        condition: service_healthy
+      catalog-db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${CATALOG_HTTP_PORT:-5002}:8080"
+    environment:
+      <<: *dotnet-runtime
+      ASPNETCORE_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
+      Identity__BaseAddress: https://identity-api:8443
+      CatalogApi__AllowLegacyIdentityTokens: "false"
+      Keycloak__Authority: https://keycloak:8443/realms/${KEYCLOAK_REALM:-productsflow}
+      Keycloak__CatalogClientSecret: ${KEYCLOAK_CATALOG_CLIENT_SECRET}
+      CatalogSqlServer__ConnectionString: Server=mssql,1433;Database=${MSSQL_CATALOG_DB:-ProductsFlowCatalog};User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True;Encrypt=False
+      CatalogReadModelPostgres__ConnectionString: Host=catalog-db;Port=5432;Database=catalog_read;Username=${CATALOG_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${CATALOG_DB_PASSWORD:-${POSTGRES_PASSWORD}}
+      CatalogSearch__OpenSearchAddress: http://opensearch:9200
+      CatalogSearch__IndexAlias: catalog-products
+      CatalogSearch__EnableRedisCache: "true"
+      CatalogSearch__RedisConnectionString: redis:6379,password=${REDIS_PASSWORD},abortConnect=false
+      CatalogReadModelCache__Enabled: "true"
+      CatalogStorage__Endpoint: http://minio:9000
+      CatalogStorage__PublicEndpoint: http://localhost:${MINIO_API_PORT:-9000}
+      CatalogStorage__BucketName: ${CATALOG_S3_BUCKET:-product-chunks}
+      CatalogStorage__AccessKey: ${MINIO_ROOT_USER:-productsflow}
+      CatalogStorage__SecretKey: ${MINIO_ROOT_PASSWORD}
+    volumes: *keycloak-ca
+    networks:
+      - productsflow-net
+
+  catalog-owner-worker:
+    container_name: ${CONTAINER_PREFIX:-pf}-catalog-owner-worker
+    profiles: [workers]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}catalog-owner-worker:${IMAGE_TAG:-local}
+    build:
+      context: ../../../backend
+      dockerfile: services/Catalog/Dockerfile
+      target: owner-worker
+    restart: unless-stopped
+    depends_on:
+      mssql:
+        condition: service_healthy
+    environment:
+      <<: *dotnet-runtime
+      CatalogSqlServer__ConnectionString: Server=mssql,1433;Database=${MSSQL_CATALOG_DB:-ProductsFlowCatalog};User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True;Encrypt=False
+      RabbitMq__Address: amqp://rabbitmq:5672/
+      RabbitMq__Username: ${RABBITMQ_USER:-productsflow}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD}
+      RabbitMq__DeactivationProofKey: ${DEACTIVATION_PROOF_KEY}
+    networks:
+      - productsflow-net
+
+  catalog-outbox-worker:
+    container_name: ${CONTAINER_PREFIX:-pf}-catalog-outbox-worker
+    profiles: [workers]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}catalog-outbox-worker:${IMAGE_TAG:-local}
+    build:
+      context: ../../../backend
+      dockerfile: services/Catalog/Dockerfile
+      target: outbox-worker
+    restart: unless-stopped
+    depends_on:
+      mssql:
+        condition: service_healthy
+    environment:
+      <<: *dotnet-runtime
+      CatalogSqlServer__ConnectionString: Server=mssql,1433;Database=${MSSQL_CATALOG_DB:-ProductsFlowCatalog};User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True;Encrypt=False
+      RabbitMq__Address: amqp://rabbitmq:5672/
+      RabbitMq__Username: ${RABBITMQ_USER:-productsflow}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD}
+    networks:
+      - productsflow-net
+
+  catalog-search-worker:
+    container_name: ${CONTAINER_PREFIX:-pf}-catalog-search-worker
+    profiles: [workers]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}catalog-search-worker:${IMAGE_TAG:-local}
+    build:
+      context: ../../../backend
+      dockerfile: services/Catalog/Dockerfile
+      target: search-worker
+    restart: unless-stopped
+    depends_on:
+      mssql:
+        condition: service_healthy
+    environment:
+      <<: *dotnet-runtime
+      CatalogSqlServer__ConnectionString: Server=mssql,1433;Database=${MSSQL_CATALOG_DB:-ProductsFlowCatalog};User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True;Encrypt=False
+      CatalogSearch__OpenSearchAddress: http://opensearch:9200
+      CatalogSearch__IndexAlias: catalog-products
+      CatalogSearchWorker__RabbitMqAddress: amqp://rabbitmq:5672/
+      CatalogSearchWorker__RabbitMqUsername: ${RABBITMQ_USER:-productsflow}
+      CatalogSearchWorker__RabbitMqPassword: ${RABBITMQ_PASSWORD}
+    networks:
+      - productsflow-net
+
+  catalog-readmodel-worker:
+    container_name: ${CONTAINER_PREFIX:-pf}-catalog-readmodel-worker
+    profiles: [workers]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}catalog-readmodel-worker:${IMAGE_TAG:-local}
+    build:
+      context: ../../../backend
+      dockerfile: services/Catalog/Dockerfile
+      target: readmodel-worker
+    restart: unless-stopped
+    depends_on:
+      catalog-db:
+        condition: service_healthy
+    environment:
+      <<: *dotnet-runtime
+      CatalogReadModelPostgres__ConnectionString: Host=catalog-db;Port=5432;Database=catalog_read;Username=${CATALOG_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${CATALOG_DB_PASSWORD:-${POSTGRES_PASSWORD}}
+      CatalogReadModelWorker__RabbitMqAddress: amqp://rabbitmq:5672/
+      CatalogReadModelWorker__RabbitMqUsername: ${RABBITMQ_USER:-productsflow}
+      CatalogReadModelWorker__RabbitMqPassword: ${RABBITMQ_PASSWORD}
+    networks:
+      - productsflow-net
+
+volumes:
+  catalog_pg_data:
+  mssql_data:

@@ -1,0 +1,32 @@
+# ==============================================================================
+# ArgoCD App-of-Apps — ProductsFlow (DEV)
+# Разворачивает 9 изолированных групповых приложений по sync-wave:
+#   wave 0: productsflow-infra, productsflow-observability
+#   wave 1: productsflow-identity
+#   wave 2: productsflow-catalog, productsflow-order, productsflow-inventory, productsflow-support
+#   wave 3: productsflow-storefront
+#   wave 4: productsflow-ci
+# ==============================================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: productsflow-platform-dev
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: productsflow
+    productsflow.io/environment: dev
+spec:
+  project: productsflow
+  source:
+    repoURL: https://git.productsflow.internal/productsflow/backend.git
+    targetRevision: main
+    path: deploy/k8s/argocd/apps
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

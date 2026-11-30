@@ -1,0 +1,168 @@
+# ==============================================================================
+# ProductsFlow PROD — Группа 04: Catalog (hardened production Compose)
+# ==============================================================================
+
+name: ${COMPOSE_GROUP_PREFIX:-productsflow-prod}-catalog
+
+x-prod-logging: &prod-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+x-prod-hardening: &prod-hardening
+  restart: always
+  read_only: true
+  tmpfs:
+    - /tmp:size=64m,noexec,nosuid
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  stop_grace_period: 30s
+  logging: *prod-logging
+
+x-prod-api-limits: &prod-api-limits
+  deploy:
+    resources:
+      limits:
+        cpus: "1.0"
+        memory: 512M
+      reservations:
+        cpus: "0.25"
+        memory: 256M
+
+x-prod-worker-limits: &prod-worker-limits
+  deploy:
+    resources:
+      limits:
+        cpus: "0.5"
+        memory: 384M
+      reservations:
+        cpus: "0.1"
+        memory: 192M
+
+x-prod-dotnet-env: &prod-dotnet-env
+  ASPNETCORE_ENVIRONMENT: Production
+  DOTNET_ENVIRONMENT: Production
+  DOTNET_EnableDiagnostics: "0"
+  DOTNET_gcServer: "1"
+  DOTNET_GCDynamicAdaptationMode: "1"
+  DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
+  Observability__ShutdownTimeoutSeconds: ${SHUTDOWN_TIMEOUT_SECONDS:-20}
+  Observability__PrometheusEnabled: "true"
+  Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command: "Warning"
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:?Set OTEL_EXPORTER_OTLP_ENDPOINT in .env.prod}
+  OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+
+networks:
+  productsflow-prod-net:
+    name: ${NETWORK_NAME:-productsflow-prod-net}
+    external: true
+
+services:
+  catalog-migrator:
+    profiles: [migrate]
+    image: ${IMAGE_REGISTRY_PREFIX:?Set IMAGE_REGISTRY_PREFIX}catalog-migrator:${IMAGE_TAG:?Set IMAGE_TAG}
+    pull_policy: always
+    command: ["--migrate"]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    environment:
+      DOTNET_gcServer: "0"
+      DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
+      CatalogSqlServer__ConnectionString: ${CATALOG_MSSQL_MIGRATOR_CONN:?Set CATALOG_MSSQL_MIGRATOR_CONN}
+      CatalogReadModelPostgres__ConnectionString: ${CATALOG_PG_MIGRATOR_CONN:?Set CATALOG_PG_MIGRATOR_CONN}
+      CatalogSearch__OpenSearchAddress: ${OPENSEARCH_ADDRESS:?Set OPENSEARCH_ADDRESS}
+      CatalogSearch__IndexAlias: ${CATALOG_SEARCH_INDEX_ALIAS:-catalog-products}
+      CatalogStorage__Endpoint: ${S3_ENDPOINT:?Set S3_ENDPOINT}
+      CatalogStorage__PublicEndpoint: ${S3_PUBLIC_ENDPOINT:?Set S3_PUBLIC_ENDPOINT}
+      CatalogStorage__BucketName: ${CATALOG_S3_BUCKET:-product-chunks}
+      CatalogStorage__AccessKey: ${S3_ACCESS_KEY:?Set S3_ACCESS_KEY}
+      CatalogStorage__SecretKey: ${S3_SECRET_KEY:?Set S3_SECRET_KEY}
+    restart: "no"
+    networks: [productsflow-prod-net]
+
+  catalog-api:
+    <<: [*prod-hardening, *prod-api-limits]
+    container_name: ${CONTAINER_PREFIX:-pf-prod}-catalog-api
+    image: ${IMAGE_REGISTRY_PREFIX:?Set IMAGE_REGISTRY_PREFIX}catalog-api:${IMAGE_TAG:?Set IMAGE_TAG}
+    pull_policy: always
+    environment:
+      <<: *prod-dotnet-env
+      Identity__BaseAddress: https://identity-api:8443
+      CatalogApi__AllowLegacyIdentityTokens: "false"
+      Keycloak__Authority: ${KEYCLOAK_AUTHORITY:?Set KEYCLOAK_AUTHORITY}
+      Keycloak__CatalogClientSecret: ${KEYCLOAK_CATALOG_CLIENT_SECRET:?Set KEYCLOAK_CATALOG_CLIENT_SECRET}
+      CatalogSqlServer__ConnectionString: ${CATALOG_MSSQL_RUNTIME_CONN:?Set CATALOG_MSSQL_RUNTIME_CONN}
+      CatalogReadModelPostgres__ConnectionString: ${CATALOG_PG_RUNTIME_CONN:?Set CATALOG_PG_RUNTIME_CONN}
+      CatalogReadModelPostgres__ReadReplicaConnectionString: ${CATALOG_PG_READONLY_CONN:-}
+      CatalogReadModelCache__Enabled: "true"
+      CatalogSearch__OpenSearchAddress: ${OPENSEARCH_ADDRESS:?Set OPENSEARCH_ADDRESS}
+      CatalogSearch__IndexAlias: ${CATALOG_SEARCH_INDEX_ALIAS:-catalog-products}
+      CatalogSearch__EnableRedisCache: "true"
+      CatalogSearch__RedisConnectionString: ${REDIS_CONN:?Set REDIS_CONN}
+      CatalogStorage__Endpoint: ${S3_ENDPOINT:?Set S3_ENDPOINT}
+      CatalogStorage__PublicEndpoint: ${S3_PUBLIC_ENDPOINT:?Set S3_PUBLIC_ENDPOINT}
+      CatalogStorage__BucketName: ${CATALOG_S3_BUCKET:-product-chunks}
+      CatalogStorage__AccessKey: ${S3_ACCESS_KEY:?Set S3_ACCESS_KEY}
+      CatalogStorage__SecretKey: ${S3_SECRET_KEY:?Set S3_SECRET_KEY}
+    networks: [productsflow-prod-net]
+
+  catalog-owner-worker:
+    <<: [*prod-hardening, *prod-worker-limits]
+    container_name: ${CONTAINER_PREFIX:-pf-prod}-catalog-owner-worker
+    image: ${IMAGE_REGISTRY_PREFIX:?Set IMAGE_REGISTRY_PREFIX}catalog-owner-worker:${IMAGE_TAG:?Set IMAGE_TAG}
+    pull_policy: always
+    environment:
+      <<: *prod-dotnet-env
+      CatalogSqlServer__ConnectionString: ${CATALOG_MSSQL_RUNTIME_CONN:?Set CATALOG_MSSQL_RUNTIME_CONN}
+      RabbitMq__Address: ${RABBITMQ_ADDRESS:?Set RABBITMQ_ADDRESS}
+      RabbitMq__Username: ${RABBITMQ_USER:?Set RABBITMQ_USER}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}
+      RabbitMq__DeactivationProofKey: ${DEACTIVATION_PROOF_KEY:?Set DEACTIVATION_PROOF_KEY}
+    networks: [productsflow-prod-net]
+
+  catalog-outbox-worker:
+    <<: [*prod-hardening, *prod-worker-limits]
+    container_name: ${CONTAINER_PREFIX:-pf-prod}-catalog-outbox-worker
+    image: ${IMAGE_REGISTRY_PREFIX:?Set IMAGE_REGISTRY_PREFIX}catalog-outbox-worker:${IMAGE_TAG:?Set IMAGE_TAG}
+    pull_policy: always
+    environment:
+      <<: *prod-dotnet-env
+      CatalogSqlServer__ConnectionString: ${CATALOG_MSSQL_RUNTIME_CONN:?Set CATALOG_MSSQL_RUNTIME_CONN}
+      RabbitMq__Address: ${RABBITMQ_ADDRESS:?Set RABBITMQ_ADDRESS}
+      RabbitMq__Username: ${RABBITMQ_USER:?Set RABBITMQ_USER}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}
+    networks: [productsflow-prod-net]
+
+  catalog-search-worker:
+    <<: [*prod-hardening, *prod-worker-limits]
+    container_name: ${CONTAINER_PREFIX:-pf-prod}-catalog-search-worker
+    image: ${IMAGE_REGISTRY_PREFIX:?Set IMAGE_REGISTRY_PREFIX}catalog-search-worker:${IMAGE_TAG:?Set IMAGE_TAG}
+    pull_policy: always
+    environment:
+      <<: *prod-dotnet-env
+      CatalogSqlServer__ConnectionString: ${CATALOG_MSSQL_RUNTIME_CONN:?Set CATALOG_MSSQL_RUNTIME_CONN}
+      CatalogSearch__OpenSearchAddress: ${OPENSEARCH_ADDRESS:?Set OPENSEARCH_ADDRESS}
+      CatalogSearch__IndexAlias: ${CATALOG_SEARCH_INDEX_ALIAS:-catalog-products}
+      CatalogSearchWorker__RabbitMqAddress: ${RABBITMQ_ADDRESS:?Set RABBITMQ_ADDRESS}
+      CatalogSearchWorker__RabbitMqUsername: ${RABBITMQ_USER:?Set RABBITMQ_USER}
+      CatalogSearchWorker__RabbitMqPassword: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}
+    networks: [productsflow-prod-net]
+
+  catalog-readmodel-worker:
+    <<: [*prod-hardening, *prod-worker-limits]
+    container_name: ${CONTAINER_PREFIX:-pf-prod}-catalog-readmodel-worker
+    image: ${IMAGE_REGISTRY_PREFIX:?Set IMAGE_REGISTRY_PREFIX}catalog-readmodel-worker:${IMAGE_TAG:?Set IMAGE_TAG}
+    pull_policy: always
+    environment:
+      <<: *prod-dotnet-env
+      CatalogReadModelPostgres__ConnectionString: ${CATALOG_PG_RUNTIME_CONN:?Set CATALOG_PG_RUNTIME_CONN}
+      CatalogReadModelPostgres__ReadReplicaConnectionString: ${CATALOG_PG_READONLY_CONN:-}
+      CatalogReadModelCache__Enabled: "true"
+      CatalogReadModelWorker__RabbitMqAddress: ${RABBITMQ_ADDRESS:?Set RABBITMQ_ADDRESS}
+      CatalogReadModelWorker__RabbitMqUsername: ${RABBITMQ_USER:?Set RABBITMQ_USER}
+      CatalogReadModelWorker__RabbitMqPassword: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}
+    networks: [productsflow-prod-net]

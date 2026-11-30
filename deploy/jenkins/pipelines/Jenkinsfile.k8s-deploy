@@ -1,0 +1,106 @@
+// =============================================================================
+// ProductsFlow — Групповой деплой в Kubernetes (Namespaces productsflow-<group>)
+// Поддерживает развёртывание всех групп (`TARGET_GROUPS=all`) или выборочных
+// через Kustomize (`deploy/k8s/groups/*`) либо Helm (`backend/services/*/helm/*`).
+// =============================================================================
+
+pipeline {
+    agent any
+
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '20'))
+        timeout(time: 30, unit: 'MINUTES')
+    }
+
+    parameters {
+        choice(name: 'TARGET_ENV', choices: ['dev', 'test', 'prod'], description: 'Целевое окружение кластера')
+        choice(name: 'DEPLOY_ENGINE', choices: ['helm', 'kustomize'], description: 'Движок деплоя: Helm-чарты или Kustomize-группы')
+        string(
+            name: 'TARGET_GROUPS',
+            defaultValue: 'all',
+            description: 'all или список через запятую (infra,observability,identity,catalog,order,inventory,support,storefront,ci)'
+        )
+        string(name: 'IMAGE_TAG', defaultValue: 'local', description: 'Тег Docker-образов (для prod укажите неизменяемый semver/sha)')
+        booleanParam(name: 'DRY_RUN', defaultValue: true, description: 'Только проверка (dry-run / helm template) без изменения кластера')
+    }
+
+    stages {
+        stage('Validate Manifests & Charts') {
+            steps {
+                sh '''
+                    set -euo pipefail
+                    if [ "${DEPLOY_ENGINE}" = "helm" ] && command -v helm >/dev/null 2>&1; then
+                        make lint-helm
+                    fi
+                    make k8s-check
+                '''
+            }
+        }
+
+        stage('PROD Approval Gate') {
+            when { expression { return params.TARGET_ENV == 'prod' && !params.DRY_RUN } }
+            steps {
+                input message: "Подтвердите выкатку групп '${params.TARGET_GROUPS}' (IMAGE_TAG=${params.IMAGE_TAG}) в PROD Kubernetes?", ok: 'Выкатить'
+            }
+        }
+
+        stage('Apply Namespaces & NetworkPolicies') {
+            steps {
+                sh '''
+                    set -euo pipefail
+                    DRY_FLAG=""
+                    [ "${DRY_RUN}" = "true" ] && DRY_FLAG="--dry-run=client"
+                    kubectl apply ${DRY_FLAG} -f deploy/k8s/namespaces/namespaces.yaml
+                    kubectl apply ${DRY_FLAG} -f deploy/k8s/network-policies/cross-namespace-policies.yaml
+                '''
+            }
+        }
+
+        stage('Deploy Selected Groups') {
+            steps {
+                sh '''
+                    set -euo pipefail
+                    GROUPS="${TARGET_GROUPS}"
+                    if [ "${GROUPS}" = "all" ]; then
+                        GROUPS="infra,observability,identity,catalog,order,inventory,support,storefront"
+                    fi
+
+                    DRY_KUBECTL=""
+                    DRY_HELM=""
+                    if [ "${DRY_RUN}" = "true" ]; then
+                        DRY_KUBECTL="--dry-run=client"
+                        DRY_HELM="--dry-run"
+                    fi
+
+                    IFS=',' read -r -a arr <<< "${GROUPS}"
+                    for g in "${arr[@]}"; do
+                        ns="productsflow-${g}"
+                        echo "=== Deploying group '${g}' -> namespace '${ns}' (${DEPLOY_ENGINE}) ==="
+                        if [ "${DEPLOY_ENGINE}" = "helm" ]; then
+                            case "${g}" in
+                                identity)   chart="backend/services/Identity/helm/identity" ;;
+                                catalog)    chart="backend/services/Catalog/helm/catalog" ;;
+                                order)      chart="backend/services/Order/helm/order" ;;
+                                inventory)  chart="backend/services/Inventory/helm/inventory" ;;
+                                support)    chart="backend/services/Support/helm/support" ;;
+                                storefront) chart="backend/services/Storefront/helm/storefront" ;;
+                                *)
+                                    kubectl apply ${DRY_KUBECTL} -k "deploy/k8s/groups/${g}"
+                                    continue
+                                    ;;
+                            esac
+                            helm upgrade --install "productsflow-${g}" "${chart}" \
+                                --namespace "${ns}" --create-namespace \
+                                --set "image.tag=${IMAGE_TAG}" \
+                                --wait --atomic ${DRY_HELM}
+                        else
+                            kubectl apply ${DRY_KUBECTL} -k "deploy/k8s/groups/${g}"
+                        fi
+                    done
+                '''
+            }
+        }
+    }
+}

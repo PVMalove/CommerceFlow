@@ -1,0 +1,31 @@
+# ==============================================================================
+# ProductsFlow — Jenkins Configuration as Code (JCasC)
+# Автоматически настраивает контроллер и создаёт дерево папок `productsFlow/*`
+# через Job DSL (`/var/jenkins_dsl/seed_jobs.groovy`).
+# ==============================================================================
+jenkins:
+  systemMessage: "ProductsFlow CI/CD — Групповые пайплайны (productsFlow/platform, productsFlow/infra, productsFlow/services)"
+  numExecutors: 2
+  mode: NORMAL
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: "${JENKINS_ADMIN_USER:-admin}"
+          password: "${JENKINS_ADMIN_PASSWORD:-productsflow_dev_jenkins}"
+  authorizationStrategy:
+    loggedInUsersCanDoAnything:
+      allowAnonymousRead: false
+
+appearance:
+  themeManager:
+    disableUserThemes: false
+    theme: "dark"
+
+unclassified:
+  location:
+    adminAddress: "ci@productsflow.local"
+    url: "${JENKINS_PUBLIC_URL:-http://localhost:8090/}"
+
+jobs:
+  - file: /var/jenkins_dsl/seed_jobs.groovy

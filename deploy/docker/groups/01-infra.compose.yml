@@ -1,0 +1,198 @@
+# ==============================================================================
+# Группа 01: Общая инфраструктура (Redis, RabbitMQ, Kafka KRaft + UI, OpenSearch, MinIO)
+# Одноразовые init-задачи (kafka-init, minio-init) запускаются через `run --rm`.
+# ==============================================================================
+
+name: ${COMPOSE_GROUP_PREFIX:-productsflow}-infra
+
+networks:
+  productsflow-net:
+    name: ${NETWORK_NAME:-productsflow-net}
+    external: true
+
+services:
+  redis:
+    container_name: ${CONTAINER_PREFIX:-pf}-redis
+    image: redis:8.2-alpine
+    restart: unless-stopped
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDISCLI_AUTH\""]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    networks:
+      - productsflow-net
+
+  rabbitmq:
+    container_name: ${CONTAINER_PREFIX:-pf}-rabbitmq
+    image: rabbitmq:4.1-management
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-productsflow}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${RABBITMQ_AMQP_PORT:-5672}:5672"
+      - "127.0.0.1:${RABBITMQ_MGMT_PORT:-15672}:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    networks:
+      - productsflow-net
+
+  kafka:
+    container_name: ${CONTAINER_PREFIX:-pf}-kafka
+    image: apache/kafka:3.9.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${KAFKA_EXTERNAL_PORT:-9094}:9094"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:${KAFKA_EXTERNAL_PORT:-9094}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_RETENTION_HOURS: 168
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+    networks:
+      - productsflow-net
+
+  kafka-init:
+    profiles: [init]
+    image: apache/kafka:3.9.0
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        for topic in \
+          productsflow.order.events.v1 \
+          productsflow.order.saga.commands.v1 \
+          productsflow.order.saga.replies.v1 \
+          productsflow.order.events.v1.dlq.v1 \
+          productsflow.order.saga.commands.v1.dlq.v1 \
+          productsflow.order.saga.replies.v1.dlq.v1 \
+          productsflow.inventory.events.v1 \
+          productsflow.inventory.events.v1.dlq.v1; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 \
+            --create --if-not-exists --topic "$$topic" --partitions 6 --replication-factor 1
+        done
+        echo "ProductsFlow Kafka topics initialized:"
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list
+    restart: "no"
+    networks:
+      - productsflow-net
+
+  kafka-ui:
+    container_name: ${CONTAINER_PREFIX:-pf}-kafka-ui
+    image: provectuslabs/kafka-ui:latest
+    restart: unless-stopped
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${KAFKA_UI_PORT:-8091}:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: productsflow-local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+    networks:
+      - productsflow-net
+
+  opensearch:
+    container_name: ${CONTAINER_PREFIX:-pf}-opensearch
+    image: opensearchproject/opensearch:2.18.0
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+    ports:
+      - "127.0.0.1:${OPENSEARCH_PORT:-9200}:9200"
+    volumes:
+      - opensearch_data:/usr/share/opensearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9200/_cluster/health >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 25s
+    networks:
+      - productsflow-net
+
+  minio:
+    container_name: ${CONTAINER_PREFIX:-pf}-minio
+    image: productsflow/minio:${IMAGE_TAG:-local}
+    build:
+      context: ../../../backend/services/Support/infra/minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-productsflow}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${MINIO_API_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /minio/health/live HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 && grep -q '200 OK' <&3"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    networks:
+      - productsflow-net
+
+  minio-init:
+    profiles: [init]
+    image: amazon/aws-cli:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-productsflow}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
+      AWS_DEFAULT_REGION: us-east-1
+      CATALOG_S3_BUCKET: ${CATALOG_S3_BUCKET:-product-chunks}
+      SUPPORT_S3_BUCKET: ${SUPPORT_S3_BUCKET:-support-audio}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        for bucket in "$$CATALOG_S3_BUCKET" "$$SUPPORT_S3_BUCKET"; do
+          aws --endpoint-url http://minio:9000 s3api head-bucket --bucket "$$bucket" 2>/dev/null \
+            || aws --endpoint-url http://minio:9000 s3 mb "s3://$$bucket"
+        done
+        echo "MinIO buckets ready: $$CATALOG_S3_BUCKET, $$SUPPORT_S3_BUCKET"
+    restart: "no"
+    networks:
+      - productsflow-net
+
+volumes:
+  redis_data:
+  rabbitmq_data:
+  kafka_data:
+  opensearch_data:
+  minio_data:

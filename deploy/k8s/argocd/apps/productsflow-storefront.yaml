@@ -1,0 +1,33 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: productsflow-storefront
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+  labels:
+    app.kubernetes.io/part-of: productsflow
+    productsflow.io/group: storefront
+spec:
+  project: productsflow
+  source:
+    repoURL: https://git.productsflow.internal/productsflow/backend.git
+    targetRevision: main
+    path: backend/services/Storefront/helm/storefront
+    helm:
+      releaseName: productsflow-storefront
+      valueFiles:
+        - values.yaml
+      parameters:
+        - name: config.identityGrpcAddress
+          value: http://identity-service.productsflow-identity.svc.cluster.local:8081
+        - name: config.catalogGrpcAddress
+          value: http://catalog-service.productsflow-catalog.svc.cluster.local:8081
+        - name: config.orderGrpcAddress
+          value: http://order-service.productsflow-order.svc.cluster.local:8081
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: productsflow-storefront
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=true

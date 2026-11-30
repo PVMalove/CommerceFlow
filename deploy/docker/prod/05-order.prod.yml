@@ -1,0 +1,133 @@
+# ==============================================================================
+# ProductsFlow PROD — Группа 05: Order (hardened production Compose)
+# ==============================================================================
+
+name: ${COMPOSE_GROUP_PREFIX:-productsflow-prod}-order
+
+x-prod-logging: &prod-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+x-prod-hardening: &prod-hardening
+  restart: always
+  read_only: true
+  tmpfs:
+    - /tmp:size=64m,noexec,nosuid
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  stop_grace_period: 30s
+  logging: *prod-logging
+
+x-prod-api-limits: &prod-api-limits
+  deploy:
+    resources:
+      limits:
+        cpus: "1.0"
+        memory: 512M
+      reservations:
+        cpus: "0.25"
+        memory: 256M
+
+x-prod-worker-limits: &prod-worker-limits
+  deploy:
+    resources:
+      limits:
+        cpus: "0.5"
+        memory: 384M
+      reservations:
+        cpus: "0.1"
+        memory: 192M
+
+x-prod-dotnet-env: &prod-dotnet-env
+  ASPNETCORE_ENVIRONMENT: Production
+  DOTNET_ENVIRONMENT: Production
+  DOTNET_EnableDiagnostics: "0"
+  DOTNET_gcServer: "1"
+  DOTNET_GCDynamicAdaptationMode: "1"
+  DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
+  Observability__ShutdownTimeoutSeconds: ${SHUTDOWN_TIMEOUT_SECONDS:-20}
+  Observability__PrometheusEnabled: "true"
+  Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command: "Warning"
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:?Set OTEL_EXPORTER_OTLP_ENDPOINT in .env.prod}
+  OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+
+networks:
+  productsflow-prod-net:
+    name: ${NETWORK_NAME:-productsflow-prod-net}
+    external: true
+
+services:
+  order-migrator:
+    profiles: [migrate]
+    image: ${IMAGE_REGISTRY_PREFIX:?Set IMAGE_REGISTRY_PREFIX}order-migrator:${IMAGE_TAG:?Set IMAGE_TAG}
+    pull_policy: always
+    command: ["--migrate"]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    environment:
+      DOTNET_gcServer: "0"
+      DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
+      OrderPostgres__ConnectionString: ${ORDER_DB_MIGRATOR_CONN:?Set ORDER_DB_MIGRATOR_CONN}
+      OrderMigrator__SagaConnectionString: ${ORDER_SAGA_DB_MIGRATOR_CONN:?Set ORDER_SAGA_DB_MIGRATOR_CONN}
+    restart: "no"
+    networks: [productsflow-prod-net]
+
+  order-api:
+    <<: [*prod-hardening, *prod-api-limits]
+    container_name: ${CONTAINER_PREFIX:-pf-prod}-order-api
+    image: ${IMAGE_REGISTRY_PREFIX:?Set IMAGE_REGISTRY_PREFIX}order-api:${IMAGE_TAG:?Set IMAGE_TAG}
+    pull_policy: always
+    environment:
+      <<: *prod-dotnet-env
+      OrderApi__HttpPort: "8080"
+      OrderApi__GrpcPort: "8081"
+      OrderApi__AllowLegacyIdentityTokens: "false"
+      OrderApi__AllowLoopbackHttp: "false"
+      Keycloak__Authority: ${KEYCLOAK_AUTHORITY:?Set KEYCLOAK_AUTHORITY}
+      Keycloak__OrderAudience: order-api
+      Identity__BaseAddress: https://identity-api:8443
+      OrderPostgres__ConnectionString: ${ORDER_DB_RUNTIME_CONN:?Set ORDER_DB_RUNTIME_CONN}
+      OrderPostgres__ReadOnlyConnectionString: ${ORDER_DB_READONLY_CONN:-}
+      OrderCatalogClient__BaseAddress: http://catalog-api:8080
+      OrderCatalogClient__GrpcAddress: http://catalog-api:8081
+      OrderCatalogClient__TokenExchange__Enabled: "true"
+      OrderCatalogClient__TokenExchange__ClientSecret: ${KEYCLOAK_ORDER_CLIENT_SECRET:?Set KEYCLOAK_ORDER_CLIENT_SECRET}
+      OrderKafka__BootstrapServers: ${KAFKA_BOOTSTRAP_SERVERS:?Set KAFKA_BOOTSTRAP_SERVERS}
+      OrderKafka__ClientId: order-api
+    networks: [productsflow-prod-net]
+
+  order-outbox-worker:
+    <<: [*prod-hardening, *prod-worker-limits]
+    container_name: ${CONTAINER_PREFIX:-pf-prod}-order-outbox-worker
+    image: ${IMAGE_REGISTRY_PREFIX:?Set IMAGE_REGISTRY_PREFIX}order-outbox-worker:${IMAGE_TAG:?Set IMAGE_TAG}
+    pull_policy: always
+    environment:
+      <<: *prod-dotnet-env
+      OrderPostgres__ConnectionString: ${ORDER_DB_RUNTIME_CONN:?Set ORDER_DB_RUNTIME_CONN}
+      OrderKafka__BootstrapServers: ${KAFKA_BOOTSTRAP_SERVERS:?Set KAFKA_BOOTSTRAP_SERVERS}
+      OrderKafka__ClientId: order-outbox-worker
+      OrderOutboxWorker__Enabled: "true"
+      OrderOutboxWorker__BatchSize: "50"
+    networks: [productsflow-prod-net]
+
+  order-saga-worker:
+    <<: [*prod-hardening, *prod-worker-limits]
+    container_name: ${CONTAINER_PREFIX:-pf-prod}-order-saga-worker
+    image: ${IMAGE_REGISTRY_PREFIX:?Set IMAGE_REGISTRY_PREFIX}order-saga-worker:${IMAGE_TAG:?Set IMAGE_TAG}
+    pull_policy: always
+    environment:
+      <<: *prod-dotnet-env
+      OrderPostgres__ConnectionString: ${ORDER_DB_RUNTIME_CONN:?Set ORDER_DB_RUNTIME_CONN}
+      OrderKafka__BootstrapServers: ${KAFKA_BOOTSTRAP_SERVERS:?Set KAFKA_BOOTSTRAP_SERVERS}
+      OrderKafka__ClientId: order-saga-worker
+      OrderSagaWorker__EnableKafkaReplyConsumer: "false"
+      OrderSagaWorker__ConnectionString: ${ORDER_SAGA_DB_RUNTIME_CONN:?Set ORDER_SAGA_DB_RUNTIME_CONN}
+      OrderSagaWorker__RabbitMqAddress: ${RABBITMQ_ADDRESS:?Set RABBITMQ_ADDRESS}
+      OrderSagaWorker__RabbitMqUsername: ${RABBITMQ_USER:?Set RABBITMQ_USER}
+      OrderSagaWorker__RabbitMqPassword: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}
+    networks: [productsflow-prod-net]

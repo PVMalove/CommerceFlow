@@ -1,0 +1,22 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: productsflow-ci
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+  labels:
+    app.kubernetes.io/part-of: productsflow
+    productsflow.io/group: ci
+spec:
+  project: productsflow
+  source:
+    repoURL: https://git.productsflow.internal/productsflow/backend.git
+    targetRevision: main
+    path: deploy/k8s/groups/ci
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: productsflow-ci
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=true

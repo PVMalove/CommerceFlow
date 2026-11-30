@@ -1,0 +1,171 @@
+# ==============================================================================
+# Группа 05: Order (order-db, order-saga-db, order-api, outbox-worker, saga-worker)
+# ==============================================================================
+
+name: ${COMPOSE_GROUP_PREFIX:-productsflow}-order
+
+x-postgres-common: &postgres-common
+  image: postgres:18.0
+  restart: unless-stopped
+  command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=100", "-c", "work_mem=4MB"]
+  networks:
+    - productsflow-net
+
+x-dotnet-runtime: &dotnet-runtime
+  DOTNET_gcServer: "1"
+  DOTNET_GCDynamicAdaptationMode: ${DOTNET_GC_DATAS:-1}
+  DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
+  Observability__ShutdownTimeoutSeconds: ${SHUTDOWN_TIMEOUT_SECONDS:-20}
+  Observability__PrometheusEnabled: "true"
+  Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command: ${EF_CORE_SQL_LOG_LEVEL:-Warning}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+  OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+  SSL_CERT_FILE: /etc/ssl/certs/productsflow-keycloak.crt
+
+x-keycloak-ca: &keycloak-ca
+  - ../../../infra/keycloak/certs/keycloak.crt:/etc/ssl/certs/productsflow-keycloak.crt:ro
+
+networks:
+  productsflow-net:
+    name: ${NETWORK_NAME:-productsflow-net}
+    external: true
+
+services:
+  order-db:
+    <<: *postgres-common
+    container_name: ${CONTAINER_PREFIX:-pf}-order-db
+    environment:
+      POSTGRES_USER: ${ORDER_DB_USER:-${POSTGRES_USER:-productsflow}}
+      POSTGRES_PASSWORD: ${ORDER_DB_PASSWORD:-${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}}
+      POSTGRES_DB: orders
+    ports:
+      - "127.0.0.1:${ORDER_DB_PORT:-5434}:5432"
+    volumes:
+      - order_pg_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${ORDER_DB_USER:-${POSTGRES_USER:-productsflow}} -d orders"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  order-saga-db:
+    <<: *postgres-common
+    container_name: ${CONTAINER_PREFIX:-pf}-order-saga-db
+    environment:
+      POSTGRES_USER: ${ORDER_SAGA_DB_USER:-${POSTGRES_USER:-productsflow}}
+      POSTGRES_PASSWORD: ${ORDER_SAGA_DB_PASSWORD:-${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}}
+      POSTGRES_DB: order_saga
+    ports:
+      - "127.0.0.1:${ORDER_SAGA_DB_PORT:-5435}:5432"
+    volumes:
+      - order_saga_pg_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${ORDER_SAGA_DB_USER:-${POSTGRES_USER:-productsflow}} -d order_saga"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  order-migrator:
+    profiles: [migrate]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}order-migrator:${IMAGE_TAG:-local}
+    build:
+      context: ../../../backend
+      dockerfile: services/Order/Dockerfile
+      target: migrator
+    command: ["--migrate"]
+    environment:
+      DOTNET_gcServer: "0"
+      DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
+      OrderPostgres__ConnectionString: Host=order-db;Port=5432;Database=orders;Username=${ORDER_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${ORDER_DB_PASSWORD:-${POSTGRES_PASSWORD}}
+      OrderMigrator__SagaConnectionString: Host=order-saga-db;Port=5432;Database=order_saga;Username=${ORDER_SAGA_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${ORDER_SAGA_DB_PASSWORD:-${POSTGRES_PASSWORD}}
+    restart: "no"
+    networks:
+      - productsflow-net
+
+  order-api:
+    container_name: ${CONTAINER_PREFIX:-pf}-order-api
+    profiles: [apis, workers]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}order-api:${IMAGE_TAG:-local}
+    build:
+      context: ../../../backend
+      dockerfile: services/Order/Dockerfile
+      target: api
+    restart: unless-stopped
+    depends_on:
+      order-db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${ORDER_HTTP_PORT:-5003}:8080"
+    environment:
+      <<: *dotnet-runtime
+      ASPNETCORE_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
+      OrderApi__HttpPort: "8080"
+      OrderApi__GrpcPort: "8081"
+      OrderApi__AllowLegacyIdentityTokens: "false"
+      OrderApi__AllowLoopbackHttp: "true"
+      Keycloak__Authority: https://keycloak:8443/realms/${KEYCLOAK_REALM:-productsflow}
+      Keycloak__OrderAudience: order-api
+      Identity__BaseAddress: https://identity-api:8443
+      OrderPostgres__ConnectionString: Host=order-db;Port=5432;Database=orders;Username=${ORDER_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${ORDER_DB_PASSWORD:-${POSTGRES_PASSWORD}}
+      OrderCatalogClient__BaseAddress: http://catalog-api:8080
+      OrderCatalogClient__GrpcAddress: http://catalog-api:8081
+      OrderCatalogClient__TokenExchange__Enabled: "true"
+      OrderCatalogClient__TokenExchange__ClientSecret: ${KEYCLOAK_ORDER_CLIENT_SECRET}
+      OrderKafka__BootstrapServers: kafka:9092
+      OrderKafka__ClientId: order-api
+    volumes: *keycloak-ca
+    networks:
+      - productsflow-net
+
+  order-outbox-worker:
+    container_name: ${CONTAINER_PREFIX:-pf}-order-outbox-worker
+    profiles: [workers]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}order-outbox-worker:${IMAGE_TAG:-local}
+    build:
+      context: ../../../backend
+      dockerfile: services/Order/Dockerfile
+      target: outbox-worker
+    restart: unless-stopped
+    depends_on:
+      order-db:
+        condition: service_healthy
+    environment:
+      <<: *dotnet-runtime
+      OrderPostgres__ConnectionString: Host=order-db;Port=5432;Database=orders;Username=${ORDER_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${ORDER_DB_PASSWORD:-${POSTGRES_PASSWORD}}
+      OrderKafka__BootstrapServers: kafka:9092
+      OrderKafka__ClientId: order-outbox-worker
+      OrderOutboxWorker__Enabled: "true"
+      OrderOutboxWorker__BatchSize: "50"
+    networks:
+      - productsflow-net
+
+  order-saga-worker:
+    container_name: ${CONTAINER_PREFIX:-pf}-order-saga-worker
+    profiles: [workers]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}order-saga-worker:${IMAGE_TAG:-local}
+    build:
+      context: ../../../backend
+      dockerfile: services/Order/Dockerfile
+      target: saga-worker
+    restart: unless-stopped
+    depends_on:
+      order-db:
+        condition: service_healthy
+      order-saga-db:
+        condition: service_healthy
+    environment:
+      <<: *dotnet-runtime
+      OrderPostgres__ConnectionString: Host=order-db;Port=5432;Database=orders;Username=${ORDER_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${ORDER_DB_PASSWORD:-${POSTGRES_PASSWORD}}
+      OrderKafka__BootstrapServers: kafka:9092
+      OrderKafka__ClientId: order-saga-worker
+      OrderSagaWorker__EnableKafkaReplyConsumer: "false"
+      OrderSagaWorker__ConnectionString: Host=order-saga-db;Port=5432;Database=order_saga;Username=${ORDER_SAGA_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${ORDER_SAGA_DB_PASSWORD:-${POSTGRES_PASSWORD}}
+      OrderSagaWorker__RabbitMqAddress: amqp://rabbitmq:5672/
+      OrderSagaWorker__RabbitMqUsername: ${RABBITMQ_USER:-productsflow}
+      OrderSagaWorker__RabbitMqPassword: ${RABBITMQ_PASSWORD}
+    networks:
+      - productsflow-net
+
+volumes:
+  order_pg_data:
+  order_saga_pg_data:

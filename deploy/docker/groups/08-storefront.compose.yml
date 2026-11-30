@@ -1,0 +1,55 @@
+# ==============================================================================
+# Группа 08: Storefront (единый внешний BFF-периметр: /api/web/v1 и /api/ios/v1)
+# ==============================================================================
+
+name: ${COMPOSE_GROUP_PREFIX:-productsflow}-storefront
+
+x-dotnet-runtime: &dotnet-runtime
+  DOTNET_gcServer: "1"
+  DOTNET_GCDynamicAdaptationMode: ${DOTNET_GC_DATAS:-1}
+  DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
+  Observability__ShutdownTimeoutSeconds: ${SHUTDOWN_TIMEOUT_SECONDS:-20}
+  Observability__PrometheusEnabled: "true"
+  Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command: ${EF_CORE_SQL_LOG_LEVEL:-Warning}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+  OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+  SSL_CERT_FILE: /etc/ssl/certs/productsflow-keycloak.crt
+
+networks:
+  productsflow-net:
+    name: ${NETWORK_NAME:-productsflow-net}
+    external: true
+
+services:
+  storefront-api:
+    container_name: ${CONTAINER_PREFIX:-pf}-storefront-api
+    profiles: [apis, workers]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}storefront-api:${IMAGE_TAG:-local}
+    build:
+      context: ../../../backend
+      dockerfile: services/Storefront/Dockerfile
+      target: api
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${STOREFRONT_HTTP_PORT:-8080}:8080"
+    environment:
+      <<: *dotnet-runtime
+      ASPNETCORE_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
+      BffApi__HttpPort: "8080"
+      Bff__EnableCartEnrichment: "true"
+      Bff__DefaultTenantId: ${STOREFRONT_DEFAULT_TENANT_ID:-11111111-1111-1111-1111-111111111111}
+      BffGrpc__CatalogAddress: http://catalog-api:8081
+      BffGrpc__OrderAddress: http://order-api:8081
+      BffGrpc__IdentityAddress: http://identity-api:8081
+      BffKeycloak__Authority: https://keycloak:8443/realms/${KEYCLOAK_REALM:-productsflow}
+      BffKeycloak__PublicAuthority: http://localhost:${KEYCLOAK_PORT:-8180}/realms/${KEYCLOAK_REALM:-productsflow}
+      BffKeycloak__WebRedirectUri: ${STOREFRONT_WEB_REDIRECT_URI:-http://localhost:8080/api/web/v1/auth/callback}
+      BffApi__AllowedWebOrigins__0: ${STOREFRONT_PUBLIC_ORIGIN:-http://localhost:8080}
+      BffRedis__ConnectionString: redis:6379,password=${REDIS_PASSWORD},abortConnect=false
+      BffRedis__SessionEncryptionKey: ${STOREFRONT_SESSION_ENCRYPTION_KEY}
+      BffKeycloak__WebClientSecret: ${KEYCLOAK_WEB_CLIENT_SECRET}
+      BffKeycloak__BffClientSecret: ${KEYCLOAK_BFF_CLIENT_SECRET}
+    volumes:
+      - ../../../infra/keycloak/certs/keycloak.crt:/etc/ssl/certs/productsflow-keycloak.crt:ro
+    networks:
+      - productsflow-net

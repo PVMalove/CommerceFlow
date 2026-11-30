@@ -1,0 +1,226 @@
+# ==============================================================================
+# Группа 03: Identity & Keycloak (identity-db, keycloak-db, keycloak, identity-*)
+# ==============================================================================
+
+name: ${COMPOSE_GROUP_PREFIX:-productsflow}-identity
+
+x-postgres-common: &postgres-common
+  image: postgres:18.0
+  restart: unless-stopped
+  command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=100", "-c", "work_mem=4MB"]
+  networks:
+    - productsflow-net
+
+x-dotnet-runtime: &dotnet-runtime
+  DOTNET_gcServer: "1"
+  DOTNET_GCDynamicAdaptationMode: ${DOTNET_GC_DATAS:-1}
+  DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
+  Observability__ShutdownTimeoutSeconds: ${SHUTDOWN_TIMEOUT_SECONDS:-20}
+  Observability__PrometheusEnabled: "true"
+  Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command: ${EF_CORE_SQL_LOG_LEVEL:-Warning}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+  OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+  SSL_CERT_FILE: /etc/ssl/certs/productsflow-keycloak.crt
+
+x-keycloak-ca: &keycloak-ca
+  - ../../../infra/keycloak/certs/keycloak.crt:/etc/ssl/certs/productsflow-keycloak.crt:ro
+
+networks:
+  productsflow-net:
+    name: ${NETWORK_NAME:-productsflow-net}
+    external: true
+
+services:
+  identity-db:
+    <<: *postgres-common
+    container_name: ${CONTAINER_PREFIX:-pf}-identity-db
+    environment:
+      POSTGRES_USER: ${IDENTITY_DB_USER:-${POSTGRES_USER:-productsflow}}
+      POSTGRES_PASSWORD: ${IDENTITY_DB_PASSWORD:-${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}}
+      POSTGRES_DB: identity
+    ports:
+      - "127.0.0.1:${IDENTITY_DB_PORT:-5432}:5432"
+    volumes:
+      - identity_pg_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${IDENTITY_DB_USER:-${POSTGRES_USER:-productsflow}} -d identity"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  keycloak-db:
+    <<: *postgres-common
+    container_name: ${CONTAINER_PREFIX:-pf}-keycloak-db
+    environment:
+      POSTGRES_USER: ${KEYCLOAK_DB_USER:-${POSTGRES_USER:-productsflow}}
+      POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}}
+      POSTGRES_DB: keycloak
+    ports:
+      - "127.0.0.1:${KEYCLOAK_DB_PORT:-5438}:5432"
+    volumes:
+      - keycloak_pg_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${KEYCLOAK_DB_USER:-${POSTGRES_USER:-productsflow}} -d keycloak"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  keycloak:
+    container_name: ${CONTAINER_PREFIX:-pf}-keycloak
+    image: quay.io/keycloak/keycloak:26.1
+    restart: unless-stopped
+    command: ["start-dev", "--import-realm", "--features=token-exchange"]
+    depends_on:
+      keycloak-db:
+        condition: service_healthy
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://keycloak-db:5432/keycloak
+      KC_DB_USERNAME: ${KEYCLOAK_DB_USER:-${POSTGRES_USER:-productsflow}}
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}}
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Set KEYCLOAK_ADMIN_PASSWORD in .env}
+      KC_HEALTH_ENABLED: "true"
+      KC_HTTP_ENABLED: "true"
+      KC_HTTP_MANAGEMENT_SCHEME: http
+      KC_HTTPS_CERTIFICATE_FILE: /opt/keycloak/certs/keycloak.crt
+      KC_HTTPS_CERTIFICATE_KEY_FILE: /opt/keycloak/certs/keycloak.key
+    ports:
+      - "127.0.0.1:${KEYCLOAK_PORT:-8180}:8080"
+      - "127.0.0.1:${KEYCLOAK_HTTPS_PORT:-8443}:8443"
+    volumes:
+      - ../../../backend/services/Identity/keycloak/productsflow-realm.json:/opt/keycloak/data/import/productsflow-realm.json:ro
+      - ../../../infra/keycloak/certs:/opt/keycloak/certs:ro
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /realms/master/.well-known/openid-configuration HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 && grep -q '200 OK' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 25
+      start_period: 30s
+    networks:
+      - productsflow-net
+
+  keycloak-init:
+    profiles: [init]
+    image: quay.io/keycloak/keycloak:26.1
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    environment:
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Set KEYCLOAK_ADMIN_PASSWORD in .env}
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM:-productsflow}
+      KEYCLOAK_WEB_CLIENT_SECRET: ${KEYCLOAK_WEB_CLIENT_SECRET:-}
+      KEYCLOAK_BFF_CLIENT_SECRET: ${KEYCLOAK_BFF_CLIENT_SECRET:-}
+      KEYCLOAK_CATALOG_CLIENT_SECRET: ${KEYCLOAK_CATALOG_CLIENT_SECRET:-}
+      KEYCLOAK_ORDER_CLIENT_SECRET: ${KEYCLOAK_ORDER_CLIENT_SECRET:-}
+      KEYCLOAK_SUPPORT_CLIENT_SECRET: ${KEYCLOAK_SUPPORT_CLIENT_SECRET:-}
+      KEYCLOAK_REVOCATION_CLIENT_SECRET: ${KEYCLOAK_REVOCATION_CLIENT_SECRET:-}
+      STOREFRONT_PUBLIC_ORIGIN: ${STOREFRONT_PUBLIC_ORIGIN:-http://localhost:8080}
+      STOREFRONT_WEB_REDIRECT_URI: ${STOREFRONT_WEB_REDIRECT_URI:-http://localhost:8080/api/web/v1/auth/callback}
+    volumes:
+      - ../../../infra/keycloak/init-keycloak.sh:/init-keycloak.sh:ro
+    entrypoint: ["/bin/sh", "/init-keycloak.sh"]
+    restart: "no"
+    networks:
+      - productsflow-net
+
+  identity-migrator:
+    profiles: [migrate]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}identity-migrator:${IMAGE_TAG:-local}
+    build:
+      context: ../../../backend
+      dockerfile: services/Identity/Dockerfile
+      target: migrator
+    command: ["--migrate"]
+    environment:
+      DOTNET_gcServer: "0"
+      DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
+      ConnectionStrings__Identity: Host=identity-db;Port=5432;Database=identity;Username=${IDENTITY_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${IDENTITY_DB_PASSWORD:-${POSTGRES_PASSWORD}}
+    restart: "no"
+    networks:
+      - productsflow-net
+
+  identity-api:
+    container_name: ${CONTAINER_PREFIX:-pf}-identity-api
+    profiles: [apis, workers]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}identity-api:${IMAGE_TAG:-local}
+    build:
+      context: ../../../backend
+      dockerfile: services/Identity/Dockerfile
+      target: api
+    restart: unless-stopped
+    depends_on:
+      identity-db:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${IDENTITY_HTTP_PORT:-5001}:8080"
+    environment:
+      <<: *dotnet-runtime
+      ASPNETCORE_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
+      IdentityApi__HttpPort: "8080"
+      IdentityApi__GrpcPort: "8081"
+      ConnectionStrings__Identity: Host=identity-db;Port=5432;Database=identity;Username=${IDENTITY_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${IDENTITY_DB_PASSWORD:-${POSTGRES_PASSWORD}}
+      Keycloak__Authority: https://keycloak:8443/realms/${KEYCLOAK_REALM:-productsflow}
+      Keycloak__IdentityAudience: identity-api
+      Keycloak__ProfileAudience: identity-profile
+      Keycloak__CatalogAudience: catalog-api
+      Keycloak__SupportAudience: support-api
+    volumes: *keycloak-ca
+    networks:
+      - productsflow-net
+
+  identity-outbox-worker:
+    container_name: ${CONTAINER_PREFIX:-pf}-identity-outbox-worker
+    profiles: [workers]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}identity-outbox-worker:${IMAGE_TAG:-local}
+    build:
+      context: ../../../backend
+      dockerfile: services/Identity/Dockerfile
+      target: outbox-worker
+    restart: unless-stopped
+    depends_on:
+      identity-db:
+        condition: service_healthy
+    environment:
+      <<: *dotnet-runtime
+      DOTNET_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
+      ConnectionStrings__Identity: Host=identity-db;Port=5432;Database=identity;Username=${IDENTITY_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${IDENTITY_DB_PASSWORD:-${POSTGRES_PASSWORD}}
+      RabbitMq__Address: amqp://rabbitmq:5672/
+      RabbitMq__CatalogOwnerQueue: catalog.user-events
+      RabbitMq__Username: ${RABBITMQ_USER:-productsflow}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD}
+      RabbitMq__DeactivationProofKey: ${DEACTIVATION_PROOF_KEY}
+    networks:
+      - productsflow-net
+
+  identity-keycloak-worker:
+    container_name: ${CONTAINER_PREFIX:-pf}-identity-keycloak-worker
+    profiles: [workers]
+    image: ${IMAGE_REGISTRY_PREFIX:-productsflow/}identity-keycloak-worker:${IMAGE_TAG:-local}
+    build:
+      context: ../../../backend
+      dockerfile: services/Identity/Dockerfile
+      target: keycloak-worker
+    restart: unless-stopped
+    depends_on:
+      identity-db:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    environment:
+      <<: *dotnet-runtime
+      DOTNET_ENVIRONMENT: ${PRODUCTSFLOW_ENV:-Development}
+      ConnectionStrings__Identity: Host=identity-db;Port=5432;Database=identity;Username=${IDENTITY_DB_USER:-${POSTGRES_USER:-productsflow}};Password=${IDENTITY_DB_PASSWORD:-${POSTGRES_PASSWORD}}
+      Keycloak__Authority: https://keycloak:8443/realms/${KEYCLOAK_REALM:-productsflow}
+      Keycloak__RevocationClientId: identity-revocation
+      Keycloak__RevocationClientSecret: ${KEYCLOAK_REVOCATION_CLIENT_SECRET}
+    volumes: *keycloak-ca
+    networks:
+      - productsflow-net
+
+volumes:
+  identity_pg_data:
+  keycloak_pg_data:

@@ -1,0 +1,77 @@
+# ==============================================================================
+# ProductsFlow PROD — Группа 08: Storefront BFF (единственный внешний порт)
+# ==============================================================================
+
+name: ${COMPOSE_GROUP_PREFIX:-productsflow-prod}-storefront
+
+x-prod-logging: &prod-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+x-prod-hardening: &prod-hardening
+  restart: always
+  read_only: true
+  tmpfs:
+    - /tmp:size=64m,noexec,nosuid
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  stop_grace_period: 30s
+  logging: *prod-logging
+
+x-prod-api-limits: &prod-api-limits
+  deploy:
+    resources:
+      limits:
+        cpus: "1.0"
+        memory: 512M
+      reservations:
+        cpus: "0.25"
+        memory: 256M
+
+x-prod-dotnet-env: &prod-dotnet-env
+  ASPNETCORE_ENVIRONMENT: Production
+  DOTNET_ENVIRONMENT: Production
+  DOTNET_EnableDiagnostics: "0"
+  DOTNET_gcServer: "1"
+  DOTNET_GCDynamicAdaptationMode: "1"
+  DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
+  Observability__ShutdownTimeoutSeconds: ${SHUTDOWN_TIMEOUT_SECONDS:-20}
+  Observability__PrometheusEnabled: "true"
+  Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command: "Warning"
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:?Set OTEL_EXPORTER_OTLP_ENDPOINT in .env.prod}
+  OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+
+networks:
+  productsflow-prod-net:
+    name: ${NETWORK_NAME:-productsflow-prod-net}
+    external: true
+
+services:
+  storefront-api:
+    <<: [*prod-hardening, *prod-api-limits]
+    container_name: ${CONTAINER_PREFIX:-pf-prod}-storefront-api
+    image: ${IMAGE_REGISTRY_PREFIX:?Set IMAGE_REGISTRY_PREFIX}storefront-api:${IMAGE_TAG:?Set IMAGE_TAG}
+    pull_policy: always
+    ports:
+      - "${STOREFRONT_BIND_ADDR:-0.0.0.0}:${STOREFRONT_HTTP_PORT:-8080}:8080"
+    environment:
+      <<: *prod-dotnet-env
+      BffApi__HttpPort: "8080"
+      Bff__EnableCartEnrichment: "true"
+      Bff__DefaultTenantId: ${STOREFRONT_DEFAULT_TENANT_ID:-11111111-1111-1111-1111-111111111111}
+      BffGrpc__CatalogAddress: http://catalog-api:8081
+      BffGrpc__OrderAddress: http://order-api:8081
+      BffGrpc__IdentityAddress: http://identity-api:8081
+      BffKeycloak__Authority: ${KEYCLOAK_AUTHORITY:?Set KEYCLOAK_AUTHORITY}
+      BffKeycloak__PublicAuthority: ${KEYCLOAK_PUBLIC_AUTHORITY:?Set KEYCLOAK_PUBLIC_AUTHORITY}
+      BffKeycloak__WebRedirectUri: ${STOREFRONT_WEB_REDIRECT_URI:?Set STOREFRONT_WEB_REDIRECT_URI}
+      BffApi__AllowedWebOrigins__0: ${STOREFRONT_PUBLIC_ORIGIN:?Set STOREFRONT_PUBLIC_ORIGIN}
+      BffRedis__ConnectionString: ${REDIS_CONN:?Set REDIS_CONN}
+      BffRedis__SessionEncryptionKey: ${STOREFRONT_SESSION_ENCRYPTION_KEY:?Set STOREFRONT_SESSION_ENCRYPTION_KEY}
+      BffKeycloak__WebClientSecret: ${KEYCLOAK_WEB_CLIENT_SECRET:?Set KEYCLOAK_WEB_CLIENT_SECRET}
+      BffKeycloak__BffClientSecret: ${KEYCLOAK_BFF_CLIENT_SECRET:?Set KEYCLOAK_BFF_CLIENT_SECRET}
+    networks: [productsflow-prod-net]

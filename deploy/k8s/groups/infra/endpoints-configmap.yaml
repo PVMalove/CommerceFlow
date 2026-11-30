@@ -1,0 +1,14 @@
+# ==============================================================================
+# Группа infra (productsflow-infra) — Единая карта DNS-адресов инфраструктуры.
+# В production замените адреса на управляемые кластеры (Redis/RabbitMQ/Kafka/OpenSearch/S3).
+# ==============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: productsflow-infra-endpoints
+data:
+  REDIS_HOST: "redis.productsflow-infra.svc.cluster.local:6379"
+  RABBITMQ_ADDRESS: "amqp://rabbitmq.productsflow-infra.svc.cluster.local:5672/"
+  KAFKA_BOOTSTRAP_SERVERS: "kafka.productsflow-infra.svc.cluster.local:9092"
+  OPENSEARCH_ADDRESS: "http://opensearch.productsflow-infra.svc.cluster.local:9200"
+  S3_ENDPOINT: "http://minio.productsflow-infra.svc.cluster.local:9000"
