@@ -45,6 +45,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#t16-1">16.1 MassTransit: Send vs Publish, _error и _skipped</a>
             <a href="#t16-2">16.2 OrderSagaStateMachine и корреляция событий</a>
@@ -531,6 +532,52 @@
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Терминальное состояние не регрессирует, команда компенсации соответствует допустимому переходу и получает стабильный ID.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Подтверждение резерва пришло после таймаута</h3>
+            <p>Заказу дали две минуты на резерв. Событие склада и событие таймаута могут прийти в любом порядке или дважды.</p>
+            <p><strong>Инженерное решение.</strong> Коррелировать события по ID заказа и ограничить допустимые переходы состоянием саги. Хранить состояние устойчиво, а действия отмены и освобождения резерва сделать идемпотентными.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Повтор таймаута и запоздалое событие обрабатываются по понятным правилам, остаток не освобождается повторно.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Состояния и гонки требуют явной политики, а накопившиеся расписанные события нуждаются в наблюдении. Понадобится стратегия для неизвестной корреляции.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Доставить события во всех допустимых перестановках и убедиться, что результат заказа и сумма зарезервированного остатка согласованы.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Uber · Восстановление длительных процессов</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Длительные операции координации должны переживать сбой воркера и принимать внешние сигналы во время выполнения.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Uber создала Cadence с устойчивым состоянием выполнения, сигналами, расписаниями и возможностью посмотреть историю процесса. Механизм похож по назначению на учебную сагу MassTransit.</dd></div>
+              <div><dt>Результат</dt><dd>В анонсе Cadence 1.0 Uber сообщила о более чем 1 000 внутренних сервисах и 12 млрд выполнений процессов в месяц.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Воркер падает между шагами длительной операции</dd></div>
+                <div><dt>После</dt><dd>Устойчивый процесс восстанавливается и принимает сигналы</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Масштаб Cadence у Uber</figcaption>
+              <dl class="case-chart-stats">
+                <div><dt>Выполнений в месяц</dt><dd>более 12 млрд</dd></div>
+                <div><dt>Внутренних сервисов</dt><dd>более 1 000</dd></div>
+              </dl>
+              <p id="case-chart-note">Показатели из анонса Cadence 1.0. Они относятся к платформе Uber.</p>
+            </figure>
+            <p class="case-sources"><a href="https://www.uber.com/us/en/blog/announcing-cadence/">Источник — публикация Uber</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>Для саги Order воспроизвести падение воркера, повтор таймаута и поздний ответ Inventory. Сверить конечное состояние и единственное освобождение резерва.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

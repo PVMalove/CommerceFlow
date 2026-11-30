@@ -41,6 +41,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#ddd">DDD и Railway-Oriented Errors</a>
             <a href="#cqrs">CQRS-декораторы через Scrutor</a>
@@ -386,6 +387,52 @@ LIMIT 21;</code></pre>
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Одна команда выигрывает версионную гонку. Пересборка даёт ожидаемое финальное состояние без повторной дельты.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Параллельные изменения оплаченного заказа</h3>
+            <p>Склад готовит отгрузку, пока оператор принимает отмену. Обе команды могут стартовать с одного состояния заказа.</p>
+            <p><strong>Инженерное решение.</strong> Проверять переходы в агрегате и фиксировать запись с ожидаемой версией. Историю событий использовать, когда нужны аудит доменных решений и воспроизводимая пересборка. Для более простого жизненного цикла достаточно состояния с версией и аудита.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Одна из конкурирующих команд обнаруживает конфликт и заново оценивает допустимость. С журналом событий можно восстановить снимок заказа.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Event Sourcing требует эволюции схем, управляемого replay и контроля задержки проекций. Горячий агрегат получает больше конфликтов.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> В тесте одновременно отменить и отправить заказ. Пересобрать проекцию и проверить тот же конечный статус и отсутствие внешнего эффекта при replay.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Stripe · Воспроизводимый журнал движения денег</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Платежи проходили через несколько внутренних систем. Командам и аудиторам требовалось проверять ожидаемые и фактические перемещения средств.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Stripe выбрала неизменяемый журнал Ledger, из событий которого можно пересчитать прошлый баланс и построить проверки качества данных.</dd></div>
+              <div><dt>Результат</dt><dd>На момент публикации Ledger обрабатывал 5 млрд событий в день. По данным Stripe, 99,99% денежного объёма загружалось и проверялось в течение четырёх дней.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Сведения о перемещении денег разбросаны по системам</dd></div>
+                <div><dt>После</dt><dd>Неизменяемый журнал → пересчёт состояния → сверка данных</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Денежный объём, проверенный Ledger за четыре дня <span>· % объёма</span></figcaption>
+              <ul class="case-chart-points" role="list">
+                <li><span>Загружено и проверено</span><strong>99,99</strong><span class="case-chart-track" style="--point: 99.99000%" aria-hidden="true"></span></li>
+              </ul>
+              <div class="case-chart-scale" aria-hidden="true"><span>0</span><span>100</span></div>
+              <p id="case-chart-note">Опубликованный срез Stripe. Процент считается по денежному объёму, а не по числу событий.</p>
+            </figure>
+            <p class="case-sources"><a href="https://stripe.dev/blog/ledger-stripe-system-for-tracking-and-validating-money-movement">Источник — публикация Stripe</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>Для Order проверять, можно ли объяснить оплаченный статус по журналу переходов и результатам платежа. При replay не запускать внешние операции повторно.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

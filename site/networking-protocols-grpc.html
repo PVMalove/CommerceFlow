@@ -43,6 +43,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#t17-1">17.1 TCP Handshake, TIME_WAIT и TLS 1.3</a>
             <a href="#t17-2">17.2 HTTP/1.1 vs HTTP/2 vs HTTP/3 (QUIC)</a>
@@ -603,6 +604,53 @@ message Money {
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Все шаги укладываются в общий бюджет или управляемо отменяются, включая зависимость.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Цена и наличие в бюджете checkout</h3>
+            <p>Checkout вызывает два внутренних сервиса. Если каждый назначает себе полный таймаут, последовательные ожидания могут истратить время, выделенное клиентом.</p>
+            <p><strong>Инженерное решение.</strong> Задать общий дедлайн на входе и передавать остаток вниз по цепочке. Параллелить независимые чтения, ограничивать повторы остатком времени и проверять обязательные ответы перед подтверждением заказа.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Запрос освобождает ресурсы предсказуемее, а метрики показывают, какая зависимость съедает бюджет.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Слишком короткий дедлайн обрывает допустимые запросы. Сервер должен сам реагировать на отмену, а результат уже записанной операции нужно сверять отдельно.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Замедлить один gRPC-вызов, проверить итоговое время, проброс отмены и отсутствие повторов после истечения бюджета.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Uber · Мобильные push-сообщения с подтверждением</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Платформе RAMEN требовался двусторонний канал, чтобы клиент мог подтверждать сообщения и команда видела задержку доставки.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Uber выбрала двунаправленный gRPC streaming. Подтверждения позволяют измерять RTT и сокращать объём сообщений, которые сервер хранит в ожидании.</dd></div>
+              <div><dt>Результат</dt><dd>В реализованном протоколе подтверждение идёт по тому же потоку и может прийти сразу. В старой схеме SSE подтверждения отправлялись отдельным запросом каждые 30 секунд.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Односторонний SSE → подтверждения отдельными запросами</dd></div>
+                <div><dt>После</dt><dd>Двунаправленный поток → подтверждения по существующему каналу</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Цикл подтверждений в прежнем SSE <span>· с</span></figcaption>
+              <ul class="case-chart-points case-chart-points--timeline" role="list">
+                <li><span>Начало интервала</span><strong>0 с</strong><span class="case-chart-track" style="--point: 0.00000%" aria-hidden="true"></span></li>
+                <li><span>Пакет подтверждений</span><strong>30 с</strong><span class="case-chart-track" style="--point: 100.00000%" aria-hidden="true"></span></li>
+              </ul>
+              <div class="case-chart-scale" aria-hidden="true"><span>0</span><span>30</span></div>
+              <p id="case-chart-note">Подтверждения старого протокола поступали раз в 30 секунд. В новом протоколе они идут по тому же потоку, замер времени подтверждения не опубликован.</p>
+            </figure>
+            <p class="case-sources"><a href="https://www.uber.com/in/en/blog/ubers-next-gen-push-platform-on-grpc/">Источник — публикация Uber</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>В межсервисных вызовах checkout отдельно измерять время установления соединения и вызова. Общий дедлайн проверять под задержкой зависимостей; двунаправленный поток нужен при повторяющемся обмене.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

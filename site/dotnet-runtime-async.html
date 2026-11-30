@@ -42,6 +42,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#t3-1">3.1 Машина состояний async/await</a>
             <a href="#t3-2">3.2 ThreadPool, Starvation и AsyncLocal</a>
@@ -363,6 +364,53 @@ ENV DOTNET_gcServer=0</code></pre>
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Очередь и число рабочих потоков растут при блокирующем варианте. Готовая задача показывает быстрый путь.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Оформление заказа при медленном платёжном шлюзе</h3>
+            <p>Шлюз периодически отвечает через сотни миллисекунд. Каждый синхронно ожидающий запрос занимает поток, а очередь ThreadPool начинает растягивать задержку у соседних запросов.</p>
+            <p><strong>Инженерное решение.</strong> Провести async и CancellationToken по I/O-цепочке. Ограничить параллелизм вызовов шлюза и дать отдельный дедлайн для ответа.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Во время сетевого ожидания поток доступен для других запросов, а лимит защищает шлюз и память от накопления работы.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Async усложняет обработку отмены, а слишком низкий лимит сам создаёт очередь. Отмена ожидания может совпасть с успешным списанием.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Сопоставить длину очереди ThreadPool, P99 и число вызовов в полёте. Проверить исход платежа по идентификатору после таймаута.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Microsoft · Асинхронный FileStream</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Асинхронное чтение и запись файлов на Windows выполняли лишние системные вызовы и создавали временные объекты.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>В .NET 6 команда стала передавать смещение вместе с операцией и переиспользовать служебные объекты асинхронного I/O.</dd></div>
+              <div><dt>Результат</dt><dd>В бенчмарках Microsoft ReadAsync ускорился до нескольких раз в зависимости от размера файла, буфера и режима открытия.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>FileStream → лишние системные вызовы и служебные объекты</dd></div>
+                <div><dt>После</dt><dd>Смещение в I/O-операции → меньше вызовов и повторное использование объектов</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Среднее время ReadAsync <span>· мкс</span></figcaption>
+              <ul class="case-chart-points" role="list">
+                <li><span>.NET 5</span><strong>6 575,26</strong><span class="case-chart-track" style="--point: 100.00000%" aria-hidden="true"></span></li>
+                <li><span>.NET 6</span><strong>2 873,59</strong><span class="case-chart-track" style="--point: 43.70306%" aria-hidden="true"></span></li>
+              </ul>
+              <div class="case-chart-scale" aria-hidden="true"><span>0</span><span>6 575,26</span></div>
+              <p id="case-chart-note">Бенчмарк Microsoft на Windows. Файл 1 МиБ, буфер 4 КиБ, асинхронный режим.</p>
+            </figure>
+            <p class="case-sources"><a href="https://devblogs.microsoft.com/dotnet/file-io-improvements-in-dotnet-6/">Источник — публикация Microsoft</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>В checkout замерить время в очереди ThreadPool и ожидание сетевого I/O. Оптимизацию FileStream проверять только на маршрутах, где профиль показывает файловую нагрузку.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

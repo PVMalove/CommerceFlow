@@ -41,6 +41,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#codereview">6 задач на Code Review</a>
             <a href="#incidents">5 инцидентов «Прод горит»</a>
@@ -569,6 +570,53 @@ catch (RpcException ex)
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Кейс воспроизводим без случайного ожидания. Исправление защищает именно нарушенный инвариант.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Ревью отправки чека на электронную почту</h3>
+            <p>Потребитель дважды получает сообщение об одном чеке. Критерий ревью — получатель видит один чек даже после повтора обработки.</p>
+            <p><strong>Инженерное решение.</strong> Начать с минимального сценария сбоя и теста результата. Закрепить устойчивый ID чека, а внешнюю отправку связать с ключом идемпотентности провайдера, если его контракт это поддерживает.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Ревью обсуждает видимый эффект и определяет, где должен переживаться повтор.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Тест с одним процессом пропустит сбой после отправки, а внешнее API может не поддерживать идемпотентность. Тогда требуется сверка или явно принятый риск дубля.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Сымитировать таймаут после приёма письма провайдером, перезапустить обработчик и проверить журнал отправки.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Cloudflare · Тест правила, который не поймал расход CPU</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Изменение правила WAF вызывало непредвиденно дорогую обработку. Функциональные проверки правила не держали под контролем расход CPU.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Команда локализовала изменение по ревью и замерам, отключила набор правил для восстановления и запланировала проверки стоимости регулярных выражений и поэтапную выкладку.</dd></div>
+              <div><dt>Результат</dt><dd>Постмортем фиксирует 27 минут глобального сбоя. Отключение набора правил восстановило трафик, затем команда отменила конкретное изменение и вернула защиту.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Правило проходит функциональную проверку → CPU исчерпан в продакшене</dd></div>
+                <div><dt>После</dt><dd>Проверки трудных входов и постепенная выкладка выявляют риск раньше</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Окно сбоя Cloudflare <span>· мин</span></figcaption>
+              <ul class="case-chart-points case-chart-points--timeline" role="list">
+                <li><span>13:42 UTC · начало сбоя</span><strong>0 мин</strong><span class="case-chart-track" style="--point: 0.00000%" aria-hidden="true"></span></li>
+                <li><span>14:09 UTC · трафик восстановлен</span><strong>27 мин</strong><span class="case-chart-track" style="--point: 100.00000%" aria-hidden="true"></span></li>
+              </ul>
+              <div class="case-chart-scale" aria-hidden="true"><span>0</span><span>27</span></div>
+              <p id="case-chart-note">Данные из постмортема. Число относится к глобальному инциденту 2 июля 2019 года.</p>
+            </figure>
+            <p class="case-sources"><a href="https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/">Источник — публикация Cloudflare</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>При ревью поиска Catalog добавить сценарий на длинный допустимый ввод и измерить время и аллокации. В критерии готовности включить ресурсный предел.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

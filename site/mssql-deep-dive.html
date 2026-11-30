@@ -42,6 +42,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#t7-1">7.1 Кластерный индекс vs Heap (отличие от PG)</a>
             <a href="#t7-2">7.2 Блокировки, RCSI и Snapshot Isolation</a>
@@ -436,6 +437,51 @@ WHERE published_at IS NOT NULL
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Читатель видит допустимую версию, а второй писатель ждёт тот же ключ или получает конфликт по условиям теста.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Отчёт склада во время резервирования</h3>
+            <p>Отчёт читает те же остатки, которые меняют операторы склада. Длинные чтения и запись мешают друг другу, а избыточный резерв ведёт к отмене заказа.</p>
+            <p><strong>Инженерное решение.</strong> Рассмотреть RCSI для чтения отчёта. Резервировать условным UPDATE с проверкой доступного количества в том же операторе и проверять число изменённых строк.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Чтения под RCSI обычно меньше мешают записи, а условное обновление удерживает инвариант конкретного остатка.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Хранение версий имеет цену, а запись всё ещё может ждать конкурирующую запись. Снимок отдельного оператора не даёт единого среза многооператорному отчёту.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Двумя сессиями попытаться зарезервировать последний товар и наблюдать число успешных обновлений и рост хранилища версий.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Infios · Взаимоблокировки складской системы</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Высокая конкуренция транзакций в складских приложениях приводила к дедлокам. Правки разных клиентских установок требовали времени.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Infios испытала SQL Server 2025 с optimized locking и оптимизацией планов по параметрам, чтобы проверить эффект изменений на уровне СУБД.</dd></div>
+              <div><dt>Результат</dt><dd>По опубликованному Microsoft кейсу, в их нагрузочном тесте дедлоков не было. Результат относится к сочетанию функций и тестовой нагрузке.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Конкурирующие транзакции → дедлоки в складской системе</dd></div>
+                <div><dt>После</dt><dd>Тест optimized locking и оптимизации планов → замер дедлоков</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Нагрузочный тест Infios</figcaption>
+              <dl class="case-chart-stats">
+                <div><dt>Дедлоков в тесте</dt><dd>0</dd></div>
+              </dl>
+              <p id="case-chart-note">Одновременно проверяли optimized locking и оптимизацию планов. Публикация не даёт сопоставимого исходного счётчика дедлоков.</p>
+            </figure>
+            <p class="case-sources"><a href="https://www.microsoft.com/en/customers/story/25637-infios-us-inc-sql-server">Источник — кейс Infios на Microsoft Customer Stories</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>Для PostgreSQL в Inventory перенять дизайн проверки: одновременно зарезервировать последний остаток, записать ожидания блокировок и проверить один успешный резерв. Настройки SQL Server здесь неприменимы.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

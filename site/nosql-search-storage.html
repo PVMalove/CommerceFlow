@@ -41,6 +41,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#t10-1">10.1 OpenSearch: Инвертированный индекс и BM25</a>
             <a href="#t10-2">10.2 Асинхронная индексация и Reindex</a>
@@ -434,6 +435,54 @@ POST /_aliases
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Отдельные интервалы и сквозной lag до API. Истечение ссылки не должно оставлять рабочий кэш со сломанным изображением.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Поиск товара и скачивание закрытой накладной</h3>
+            <p>Продавцу нужен быстрый поиск по карточкам и доступ к документам только своих заказов. Поисковый индекс может отставать, а скачивание через основной API нагружает его сеть.</p>
+            <p><strong>Инженерное решение.</strong> Хранить состояние товара в основной БД, индексировать асинхронно. Проверять права по заказу перед выдачей короткоживущей подписанной ссылки на объект.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Поиск обслуживается отдельно, файлы передаются напрямую из объектного хранилища, а право на ссылку определяется владельцем заказа.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Индекс показывает старый снимок. Получивший ссылку может использовать её до окончания срока действия при действительных полномочиях подписи.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Снять с публикации товар и измерить задержку исчезновения. Проверить отказ чужому продавцу и скачивание после истечения ссылки.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>GitHub · Поиск по постоянно меняющемуся коду</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Полный проход по десяткам терабайт кода на запрос был слишком дорог, а репозитории продолжали меняться.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>GitHub построила специализированный движок Blackbird с индексами, дедупликацией содержимого и инкрементальной индексацией.</dd></div>
+              <div><dt>Результат</dt><dd>В опубликованном состоянии бета-версии индекс с копией уникального содержимого занимал 25 ТБ при 115 ТБ исходного кода.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Elasticsearch индексирует растущий и постоянно меняющийся корпус</dd></div>
+                <div><dt>После</dt><dd>Дедупликация и инкрементальный индекс → запрос к Blackbird</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Объём данных в бета-версии Blackbird <span>· ТБ</span></figcaption>
+              <ul class="case-chart-points" role="list">
+                <li><span>Исходный корпус</span><strong>115</strong><span class="case-chart-track" style="--point: 100.00000%" aria-hidden="true"></span></li>
+                <li><span>Уникальное содержимое</span><strong>≈28</strong><span class="case-chart-track" style="--point: 24.34783%" aria-hidden="true"></span></li>
+                <li><span>Индекс и сжатая копия</span><strong>25</strong><span class="case-chart-track" style="--point: 21.73913%" aria-hidden="true"></span></li>
+              </ul>
+              <div class="case-chart-scale" aria-hidden="true"><span>0</span><span>115</span></div>
+              <p id="case-chart-note">Три разных представления одного корпуса. Строки не складываются и не означают три исторических замера.</p>
+            </figure>
+            <p class="case-sources"><a href="https://github.blog/engineering/architecture-optimization/the-technology-behind-githubs-new-code-search/">Источник — публикация GitHub</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>Для поиска по Catalog проверять время от изменения карточки до переиндексации. После удаления товара отдельно сверить выдачу поиска и доступность исходной карточки.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

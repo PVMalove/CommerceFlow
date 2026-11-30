@@ -43,6 +43,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#tl-1">1. Namespaces и cgroups v2 (что такое контейнер)</a>
             <a href="#tl-2">2. CPU Throttling (CFS) vs OOMKill (Exit 137)</a>
@@ -599,6 +600,53 @@ finally
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>P99 соотносится с периодами throttling. Размер памяти процесса учитывается вместе с событиями cgroup.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Контейнер поиска задерживается в часы пик</h3>
+            <p>Поиск периодически ждёт CPU, хотя средняя загрузка узла невысока. Контейнер может исчерпывать собственную квоту короткими всплесками.</p>
+            <p><strong>Инженерное решение.</strong> Сопоставить задержку с throttling cgroup и очередью запросов. Параллельно прогнать одинаковую нагрузку с текущей и изменённой квотой, сохранив остальные параметры.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Изменение опирается на данные конкретного контейнера и показывает, помогает ли квота в нужном диапазоне.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Повышение квоты влияет на соседей и стоимость размещения. Если узкое место в БД, изменение лимита может ничего не дать.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Сверить P99, интервалы с throttling и насыщение всего узла на одном окне. Проверить результаты при обычном и пиковом трафике.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Netflix · Изоляция CPU у соседних контейнеров</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>На общей машине контейнеры могут мешать друг другу краткими всплесками, хотя усреднённая утилизация выглядит приемлемо.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>В Titus размещение контейнеров корректировали через cpuset cgroups по прогнозу загрузки CPU, чтобы уменьшить влияние соседей на одном хосте.</dd></div>
+              <div><dt>Результат</dt><dd>Одному сервису Titus в пик понадобилось на 13% меньше контейнеров для той же нагрузки с соблюдением требования по P99. Это результат конкретного сервиса.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Контейнеры конкурируют за одни аппаратные потоки</dd></div>
+                <div><dt>После</dt><dd>Прогноз нагрузки → размещение через cpuset cgroups</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Контейнеры одного сервиса Titus в пик <span>· % от исходного числа</span></figcaption>
+              <ul class="case-chart-points" role="list">
+                <li><span>До изменения</span><strong>100</strong><span class="case-chart-track" style="--point: 100.00000%" aria-hidden="true"></span></li>
+                <li><span>После изменения</span><strong>87</strong><span class="case-chart-track" style="--point: 87.00000%" aria-hidden="true"></span></li>
+              </ul>
+              <div class="case-chart-scale" aria-hidden="true"><span>0</span><span>100</span></div>
+              <p id="case-chart-note">Netflix сообщает о снижении на 13% при той же нагрузке и требовании по p99. Число 87% вычислено относительно исходного уровня.</p>
+            </figure>
+            <p class="case-sources"><a href="https://netflixtechblog.com/predictive-cpu-isolation-of-containers-at-netflix-91f014d856c7">Источник — публикация Netflix</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>Под пик проверить throttling и p99 воркеров Order и Inventory отдельно от среднего CPU узла. Сравнить разные лимиты или размещение под одним профилем нагрузки.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

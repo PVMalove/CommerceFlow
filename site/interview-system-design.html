@@ -42,6 +42,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#pitch">Elevator Pitch (60с / 3м / 10м)</a>
             <a href="#tradeoffs">Матрица Trade-offs</a>
@@ -350,6 +351,44 @@
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>600 in-flight в первой модели. Новая оценка показывает, какой бюджет меняется при росте доли checkout.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Проектирование продажи ограниченного тиража</h3>
+            <p>Розничная сеть ожидает резкий спрос. Нужно сохранить возможность покупки и не обещать больше товара, чем есть на складе.</p>
+            <p><strong>Инженерное решение.</strong> Разделить чтение карточки и запись резерва. Сначала зафиксировать инвариант остатка и профиль горячих SKU, затем оценить нагрузки, SLA свежести витрины и время жизни резерва.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Появляется объяснимая граница между быстрым отображением и консистентной записью. Оценки показывают, где нужен запас мощности.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Слабые предположения о доле checkout меняют расчёт. Если резервы сходятся на одном SKU, средние показатели скрывают узкое место.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Пересчитать нагрузку при удвоении доли checkout и проверить одновременные попытки купить последнюю единицу.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Shopify · Checkout при резком всплеске распродажи</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Мгновенный приток покупателей мог превысить пропускную способность оформления заказа. При простом отсечении трафика места распределялись менее предсказуемо.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Shopify поставила ожидание перед checkout. Порог приоритета менялся по свободной ёмкости ограничителя на балансировщике, что позволяло учитывать порядок прихода без общей тяжёлой БД очереди.</dd></div>
+              <div><dt>Результат</dt><dd>Команда внедрила двухэтапный допуск: запросы проходят по мере освобождения ёмкости, а остальным показывается ожидание. Это проверяемый результат схемы без обещания универсального RPS.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Всплеск → все сразу попадают в checkout</dd></div>
+                <div><dt>После</dt><dd>Контроль допуска → очередь ожидания → ограниченный вход</dd></div>
+              </dl>
+            </figure>
+            <p class="case-sources"><a href="https://shopify.engineering/surviving-flashes-of-high-write-traffic-using-scriptable-load-balancers-part-ii">Источник — публикация Shopify</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>На распродаже оценить пропускную способность резервов горячего SKU и подобрать допуск под измеренный бюджет. Следить за временем ожидания и числом завершённых покупок.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

@@ -43,6 +43,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#t-api-1">1. REST, RFC 9457 и идемпотентность</a>
             <a href="#t-api-2">2. Эволюция Protobuf / gRPC</a>
@@ -523,6 +524,52 @@
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Контрактные тесты выявляют удачную десериализацию с неверной семантикой. Номера полей остаются стабильными.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Партнёрский API расширяет формат цены</h3>
+            <p>Старые клиенты считают цену в копейках. Изменение смысла существующего поля на рубли может пройти десериализацию и испортить суммы в отчётах партнёров.</p>
+            <p><strong>Инженерное решение.</strong> Сохранить единицу существующего поля. Для новой семантики добавить отдельное поле с явной единицей или новую версию. Закрепить правила контрактным тестом старого клиента.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Старые интеграции сохраняют корректные суммы, новые получают явную единицу и управляемую миграцию.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>На переходе приходится поддерживать два представления. Некоторые строгие клиенты отклоняют даже неизвестные поля.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Прогнать сохранённые запросы старых клиентов и сравнить бизнес-результат расчёта. Убирать прежнее поле после проверки фактического использования.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Stripe · Предсказуемый график изменений API</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Интеграторам было трудно заранее выделять время на обновления, когда релизы могли приносить несовместимые изменения в разное время.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Stripe разделила выпуск новых совместимых возможностей и выход крупных версий с несовместимыми изменениями.</dd></div>
+              <div><dt>Результат</dt><dd>Команда объявила ежемесячные совместимые релизы и два основных релиза в год. Публикация фиксирует новый процесс, без замера эффекта у интеграторов.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Интегратор узнаёт о несовместимости в момент обновления</dd></div>
+                <div><dt>После</dt><dd>Версии с предсказуемым циклом → отдельные совместимые изменения</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Опубликованный календарь Stripe API</figcaption>
+              <dl class="case-chart-stats">
+                <div><dt>Совместимые обновления</dt><dd>ежемесячно</dd></div>
+                <div><dt>Крупные версии</dt><dd>2 в год</dd></div>
+              </dl>
+              <p id="case-chart-note">Периодичность из анонса Stripe. Это график релизов по типу изменений.</p>
+            </figure>
+            <p class="case-sources"><a href="https://stripe.com/blog/introducing-stripes-new-api-release-process">Источник — публикация Stripe</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>Для контрактов Catalog и Order хранить эталоны запросов и ответов клиентов. При изменении формата цены проверять старую единицу и семантику на тех же данных.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

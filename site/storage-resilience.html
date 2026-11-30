@@ -33,6 +33,7 @@
           <p class="hero-lead">Проследите путь события от коммита до обработки, оцените время дренирования очереди и сравните нагрузку на источник при одновременном промахе кэша.</p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#outbox-inbox">Outbox и Inbox</a>
             <a href="#backlog">График очереди</a>
@@ -414,6 +415,45 @@ redis MGET "$scope:direct:reads" "$scope:local:reads" "$scope:lease:reads"</code
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Видны три независимые проблемы: задержка доставки, удержание строк снимком и нагрузка повторных чтений на источник.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">После акции растут очередь событий и размер таблиц</h3>
+            <p>Order и Inventory продолжают принимать операции, но возраст событий растёт. Каталог при истечении TTL одновременно нагружает ту же инфраструктуру.</p>
+            <p><strong>Инженерное решение.</strong> Ограничить батчи Outbox, мерить возраст старейшего события и чистить завершённые записи порциями. Настроить autovacuum отдельно для нагруженных таблиц и искать держателей старых снимков. Для горячего ключа каталога координировать обновление.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Очередь предсказуемее дренируется, версии строк становятся доступными для очистки, а повторные чтения каталога меньше конкурируют за БД.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Батчи и vacuum конкурируют за I/O. Слишком короткое хранение Inbox ломает дедупликацию при позднем повторе. Обновление кэша требует границы устаревания.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> На стенде сопоставить возраст Outbox, скорость дренирования, n_dead_tup и QPS PostgreSQL после холодного чтения горячего ключа.</p>
+            <p class="case-sources"><a href="https://www.postgresql.org/docs/18/routine-vacuuming.html">Плановая очистка PostgreSQL</a></p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Figma · Накопившийся vacuum усилил сбой PostgreSQL</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Долгий запрос оставил отставание очистки. На следующий день дорогой план запроса и активный autovacuum одновременно увеличили I/O.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Команда повысила доступные IOPS для временного облегчения и обновила PostgreSQL с 9 до 11, где изменились планировщик и поведение vacuum.</dd></div>
+              <div><dt>Результат</dt><dd>По постмортему Figma, обновление исключило обнаруженный проблемный план и улучшило работу autovacuum. Инцидент показал, что план запроса и очистку нужно смотреть на одной шкале времени.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Длинный запрос держит историю → накопилась очистка → растёт I/O</dd></div>
+                <div><dt>После</dt><dd>Восстановление планирования и vacuum → контроль нагрузки на БД</dd></div>
+              </dl>
+            </figure>
+            <p class="case-sources"><a href="https://www.figma.com/blog/post-mortem-service-disruption-on-january-21-22-2020/">Источник — публикация Figma</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>Для Outbox и Inbox снять возраст старейшей транзакции, n_dead_tup, I/O и возраст сообщения в одном прогоне. Проверить, что после завершения старого снимка очистка и обработка успевают наверстать.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

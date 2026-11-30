@@ -42,6 +42,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="storage-resilience.html#stampede">Защита от cache stampede</a>
             <a href="#t9-1">9.1 Event Loop, структуры данных и запрет KEYS *</a>
@@ -434,6 +435,53 @@ catch (Exception ex) when (ex is RedisException or TimeoutException or JsonExcep
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>12, 3 и 1 чтение в учебном прогоне. Поздняя запись с устаревшим токеном отклоняется.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Все открывают одну карточку по ссылке из рассылки</h3>
+            <p>После истечения TTL запросы по популярной карточке одновременно попадают в БД, хотя просрочен всего один ключ.</p>
+            <p><strong>Инженерное решение.</strong> Координировать обновление на ключ. Для описания карточки можно вернуть старое значение в пределах явно заданного окна, пока один исполнитель обновляет его. Добавить разброс TTL для массового истечения разных ключей.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Число конкурентных пересчётов падает, а покупатели продолжают получать карточку во время обновления.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Нужны предел устаревания, политика на случай падения владельца обновления и повторных пересчётов. Цена и доступность при покупке требуют более строгой проверки.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Прогреть горячий ключ, одновременно дождаться TTL и сравнить число чтений БД, P99 и максимальный возраст возвращённых данных.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Facebook · Защита БД от одновременных промахов кэша</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>При исчезновении популярного ключа сразу несколько веб-серверов могли начать заполнять его из БД.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Инженеры добавили в Memcache lease-токены, ограничивающие выдачу права на обновление по ключу.</dd></div>
+              <div><dt>Результат</dt><dd>За неделю наблюдений по набору ключей с высоким риском stampede пиковая нагрузка от промахов снизилась с 17 000 до 1 300 запросов к БД в секунду.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Промах по одному ключу → множество запросов в БД</dd></div>
+                <div><dt>После</dt><dd>Lease на ключ → один источник обновления в пределах окна</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Пиковая нагрузка на БД при промахах кэша <span>· запросов/с</span></figcaption>
+              <ul class="case-chart-points" role="list">
+                <li><span>Без leases</span><strong>17 000</strong><span class="case-chart-track" style="--point: 100.00000%" aria-hidden="true"></span></li>
+                <li><span>С leases</span><strong>1 300</strong><span class="case-chart-track" style="--point: 7.64706%" aria-hidden="true"></span></li>
+              </ul>
+              <div class="case-chart-scale" aria-hidden="true"><span>0</span><span>17 000</span></div>
+              <p id="case-chart-note">Измерение инженеров Facebook для выбранных ключей, подверженных stampede, за неделю наблюдений.</p>
+            </figure>
+            <p class="case-sources"><a href="https://www.usenix.org/system/files/conference/nsdi13/nsdi13-final170.pdf">Источник — доклад инженеров Facebook на USENIX (PDF)</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>На Catalog воспроизвести массовое истечение горячего ключа. Сравнить число запросов к PostgreSQL, p99 и возраст выданной карточки при координации обновления.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

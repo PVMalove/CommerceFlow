@@ -43,6 +43,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#tp-1">1. dotnet-counters (живые метрики CLR)</a>
             <a href="#tp-2">2. dotnet-trace и CPU FlameGraph</a>
@@ -515,6 +516,53 @@ kubectl cp default/order-api-7f9b4c:/tmp/cpu.json ./cpu.json -c debugger-xxxxx</
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Для CPU растёт время в стэке вычислений. Для ожидания БД растёт длительность span при похожей нагрузке CPU.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">P99 вырос в день массовой акции</h3>
+            <p>Пользователи жалуются на корзину, а среднее CPU спокойно. Команде важно быстро узнать, где проходит лишнее время, прежде чем менять конфигурацию.</p>
+            <p><strong>Инженерное решение.</strong> Собрать трассы медленных запросов и выровнять их по времени с очередью ThreadPool, GC и длительностью зависимостей. Профиль CPU снимать на экземпляре с воспроизводимым симптомом.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Проще отличить вычисления от ожидания и выбрать один проверяемый эксперимент.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Сбор профиля создаёт накладные расходы. Слишком редкая выборка может пропустить редкие задержки, а детальные логи повышают нагрузку.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Зафиксировать сопоставимый профиль нагрузки до и после изменения. Сверить P99 и долю таймаутов по маршруту корзины.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Netflix · Профилирование до уровня процессора</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Задержку тестируемого приложения не удавалось объяснить только привычными метриками и временем в функциях.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Инженеры использовали аппаратные счётчики и Intel VTune, чтобы по горячим инструкциям различить проблемы кэш-линий и машинного кода.</dd></div>
+              <div><dt>Результат</dt><dd>После исправлений пропускная способность GS2 выросла в 3,5 раза относительно начального замера на тех же инстансах m5.12xl при цели загрузки CPU 55%.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Больше vCPU → небольшой рост RPS и ухудшение задержки</dd></div>
+                <div><dt>После</dt><dd>Аппаратные счётчики → узкое место JVM → исправление</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Пропускная способность GS2 на одном типе инстанса <span>· от исходного замера</span></figcaption>
+              <ul class="case-chart-points" role="list">
+                <li><span>Начальный замер m5.12xl</span><strong>1×</strong><span class="case-chart-track" style="--point: 28.57143%" aria-hidden="true"></span></li>
+                <li><span>После исправлений</span><strong>3,5×</strong><span class="case-chart-track" style="--point: 100.00000%" aria-hidden="true"></span></li>
+              </ul>
+              <div class="case-chart-scale" aria-hidden="true"><span>0</span><span>3,5×</span></div>
+              <p id="case-chart-note">Относительная шкала от начального замера на m5.12xl. Целевая загрузка CPU в сравнении — 55%.</p>
+            </figure>
+            <p class="case-sources"><a href="https://netflixtechblog.com/seeing-through-hardware-counters-a-journey-to-threefold-performance-increase-2721924a2822">Источник — публикация Netflix</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>Если увеличение ресурсов Order почти не поднимает пропускную способность, сопоставить CPU-профиль, паузы GC и ожидание БД на одном интервале. Повторить замер при той же нагрузке.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

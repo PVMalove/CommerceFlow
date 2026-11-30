@@ -42,6 +42,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#t4-1">4.1 DI, Scopes и Captive Dependency</a>
             <a href="#t4-2">4.2 Конвейер Middleware и порядок</a>
@@ -620,6 +621,53 @@ group.MapPost("/checkout", HandleAsync)
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Каждый слой заканчивает работу в пределах бюджета, а пул освобождает соединение. Ошибки отмены видны отдельно от 5xx.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Прерванная загрузка истории заказов</h3>
+            <p>Покупатель закрывает экран с большой выборкой. Продолжающиеся после разрыва запросы занимают соединения и мешают активным клиентам.</p>
+            <p><strong>Инженерное решение.</strong> Передавать RequestAborted до чтения БД. Держать DbContext в области запроса. Оформленные фоновые операции передавать долгоживущему воркеру с собственной областью и отдельным таймаутом.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Ресурсы чтения можно освободить раньше, а воркер получает явного владельца ресурсов и срок выполнения.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Нужны разные правила отмены чтения и долговечных команд. Если связь оборвалась во время commit, клиенту может потребоваться запрос статуса.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Разорвать запрос при медленном чтении и проверить освобождение соединения. Для команды повторить тот же ключ идемпотентности после разрыва.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Microsoft · Стоимость владения буферами в ASP.NET Core</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>При отправке заголовков через Http.Sys закреплённые управляемые объекты создавали нагрузку на GC и могли фрагментировать кучу.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Команда перенесла хранение заголовков в явно освобождаемую неуправляемую память и убрала часть GCHandle.</dd></div>
+              <div><dt>Результат</dt><dd>В небольшом тестовом приложении ответ с четырьмя заголовками использовал 4 GCHandle в ASP.NET Core 8 против 8 в ASP.NET Core 7.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Http.Sys закрепляет управляемую память для заголовков</dd></div>
+                <div><dt>После</dt><dd>Неуправляемый буфер с явным освобождением → меньше GCHandle</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Закреплённые дескрипторы на ответ <span>· GCHandle</span></figcaption>
+              <ul class="case-chart-points" role="list">
+                <li><span>ASP.NET Core 7</span><strong>8</strong><span class="case-chart-track" style="--point: 100.00000%" aria-hidden="true"></span></li>
+                <li><span>ASP.NET Core 8</span><strong>4</strong><span class="case-chart-track" style="--point: 50.00000%" aria-hidden="true"></span></li>
+              </ul>
+              <div class="case-chart-scale" aria-hidden="true"><span>0</span><span>8</span></div>
+              <p id="case-chart-note">Тест Microsoft на небольшом приложении, ответ с четырьмя заголовками через Http.Sys.</p>
+            </figure>
+            <p class="case-sources"><a href="https://devblogs.microsoft.com/dotnet/performance-improvements-in-aspnet-core-8/">Источник — публикация Microsoft</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>При профилировании Storefront сравнить аллокации на ответ и длительность удержания ресурсов. Проверить освобождение ресурсов при обрыве запроса на используемом сервере.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

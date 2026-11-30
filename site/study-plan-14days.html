@@ -170,6 +170,54 @@
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Есть воспроизводимый протокол и объяснение различий в гарантиях и метриках.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Подготовка разработчика к первому дежурству</h3>
+            <p>Инженер знает термины, но должен за короткое время научиться диагностировать очередь, задержку и повторы на реальном сервисе.</p>
+            <p><strong>Инженерное решение.</strong> Выбрать несколько частых инцидентов, пройти для каждого цикл: предположение, измерение, объяснение, повтор с изменённым условием. Завершить учебным дежурством с разбором.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Теория связывается с действиями и проверяемым результатом, прогресс виден в сценариях работы.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Нужны время наставника и стабильные учебные данные. За короткий цикл придётся ограничить набор редких отказов.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Дать сценарий без подсказки и проверить, что инженер находит метрику, выбирает безопасное действие и объясняет условие его отмены.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Google · Учебное дежурство на основе реальных отказов</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Новым SRE нужно было научиться принимать решения при инцидентах, не начиная обучение с воздействия на рабочий сервис.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Команды Google используют разборы происшествий и имитацию Wheel of Misfortune. Ведущий по мере действий дежурного выдаёт новые наблюдения и ответы зависимостей.</dd></div>
+              <div><dt>Результат</dt><dd>Описанный формат даёт основному и резервному дежурному 30–60 минут на разбор и действия с последующим обсуждением. Книга не приводит процент сокращения времени адаптации.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Новичок знает команды, но впервые применяет их при сбое</dd></div>
+                <div><dt>После</dt><dd>Сценарий инцидента → действия дежурного → обратная связь</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Типовой интервал учебного дежурства Google <span>· мин</span></figcaption>
+              <ul class="case-chart-points case-chart-points--timeline" role="list">
+                <li><span>Начало упражнения</span><strong>0 мин</strong><span class="case-chart-track" style="--point: 0.00000%" aria-hidden="true"></span></li>
+                <li><span>Нижняя граница</span><strong>30 мин</strong><span class="case-chart-track" style="--point: 50.00000%" aria-hidden="true"></span></li>
+                <li><span>Верхняя граница</span><strong>60 мин</strong><span class="case-chart-track" style="--point: 100.00000%" aria-hidden="true"></span></li>
+              </ul>
+              <div class="case-chart-scale" aria-hidden="true"><span>0</span><span>60</span></div>
+              <p id="case-chart-note">Опубликованный ориентир 30–60 минут на диагностику и действия дежурных в упражнении, без оценки длительности онбординга.</p>
+            </figure>
+            <p class="case-sources"><a href="https://sre.google/sre-book/accelerating-sre-on-call/">Источник — публикация Google</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>Провести учебное дежурство по отставанию Outbox или шторму кэша. Участник должен назвать метрику, проверить гипотезу и объяснить критерий возврата.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

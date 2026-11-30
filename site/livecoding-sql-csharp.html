@@ -42,6 +42,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#sql-tasks">10 боевых SQL-задач</a>
             <a href="#csharp-tasks">8 системных C#-задач</a>
@@ -478,6 +479,44 @@ var workers = Enumerable.Range(0, 4).Select(_ =&gt; Task.Run(async () =&gt;
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Одна запись на ключ и стабильный набор страниц. Список сортируется по полному ключу курсора.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Дедупликация бонусного начисления при двух воркерах</h3>
+            <p>Две копии обработчика видят, что отметки ещё нет, и обе пытаются начислить бонусы.</p>
+            <p><strong>Инженерное решение.</strong> Ввести устойчивый ключ начисления и уникальность в БД. Фиксировать вставку ключа и изменение баланса одной транзакцией, проверяя результат вставки.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Решение работает между процессами и переживает рестарт при повторной доставке.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Уникальный индекс добавляет стоимость записи. Почти одинаковый ключ или поздний повтор после очистки отметок требует отдельно заданной политики.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Запустить два обработчика с одним ключом, затем сверить одну строку начисления и один прирост баланса.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Uber · Дедупликация результата у получателя</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Дубли агрегатов могли завысить бюджетные списания и метрики рекламодателей.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Uber назначила агрегатам устойчивый UUID. Сервис бюджета использовал его как ключ идемпотентности, Hive — для удаления дублей, а Pinot — как основу upsert.</dd></div>
+              <div><dt>Результат</dt><dd>Система получила отдельные механизмы защиты в каждом получателе. Кейс показывает границу гарантии: запись в брокер и применение результата в хранилище проверяются отдельно.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Повтор события → агрегат может примениться дважды</dd></div>
+                <div><dt>После</dt><dd>Стабильный ID → дедупликация в конечном хранилище</dd></div>
+              </dl>
+            </figure>
+            <p class="case-sources"><a href="https://www.uber.com/us/en/blog/real-time-exactly-once-ad-event-processing/">Источник — публикация Uber</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>Для Inbox Inventory проверить повтор и конкурентную обработку одного ключа. Сверить один резерв, один результат команды и поведение после очистки старых ключей.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

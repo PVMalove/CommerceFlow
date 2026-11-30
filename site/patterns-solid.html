@@ -42,6 +42,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#tps-1">1. SOLID на реальных классах ProductsFlow</a>
             <a href="#tps-2">2. Decorator (Scrutor) и Chain of Responsibility</a>
@@ -544,6 +545,44 @@
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Одинаковые бизнес-исходы на обоих адаптерах и отсутствие дополнительной мутации после повтора.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Смена перевозчика без скрытых исключений</h3>
+            <p>Интернет-магазин добавляет перевозчика, который умеет считать тариф, но выдаёт ярлык и отменяет отправление по другим правилам.</p>
+            <p><strong>Инженерное решение.</strong> Спроектировать контракты по возможностям: расчёт, выпуск ярлыка и отмена. Выделять интерфейс после того, как стали видны общие обязательства нескольких реализаций.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Обработчик получает только нужную возможность. Контрактные тесты одинаково проверяют обязательства перевозчиков.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Слишком мелкие интерфейсы усложняют сборку процесса. Общий контракт может скрыть особенности сроков и статусов.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Прогнать тестовые тарифы, недоступный адрес и повтор отмены у каждого адаптера. Оставить один адаптер, если расширение пока не требуется.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>GitHub · Граница данных как проверяемый контракт</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Составные запросы между несвязанными частями приложения затрудняли перенос таблиц из общей базы.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Сначала команда описала домены связанных таблиц, затем добавила линтер, регистрировавший обращения через границу. Известные исключения пометили для последующей переработки.</dd></div>
+              <div><dt>Результат</dt><dd>Линтер начал выявлять нарушения в разработке и CI. Команда получила список запросов для устранения связей перед физическим переносом.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Запросы через границы данных мешают переносу таблиц</dd></div>
+                <div><dt>После</dt><dd>Домены таблиц → проверки в CI → известные исключения</dd></div>
+              </dl>
+            </figure>
+            <p class="case-sources"><a href="https://github.blog/engineering/infrastructure/partitioning-githubs-relational-databases-scale/">Источник — публикация GitHub</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>Для модулей Catalog, Order и Inventory фиксировать разрешённые зависимости и проверять их в CI. Перед физическим разносом БД выявить критичные обращения через границы.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

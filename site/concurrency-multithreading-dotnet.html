@@ -42,6 +42,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#t-conc-1">1. Memory Model, Cache Lines &amp; volatile</a>
             <a href="#t-conc-2">2. Interlocked, CAS и ABA-проблема</a>
@@ -650,6 +651,53 @@ await Parallel.ForEachAsync(
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Итоговое число инкрементов и число повторов CAS. Проверяйте инвариант даже при редком воспроизведении гонки.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Повторная выдача слота в пуле</h3>
+            <p>Приёмщик событий переиспользует слоты буфера. Один поток успевает прочитать слот до того, как другой выдаст и освободит его повторно.</p>
+            <p><strong>Инженерное решение.</strong> Начать с короткой критической секции. Если профиль показывает заметное ожидание блокировки и выигрыш существенен, сравнивать идентификатор слота вместе с поколением атомарно.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Простая блокировка делает инвариант очевидным. Версия позволяет в CAS обнаружить повторное использование слота, даже если его видимое значение совпало.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Lock-free добавляет повторные попытки и требует безопасного управления поколением и временем жизни объектов. На горячем ключе P99 может ухудшиться.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> В тесте принудительно воспроизвести переход A→B→A и замерить долю CAS-повторов при реальном числе потоков.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Microsoft · Специализированная блокировка в .NET 9</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Обычный lock использует универсальный монитор объекта, даже когда объект существует только для синхронизации.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Команда ввела System.Threading.Lock, который компилятор C# 13 распознаёт отдельно и вызывает специализированный путь синхронизации.</dd></div>
+              <div><dt>Результат</dt><dd>В микротесте без выраженной конкуренции операция заняла 13,86 нс против 14,30 нс у Monitor. Этот тест измеряет накладные расходы, а эффективность под конкуренцией требует своего замера.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Объект для синхронизации → универсальный Monitor</dd></div>
+                <div><dt>После</dt><dd>Специализированный Lock → собственный путь компилятора</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Среднее время в микротесте синхронизации <span>· нс</span></figcaption>
+              <ul class="case-chart-points" role="list">
+                <li><span>Monitor</span><strong>14,30</strong><span class="case-chart-track" style="--point: 100.00000%" aria-hidden="true"></span></li>
+                <li><span>System.Threading.Lock</span><strong>13,86</strong><span class="case-chart-track" style="--point: 96.92308%" aria-hidden="true"></span></li>
+              </ul>
+              <div class="case-chart-scale" aria-hidden="true"><span>0</span><span>14,30</span></div>
+              <p id="case-chart-note">Микротест Microsoft с инкрементом внутри блокировки. Из него нельзя вывести задержку под конкуренцией.</p>
+            </figure>
+            <p class="case-sources"><a href="https://devblogs.microsoft.com/dotnet/performance-improvements-in-net-9/">Источник — публикация Microsoft</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>Для локальной координации обновления кэша сравнивать примитивы на горячем ключе. Отдельно проверить p99 под конкуренцией. Резерв между экземплярами защищать транзакцией в Inventory.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

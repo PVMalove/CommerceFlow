@@ -42,6 +42,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="storage-resilience.html#autovacuum">Autovacuum для таблиц очередей</a>
             <a href="database-sharding.html#basics">Партиции, шарды и реплики PostgreSQL</a>
@@ -460,6 +461,53 @@ await ExecuteNonQueryAsync(
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Почему планы или Heap Fetches расходятся при разных селективности и видимости. Фиксируйте одинаковый результат запроса.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Лента заказов в личном кабинете</h3>
+            <p>Клиент листает свои заказы от новых к старым, пока новые записи продолжают поступать. OFFSET на глубоких страницах заставляет просматривать всё больший префикс.</p>
+            <p><strong>Инженерное решение.</strong> Использовать курсор по паре created_at и id и индекс под фильтр клиента и этот порядок. Добавлять покрывающие колонки только после сравнения I/O на чтении и записи.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Курсор даёт стабильную позицию относительно последней строки, а индекс сокращает объём работы на глубокой странице.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Переход на произвольную страницу требует отдельного решения. Дополнительные индексы увеличивают WAL и затраты записи, а частые обновления могут уменьшить эффект index-only scan.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> На репрезентативных данных сравнить EXPLAIN с буферами, Heap Fetches и скорость записи. Добавить заказ между двумя запросами страниц.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Shopify · Глубокие страницы каталога</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>SQL с большим OFFSET просматривал и отбрасывал всё больше строк, пока интеграции листали товары.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Shopify выбрала относительный курсор. При сортировке неуникальным полем к последнему значению добавили ID, чтобы задать однозначную позицию.</dd></div>
+              <div><dt>Результат</dt><dd>На тестовом магазине с 14 млн товаров при смещении 100 000 среднее время в эксперименте снизилось с 2 221,6 до 6 мс для курсора из двух полей.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Большой OFFSET → чтение и отбрасывание строк</dd></div>
+                <div><dt>После</dt><dd>Курсор из значения сортировки и ID → чтение со следующей позиции</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Среднее время чтения глубокой страницы <span>· мс</span></figcaption>
+              <ul class="case-chart-points" role="list">
+                <li><span>OFFSET 100 000</span><strong>2 221,60</strong><span class="case-chart-track" style="--point: 100.00000%" aria-hidden="true"></span></li>
+                <li><span>Относительный курсор</span><strong>6</strong><span class="case-chart-track" style="--point: 0.27008%" aria-hidden="true"></span></li>
+              </ul>
+              <div class="case-chart-scale" aria-hidden="true"><span>0</span><span>2 221,60</span></div>
+              <p id="case-chart-note">Тест Shopify на магазине с 14 млн товаров. Курсор содержит последнее значение сортировки и ID. Усреднение пяти прогонов.</p>
+            </figure>
+            <p class="case-sources"><a href="https://shopify.engineering/pagination-relative-cursors">Источник — публикация Shopify</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>Для глубоких списков Catalog или истории Order сравнить курсор с OFFSET на одинаковых данных. Проверить план, буферы и дубли при вставке между страницами.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

@@ -42,6 +42,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#otel">OpenTelemetry, RED/USE и PrometheusRule</a>
             <a href="#k8s">Docker, Kubernetes, Helm и ArgoCD</a>
@@ -471,6 +472,44 @@ export const options = {
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Алёрт связан с ухудшением для пользователей. Метки группировки допускают ограниченную кардинальность.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Алерт на потерянные покупки вместо шума от CPU</h3>
+            <p>У эксплуатации много сигналов, но бизнесу важно быстро замечать, когда пользователи массово не могут купить товар.</p>
+            <p><strong>Инженерное решение.</strong> Определить SLI по валидным попыткам checkout и клиентски наблюдаемому результату. Настроить сигнал по расходу бюджета ошибок в коротком и длинном окнах, а причины искать по трассам и метрикам зависимостей.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Дежурный реагирует на влияние на продажи и получает путь к диагностике.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Слабый трафик создаёт шум, неверный знаменатель скрывает реальные сбои. Асинхронный checkout требует согласованного определения успеха и допустимого времени ожидания.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Проверить инъекцию краткого пика и длительного сбоя, фиксацию потери телеметрии и поведение сигнала при малом числе операций.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Google · Управление надёжностью через SLO</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Командам SRE требовалось согласовать, какой уровень надёжности нужен пользователю и когда тратить время на её улучшение.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Google исследовала применение SLO и бюджетов ошибок, в том числе как инструмент для обсуждения приоритетов разработки и эксплуатации.</dd></div>
+              <div><dt>Результат</dt><dd>Исследование документирует реальные варианты применения и различия между командами. Наблюдения связывают использование SLO с обсуждением пользовательского опыта и приоритетов, без общего процента снижения алертов.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Технические сигналы есть → влияние на покупателя спорно</dd></div>
+                <div><dt>После</dt><dd>SLI пользовательского пути → SLO → решение по бюджету ошибок</dd></div>
+              </dl>
+            </figure>
+            <p class="case-sources"><a href="https://sre.google/static/pdf/SloAdoptionAndUsageInSre.pdf">Источник — исследование Google SRE (PDF)</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>Определить знаменатель по валидным попыткам checkout и момент успешного завершения. Сопоставить расход бюджета с падением числа оплаченных заказов и с задержкой проекций.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

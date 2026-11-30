@@ -42,6 +42,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#pyramid">Пирамида и теория тестирования</a>
             <a href="#testcontainers">Testcontainers и Respawn</a>
@@ -444,6 +445,52 @@ dotnet test services/Order/tests/ProductsFlow.Order.Application.Tests</code></pr
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Оба результата воспроизводятся без Test Data Leak. Проверка видит реальный ответ БД и брокера.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Проверка резерва последней единицы товара</h3>
+            <p>Ошибка гонки создаёт два обещания отгрузки на один товар. Обычный unit-тест проверяет правила резерва, а конкурентное поведение зависит от PostgreSQL и потребителя.</p>
+            <p><strong>Инженерное решение.</strong> Оставить быстрые тесты для расчётов и переходов, а гонку резерва проверить интеграционным тестом с реальной БД, изолированными данными и управляемыми точками синхронизации.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Можно быстро ловить ошибки доменной логики и отдельно проверять свойства транзакций и повторов доставки.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Реальные зависимости увеличивают длительность прогона. Общие тестовые данные создают нестабильность при параллельном запуске.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Запустить два резерва для одного остатка, отдельно повторить команду и проверить один успех, неизменяемый результат повтора и итоговый остаток.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Google · Отделение нестабильных тестов от регрессий</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Один и тот же тест иногда проходил, а иногда падал без изменения кода. Ложные сигналы требовали расследования и затрудняли поиск регрессий.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Google добавила автоматические повторы и механизмы учёта нестабильности, чтобы выделять такие тесты для исправления и сохранять полезность CI.</dd></div>
+              <div><dt>Результат</dt><dd>Google оценила исходную долю нестабильных результатов примерно в 1,5%. Автоматический карантин убирал слишком нестабильный тест с критического пути и создавал задачу на исправление.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Нестабильный тест тормозит CI и прячет реальный дефект</dd></div>
+                <div><dt>После</dt><dd>Учёт нестабильности → карантин → задача на исправление</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Замер нестабильности тестов в Google</figcaption>
+              <dl class="case-chart-stats">
+                <div><dt>Доля результатов прогонов</dt><dd>≈1,5%</dd></div>
+                <div><dt>Доля тестов с признаками нестабильности</dt><dd>почти 16%</dd></div>
+              </dl>
+              <p id="case-chart-note">У показателей разные знаменатели. Это оценка исходной проблемы, а не сравнение до и после карантина.</p>
+            </figure>
+            <p class="case-sources"><a href="https://testing.googleblog.com/2016/05/flaky-tests-at-google-and-how-we.html?hl=de_AT">Источник — публикация Google</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>Разделить стабильные проверки домена и интеграционные тесты гонок. При повторном падении сохранять причину, логи и идентификатор прогона; гонку резерва разбирать даже после зелёного повтора.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

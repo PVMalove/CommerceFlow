@@ -32,6 +32,7 @@
           <p class="hero-lead">Сначала проведите одну покупку через iOS API. Затем проверьте пул пользователей и разные исходящие IP на локальном стенде. На staging сопоставьте заданные 5 000–20 000 RPS с запросами ingress и успешными заказами.</p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#setup">JWT и данные</a>
             <a href="#checkout-smoke">Checkout локально</a>
@@ -243,6 +244,53 @@ histogram_quantile(0.99,
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Пропуск итераций указывает на ограничение генератора или длительные итерации. Разница ingress и 2xx выявляет отказы стенда.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Проверка готовности продажи к 5 000–20 000 RPS</h3>
+            <p>Команда должна понять, сколько покупок оформляется в пик. У одного пользователя, пустой корзины и ошибочного JWT другая нагрузка, чем у реального checkout.</p>
+            <p><strong>Инженерное решение.</strong> Задать открытый профиль поступления итераций и доли корзины и checkout. Использовать тестовые учётные записи с валидными JWT и контролируемые источники трафика. Сверить фактический RPS со входом шлюза и отдельно измерить успешные покупки.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Видны предел генератора, задержка по операциям и бизнес-результат в заказах в секунду.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Итерация может отправлять несколько HTTP-запросов. Подготовка пользователей и наблюдение за генераторами требуют времени, а локальный компьютер ограничивает масштаб.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Для каждой ступени сравнить фактические RPS, dropped_iterations, P95/P99, ошибки и число заказов. Повторить проверку после остановки нагрузки до дренирования очереди.</p>
+            <p class="case-sources"><a href="https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/dropped-iterations/">Пропущенные итерации в k6</a></p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Just Eat Takeaway.com · Нагрузочная проверка цепочки заказа</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Инцидент во второстепенном сервисе привёл к ограничению трафика на общем шлюзе и падению числа заказов.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Компания выбрала Grafana Cloud k6 после сравнения инструментов несколькими командами. Прогоны встроили в CI и расписание, а путь заказа стали проверять целиком.</dd></div>
+              <div><dt>Результат</dt><dd>В докладе команда описала стресс-тест аналитики с пиком выше 17 500 RPS и отдельные сценарии от витрины до корзины и checkout по регионам.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Нагрузка проверялась без проблемного пути через общий шлюз</dd></div>
+                <div><dt>После</dt><dd>Ступени аналитики и отдельный сквозной сценарий заказа</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Пик стресс-теста сервиса аналитики <span>· запросов/с</span></figcaption>
+              <ul class="case-chart-points" role="list">
+                <li><span>Нижняя отметка описанного пика</span><strong>&gt;17 500</strong><span class="case-chart-track" style="--point: 100.00000%" aria-hidden="true"></span></li>
+              </ul>
+              <div class="case-chart-scale" aria-hidden="true"><span>0</span><span>17 500</span></div>
+              <p id="case-chart-note">Результат отдельного теста аналитики Just Eat Takeaway.com, а не пропускная способность checkout. Полоса показывает нижнюю границу указанного пика.</p>
+            </figure>
+            <p class="case-sources"><a href="https://grafana.com/events/observabilitycon/2025/agenda/just-eat-takeaway-load-testing-grafana-cloud-k6/">Источник — доклад Just Eat Takeaway.com на ObservabilityCON</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>Считать фактические RPS отдельно от итераций и завершённых заказов. С валидными JWT и пулом учётных записей отдельно проверить корзину, checkout и восстановление очередей на каждой ступени.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

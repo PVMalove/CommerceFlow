@@ -41,6 +41,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="storage-resilience.html#outbox-inbox">Outbox и Inbox под нагрузкой</a>
             <a href="#outbox">Dual-Write и Transactional Outbox/Inbox</a>
@@ -391,6 +392,51 @@ FOR UPDATE SKIP LOCKED;</code></pre>
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Доставок может быть несколько. Применение бизнес-операции остаётся единственным.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Заказ создан, склад не получил событие</h3>
+            <p>Order подтверждает создание, а Inventory должен получить событие даже после падения сервиса. Брокер и PostgreSQL имеют разные границы транзакций.</p>
+            <p><strong>Инженерное решение.</strong> Записать заказ и Outbox одной транзакцией. У получателя записать Inbox и применить локальный резерв одной транзакцией, затем подтвердить доставку. Для внешних эффектов передавать отдельный идемпотентный ключ.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Зафиксированные события переживают сбой процесса, повтор доставки не создаёт второй локальный резерв.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Доставка асинхронная, нужны политика повторов, очистка и наблюдение за отставанием. Срок жизни Inbox должен покрывать разрешённое окно повтора.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Убить издателя после commit и получателя после локального commit до ACK. Проверить доставку заказа, один резерв и время до обработки.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Zapier · Приём событий при недоступности Kafka</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Events API должен был принимать сообщения даже при отказе кластера Kafka.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Zapier сохраняла входящее событие в локальном SQLite на постоянном томе, а фоновый процесс отправлял его в Kafka после записи. Такой вариант позволял отделить приём от доступности брокера.</dd></div>
+              <div><dt>Результат</dt><dd>На пике API принимал около 15 000 событий в секунду и продолжал приём при сбоях Kafka. Позднее Zapier решила уйти от варианта с локальным Outbox из-за его эксплуатационных затрат.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Events API → синхронная отправка в Kafka</dd></div>
+                <div><dt>После</dt><dd>Устойчивая локальная запись → фоновая отправка → подтверждение</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Пиковый приём Events API Zapier</figcaption>
+              <dl class="case-chart-stats">
+                <div><dt>Событий в секунду</dt><dd>≈15 000</dd></div>
+              </dl>
+              <p id="case-chart-note">Опубликованный пик приёма. Скорость дренирования Outbox после восстановления Kafka в источнике не указана.</p>
+            </figure>
+            <p class="case-sources"><a href="https://zapier.com/blog/lessons-from-using-outbox-pattern-at-scale/">Источник — публикация Zapier</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>Для Outbox Order и Inventory замерить возраст старейшего события, объём хранилища и время дренирования. При остановке брокера проверить сохранность событий и один эффект при повторе.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

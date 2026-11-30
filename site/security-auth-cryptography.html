@@ -44,6 +44,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#t18-1">18.1 AES-GCM, RSA, SHA-256, HMAC, Argon2</a>
             <a href="#t18-2">18.2 Анатомия JWT, JWKS и защита от alg:none</a>
@@ -537,6 +538,44 @@ if (header.Alg != SecurityAlgorithms.RsaSha256 || string.IsNullOrEmpty(header.Ki
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Неверная аудитория и недостаточные права различаются в диагностике. В логах нет самого токена.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Токен витрины попадает в API продавца</h3>
+            <p>Покупатель и продавец используют одного поставщика идентификации. Подписанный токен покупателя не даёт доступ к данным продавца.</p>
+            <p><strong>Инженерное решение.</strong> Проверять подпись, issuer, audience и срок действия по политике конкретного API. Отдельно проверять нужное разрешение и принадлежность ресурса. Управлять обновлением ключей через доверенную конфигурацию issuer.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Проверки различают подлинность токена и право на конкретное действие. Утечка токена одной аудитории имеет меньшую область воздействия.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Ротация ключей и рассинхронизация часов требуют обработки. Проверка принадлежности ресурса может добавить чтение или усложнить модель прав.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Проверить неверные issuer и audience, истёкший токен и токен продавца для чужого заказа. Прогнать запросы во время тестовой ротации ключей.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Dropbox · Сокращение прав и срока действия токенов</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Интеграциям нужны разные права, а долго живущий access token дольше сохраняет выданный доступ.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Dropbox ввела scopes и короткоживущие access tokens. Для фонового доступа предусмотрела получение новых токенов через refresh token.</dd></div>
+              <div><dt>Результат</dt><dd>Платформа ввела более детальные разрешения, а существующие интеграции получили процедуру миграции и проверки короткоживущих токенов.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Долго живущий токен с широкими полномочиями</dd></div>
+                <div><dt>После</dt><dd>Короткий срок и scopes → отдельный путь обновления</dd></div>
+              </dl>
+            </figure>
+            <p class="case-sources"><a href="https://dropbox.tech/developers/migrating-app-permissions-and-access-tokens">Источник — публикация Dropbox</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>В Storefront проверить отказ для чужого заказа, истёкшего токена и неверной аудитории. Срок токена и право на ресурс проверять независимо.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

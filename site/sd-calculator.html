@@ -142,6 +142,51 @@
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>У каждой оценки есть единицы и предпосылки. Диапазон результата важнее одной точной цифры.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Бюджет диска для журнала изменений</h3>
+            <p>Маркетплейс хранит журнал изменений цен для разборов. Финансовой команде нужен диапазон стоимости при росте трафика и изменении срока хранения.</p>
+            <p><strong>Инженерное решение.</strong> Рассчитать байты из событий в секунду, размера записи и секунд хранения. Отдельно учесть репликацию, индексы, сжатие и резерв, используя измеренный средний размер.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Видна чувствительность к сроку хранения и объёму записи, а технические варианты сравниваются на одной размерности.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Среднее скрывает крупные записи и суточные пики. Коэффициенты меняются при обновлении формата и схемы индексации.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Сверить оценку с суточным приростом на репрезентативных данных и пересчитать при удвоении срока хранения.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Netflix · Ёмкость для одновременного старта трансляции</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>В начале прямого эфира число запросов резко растёт и распределяется по регионам неравномерно.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Netflix использует прогноз аудитории для подготовки облачных ресурсов и CDN, а нагрузку воспроизводит из прошлых сессий и синтетических устройств.</dd></div>
+              <div><dt>Результат</dt><dd>Опубликованные средства генерации могли моделировать до 100 000 стартов просмотра в секунду. Это мощность тестовых средств, полезная при проверке расчётов ёмкости.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Пик старта эфира трудно оценить по средней аудитории</dd></div>
+                <div><dt>После</dt><dd>Прогноз по регионам → запас ёмкости → воспроизведение нагрузки</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Мощность генераторов Netflix Live</figcaption>
+              <dl class="case-chart-stats">
+                <div><dt>Стартов просмотра в секунду</dt><dd>до 100 000</dd></div>
+              </dl>
+              <p id="case-chart-note">Возможность генерации тестового трафика, а не замер пропускной способности видеообслуживания.</p>
+            </figure>
+            <p class="case-sources"><a href="https://netflixtechblog.com/behind-the-streams-live-at-netflix-part-1-d23f917c2f40">Источник — публикация Netflix</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>В калькуляторе разделять RPS, checkout в секунду и события на заказ. Пересчитать очередь и диск для нескольких долей checkout и проверить оценку на стенде.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

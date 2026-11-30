@@ -41,6 +41,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#tdd-1">1. Консенсус Raft (etcd, KRaft, Quorum Queues)</a>
             <a href="#tdd-2">2. Split-Brain, GC-паузы и Fencing Tokens</a>
@@ -555,6 +556,44 @@
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>При строгом чтении есть подтверждённая версия или управляемый отказ. Для stale-режима известен предел задержки.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Покупатель ищет только что созданный заказ</h3>
+            <p>После оплаты покупатель попадает на страницу статуса. Ближайшая реплика ещё не применила запись, и пустая страница приводит к повторной попытке оплаты.</p>
+            <p><strong>Инженерное решение.</strong> Для подтверждения и первого чтения использовать primary либо реплику, достигшую позиции записи. Обычный список читать с реплики в пределах согласованного бюджета свежести.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Путь после оплаты сохраняет read-your-writes, а остальной трафик можно распределять независимо.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Первичное чтение увеличивает нагрузку на primary. Ожидание реплики тратит дедлайн, а переключение требует понятной политики при недоступности.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Искусственно задержать реплику и проверить первое открытие заказа, долю fallback на primary и время ответа.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>GitLab · Карточка задачи сразу после записи</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Асинхронная реплика может не успеть получить новую задачу к первому перенаправлению пользователя.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>GitLab выбрала балансировку на уровне приложения, чтобы управлять маршрутом и после записи временно обслуживать связанное чтение с primary.</dd></div>
+              <div><dt>Результат</dt><dd>Команда описывает работающую схему распределения чтений по hot standby с сохранением управления маршрутом для недавно записанных данных.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Запись → ближайшая replica ещё не применила изменение</dd></div>
+                <div><dt>После</dt><dd>Приложение управляет маршрутом → критичное чтение видит запись</dd></div>
+              </dl>
+            </figure>
+            <p class="case-sources"><a href="https://about.gitlab.com/blog/scaling-the-gitlab-database/">Источник — публикация GitLab</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>Проверить первое открытие Order после checkout при искусственном lag реплики. Измерить задержку и долю чтений, которым нужен primary.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

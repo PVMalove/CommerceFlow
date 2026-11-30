@@ -43,6 +43,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#t14-1">14.1 Commit Log, Page Cache, Zero-Copy и Retention</a>
             <a href="#t14-2">14.2 Топики, Партиции и Partition Key</a>
@@ -524,6 +525,54 @@
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Событие может прийти повторно, подтверждённая мутация остаётся одной, offset не перескакивает необработанную запись.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Поток изменений цен по SKU</h3>
+            <p>Маркетплейс отправляет много обновлений цен, а проекция должна применять порядок для каждого товара.</p>
+            <p><strong>Инженерное решение.</strong> Использовать SKU как ключ записи и хранить версию цены в проекции. Подтверждать offset только после устойчивой обработки соответствующего непрерывного диапазона записей партиции.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Операции одного ключа маршрутизируются в одну партицию при стабильном разбиении, а версии помогают пережить повтор после перезапуска.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Порядок ограничен партицией. Горячий SKU перегружает конкретную партицию. Увеличение числа партиций может изменить назначение ключей и требует плана переноса.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Прервать обработчик между записью проекции и commit offset. Измерить lag по партициям и убедиться, что версия цены не уменьшается.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Uber · Согласование offset с публикацией в Kafka</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Повторная обработка кликов после сбоя могла завысить рекламные расходы.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Uber связала фиксацию выходных Kafka-записей с checkpoint Flink, а потребителей перевела на read_committed, чтобы незавершённые публикации оставались скрыты.</dd></div>
+              <div><dt>Результат</dt><dd>В этой цепочке после восстановления Flink мог повторно обработать незавершённое окно без повторного чтения ранее незафиксированных результатов потребителями. Для конечных хранилищ Uber добавила отдельную дедупликацию.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Сбой обработки → повтор окна и риск учесть событие дважды</dd></div>
+                <div><dt>После</dt><dd>Checkpoint и read_committed → отдельная дедупликация у получателя</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Окно и checkpoint в описанном потоке Uber <span>· мин</span></figcaption>
+              <ul class="case-chart-points case-chart-points--timeline" role="list">
+                <li><span>Начало наблюдения</span><strong>0 мин</strong><span class="case-chart-track" style="--point: 0.00000%" aria-hidden="true"></span></li>
+                <li><span>Размер окна агрегации</span><strong>1 мин</strong><span class="case-chart-track" style="--point: 50.00000%" aria-hidden="true"></span></li>
+                <li><span>Интервал checkpoint</span><strong>2 мин</strong><span class="case-chart-track" style="--point: 100.00000%" aria-hidden="true"></span></li>
+              </ul>
+              <div class="case-chart-scale" aria-hidden="true"><span>0</span><span>2</span></div>
+              <p id="case-chart-note">Интервалы конфигурации Flink из публикации. Это не измеренная задержка доставки события. Отметки показаны от условного начала.</p>
+            </figure>
+            <p class="case-sources"><a href="https://www.uber.com/us/en/blog/real-time-exactly-once-ad-event-processing/">Источник — публикация Uber</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>В Kafka-потоке ответов саги Order проверить падение до commit offset и после записи результата. Сверить, что повтор безопасен и версия состояния не уменьшается.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

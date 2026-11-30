@@ -43,6 +43,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#t4-1">4.1 List, Dictionary, Frozen &amp; Concurrent</a>
             <a href="#t4-2">4.2 IEnumerable vs IQueryable vs IAsyncEnumerable</a>
@@ -679,6 +680,53 @@ return await _executor.ExecuteAsync(
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Число вызовов предиката, SQL-фильтр и выделения. Измеряйте на одинаковом наборе данных.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Один просмотр данных для реестра выплат</h3>
+            <p>Из выборки продавцов строят сумму и файл выплат. Два перечисления отложенного источника выполняют работу дважды и могут увидеть разные данные.</p>
+            <p><strong>Инженерное решение.</strong> Агрегаты вычислять в БД, когда запрос это позволяет. Для небольшого файла явно материализовать стабильную выборку один раз. Для большой выгрузки читать данные страницами с устойчивым порядком.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Граница чтения видна в коде, а сумма и строки файла могут строиться из одного набора.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Материализация расходует память. Раздельные SQL-запросы тоже требуют общей границы снимка, если бизнесу нужна строгая согласованность.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Посчитать фактические запросы и пиковую память. Обновить строку во время выгрузки и сверить сумму с итоговым файлом.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Microsoft · Сколько работы выполняет цепочка LINQ</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Операторы с отложенным выполнением иногда перечисляли последовательность там, где результат можно было получить напрямую.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Команда перенесла специализации в общий базовый итератор, чтобы конечный оператор мог использовать свойства источника и предыдущих операций.</dd></div>
+              <div><dt>Результат</dt><dd>В тесте AppendSelectLast среднее время снизилось с 3 668 до 2,2 нс, а аллокация с 144 байт до нуля. Результат относится к этой конкретной цепочке.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Цепочка LINQ → перечисление элементов → выбор последнего</dd></div>
+                <div><dt>После</dt><dd>Конечный оператор использует свойства источника и итератора</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Среднее время AppendSelectLast <span>· нс</span></figcaption>
+              <ul class="case-chart-points" role="list">
+                <li><span>.NET 8</span><strong>3 668,347</strong><span class="case-chart-track" style="--point: 100.00000%" aria-hidden="true"></span></li>
+                <li><span>.NET 9</span><strong>2,222</strong><span class="case-chart-track" style="--point: 0.06057%" aria-hidden="true"></span></li>
+              </ul>
+              <div class="case-chart-scale" aria-hidden="true"><span>0</span><span>3 668,347</span></div>
+              <p id="case-chart-note">Одна цепочка LINQ to Objects в бенчмарке Microsoft. Шкала линейная, короткая полоса .NET 9 может быть почти незаметна.</p>
+            </figure>
+            <p class="case-sources"><a href="https://devblogs.microsoft.com/dotnet/performance-improvements-in-net-9/">Источник — публикация Microsoft</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>В Catalog проверить число SQL-запросов и аллокации при построении списка карточек. Замерять LINQ to Objects и SQL, сформированный EF Core, отдельно.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

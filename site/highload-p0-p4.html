@@ -42,6 +42,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="k6-load-testing.html#stages">k6: нагрузка 5 000–20 000 RPS</a>
             <a href="storage-resilience.html#acceptance">Очереди, autovacuum и защита кэша</a>
@@ -589,6 +590,51 @@ DOTNET_GCHeapHardLimitPercent=0x4B  # 0x4B = 75% от cgroup memory limit (25% �
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Коэффициент усиления трафика и момент насыщения видны вместе с клиентскими ошибками.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Повторы на распродаже ухудшают checkout</h3>
+            <p>Рост P99 запускает повторы сразу в клиенте, шлюзе и сервисе. Дополнительные запросы удерживают перегруженную зависимость в насыщении.</p>
+            <p><strong>Инженерное решение.</strong> Оставить автоматический повтор в одном контролируемом слое, задать бюджет и добавить джиттер. Для изменяющих операций использовать ключ идемпотентности, для перегруженной зависимости ограничить параллелизм.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Доля вторичных запросов ограничена, а успешные покупки сохраняют шанс пройти через перегрузку.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Меньше повторов может снизить успех при кратком одиночном сбое. Ограничение нагрузки требует понятного статуса для клиента и политики его повтора.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Сравнить отношение вызовов к исходным операциям, успешные checkout в секунду и время восстановления после одинакового всплеска ошибок.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Amazon · Таймауты в первые секунды после выкладки</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Слишком короткий таймаут захватывал установление нового защищённого соединения. После выкладки клиент чаще создавал соединения и получал всплеск таймаутов.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Сначала команда увеличила таймаут, затем перенесла установление соединений на запуск процесса до приёма трафика.</dd></div>
+              <div><dt>Результат</dt><dd>По инженерному разбору Amazon, прогрев устранил описанный всплеск после выкладки. Кейс показывает, какую причину стоит проверить до добавления повторов.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Новая реплика принимает запросы → TLS занял весь таймаут</dd></div>
+                <div><dt>После</dt><dd>Соединения прогреваются до включения рабочего трафика</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Исходный бюджет сетевого вызова Amazon</figcaption>
+              <dl class="case-chart-stats">
+                <div><dt>Таймаут, включая новое TLS-соединение</dt><dd>≈20 мс</dd></div>
+              </dl>
+              <p id="case-chart-note">Описанный таймаут установлен до исправления. Amazon не публикует сопоставимые числа для частоты ошибок.</p>
+            </figure>
+            <p class="case-sources"><a href="https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/">Источник — публикация Amazon</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>В нагрузочном тесте checkout разделить холодный старт и устойчивый режим. Сравнить частоту таймаутов и повторы вокруг rollout, прежде чем менять дедлайн.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

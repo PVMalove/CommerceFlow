@@ -43,6 +43,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="k6-load-testing.html#metrics">k6: команды запуска и разбор метрик</a>
             <a href="#t12-1">12.1 Multi-stage Dockerfile и Security</a>
@@ -539,6 +540,52 @@ stage('Restore &amp; Build (.NET 10)') {
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Переход не теряет принятую операцию. Версии приложения поддерживают одновременно существующие поля схемы.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Выкатка Order без потери подтверждённых запросов</h3>
+            <p>Новая версия поднимается дольше старой. Во время переключения балансировщик ещё может держать открытые соединения, а старый pod завершает обработку.</p>
+            <p><strong>Инженерное решение.</strong> Проверять готовность до маршрутизации, давать старому pod время на дренирование и временно поддерживать совместимость схемы для двух версий. Останавливать прогресс выкладки при выходе checkout-метрик за согласованный предел.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Снижается риск ошибок при переключении, а возврат на старую версию остаётся возможным во время совместимой миграции.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Дренирование требует времени и запаса мощности. Совместимость схемы разбивает миграцию на этапы и задерживает удаление старых полей.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Выполнить rollout при длительных активных запросах. Сверить ошибки клиента, дубли заказа и работу предыдущей версии после возврата.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Netflix · Автоматическая оценка canary</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Инженеры вручную сравнивали графики новой версии и базовой. Продолжение выкладки зависело от того, насколько последовательно они интерпретировали различия.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Netflix внедрила Kayenta: система собирает заданные метрики, сравнивает baseline и canary и присваивает результат по правилам пайплайна.</dd></div>
+              <div><dt>Результат</dt><dd>На момент публикации Kayenta выполняла около 30% производственных canary-оценок Netflix, в среднем 200 оценок в день.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Инженер вручную сопоставляет графики новой и старой версии</dd></div>
+                <div><dt>После</dt><dd>Kayenta сравнивает canary с baseline → решение в пайплайне</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Доля производственных canary-оценок Kayenta <span>· % оценок</span></figcaption>
+              <ul class="case-chart-points" role="list">
+                <li><span>Kayenta на этапе миграции</span><strong>≈30</strong><span class="case-chart-track" style="--point: 30.00000%" aria-hidden="true"></span></li>
+              </ul>
+              <div class="case-chart-scale" aria-hidden="true"><span>0</span><span>100</span></div>
+              <p id="case-chart-note">Срез на дату публикации Netflix. Эта доля соответствовала примерно 200 оценкам в день.</p>
+            </figure>
+            <p class="case-sources"><a href="https://netflixtechblog.com/automated-canary-analysis-at-netflix-with-kayenta-3260bc7acc69">Источник — публикация Netflix</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>Для пробного rollout Order проверить совместимость схемы, p99 checkout и долю ошибок на двух версиях. Зафиксировать условия остановки и ручной проверки.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

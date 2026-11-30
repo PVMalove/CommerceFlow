@@ -42,6 +42,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#t2-1">2.1 Value Objects и record struct</a>
             <a href="#t2-2">2.2 sealed, vtable и RyuJIT</a>
@@ -377,6 +378,53 @@ await using (var checkCommand = connection.CreateCommand())
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Размер объекта на куче и количество alloc/op. Время сравнивайте после разогрева JIT.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Деньги в расчёте скидок</h3>
+            <p>Маркетплейс применяет купоны и ведёт расчёты в нескольких валютах. Привычное число без единицы позволяет случайно сложить суммы в разных валютах.</p>
+            <p><strong>Инженерное решение.</strong> Ввести неизменяемый Money с decimal, валютой и явно заданным правилом округления. Небольшой readonly record struct уместен для часто создаваемого значения, если контролируются default и границы сериализации.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Правила пересчёта и сравнения сосредоточены в одном типе, ошибки смешивания валют обнаруживаются на границе операции.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Структуру можно создать через default, передача через object вызывает boxing, увеличение размера повышает цену копирования.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Проверить округление на половинной копейке, смешивание валют и default. Сравнить аллокации в типизированных коллекциях и на границе логирования.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Microsoft · Boxing при старте .NET</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>В универсальном коде вызов ArgumentNullException.ThrowIfNull мог боксить тип значения до перехода JIT на оптимизированный уровень.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Команда добавила специальную обработку в JIT, поскольку этот вызов нужен во многих библиотеках и boxing здесь был лишним.</dd></div>
+              <div><dt>Результат</dt><dd>В опубликованном консольном эксперименте на .NET 9 аллокации исчезли уже на первом уровне компиляции. Это измерение конкретного вызова.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Частый вызов → boxing в tier 0 → аллокации при старте</dd></div>
+                <div><dt>После</dt><dd>JIT распознаёт вызов → значение остаётся без упаковки</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Аллокации 100 вызовов в tier 0 <span>· байт</span></figcaption>
+              <ul class="case-chart-points" role="list">
+                <li><span>.NET 8</span><strong>2 400</strong><span class="case-chart-track" style="--point: 100.00000%" aria-hidden="true"></span></li>
+                <li><span>.NET 9</span><strong>0</strong><span class="case-chart-track" style="--point: 0.00000%" aria-hidden="true"></span></li>
+              </ul>
+              <div class="case-chart-scale" aria-hidden="true"><span>0</span><span>2 400</span></div>
+              <p id="case-chart-note">Консольный пример с ThrowIfNull(int) из публикации Microsoft. В tier 1 показанный вызов в обеих версиях даёт 0 байт.</p>
+            </figure>
+            <p class="case-sources"><a href="https://devblogs.microsoft.com/dotnet/performance-improvements-in-net-9/">Источник — публикация Microsoft</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>Сравнить потоки валидации и сериализации Catalog на холодном и прогретом процессе. Измерить байты на запрос и Gen 0, прежде чем менять типы DTO.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

@@ -41,6 +41,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#zones">3-зонная структура</a>
             <a href="#bulkhead">Bulkhead-изоляция хостов</a>
@@ -351,6 +352,52 @@ using (var outboxProvider = new ServiceCollection()
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Дополнительные воркеры помогают только при наличии резерва зависимости. P99 API и возраст Outbox реагируют по-разному.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Сбой рекомендаций во время оплаты</h3>
+            <p>Внешний сервис рекомендаций медлит и занимает ресурсы, которые нужны оформлению заказа. Бизнес готов убрать рекомендации со страницы, чтобы сохранить покупки.</p>
+            <p><strong>Инженерное решение.</strong> Выделить рекомендации в отдельный ограниченный пул с коротким дедлайном и ответом без рекомендаций при перегрузке. Оставить проверку цены и остатка в обязательной цепочке.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Насыщение необязательной части меньше влияет на checkout. Владелец каждой зависимости и её бюджет времени становятся явными.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Изолированные пулы могут держать незанятые ресурсы. Ответ без рекомендаций способен снизить продажи сопутствующих товаров.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Замедлить сервис рекомендаций и проверить P99 checkout, долю fallback и конверсию сопутствующих продаж.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Just Eat Takeaway.com · Общий шлюз связал критичные и второстепенные сервисы</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>После переноса аналитики в Kubernetes одна перегруженная нода вызвала ограничение трафика на общих шлюзах. Пострадали сервисы более высоких уровней и число заказов.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Компания расширила нагрузочные проверки на такие зависимости и перешла на k6 после проб инженерами разных команд.</dd></div>
+              <div><dt>Результат</dt><dd>Доклад описывает проверки в CI, еженедельные стресс-тесты аналитики и отдельные прогоны полного пути заказа. Это пример обнаружения общего ресурса при проверке изоляции.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Аналитика перегружает ноду → общий шлюз ограничивает заказы</dd></div>
+                <div><dt>После</dt><dd>Проверки общих зависимостей и отдельный прогон всей цепочки заказа</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Загрузка ноды аналитики во время инцидента <span>· % CPU</span></figcaption>
+              <ul class="case-chart-points" role="list">
+                <li><span>Одна нода EKS</span><strong>100</strong><span class="case-chart-track" style="--point: 100.00000%" aria-hidden="true"></span></li>
+              </ul>
+              <div class="case-chart-scale" aria-hidden="true"><span>0</span><span>100</span></div>
+              <p id="case-chart-note">Наблюдение из доклада Just Eat Takeaway.com. Сопоставимого показателя после изменений команда не приводит.</p>
+            </figure>
+            <p class="case-sources"><a href="https://grafana.com/events/observabilitycon/2025/agenda/just-eat-takeaway-load-testing-grafana-cloud-k6/">Источник — доклад Just Eat Takeaway.com на ObservabilityCON</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>В сценарии checkout искусственно насытить необязательную зависимость. Проверить, что общие пулы, лимиты шлюза и сеть оставляют ресурсы для обязательного пути заказа.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

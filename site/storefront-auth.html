@@ -42,6 +42,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="k6-load-testing.html#checkout-smoke">Практическая проверка checkout с JWT</a>
             <a href="#channels">Каналы /api/web/v1 и /api/ios/v1</a>
@@ -323,6 +324,44 @@ if (GrpcRichStatus.TryReadError(rpcException, out var rich) &amp;&amp; rich is n
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Каждая проверка ломает ожидаемую границу, а заказ не создаётся при отказе авторизации.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Единая витрина для браузера и мобильного приложения</h3>
+            <p>Браузеру нужна сессия, мобильному приложению нужен токен своего клиентского потока. Профиль и корзина требуют защиты от доступа другого пользователя.</p>
+            <p><strong>Инженерное решение.</strong> Для браузера хранить токены на стороне BFF, использовать защищённую cookie и защиту от CSRF для изменений. В мобильном клиенте использовать Authorization Code + PKCE и безопасное хранилище токенов.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Браузерному JavaScript не нужно читать токен, а мобильный поток получает защиту при обмене кода. Правила выхода и делегирования можно тестировать отдельно.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>BFF становится частью критического пути и требует управления сессиями. HttpOnly не предотвращает выполнение действий через XSS, а cookie требует защиты от CSRF.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Проверить чужой Origin, истёкшую сессию и запрет на чтение чужой корзины. Проверить обновление и отзыв мобильной сессии.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>GitHub · Привязка обмена кода OAuth к инициатору</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Для авторизации приложений нужен способ связать выданный код с клиентом, который начал вход.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>GitHub добавила PKCE в потоки аутентификации OAuth Apps и GitHub Apps. Обмен кода привязывается к исходному code verifier.</dd></div>
+              <div><dt>Результат</dt><dd>В июле 2025 года GitHub объявила поддержку PKCE для обоих типов приложений. Публикация подтверждает доступность механизма, без статистики инцидентов.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Обмен кода OAuth без привязки к verifier</dd></div>
+                <div><dt>После</dt><dd>PKCE → код обменивается с исходным verifier</dd></div>
+              </dl>
+            </figure>
+            <p class="case-sources"><a href="https://github.blog/changelog/2025-07-14-pkce-support-for-oauth-and-github-app-authentication/">Источник — публикация GitHub</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>В тестах клиентского входа проверить неверный verifier и повторный обмен кода. В браузерном BFF отдельно проверять CSRF и политику cookie.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

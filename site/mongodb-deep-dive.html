@@ -43,6 +43,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="database-sharding.html#inventory">Шардирование MongoDB на примере Inventory</a>
             <a href="#t8-1">8.1 Документная модель и BSON (Embedding vs Ref)</a>
@@ -427,6 +428,52 @@ private const int DuplicateKeyErrorCode = 11000;
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>В первых сериях остаётся 9. В гонке после сверки должна сохраниться 2. Проверяйте состояние документа наряду с ACK.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Проекция остатков после отставания подписчика</h3>
+            <p>Мобильная витрина должна показывать последнее известное состояние SKU. После перезапуска потребитель может получить событие несколько раз и в разном порядке.</p>
+            <p><strong>Инженерное решение.</strong> Для полных снимков проверять версию по SKU атомарным условием обновления и различать устаревшее событие и гонку при первом upsert. Для дельт контролировать непрерывность версий или пересобирать снимок при пропуске.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Повтор снимка безопасен, старая версия не перезаписывает новую, а пропуск дельты становится обнаружимым.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Версия должна отражать порядок источника. Пересборка стоит ресурсов. При шардировании высокая кардинальность ключа сама по себе не убирает перекос от горячих SKU.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Доставить версии 7, 9, 8, 9, измерить возраст проекции и сверить состояние с PostgreSQL. Сравнить распределение операций по шардам по реальному профилю ключей.</p>
+            <p class="case-sources"><a href="https://www.mongodb.com/docs/manual/core/sharding-choose-a-shard-key/">Как выбрать ключ шардирования в MongoDB</a></p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Woolworths · Остатки для онлайн-заказов</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Пакетные обновления запасов ограничивали свежесть данных, нужных для комплектации заказов и самовывоза.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Компания перенесла сервис остатков на MongoDB Atlas, чтобы обновлять фактические остатки в реальном времени.</dd></div>
+              <div><dt>Результат</dt><dd>По кейсу MongoDB с инженерами Woolworths, сервис перешёл с пакетных обновлений на обновления в реальном времени. Публикация не раскрывает алгоритм версионирования из учебного сценария.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Пакетное обновление → устаревшие остатки в витрине</dd></div>
+                <div><dt>После</dt><dd>Поток обновлений → актуализация состояния по мере операций</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Масштаб онлайн-комплектации Woolworths</figcaption>
+              <dl class="case-chart-stats">
+                <div><dt>Онлайн-заказов в день</dt><dd>более 100 000</dd></div>
+              </dl>
+              <p id="case-chart-note">Число заказов относится к сервисам комплектации. Это не измерение задержки проекции MongoDB.</p>
+            </figure>
+            <p class="case-sources"><a href="https://www.mongodb.com/solutions/customer-case-studies/woolworths">Источник — кейс Woolworths на MongoDB</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>Измерять возраст MongoDB-проекции Inventory от фиксации версии до её чтения. Отдельно проверить пропуски версий, дубли и доставку в неверном порядке.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

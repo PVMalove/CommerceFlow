@@ -219,6 +219,54 @@
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Из документа понятно, по какой метрике стоит отказаться от решения и кто примет это решение.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Пилот реплик для каталога с критерием возврата</h3>
+            <p>После всплеска чтения команда предлагает реплики. Поддержка предупреждает, что продавцы ожидают увидеть изменение карточки сразу после сохранения.</p>
+            <p><strong>Инженерное решение.</strong> Принять решение в ADR с владельцем, маршрутизацией свежих чтений и планом ограниченного пилота. Зафиксировать условия возврата на primary по свежести и ошибкам.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Инженеры и поддержка понимают, какой трафик участвует, как узнать успех и кто принимает решение об откате.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Пилот добавляет поддержку двух путей, а короткое наблюдение может не застать пик или отставание реплики.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Показать исходный уровень, пилот и имитацию отставания. Проверить, что дежурный может выполнить возврат и измерить восстановление.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Cloudflare · Решение об откате при глобальном инциденте</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Глобальная выкладка правила WAF привела к всплеску CPU и ответам 502. Нужно было быстро вернуть трафик и проверить, когда можно включить защиту.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Команда централизованно отключила управляемые правила, затем откатила конкретное изменение, проверила исправление и восстановила работу защиты.</dd></div>
+              <div><dt>Результат</dt><dd>По постмортему, в 14:09 UTC трафик восстановился после отключения правил, а в 14:52 UTC управляемые правила снова включили.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Выкладка на всю сеть → рост CPU и ошибки 502</dd></div>
+                <div><dt>После</dt><dd>Отключение слоя → проверка исправления → восстановление защиты</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Решения во время инцидента Cloudflare <span>· мин</span></figcaption>
+              <ul class="case-chart-points case-chart-points--timeline" role="list">
+                <li><span>13:42 UTC · начало</span><strong>0 мин</strong><span class="case-chart-track" style="--point: 0.00000%" aria-hidden="true"></span></li>
+                <li><span>14:09 UTC · трафик восстановлен</span><strong>27 мин</strong><span class="case-chart-track" style="--point: 38.57143%" aria-hidden="true"></span></li>
+                <li><span>14:52 UTC · защита включена</span><strong>70 мин</strong><span class="case-chart-track" style="--point: 100.00000%" aria-hidden="true"></span></li>
+              </ul>
+              <div class="case-chart-scale" aria-hidden="true"><span>0</span><span>70</span></div>
+              <p id="case-chart-note">Минуты отсчитаны от начала сбоя. Большая отметка включает проверку исправления и возврат правил после восстановления трафика.</p>
+            </figure>
+            <p class="case-sources"><a href="https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/">Источник — публикация Cloudflare</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>В ADR для изменения маршрутизации Catalog записать наблюдаемый триггер отката, владельца и критерии повторного включения. Прогнать возврат на стенде.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

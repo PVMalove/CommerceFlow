@@ -38,6 +38,7 @@
           <p class="hero-lead">В Catalog карточки распределены по категории, в Inventory остатки — по идентификатору товара. Разберём, куда попадает строка, как меняется план запроса и где искать задержку репликации.</p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="storage-resilience.html#acceptance">Outbox, autovacuum и защита кэша</a>
             <a href="#basics">Три механизма</a>
@@ -279,6 +280,54 @@ docker compose -p inventory-sharding-practice -f services/Inventory/sharding-lab
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Одна внешняя партиция при подходящем фильтре. Интервал рассогласования виден при сравнении двух подписчиков.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Каталог растёт, а акция перегревает одну категорию</h3>
+            <p>Витрина часто читает разделы по категории, но акции концентрируют трафик в нескольких разделах. Запросы по ID и смена категории тоже должны работать.</p>
+            <p><strong>Инженерное решение.</strong> Начать с секций по категории и подтвердить pruning на основных запросах. Вынести допустимые отстающие чтения на реплики. При устойчивом насыщении записи на одном primary рассмотреть маршрутизацию категорий по шардам и отдельное распределение горячих категорий.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Секции сокращают объём локального чтения при подходящем фильтре. Реплики разгружают чтение, а независимые шарды распределяют запись при сбалансированном ключе.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Категория может стать горячим ключом. Нужны маршрутизация по ID, стратегия переноса карточки, согласованность общего списка и резервирование каждого шарда.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Проверить EXPLAIN, задержку реплик, P99 и нагрузки по категориям. Во время переноса карточки измерить окно пропуска или дубля.</p>
+            <p class="case-sources"><a href="https://www.postgresql.org/docs/18/ddl-partitioning.html">Партиционирование PostgreSQL</a> · <a href="https://www.postgresql.org/docs/18/hot-standby.html">Чтение с реплики PostgreSQL</a></p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Figma · Горизонтальное шардирование PostgreSQL</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Разнос таблиц по инстансам дал запас, но отдельные крупные таблицы снова упирались в CPU, I/O или темп записи.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Figma построила шардирование поверх существующего RDS PostgreSQL. Совместное размещение связанных данных сокращало объём изменений в приложении. Команда сохранила возможность отката и оставила атомарные операции в границах одного шарда.</dd></div>
+              <div><dt>Результат</dt><dd>Первая высоконагруженная таблица была шардирована в production примерно за девять месяцев. Разделение физических шардов позволило наращивать ёмкость для таких таблиц без новых изменений приложения.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Разнос таблиц по инстансам → горячая таблица всё ещё на одном узле</dd></div>
+                <div><dt>После</dt><dd>Маршрутизация по ключу → связанные строки на физических шардах</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Первая таблица Figma в продакшене <span>· мес.</span></figcaption>
+              <ul class="case-chart-points case-chart-points--timeline" role="list">
+                <li><span>Старт работ</span><strong>начало</strong><span class="case-chart-track" style="--point: 0.00000%" aria-hidden="true"></span></li>
+                <li><span>Первый запуск таблицы на шардах</span><strong>≈9 мес.</strong><span class="case-chart-track" style="--point: 100.00000%" aria-hidden="true"></span></li>
+              </ul>
+              <div class="case-chart-scale" aria-hidden="true"><span>0</span><span>≈9</span></div>
+              <p id="case-chart-note">Опубликованная длительность первого проекта шардирования, а не длительность отключения или переноса данных.</p>
+            </figure>
+            <p class="case-sources"><a href="https://www.figma.com/blog/how-figmas-databases-team-lived-to-tell-the-scale/">Источник — публикация Figma</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>В Catalog отдельно подтвердить pruning по категории и предел пропускной способности записи. До выбора шардинга проверить горячие категории, поиск по ID и перенос карточки между категориями с замером окна рассогласования.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">

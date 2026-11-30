@@ -43,6 +43,7 @@
           </p>
           <div class="toc">
             <a href="#advanced-theory">Углубление</a>
+            <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#t15-1">15.1 AMQP 0-9-1 Framing, Exchanges и Bindings</a>
             <a href="#t15-2">15.2 Quorum Queues (Raft WAL) vs Classic</a>
@@ -523,6 +524,52 @@ await this.channel.BasicPublishAsync(
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Нероутируемый сценарий виден издателю, а повтор доставки после сбоя не создаёт второй эффект.</p></div>
           </details>
+          <section class="business-case" id="business-case" aria-labelledby="business-case-title">
+            <h3 id="business-case-title">Доставка заявки на комплектование</h3>
+            <p>Заявка на сборку уже записана, но после смены маршрутизации очередь может не получить публикацию. Повтор доставки не должен создавать второй лист комплектации.</p>
+            <p><strong>Инженерное решение.</strong> Сочетать publisher confirms с mandatory и обработкой Basic.Return. Подтверждать сообщения вручную после устойчивой записи результата и дедупликации.</p>
+            <dl class="case-tradeoffs">
+              <div>
+                <dt>Что даёт</dt>
+                <dd>Издатель различает подтверждение брокера и отсутствие маршрута, склад переживает повтор доставки.</dd>
+              </div>
+              <div>
+                <dt>Цена решения</dt>
+                <dd>Нужно учитывать оба сигнала публикации и повторять только подходящие ошибки. Бесконечный requeue забивает рабочую очередь, а непроверенная DLQ накапливает заявки.</dd>
+              </div>
+            </dl>
+            <p><strong>Как проверить на практике.</strong> Удалить тестовую привязку и убедиться, что возврат обнаружен. Перезапустить потребителя после записи результата до ACK и пересчитать листы.</p>
+          </section>
+
+          <section class="company-case" id="company-case" aria-labelledby="company-case-title">
+            <h3 id="company-case-title"><span>Кейс компании</span>Goldman Sachs · Предсказуемая работа очередей</h3>
+            <dl>
+              <div><dt>Проблема</dt><dd>Разные приложения предъявляли разные требования к маршрутизации и очередям. От брокера нужна была предсказуемая производительность для планирования ёмкости.</dd></div>
+              <div><dt>Почему этот подход</dt><dd>Инженеры использовали RabbitMQ и разносили нагрузки по очередям и кластерам. В докладе отдельно описан опыт lazy queues той версии брокера.</dd></div>
+              <div><dt>Результат</dt><dd>На момент доклада инженер компании сообщил о 225 кластерах, обслуживавших около 170 приложений. Это показатель масштаба внедрения.</dd></div>
+            </dl>
+            <figure class="case-comparison">
+              <figcaption>До и после</figcaption>
+              <dl>
+                <div><dt>До</dt><dd>Разные нагрузки делят одну стратегию размещения</dd></div>
+                <div><dt>После</dt><dd>Разделение очередей и кластеров по профилям нагрузки</dd></div>
+              </dl>
+            </figure>
+            <figure class="case-chart" aria-labelledby="case-chart-title" aria-describedby="case-chart-note">
+              <figcaption id="case-chart-title">Масштаб RabbitMQ у Goldman Sachs</figcaption>
+              <dl class="case-chart-stats">
+                <div><dt>Кластеров</dt><dd>225</dd></div>
+                <div><dt>Приложений</dt><dd>≈170</dd></div>
+              </dl>
+              <p id="case-chart-note">Состояние на момент доклада. Некоторые приложения использовали несколько кластеров.</p>
+            </figure>
+            <p class="case-sources"><a href="https://www.cloudamqp.com/blog/keynote-scaling-rabbitmq-at-goldman-sachs/">Источник — выступление Goldman Sachs на RabbitMQ Summit</a></p>
+            <div class="case-application">
+              <h4>Что применить в ProductsFlow</h4>
+              <p>Где используется RabbitMQ, измерить возраст сообщения и скорость дренирования по очередям. Проверить отказ маршрутизации и падение после эффекта до ACK на стенде.</p>
+            </div>
+          </section>
+
           <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
             <h3 id="guided-practice-title">Пошаговая практика</h3>
             <figure class="diagram-card">
