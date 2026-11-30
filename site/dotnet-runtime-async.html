@@ -41,6 +41,7 @@
             поколения кучи и <code>0x4B</code> в контейнерах, <code>SocketsHttpHandler</code> и HTTP/2.
           </p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="#t3-1">3.1 Машина состояний async/await</a>
             <a href="#t3-2">3.2 ThreadPool, Starvation и AsyncLocal</a>
             <a href="#t3-3">3.3 CancellationToken и TimeProvider</a>
@@ -346,6 +347,25 @@ ENV DOTNET_gcServer=0</code></pre>
             <span class="topic-sources-label">Код в репозитории:</span>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Grpc/BffGrpcChannelFactory.cs" target="_blank" rel="noopener">BffGrpcChannelFactory.cs</a>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.CatalogClient/KeycloakOrderCatalogTokenProvider.cs" target="_blank" rel="noopener">KeycloakOrderCatalogTokenProvider.cs</a>
+          </div>
+        </section>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>Быстрый путь await и истощение ThreadPool</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>Метод начинает работу синхронно до первого незавершённого await. Для уже завершённой задачи продолжение может выполниться в том же вызове. При незавершённом I/O state machine хранит состояние и освобождает рабочий поток. Синхронное ожидание в ASP.NET Core удерживает поток даже без классической взаимной блокировки SynchronizationContext.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>Сравните await и GetAwaiter().GetResult() на одинаковом имитируемом I/O с ограниченным ThreadPool. Снимите очередь пула, число потоков и хвост задержки на одном плато. Отдельно пройдите путь с Task.FromResult.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>Очередь и число рабочих потоков растут при блокирующем варианте. Готовая задача показывает быстрый путь.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#runtime">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-async">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/articles/470830/">Habr · Async/await в C#: концепция, внутреннее устройство, полезные приемы</a>
           </div>
         </section>
 

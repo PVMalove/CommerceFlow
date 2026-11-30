@@ -40,6 +40,7 @@
             как Dependency Inversion защищает бизнес-логику от деградации и как компилятор + автотесты гарантируют эти границы.
           </p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="#zones">3-зонная структура</a>
             <a href="#bulkhead">Bulkhead-изоляция хостов</a>
             <a href="#di">DI: Inject.cs и ValidateOnBuild</a>
@@ -336,6 +337,25 @@ using (var outboxProvider = new ServiceCollection()
           <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Inject.cs" target="_blank" rel="noopener">Catalog.Application/Inject.cs</a>
           <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/Dockerfile" target="_blank" rel="noopener">Order/Dockerfile</a>
         </div>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>Изоляция пулов и владение данными</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>Выделенный воркер отделяет очередь и жизненный цикл от HTTP. Если воркер и API используют один перегруженный пул БД, нагрузка продолжает связывать их. Полезная граница включает бюджеты соединений, ограничение конкуренции и контракт владельца данных.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>В лаборатории замедлите издателя Outbox, затем удвойте число воркеров. Сравните P99 API, ожидание в пуле и возраст старейшей записи при раздельных и общих бюджетах.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>Дополнительные воркеры помогают только при наличии резерва зависимости. P99 API и возраст Outbox реагируют по-разному.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#delivery">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-outbox">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/companies/kuper/articles/819803/">Habr · Transactional Outbox: от идеи до open-source</a>
+          </div>
+        </section>
 
         <div class="chapter-footer">
           <a class="btn" href="nosql-search-storage.html">← Глава 10: OpenSearch, MinIO S3 и выбор БД</a>

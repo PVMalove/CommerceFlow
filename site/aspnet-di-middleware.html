@@ -41,6 +41,7 @@
             механика <code>IChangeToken</code> и <code>IValidateOptions</code>, алгоритмы Rate Limiting с защитой от <code>X-Forwarded-For</code> спуфинга и HTTP-кэширование (<code>ETag</code>/<code>no-store</code>/<code>Vary</code>).
           </p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="#t4-1">4.1 DI, Scopes и Captive Dependency</a>
             <a href="#t4-2">4.2 Конвейер Middleware и порядок</a>
             <a href="#t4-3">4.3 Minimal API и HttpContext.Features</a>
@@ -603,6 +604,25 @@ group.MapPost("/checkout", HandleAsync)
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Hardening/HttpCacheHeaders.cs" target="_blank" rel="noopener">HttpCacheHeaders.cs</a>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffExceptionMiddleware.cs" target="_blank" rel="noopener">BffExceptionMiddleware.cs</a>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffRequestIdMiddleware.cs" target="_blank" rel="noopener">BffRequestIdMiddleware.cs</a>
+          </div>
+        </section>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>Отмена запроса и владение ресурсами</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>Scoped-зависимость принадлежит области запроса или явно созданному scope воркера. Работа после завершения HTTP не может рассчитывать на прежний DbContext. Дедлайн на маршруте ограничивает ожидание очереди и внешних вызовов, а остановка I/O зависит от того, передаётся ли CancellationToken через все слои.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>Прервите запрос во время задержки заглушки. Вызовите маршрут с коротким дедлайном и с обычным дедлайном. Сверьте отмену в middleware, обработчике и нижележащем клиенте.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>Каждый слой заканчивает работу в пределах бюджета, а пул освобождает соединение. Ошибки отмены видны отдельно от 5xx.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#runtime">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-grpc">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/companies/tbank/articles/942014/">Habr · GRPC в деле: проблемы реального сервиса</a>
           </div>
         </section>
 

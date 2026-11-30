@@ -31,6 +31,7 @@
           <h1>Нагрузочное тестирование k6 с JWT</h1>
           <p class="hero-lead">Сначала проведите одну покупку через iOS API. Затем проверьте пул пользователей и разные исходящие IP на локальном стенде. На staging сопоставьте заданные 5 000–20 000 RPS с запросами ingress и успешными заказами.</p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="#setup">JWT и данные</a>
             <a href="#checkout-smoke">Checkout локально</a>
             <a href="#source-ips">Пул IP</a>
@@ -229,6 +230,25 @@ histogram_quantile(0.99,
           </div>
           <p>Суммируйте счётчики всех генераторов, а перцентили объединяйте через общую гистограмму. Среднее от P99 генераторов и максимум P99 отвечают на другие вопросы. Для отчёта сохраните фактическое окно, маршрутный профиль, распределение ответов, ограничения генераторов и сверку заказов. <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/loadtests/LOADTEST_REPORT.md">Разбор исходного локального прогона</a></p>
         </section>
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>Пропускная способность генератора и фактический checkout</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>Открытый профиль задаёт старты итераций. Один checkout включает несколько запросов и может дожидаться саги. Порог latency успешных ответов полезен только рядом с техническими ошибками и числом стартов. Среднее от перцентилей генераторов не равно перцентилю объединённой выборки.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>Откалибруйте малый authenticated read и checkout. Посчитайте HTTP на один поток, затем сравните стартовые счётчики, запросы на ingress и успешные подтверждения по одному интервалу.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>Пропуск итераций указывает на ограничение генератора или длительные итерации. Разница ingress и 2xx выявляет отказы стенда.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#operations">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-load">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/articles/910760/">Habr · Нагрузочное тестирование без самообмана: как планировать фазы и правильно снимать метрики</a>
+          </div>
+        </section>
+
         <div class="chapter-footer">
           <a class="btn" href="highload-p0-p4.html">Highload ProductsFlow</a>
           <a class="btn" href="storage-resilience.html">Outbox, Inbox и защита кэша</a>

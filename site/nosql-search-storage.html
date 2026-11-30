@@ -40,6 +40,7 @@
             потоковая загрузка медиа в MinIO S3 без LOH-аллокаций, защита Presigned URLs в кэше и итоговая матрица выбора БД на System Design.
           </p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="#t10-1">10.1 OpenSearch: Инвертированный индекс и BM25</a>
             <a href="#t10-2">10.2 Асинхронная индексация и Reindex</a>
             <a href="#t10-3">10.3 MinIO S3: MultipartReader и Presigned URLs</a>
@@ -418,6 +419,25 @@ POST /_aliases
               </p>
             </div>
           </details>
+        </section>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>Проверка свежести индекса и срока ссылки</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>Полнотекстовый индекс формирует поисковое представление асинхронно. Точный успех записи карточки не означает, что поиск уже видит изменение. Ссылка на изображение имеет собственный срок действия, поэтому время жизни ответа кэша ограничивается как свежестью карточки, так и остатком срока ссылки.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>Измените тестовую карточку и измерьте три момента: коммит, появление в поиске и видимость через BFF с включённым кэшем. Повторите для деактивации и короткой подписанной ссылки.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>Отдельные интервалы и сквозной lag до API. Истечение ссылки не должно оставлять рабочий кэш со сломанным изображением.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#storage">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-cache">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/companies/badoo/articles/352186/">Habr · Проблемы при работе с кэшем и способы их решения</a>
+          </div>
         </section>
 
         <div class="chapter-footer">

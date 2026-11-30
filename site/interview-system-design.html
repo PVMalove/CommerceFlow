@@ -41,6 +41,7 @@
             с математикой (Capacity Estimation, закон Литтла) и чеклист 45-минутной секции.
           </p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="#pitch">Elevator Pitch (60с / 3м / 10м)</a>
             <a href="#tradeoffs">Матрица Trade-offs</a>
             <a href="#cases">4 System Design кейса</a>
@@ -335,6 +336,25 @@
           <input type="checkbox" />
           <div><strong>38–45 мин · Failure Modes, Безопасность и Observability:</strong> что будет при отказе Redis/БД/брокера, Retry Budget + Circuit Breaker, RED/USE метрики, алерты и Zero-Downtime деплой.</div>
         </label>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>От сценария к оценке ресурсов и SLO</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>Начните с важной операции и единицы работы. Почти одинаковый внешний RPS может давать разную нагрузку на очередь, пул БД и кэш. Среднее число операций в системе оценивается как λ × W для устойчивого окна. Для пиков дополнительно моделируйте запас и поведение при потере компонента.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>Возьмите 5 000 RPS, оцените среднее число in-flight при 0,12 с. Затем перенесите часть нагрузки в checkout и пересчитайте нагрузку внутренних зависимостей с учётом fan-out и повторов.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>600 in-flight в первой модели. Новая оценка показывает, какой бюджет меняется при росте доли checkout.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#interview">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-design">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/companies/spring_aio/articles/903542/">Habr · Как подготовиться и пройти System Design Interview</a>
+          </div>
+        </section>
 
         <div class="chapter-footer">
           <a class="btn" href="interview-qa.html">← Глава 14: Банк вопросов (48 Q&amp;A)</a>

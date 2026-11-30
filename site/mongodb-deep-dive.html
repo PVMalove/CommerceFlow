@@ -42,6 +42,7 @@
             гонка кода <code>11000</code>, ленивый Singleton <code>IMongoClient</code> и идемпотентное создание индексов.
           </p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="database-sharding.html#inventory">Шардирование MongoDB на примере Inventory</a>
             <a href="#t8-1">8.1 Документная модель и BSON (Embedding vs Ref)</a>
             <a href="#t8-2">8.2 WiredTiger, WriteConcern и ReadPreference</a>
@@ -410,6 +411,25 @@ private const int DuplicateKeyErrorCode = 11000;
             <span class="topic-sources-label">Код в репозитории:</span>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Infrastructure/Repositories/PostgresInventoryRepository.cs" target="_blank" rel="noopener">PostgresInventoryRepository.cs</a>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs" target="_blank" rel="noopener">MongoInventoryReadModelStore.cs</a>
+          </div>
+        </section>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>Почему одного watermark недостаточно без монотонности</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>Проекция хранит snapshot с версией на агрегат. Повтор старого события можно пропустить, если сохранённая версия равна или новее. При конкурентном первом upsert DuplicateKey обозначает конфликт вставки; нужно проверить сохранённую версию, прежде чем считать событие проигравшим. Для дельт нужны дедупликация и подходящий порядок.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>Отправьте версии 7, 9, 8 в проектор и повторите версию 9. Затем инициируйте два конкурентных первых upsert с версиями 1 и 2 на одном новом ID.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>В первых сериях остаётся 9. В гонке после сверки должна сохраниться 2. Проверяйте состояние документа наряду с ACK.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#storage">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-sharding">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/companies/oleg-bunin/articles/791018/">Habr · Шардирование: с нуля до Яндекс Диска</a>
           </div>
         </section>
 

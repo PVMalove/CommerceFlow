@@ -32,6 +32,7 @@
           <h1>Outbox, Inbox, autovacuum и защита кэша</h1>
           <p class="hero-lead">Проследите путь события от коммита до обработки, оцените время дренирования очереди и сравните нагрузку на источник при одновременном промахе кэша.</p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="#outbox-inbox">Outbox и Inbox</a>
             <a href="#backlog">График очереди</a>
             <a href="#autovacuum">Autovacuum</a>
@@ -400,6 +401,25 @@ redis MGET "$scope:direct:reads" "$scope:local:reads" "$scope:lease:reads"</code
 
           <p>Контейнеры созданы с <code>--rm</code>, поэтому остановка удаляет данные этого эксперимента.</p>
         </section>
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>Размер очереди, возраст события и скорость очистки</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>Глубина очереди показывает объём, возраст старейшей записи — нарушение свежести. Публикация быстрее входа даёт положительную скорость дренирования. Фоновая очистка Outbox создаёт dead tuples, а долго открытый снимок мешает их удалить независимо от желания ускорить autovacuum.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>В практикуме сравните age и backlog до паузы издателя, после возобновления и после дренирования. Для таблицы PostgreSQL повторите опыт с удерживаемым снимком. Отдельно измерьте промахи кэша при одном ключе.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>Видны три независимые проблемы: задержка доставки, удержание строк снимком и нагрузка повторных чтений на источник.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#operations">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-vacuum">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/companies/postgrespro/articles/452320/">Habr · MVCC-6. Очистка</a>
+          </div>
+        </section>
+
         <div class="chapter-footer">
           <a class="btn" href="database-sharding.html">Партиции, шарды и реплики</a>
           <a class="btn" href="highload-p0-p4.html">Highload ProductsFlow</a>

@@ -41,6 +41,7 @@
             с реальными фрагментами из кодовой базы <strong>ProductsFlow</strong> и прямыми ссылками на файлы в репозитории.
           </p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="#t2-1">2.1 Value Objects и record struct</a>
             <a href="#t2-2">2.2 sealed, vtable и RyuJIT</a>
             <a href="#t2-3">2.3 NRT, required, init и паттерны</a>
@@ -360,6 +361,25 @@ await using (var checkCommand = connection.CreateCommand())
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Hosts/ProductsFlow.Order.Host.Migrator/OrderMigrationRunner.cs" target="_blank" rel="noopener">OrderMigrationRunner.cs</a>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Transactions/PostgresCheckoutUnitOfWork.cs" target="_blank" rel="noopener">PostgresCheckoutUnitOfWork.cs</a>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs" target="_blank" rel="noopener">BffConcurrencyLimiter.cs</a>
+          </div>
+        </section>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>Стоимость копирования, boxing и границы типов</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>Размер структуры влияет на передачу по значению. Приведение структуры к object или к интерфейсной переменной может упаковать значение. Вызов через ограниченный обобщённый параметр может обойти упаковку. Применение in к изменяемой структуре способно вызвать защитную копию при вызове члена. По одному лишь ключевому слову нельзя предсказать стоимость вызова.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>Сравните одну readonly struct в обычном, интерфейсном и обобщённом вызовах на Release. Зафиксируйте одинаковый результат и сравните выделения на операцию и дизассемблированный код. Добавьте крупную структуру и изменяемый член для проверки защитной копии.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>Размер объекта на куче и количество alloc/op. Время сравнивайте после разогрева JIT.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#runtime">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-async">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/articles/470830/">Habr · Async/await в C#: концепция, внутреннее устройство, полезные приемы</a>
           </div>
         </section>
 

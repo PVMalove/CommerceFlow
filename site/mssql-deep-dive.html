@@ -41,6 +41,7 @@
             хранилище событий <code>SqlServerEventStore</code>, обработка кодов ошибок (2601/2627/1205) и lock-free pruning.
           </p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="#t7-1">7.1 Кластерный индекс vs Heap (отличие от PG)</a>
             <a href="#t7-2">7.2 Блокировки, RCSI и Snapshot Isolation</a>
             <a href="#t7-3">7.3 UPDLOCK, ROWLOCK, READPAST и Lock Escalation</a>
@@ -419,6 +420,25 @@ WHERE published_at IS NOT NULL
             <span class="topic-sources-label">Код в репозитории:</span>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.SqlServer/Outbox/SqlServerOutboxRetentionPruner.cs" target="_blank" rel="noopener">SqlServerOutboxRetentionPruner.cs</a>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.SqlServer/Inject.cs" target="_blank" rel="noopener">Persistence.SqlServer/Inject.cs</a>
+          </div>
+        </section>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>Чтение снимка и конкурентная запись</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>RCSI уменьшает ожидание читателей, предоставляя версию строки на начало оператора. Конфликтующие писатели продолжают синхронизироваться блокировками. Для Outbox важны длительность транзакции захвата, наличие селективного индекса и поведение при истечении аренды. Вклад версий и блокировок проверяйте отдельно.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>На тестовой БД запустите две транзакции, меняющие одну строку, и параллельное чтение. Сравните журнал ожиданий, затем повторите с разными продуктами и проверьте стоимость индекса.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>Читатель видит допустимую версию, а второй писатель ждёт тот же ключ или получает конфликт по условиям теста.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#storage">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-outbox">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/companies/kuper/articles/819803/">Habr · Transactional Outbox: от идеи до open-source</a>
           </div>
         </section>
 

@@ -42,6 +42,7 @@
             стратегии версионирования с RFC 8594 Sunset и выбор между REST, gRPC, GraphQL (DataLoader &amp; Complexity), SSE и WebSockets.
           </p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="#t-api-1">1. REST, RFC 9457 и идемпотентность</a>
             <a href="#t-api-2">2. Эволюция Protobuf / gRPC</a>
             <a href="#t-api-3">3. Schema Registry и Upcasting</a>
@@ -508,6 +509,25 @@
             </div>
           </details>
         </article>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>Совместимость по проводу и по смыслу</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>Старый клиент может проигнорировать новое необязательное поле, но переименование, смена единиц измерения и новое обязательное правило ломают даже успешно декодированный запрос. Номера удалённых Protobuf-полей резервируют. При расширении enum старые клиенты должны переживать неизвестное значение.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>Запустите матрицу старый клиент × новый сервер и новый клиент × старый сервер. Добавьте неизвестный enum и поле со значением по умолчанию. Сверьте отдельно сериализацию и бизнес-результат.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>Контрактные тесты выявляют удачную десериализацию с неверной семантикой. Номера полей остаются стабильными.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#operations">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-grpc">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/companies/tbank/articles/942014/">Habr · GRPC в деле: проблемы реального сервиса</a>
+          </div>
+        </section>
 
         <div class="chapter-footer"></div>
       </div>

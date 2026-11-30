@@ -43,6 +43,7 @@
             мгновенный отзыв доступа с барьерным подтверждением и Supply-Chain Hardening (.NET 10 + Kubernetes).
           </p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="#t18-1">18.1 AES-GCM, RSA, SHA-256, HMAC, Argon2</a>
             <a href="#t18-2">18.2 Анатомия JWT, JWKS и защита от alg:none</a>
             <a href="#t18-3">18.3 OAuth 2.0 / OIDC и RFC 8693</a>
@@ -520,6 +521,25 @@ if (header.Alg != SecurityAlgorithms.RsaSha256 || string.IsNullOrEmpty(header.Ki
             <span class="topic-sources-label">Код в репозитории:</span>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/Directory.Packages.props" target="_blank" rel="noopener">Directory.Packages.props</a>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Identity/helm/identity/templates/deployment-api.yaml" target="_blank" rel="noopener">deployment-api.yaml</a>
+          </div>
+        </section>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>Что сервер проверяет после разбора JWT</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>JWT может быть синтаксически корректным и подписанным доверенным ключом, но предназначаться другой аудитории. После проверки подписи сервер проверяет issuer, audience и срок, затем проверяет доступ к ресурсу. PKCE S256 связывает обмен кода с начавшим вход клиентом. Access token и ID token служат разным получателям.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>В тестовом realm получите два токена для разных аудиторий. Проверьте один и тот же защищённый маршрут с обоими. Затем выполните запрос к чужому объекту с валидным токеном и проверьте локальный контроль доступа.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>Неверная аудитория и недостаточные права различаются в диагностике. В логах нет самого токена.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#operations">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-pkce">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/articles/899874/">Habr · Краткое описание спецификаций OAuth 2.0</a>
           </div>
         </section>
 

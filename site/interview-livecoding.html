@@ -40,6 +40,7 @@
             разбор продакшен-инцидентов, структурированные истории STAR и сценарный экзамен из 15 вопросов.
           </p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="#codereview">6 задач на Code Review</a>
             <a href="#incidents">5 инцидентов «Прод горит»</a>
             <a href="#star">5 STAR-историй</a>
@@ -554,6 +555,25 @@ catch (RpcException ex)
           </div>
           <div class="quiz-explain"><strong>Верно:</strong> Критичные чтения сразу после мутации (как <code>GET /checkout-result</code>) нужно направлять на Primary или возвращать нужный DTO прямо в ответе команды.</div>
         </div>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>Ревью через воспроизводимый сбой</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>При ревью риск важнее стиля. Ошибка может проявляться только между подтверждением брокера и коммитом, при конкурентном update или после истечения аренды. Сначала зафиксируйте инвариант и событие-триггер, затем укажите наблюдаемый результат и минимальное изменение.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>Для задачи ревью напишите таймлайн двух потоков и одну проверку с барьером. Сравните результат до и после исправления. Для инцидента сформулируйте безопасную метрику восстановления.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>Кейс воспроизводим без случайного ожидания. Исправление защищает именно нарушенный инвариант.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#interview">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-design">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/companies/spring_aio/articles/903542/">Habr · Как подготовиться и пройти System Design Interview</a>
+          </div>
+        </section>
 
         <div class="chapter-footer">
           <a class="btn" href="interview-system-design.html">← Глава 15: System Design и Pitch</a>

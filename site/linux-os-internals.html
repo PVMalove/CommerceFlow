@@ -42,6 +42,7 @@
             асинхронный backpressure в <code>Channel&lt;T&gt;</code> и TLS-пулинг буферов <code>ArrayPool&lt;T&gt;</code>.
           </p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="#tl-1">1. Namespaces и cgroups v2 (что такое контейнер)</a>
             <a href="#tl-2">2. CPU Throttling (CFS) vs OOMKill (Exit 137)</a>
             <a href="#tl-3">3. Kestrel, epoll и System.IO.Pipelines</a>
@@ -583,6 +584,25 @@ finally
               </p>
             </div>
           </details>
+        </section>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>Где искать CPU throttling при низком среднем CPU</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>В cgroup v2 cpu.max задаёт квоту на период. Короткая вспышка параллельной работы может исчерпать квоту до конца периода, даже если среднее по минуте выглядит приемлемо. memory.high приводит к давлению reclaim, а memory.max задаёт жёсткую границу памяти группы.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>В локальном контейнере сравните два одинаковых прогона с разной CPU-квотой. Снимите приращения nr_throttled и throttled_usec из cpu.stat, P99 и длину очереди. При проверке памяти наблюдайте memory.events и working set.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>P99 соотносится с периодами throttling. Размер памяти процесса учитывается вместе с событиями cgroup.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#runtime">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-linux">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/companies/otus/articles/991970/">Habr · Управление ресурсами процессов с помощью контрольных групп Linux</a>
+          </div>
         </section>
 
         <div class="chapter-footer"></div>

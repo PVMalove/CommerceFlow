@@ -42,6 +42,7 @@
             и <code>BasicAck/Nack/Reject</code>, retry-лестница + ловушки петель DLX и мультиплексирование каналов <code>IChannel</code>.
           </p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="#t15-1">15.1 AMQP 0-9-1 Framing, Exchanges и Bindings</a>
             <a href="#t15-2">15.2 Quorum Queues (Raft WAL) vs Classic</a>
             <a href="#t15-3">15.3 Publisher Confirms, mandatory и Persistent</a>
@@ -506,6 +507,25 @@ await this.channel.BasicPublishAsync(
             <span class="topic-sources-label">Код в репозитории:</span>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.RabbitMq/Outbox/RabbitMqOutboxTransportFactory.cs" target="_blank" rel="noopener">RabbitMqOutboxTransportFactory.cs</a>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.RabbitMq/Events/RabbitMqEventTracing.cs" target="_blank" rel="noopener">RabbitMqEventTracing.cs</a>
+          </div>
+        </section>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>Publisher confirm, маршрут и ручной ACK</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>Подтверждение издателя относится к приёму сообщения брокером. При обязательной маршрутизации отслеживайте возвраты нероутабельных сообщений. ACK получателя подтверждает обработку доставки и связан с каналом. Большой prefetch увеличивает in-flight и возможный объём redelivery после рестарта.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>Отправьте одно сообщение в существующую очередь, второе — по отсутствующему binding. Для получателя закройте канал до ACK после коммита. Сверьте возврат, флаг redelivered и количество бизнес-эффектов.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>Нероутируемый сценарий виден издателю, а повтор доставки после сбоя не создаёт второй эффект.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#delivery">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-rabbit">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/companies/tochka/articles/799949/">Habr · Лучшие практики для надёжной работы с RabbitMQ</a>
           </div>
         </section>
 

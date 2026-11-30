@@ -42,6 +42,7 @@
             UTF-8 конвейер <code>System.Text.Json</code>, расчёт памяти строк UTF-16/<code>u8</code> и механика аллокаций замыканий.
           </p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="#t4-1">4.1 List, Dictionary, Frozen &amp; Concurrent</a>
             <a href="#t4-2">4.2 IEnumerable vs IQueryable vs IAsyncEnumerable</a>
             <a href="#t4-3">4.3 Generics в CLR и вариантность out/in</a>
@@ -662,6 +663,25 @@ return await _executor.ExecuteAsync(
             <span class="topic-sources-label">Код в репозитории:</span>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxRetentionPruner.cs" target="_blank" rel="noopener">PostgresOutboxRetentionPruner.cs</a>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Grpc/BffGrpcCallExecutor.cs" target="_blank" rel="noopener">BffGrpcCallExecutor.cs</a>
+          </div>
+        </section>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>Цена перечисления и точка материализации</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>IEnumerable описывает перечисление. Повторный проход по отложенному запросу способен повторить вычисления или чтение источника. ToArray создаёт снимок ссылок либо значений за один проход и выделяет память. IQueryable передаёт выражение провайдеру, а вызов AsEnumerable переводит дальнейшие операторы на сторону клиента.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>Поставьте счётчик в предикат, сравните Count плюс First с однократной материализацией. Для EF перенесите один Where по обе стороны AsEnumerable и сравните SQL и объём возвращённых строк.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>Число вызовов предиката, SQL-фильтр и выделения. Измеряйте на одинаковом наборе данных.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#runtime">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-async">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/articles/470830/">Habr · Async/await в C#: концепция, внутреннее устройство, полезные приемы</a>
           </div>
         </section>
 

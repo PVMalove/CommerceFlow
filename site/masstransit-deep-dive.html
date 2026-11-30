@@ -44,6 +44,7 @@
             и сравнение MassTransit <code>Schedule</code> vs персистентный <code>OrderSagaTimeoutWorker</code>.
           </p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="#t16-1">16.1 MassTransit: Send vs Publish, _error и _skipped</a>
             <a href="#t16-2">16.2 OrderSagaStateMachine и корреляция событий</a>
             <a href="#t16-3">16.3 Saga Repository: Optimistic/Pessimistic и Outbox</a>
@@ -514,6 +515,25 @@
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Timeouts/OrderSagaTimeoutWorker.cs" target="_blank" rel="noopener">OrderSagaTimeoutWorker.cs</a>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Timeouts/OrderSagaTimeoutDispatcher.cs" target="_blank" rel="noopener">OrderSagaTimeoutDispatcher.cs</a>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Sagas/InventoryOrderSagaConsumer.cs" target="_blank" rel="noopener">InventoryOrderSagaConsumer.cs</a>
+          </div>
+        </section>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>Корреляция и таймаут как событие саги</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>Сага хранит состояние по correlation ID. Таймаут может прийти одновременно с успешным ответом. Текущее состояние и версия компенсации определяют допустимый переход. Inbox защищает от транспортного дубля, правила автомата — от другого сообщения, которое устарело по бизнес-смыслу.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>Разошлите успешный ответ, таймаут и повтор в разных порядках. Поднимите два обработчика в тесте и проверьте итоговую историю, а также число выданных команд компенсации.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>Терминальное состояние не регрессирует, команда компенсации соответствует допустимому переходу и получает стабильный ID.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#delivery">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-outbox">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/companies/kuper/articles/819803/">Habr · Transactional Outbox: от идеи до open-source</a>
           </div>
         </section>
 

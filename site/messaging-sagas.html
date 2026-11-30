@@ -40,6 +40,7 @@
             между Order, Inventory и Payment и масштабировать Telegram-бота на несколько реплик без конфликта long-polling.
           </p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="storage-resilience.html#outbox-inbox">Outbox и Inbox под нагрузкой</a>
             <a href="#outbox">Dual-Write и Transactional Outbox/Inbox</a>
             <a href="#saga">Распределённая сага Order (MassTransit)</a>
@@ -376,6 +377,25 @@ FOR UPDATE SKIP LOCKED;</code></pre>
           <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.Kafka/Producers/ConfluentKafkaProducer.cs" target="_blank" rel="noopener">ConfluentKafkaProducer.cs</a>
           <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.RabbitMq/Outbox/RabbitMqOutboxTransport.cs" target="_blank" rel="noopener">RabbitMqOutboxTransport.cs</a>
         </div>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>Окна отказа издателя, брокера и получателя</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>Outbox фиксирует намерение рядом с бизнес-операцией, подтверждение брокера и запись результата разделены по системам. Inbox при повторной доставке защищает локальный эффект, если отметка и эффект в одной транзакции. Остальные зависимости должны иметь свои ключи идемпотентности.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>В локальном практикуме повторите публикацию одного ID. Затем воспроизведите отказ после commit получателя и до ACK. Проверьте очередь, Inbox и счётчик бизнес-эффекта.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>Доставок может быть несколько. Применение бизнес-операции остаётся единственным.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#delivery">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-outbox">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/companies/kuper/articles/819803/">Habr · Transactional Outbox: от идеи до open-source</a>
+          </div>
+        </section>
 
         <div class="chapter-footer">
           <a class="btn" href="ddd-cqrs-es.html">← Глава 12: DDD, CQRS и Event Sourcing</a>

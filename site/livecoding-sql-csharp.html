@@ -41,6 +41,7 @@
             <code>Sliding Window Rate Limiter</code>, <code>Single-Flight</code>, <code>Bounded Channel</code> и <code>Consistent Hash Ring</code>.
           </p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="#sql-tasks">10 боевых SQL-задач</a>
             <a href="#csharp-tasks">8 системных C#-задач</a>
           </div>
@@ -463,6 +464,25 @@ var workers = Enumerable.Range(0, 4).Select(_ =&gt; Task.Run(async () =&gt;
             </div>
           </details>
         </div>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>SQL-дедупликация и границы конкурентного кода</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>Уникальное ограничение сериализует конфликтующие вставки на одном ключе. Read-then-write без ограничения оставляет окно гонки. Для курсора недостаточно повторяющейся даты, нужен детерминированный второй ключ. В C# та же проверка верна для check-then-act между потоками.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>Решите две задачи: конкурентная регистрация ключа с ON CONFLICT и keyset-страница при одинаковом created_at. Для первой запустите два соединения, для второй меняйте порядок входных строк.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>Одна запись на ключ и стабильный набор страниц. Список сортируется по полному ключу курсора.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#interview">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-explain">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/companies/otus/articles/1024674/">Habr · Как читать BUFFERS в EXPLAIN ANALYZE и находить I/O-узкие места в PostgreSQL</a>
+          </div>
+        </section>
 
         <div class="chapter-footer"></div>
       </div>

@@ -31,7 +31,7 @@
     { id: "masstransit-deep-dive", num: "21", href: "masstransit-deep-dive.html", group: "arch", title: "MassTransit: State Machine и Саги" },
     { id: "saga-visualizer", num: "22", href: "saga-visualizer.html", group: "arch", title: "Визуализатор Saga и Checkout" },
 
-    // Group 4: Networking, Security, Highload & CI/CD (10)
+    // Group 4: Networking, Security, Highload & CI/CD (11)
     { id: "networking-protocols-grpc", num: "23", href: "networking-protocols-grpc.html", group: "systems", title: "Сети, TCP/TLS, HTTP/2–3 и gRPC" },
     { id: "api-design-contracts", num: "24", href: "api-design-contracts.html", group: "systems", title: "API Design и Эволюция контрактов" },
     { id: "security-auth-cryptography", num: "25", href: "security-auth-cryptography.html", group: "systems", title: "Безопасность, Криптография, OIDC" },
@@ -39,6 +39,7 @@
     { id: "highload-p0-p4", num: "27", href: "highload-p0-p4.html", group: "systems", title: "Highload P0–P4: Кэш, БД, Resilience" },
     { id: "storage-resilience", num: "43", href: "storage-resilience.html", group: "systems", title: "Outbox, Inbox, autovacuum и кэш" },
     { id: "k6-load-testing", num: "44", href: "k6-load-testing.html", group: "systems", title: "Практика k6: JWT, пул IP и checkout" },
+    { id: "deeper-theory", num: "45", href: "deeper-theory.html", group: "systems", title: "Углублённый курс и статьи Habr" },
     { id: "observability-devops", num: "28", href: "observability-devops.html", group: "systems", title: "Observability: OTel, RED/USE, SLO" },
     { id: "cicd-k8s-gitops", num: "29", href: "cicd-k8s-gitops.html", group: "systems", title: "Docker, K8s, Helm, ArgoCD, CI/CD" },
     { id: "testing-practice", num: "30", href: "testing-practice.html", group: "systems", title: "Тестирование, Guardrails и Квиз" },
@@ -66,6 +67,9 @@
   ];
 
   const SEARCH_INDEX = [
+    { title: "Углублённая теория ProductsFlow", href: "deeper-theory.html", desc: ".NET, базы данных, репликация, DDD, брокеры, Highload, тестирование и System Design" },
+    { title: "Отобранные статьи Habr для ProductsFlow", href: "deeper-theory.html#reading", desc: "Async, PostgreSQL, кэш, Kafka, Outbox, OAuth, Kubernetes, k6, SLO" },
+    { title: "Графики нагрузки: дренирование очереди и burn rate", href: "deeper-theory.html#operations", desc: "Скорость обработки, глубина очереди, допустимая доля ошибок и SLO" },
     { title: "Практика k6 с JWT и пулом IP", href: "k6-load-testing.html", desc: "Keycloak PKCE, iOS, пользователи, X-Forwarded-For, Docker" },
     { title: "Нагрузочная проверка checkout", href: "k6-load-testing.html#checkout-smoke", desc: "Котировка, Idempotency-Key, восстановление заказа, Location, сага" },
     { title: "Как измерять 5 000–20 000 RPS в k6", href: "k6-load-testing.html#metrics", desc: "constant-arrival-rate, dropped_iterations, PromQL, P95/P99, ingress" },

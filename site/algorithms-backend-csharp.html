@@ -416,6 +416,25 @@
           </article>
         </div>
 
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>Амортизированная стоимость и горячий ключ</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>Средняя O(1) для Dictionary или LRU не описывает блокировки и копирование при росте. Точный LRU включает изменение порядка даже при чтении. Под конкурентной нагрузкой один общий lock способен ограничивать throughput независимо от асимптотики. Раздельные сегменты меняют точность политики вытеснения.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>Сравните локальный LRU и разделённый на сегменты вариант на равномерной нагрузке и на горячем ключе. Снимите hit rate, P99 и число блокировок на одинаковом бюджете памяти.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>Отчёт показывает цену синхронизации и изменение качества вытеснения в каждой серии.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#interview">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-cache">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/companies/badoo/articles/352186/">Habr · Проблемы при работе с кэшем и способы их решения</a>
+          </div>
+        </section>
+
         <div class="chapter-footer"></div>
       </div>
     </main>

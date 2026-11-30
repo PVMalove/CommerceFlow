@@ -42,6 +42,7 @@
             и безопасно профилировать hardened ReadOnly-поды в Kubernetes.
           </p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="#tp-1">1. dotnet-counters (живые метрики CLR)</a>
             <a href="#tp-2">2. dotnet-trace и CPU FlameGraph</a>
             <a href="#tp-3">3. dotnet-gcdump и поиск утечек памяти</a>
@@ -499,6 +500,25 @@ kubectl cp default/order-api-7f9b4c:/tmp/cpu.json ./cpu.json -c debugger-xxxxx</
               </p>
             </div>
           </details>
+        </section>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>Три гипотезы для одной задержки</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>Одинаковый P99 возможен при росте CPU, блокировке рабочих потоков или ожидании хранилища. CPU-профиль показывает выполняемый код, а блокировки и I/O лучше видны в стэках ожидания и трассах. Снимок heap помогает ответить на вопрос об удержании объектов, а счётчики аллокаций — о скорости их создания.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>В двух одинаковых прогонах добавьте сначала CPU-работу, затем искусственное ожидание БД. Сопоставьте dotnet-counters, CPU trace и span зависимости на одном временном окне.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>Для CPU растёт время в стэке вычислений. Для ожидания БД растёт длительность span при похожей нагрузке CPU.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#runtime">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-async">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/articles/470830/">Habr · Async/await в C#: концепция, внутреннее устройство, полезные приемы</a>
+          </div>
         </section>
 
         <div class="chapter-footer"></div>

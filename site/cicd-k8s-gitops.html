@@ -42,6 +42,7 @@
             Helm hooks и ArgoCD PreSync/Sync Waves, Jenkins CI/CD и открытая vs закрытая модель <code>k6</code>.
           </p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="k6-load-testing.html#metrics">k6: команды запуска и разбор метрик</a>
             <a href="#t12-1">12.1 Multi-stage Dockerfile и Security</a>
             <a href="#t12-2">12.2 Probes, preStop и Graceful Shutdown</a>
@@ -522,6 +523,25 @@ stage('Restore &amp; Build (.NET 10)') {
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/loadtests/k6/order.js" target="_blank" rel="noopener">k6/order.js</a>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/loadtests/k6/catalog.js" target="_blank" rel="noopener">k6/catalog.js</a>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/loadtests/k6/lib/common.js" target="_blank" rel="noopener">k6/lib/common.js</a>
+          </div>
+        </section>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>Rollout, готовность и дренирование</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>Readiness регулирует допуск трафика, liveness регулирует перезапуск, startup даёт время на начальную инициализацию. При rollout прекращайте приём новых запросов и завершайте in-flight операции в пределах grace period. Миграция данных должна поддерживать соседние версии приложения во время выкладки.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>На стенде запустите длительный запрос и rollout одного pod. Сверьте выбор endpoint, время SIGTERM, ответ запроса и lag фонового воркера. Затем проверьте откат на предыдущую версию API с новой схемой.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>Переход не теряет принятую операцию. Версии приложения поддерживают одновременно существующие поля схемы.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#operations">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-k8s">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/companies/flant/articles/504396/">Habr · 10 типичных ошибок при использовании Kubernetes</a>
           </div>
         </section>
 

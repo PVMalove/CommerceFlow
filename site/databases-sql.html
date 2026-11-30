@@ -41,6 +41,7 @@
             пулинг соединений Npgsql / Read-Replicas и Zero-Downtime миграции с <code>pg_advisory_xact_lock</code>.
           </p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="storage-resilience.html#autovacuum">Autovacuum для таблиц очередей</a>
             <a href="database-sharding.html#basics">Партиции, шарды и реплики PostgreSQL</a>
             <a href="#t5-1">5.1 MVCC и уровни изоляции</a>
@@ -443,6 +444,25 @@ await ExecuteNonQueryAsync(
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Hosts/ProductsFlow.Order.Host.Migrator/OrderMigrationRunner.cs" target="_blank" rel="noopener">OrderMigrationRunner.cs</a>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Identity/src/Hosts/ProductsFlow.Identity.Host.Migrator/IdentityMigrationRunner.cs" target="_blank" rel="noopener">IdentityMigrationRunner.cs</a>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Migrations/002_bff_checkout_and_cart_version.sql" target="_blank" rel="noopener">002_bff_checkout_and_cart_version.sql</a>
+          </div>
+        </section>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>План запроса, видимость и цена записи</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>Индекс ускоряет подходящие чтения, одновременно добавляя работу на запись и очистку. Index Only Scan зависит от карты видимости и иногда обращается к heap. Изменение селективности меняет выбор между индексным и последовательным сканированием. EXPLAIN без ANALYZE показывает оценки, фактические строки и буферы появляются при исполнении.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>На учебной копии сравните два значения одного фильтра через EXPLAIN (ANALYZE, BUFFERS). Затем обновите много строк и повторите. Проверьте Heap Fetches, estimated и actual rows, shared hit/read.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>Почему планы или Heap Fetches расходятся при разных селективности и видимости. Фиксируйте одинаковый результат запроса.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#storage">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-explain">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/companies/otus/articles/1024674/">Habr · Как читать BUFFERS в EXPLAIN ANALYZE и находить I/O-узкие места в PostgreSQL</a>
           </div>
         </section>
 

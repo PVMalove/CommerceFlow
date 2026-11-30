@@ -42,6 +42,7 @@
             Consumer Group Coordinator и <code>CooperativeSticky</code>, ручной коммит offset + <code>ReadCommitted</code> и защита от Poison Pills / DLT.
           </p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="#t14-1">14.1 Commit Log, Page Cache, Zero-Copy и Retention</a>
             <a href="#t14-2">14.2 Топики, Партиции и Partition Key</a>
             <a href="#t14-3">14.3 Producer: acks=all, ISR, HW/Epoch, Idempotence</a>
@@ -507,6 +508,25 @@
             <span class="topic-sources-label">Код в репозитории:</span>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.Kafka/Serialization/KafkaMessageCodec.cs" target="_blank" rel="noopener">KafkaMessageCodec.cs</a>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.Kafka/Diagnostics/KafkaDiagnostics.cs" target="_blank" rel="noopener">KafkaDiagnostics.cs</a>
+          </div>
+        </section>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>Порядок в партиции, offset и внешняя БД</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>Гарантия порядка привязана к партиции. Offset описывает прогресс чтения группы, а фиксация offset до коммита БД может привести к пропуску эффекта. Kafka-транзакция связывает записи и offsets внутри Kafka, внешний PostgreSQL требует отдельной транзакции и защиты от повторов.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>Перезапустите тестовый consumer после записи локального эффекта и до фиксации offset. Затем вызовите rebalance при обработке нескольких партиций. Проверяйте прогресс независимо по каждой.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>Событие может прийти повторно, подтверждённая мутация остаётся одной, offset не перескакивает необработанную запись.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#delivery">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-kafka">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/companies/arenadata/articles/1070572/">Habr · Под капотом Kafka: путь сообщения от send() до commit offset. Часть 1</a>
           </div>
         </section>
 

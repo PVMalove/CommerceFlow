@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark light" />
+  <meta name="description" content="Продвинутая теория ProductsFlow: схемы и проверяемые примеры по каждому треку с отобранными материалами Habr." />
+  <title>Углублённая теория и проверочные эксперименты — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/deeper-theory.css" />
+  <script defer src="assets/app.js"></script>
+  <script defer src="assets/deeper-theory.js"></script>
+</head>
+<body data-page="deeper-theory">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html"><span class="brand-logo">PF</span><span>ProductsFlow</span><span class="brand-sub">Теория</span></a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box"><input id="siteSearch" class="search-input" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" /></div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+  <div class="layout">
+    <aside class="sidebar" id="sidebar"><nav id="sidebarNav" aria-label="Главы"></nav></aside>
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <h1>Углублённая теория ProductsFlow</h1>
+          <p class="hero-lead">Как объяснить поведение системы и подтвердить его на стенде. В каждой главе справочника есть отдельный разбор с экспериментом и ожидаемым наблюдением.</p>
+          <div class="toc">
+            <a href="#runtime">.NET и Linux</a>
+            <a href="#storage">Хранилища</a>
+            <a href="#delivery">Архитектура и доставка</a>
+            <a href="#operations">Сети, Highload и CI/CD</a>
+            <a href="#interview">System Design</a>
+            <a href="#reading">Статьи Habr</a>
+          </div>
+        </section>
+
+        <section class="topic" id="runtime">
+          <div class="topic-head"><h2>.NET и Linux · от вызова до задержки</h2></div>
+          <p>На задержку запроса влияют время на CPU, ожидание ThreadPool, сеть, зависимости и ограничения контейнера. Одни и те же миллисекунды в P99 могут иметь разные причины. Используйте временную шкалу и сравнивайте показатели на одном окне.</p>
+          <figure class="diagram-card deep-figure">
+            <div class="deep-diagram deep-diagram--branch" aria-label="Два пути выполнения await">
+              <div><strong>Вызов метода</strong><span>Выполнение до await</span></div>
+              <div><strong>Задача уже готова</strong><span>Быстрый путь продолжает тот же вызов</span></div>
+              <div><strong>Задача ещё выполняется</strong><span>Сохраняется состояние. Продолжение планируется после завершения I/O</span></div>
+            </div>
+            <figcaption>При блокирующем ожидании рабочий поток не может обслужить другую запросную работу. Отсюда возможен рост очереди даже при невысоком CPU.</figcaption>
+          </figure>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Гипотеза</th><th>Сначала проверить</th><th>Контроль</th></tr></thead>
+            <tbody>
+              <tr><td>Рост вычислений или аллокаций</td><td>CPU-профиль, allocation rate и паузы GC</td><td>Одинаковый запрос и размер данных</td></tr>
+              <tr><td>Блокирующее ожидание I/O</td><td>Очередь ThreadPool, стэки ожидания и span клиента</td><td>Сравнить с тем же вызовом через await</td></tr>
+              <tr><td>Квота контейнера</td><td>Приращения <code>nr_throttled</code> и <code>throttled_usec</code></td><td>Тот же образ, разные квоты на учебном стенде</td></tr>
+            </tbody>
+          </table></div>
+          <p><a href="dotnet-runtime-async.html#advanced-theory">Async и ThreadPool</a> · <a href="profiling-diagnostics.html#advanced-theory">Диагностика</a> · <a href="linux-os-internals.html#advanced-theory">Квоты Linux</a></p>
+        </section>
+
+        <section class="topic" id="storage">
+          <div class="topic-head"><h2>Хранилища · сколько времени данные могут отставать</h2></div>
+          <p>Каталог допускает асинхронное представление с измеримой задержкой. После записи заказа защищённые операции должны увидеть подтверждённое состояние или управляемый отказ. На реплике проверяйте применённую позицию и сравнивайте её с нужной версией, а кэш учитывайте как ещё одну стадию устаревания.</p>
+          <figure class="diagram-card deep-figure">
+            <div class="deep-diagram">
+              <div><strong>Авторитетная запись</strong><span>Транзакция и версия источника</span></div>
+              <div><strong>Проекция</strong><span>Публикация, оффсет или версия документа</span></div>
+              <div><strong>Клиентское чтение</strong><span>Отставание реплики, TTL и состояние кэша</span></div>
+            </div>
+            <figcaption>Длительность между первым и последним событием — сквозная свежесть. Отдельные показатели очереди и кеша помогают локализовать причину.</figcaption>
+          </figure>
+          <h3>Разбор плана и выбора ключа</h3>
+          <p>В Catalog сравните план с фильтром <code>category = 'books'</code> и без категории. В Inventory сравните точечный SKU и диапазон. При двух подписках учитывайте временную рассинхронизацию при переносе ключа. При долгих снимках в PostgreSQL отдельно измеряйте dead tuples и возраст транзакций. Это другой механизм задержки, чем отставание реплики.</p>
+          <p><a href="database-sharding.html#advanced-theory">Ключи и перенос между шардами</a> · <a href="storage-resilience.html#local-lab">Локальные опыты с autovacuum и Redis</a> · <a href="mongodb-deep-dive.html#advanced-theory">Версии MongoDB</a></p>
+        </section>
+
+        <section class="topic" id="delivery">
+          <div class="topic-head"><h2>Архитектура · гарантия заканчивается на границе транзакции</h2></div>
+          <p>Доменные команды формулируют инвариант. Outbox защищает намерение публиковать, Inbox защищает локальную мутацию. Если получатель вызывает PSP, у платежа собственный ключ и проверяемый результат. Согласованность саги определяется журналом шагов и правилами перехода.</p>
+          <figure class="diagram-card deep-figure">
+            <div class="deep-diagram deep-diagram--four">
+              <div><strong>Команда</strong><span>Инвариант и ожидаемая версия</span></div>
+              <div><strong>Коммит</strong><span>Состояние + Outbox</span></div>
+              <div><strong>Публикация</strong><span>Брокер и повтор доставки</span></div>
+              <div><strong>Получатель</strong><span>Inbox + локальный эффект, затем ACK</span></div>
+            </div>
+            <figcaption>Если процесс потерял ACK после коммита, повтор доставки допустим. Проверка идемпотентности считается по числу бизнес-эффектов.</figcaption>
+          </figure>
+          <p><a href="ddd-cqrs-es.html#advanced-theory">Инварианты агрегата</a> · <a href="messaging-sagas.html#advanced-theory">Окна отказа</a> · <a href="saga-visualizer.html#advanced-theory">Неизвестный результат оплаты</a></p>
+        </section>
+
+        <section class="topic" id="operations">
+          <div class="topic-head"><h2>Сети и эксплуатация · нагрузка, дедлайны и бюджет ошибок</h2></div>
+          <p>Распространяйте дедлайн по HTTP/gRPC-цепочке и оставляйте время на отмену. Сверяйте QoS по принятому трафику и полезным операциям. Например, P99 успешных запросов может быть низким рядом с высокой долей 429. Для здравого rollout проверьте readiness, завершение запросов и совместимость схемы.</p>
+          <figure class="diagram-card deep-figure">
+            <div class="deep-diagram deep-diagram--four">
+              <div><strong>OIDC-клиент</strong><span>Создаёт verifier и передаёт S256 challenge</span></div>
+              <div><strong>Вход пользователя</strong><span>Identity Provider возвращает одноразовый код</span></div>
+              <div><strong>Обмен кода</strong><span>Проверяются verifier и совпадение redirect URI</span></div>
+              <div><strong>Запрос API</strong><span>Сервис проверяет issuer, аудиторию и доступ к ресурсу</span></div>
+            </div>
+            <figcaption>Код связывает обмен с начатым входом, а access token имеет собственную аудиторию. Успешный обмен и разрешение конкретной операции проверяются в разных местах.</figcaption>
+          </figure>
+          <div class="deep-models">
+            <figure class="diagram-card deep-figure" id="queue-model">
+              <h3>Дренирование очереди</h3>
+              <label for="consumer-rate">Обрабатывается <output id="consumer-rate-value" for="consumer-rate">1 000</output> событий/с</label>
+              <input id="consumer-rate" type="range" min="500" max="1500" step="50" value="1000" />
+              <div class="deep-chart">
+                <label for="queue-minute-0">Начало <output id="queue-minute-0-value">90 000</output></label><progress id="queue-minute-0" max="150000" value="90000"></progress>
+                <label for="queue-minute-2">Через 2 мин <output id="queue-minute-2-value">54 000</output></label><progress id="queue-minute-2" max="150000" value="54000"></progress>
+                <label for="queue-minute-5">Через 5 мин <output id="queue-minute-5-value">0</output></label><progress id="queue-minute-5" max="150000" value="0"></progress>
+              </div>
+              <p role="status" id="queue-verdict">Очередь уйдёт за 300 с.</p>
+              <figcaption>Модель: 90 000 событий накоплено, входящий поток 700/с. Ограниченная шкала до 150 000. Изменяйте скорость обработки и наблюдайте, когда очередь снова растёт.</figcaption>
+            </figure>
+            <figure class="diagram-card deep-figure" id="slo-model">
+              <h3>Burn rate</h3>
+              <label for="error-rate">Ошибки <output id="error-rate-value" for="error-rate">0,5%</output></label>
+              <input id="error-rate" type="range" min="0" max="20" step="1" value="5" />
+              <div class="deep-chart">
+                <label for="slo-budget">Допустимый уровень <strong>0,1%</strong></label><progress id="slo-budget" max="20" value="1"></progress>
+                <label for="observed-errors">Измеренный уровень <output id="observed-value">0,5%</output></label><progress id="observed-errors" max="20" value="5"></progress>
+              </div>
+              <p role="status" id="burn-verdict">Burn rate 5×.</p>
+              <figcaption>Модель для SLO 99,9%. Burn rate равен доле ошибок, поделённой на допустимую долю. Для алёрта сравните короткое и длинное окна.</figcaption>
+            </figure>
+          </div>
+          <p><a href="networking-protocols-grpc.html#advanced-theory">Дедлайны</a> · <a href="k6-load-testing.html#advanced-theory">Валидность прогона k6</a> · <a href="cicd-k8s-gitops.html#advanced-theory">Rollout и проверки готовности</a></p>
+        </section>
+
+        <section class="topic" id="interview">
+          <div class="topic-head"><h2>System Design · гипотеза, измерение и решение</h2></div>
+          <p>При оценке нагрузки сначала назовите пользовательскую операцию и найдите, сколько внутренних обращений она создаёт. Умножайте значения с единицами и фиксируйте условия. При 5 000 запросов/с и среднем времени 0,12 с оценка среднего числа операций в системе — 600. Для хвоста задержки и всплесков измеряйте очередь и занятость ресурсов.</p>
+          <figure class="diagram-card deep-figure">
+            <ol class="deep-diagram deep-diagram--four">
+              <li><strong>Уточнить</strong><span>Сценарий, ёмкость, SLO.</span></li>
+              <li><strong>Смоделировать</strong><span>Единицы работы, fan-out и пределы.</span></li>
+              <li><strong>Проверить</strong><span>Нагрузка и сбой при тех же данных.</span></li>
+              <li><strong>Решить</strong><span>Критерий успеха, владелец и откат.</span></li>
+            </ol>
+            <figcaption>Для каждого решения сформулируйте проверку, которая может опровергнуть гипотезу. Например, два API показывают одинаковый P99, но один теряет больше подтверждённых заказов при сбое.</figcaption>
+          </figure>
+          <p><a href="interview-system-design.html#advanced-theory">Расчёт ёмкости</a> · <a href="testing-practice.html#advanced-theory">Изолированные проверки</a> · <a href="interview-behavioral-leadership.html#advanced-theory">ADR и критерий отката</a></p>
+        </section>
+
+        <section class="topic" id="reading">
+          <div class="topic-head"><h2>Отобранные статьи на Habr</h2></div>
+          <p>Для каждой темы выбрана одна статья. При отборе учитывались связность объяснения, качество примеров и возможность перенести эксперимент на ProductsFlow. Рядом с каждой ссылкой указано, что проверять во время чтения.</p>
+          <div class="deep-readings">
+            <article id="reading-async">
+              <span class="deep-reading-topic">.NET · машина состояний</span>
+              <h3><a href="https://habr.com/ru/articles/470830/">Async/await в C#: концепция, внутреннее устройство, полезные приемы</a></h3>
+              <p>Код с MoveNext и awaiter показывает, что сохраняется между ожиданиями. После примеров проверьте современный быстрый путь и поведение пула потоков в своей версии .NET. Материал 2019 года полезен для механизма, версии реализации стоит сверять отдельно.</p>
+            </article>
+            <article id="reading-linux">
+              <span class="deep-reading-topic">Linux · cgroup v2</span>
+              <h3><a href="https://habr.com/ru/companies/otus/articles/991970/">Управление ресурсами процессов с помощью контрольных групп Linux</a></h3>
+              <p>Команды, дерево cgroup и файлы cpu.max и memory.max позволяют повторить эксперимент в песочнице. Примените наблюдения к лимитам контейнера и сравните с cpu.stat.</p>
+            </article>
+            <article id="reading-vacuum">
+              <span class="deep-reading-topic">PostgreSQL · MVCC</span>
+              <h3><a href="https://habr.com/ru/companies/postgrespro/articles/452320/">MVCC-6. Очистка</a></h3>
+              <p>Егор Рогов связывает горизонт транзакций, версии строк, фазы очистки и запросы для наблюдения. Для параметров autovacuum используйте документацию PostgreSQL своей версии.</p>
+            </article>
+            <article id="reading-sharding">
+              <span class="deep-reading-topic">Распределение данных · опыт миграции</span>
+              <h3><a href="https://habr.com/ru/companies/oleg-bunin/articles/791018/">Шардирование: с нуля до Яндекс Диска</a></h3>
+              <p>Материал проходит от маршрутизации до нескольких итераций промышленного шардирования. Удобно сравнить цену смены ключа и перемещения данных с практикумом Catalog. Топология и объёмы относятся к кейсу автора.</p>
+            </article>
+            <article id="reading-cache">
+              <span class="deep-reading-topic">Redis · одновременные промахи</span>
+              <h3><a href="https://habr.com/ru/companies/badoo/articles/352186/">Проблемы при работе с кэшем и способы их решения</a></h3>
+              <p>Инженер Badoo объясняет голодный ключ, блокировку и вероятностное раннее обновление, затем отдельно обсуждает холодный старт. Примеры старше текущего .NET-стека, пригодна модель поведения.</p>
+            </article>
+            <article id="reading-ddd">
+              <span class="deep-reading-topic">DDD · от событий к контекстам</span>
+              <h3><a href="https://habr.com/ru/companies/raiffeisenbank/articles/910294/">Event Storming: как построить модель вокруг событий</a></h3>
+              <p>Показаны подготовка встречи, роли элементов модели и работа с результатами на реальном примере. Выпишите команды и инварианты для Order, а затем сравните предложенные границы с Inventory.</p>
+            </article>
+            <article id="reading-outbox">
+              <span class="deep-reading-topic">Доставка · окно сбоя</span>
+              <h3><a href="https://habr.com/ru/companies/kuper/articles/819803/">Transactional Outbox: от идеи до open-source</a></h3>
+              <p>Кейс Купера показывает двустороннюю доставку и объясняет, где появляются повторы. Сверьте, какой бизнес-эффект защищён Inbox, а какой внешний вызов требует собственного ключа.</p>
+            </article>
+            <article id="reading-kafka">
+              <span class="deep-reading-topic">Kafka · producer и граница транзакции</span>
+              <h3><a href="https://habr.com/ru/companies/arenadata/articles/1070572/">Под капотом Kafka: путь сообщения от send() до commit offset. Часть 1</a></h3>
+              <p>Связывает batching, подтверждения, идемпотентность продюсера и фиксацию offset. Раздел про внешнюю БД особенно важен при разборе повторного применения в ProductsFlow.</p>
+            </article>
+            <article id="reading-grpc">
+              <span class="deep-reading-topic">gRPC · проверка отказа</span>
+              <h3><a href="https://habr.com/ru/companies/tbank/articles/942014/">GRPC в деле: проблемы реального сервиса</a></h3>
+              <p>Автор показывает проверку сетевого отказа через Toxiproxy, дедлайны и дампы трафика. В проекте повторите принцип на одном RPC и проверьте завершение работы на стороне сервера.</p>
+            </article>
+            <article id="reading-pkce">
+              <span class="deep-reading-topic">Безопасность · OAuth 2.0</span>
+              <h3><a href="https://habr.com/ru/articles/899874/">Краткое описание спецификаций OAuth 2.0</a></h3>
+              <p>Выделенный раздел связывает challenge и verifier с RFC 7636. Для практики Storefront используйте S256 и точный redirect URI тестового клиента. Остальные grant types здесь справочный контекст.</p>
+            </article>
+            <article id="reading-k8s">
+              <span class="deep-reading-topic">Kubernetes · probes и rollout</span>
+              <h3><a href="https://habr.com/ru/companies/flant/articles/504396/">10 типичных ошибок при использовании Kubernetes</a></h3>
+              <p>Примеры типичных ошибок дают ясную отправную точку для диагностики probes и ресурсов. Значения таймаутов и поведение при завершении сверяйте с текущим манифестом и своим кластером.</p>
+            </article>
+            <article id="reading-load">
+              <span class="deep-reading-topic">Нагрузка · фазы и метрики</span>
+              <h3><a href="https://habr.com/ru/articles/910760/">Нагрузочное тестирование без самообмана: как планировать фазы и правильно снимать метрики</a></h3>
+              <p>Объясняет разогрев, устойчивый интервал, снятие нагрузки и типичные ошибки сравнения. Примените эти окна к счётчикам k6 и ingress. Параметры открытого профиля сверяйте с документацией k6.</p>
+            </article>
+            <article id="reading-slo">
+              <span class="deep-reading-topic">Наблюдаемость · бюджет ошибок</span>
+              <h3><a href="https://habr.com/ru/companies/dododev/articles/963720/">Как приручить SLO&#x27;на в племени микросервисов</a></h3>
+              <p>Кейс показывает путь от выбора пользовательского SLI к настройке двух окон burn rate и борьбе с шумом. Полезно пройти ту же цепочку для checkout, статуса саги и свежести выдачи.</p>
+            </article>
+            <article id="reading-tests">
+              <span class="deep-reading-topic">Тесты · реальная зависимость</span>
+              <h3><a href="https://habr.com/ru/companies/otus/articles/1010786/">Как писать изолированные интеграционные тесты с Testcontainers</a></h3>
+              <p>Связывает жизненный цикл контейнера PostgreSQL с тестовой фабрикой ASP.NET Core и изоляцией данных. Проверьте, какую часть убедительности даёт реальный драйвер и какие проверки требуют нескольких соединений.</p>
+            </article>
+            <article id="reading-design">
+              <span class="deep-reading-topic">System Design · структура решения</span>
+              <h3><a href="https://habr.com/ru/companies/spring_aio/articles/903542/">Как подготовиться и пройти System Design Interview</a></h3>
+              <p>Проводит пример от требований к расчёту и API. Шаги можно повторить на checkout. Вместо заучивания числа зафиксируйте размерность, предпосылки и сигнал, который опровергнет оценку.</p>
+            </article>
+            <article id="reading-explain">
+              <span class="deep-reading-topic">PostgreSQL · планы и буферы</span>
+              <h3><a href="https://habr.com/ru/companies/otus/articles/1024674/">Как читать BUFFERS в EXPLAIN ANALYZE и находить I/O-узкие места в PostgreSQL</a></h3>
+              <p>Сопоставляет счётчики буферов на узлах плана с примерами запросов. Особо полезно различие между отсутствием страницы в shared buffers и физическим чтением с диска.</p>
+            </article>
+            <article id="reading-rabbit">
+              <span class="deep-reading-topic">RabbitMQ · доставка и маршрутизация</span>
+              <h3><a href="https://habr.com/ru/companies/tochka/articles/799949/">Лучшие практики для надёжной работы с RabbitMQ</a></h3>
+              <p>Объясняет publisher confirm, mandatory и возврат нероутабельной публикации. Используйте разделы как сценарии проверки и сверяйте детали со своей версией брокера.</p>
+            </article>
+          </div>
+        </section>
+        <div class="chapter-footer">
+          <a class="btn" href="index.html">Все главы справочника</a>
+          <a class="btn" href="testing-practice.html#advanced-theory">Проверка гипотез</a>
+        </div>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

@@ -41,6 +41,7 @@
             Facade, Unit of Work, State, Strategy, Options) и честный разбор точек, где паттерн превращается в оверинжиниринг.
           </p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="#tps-1">1. SOLID на реальных классах ProductsFlow</a>
             <a href="#tps-2">2. Decorator (Scrutor) и Chain of Responsibility</a>
             <a href="#tps-3">3. Adapter (Ports &amp; Adapters) и Facade</a>
@@ -528,6 +529,25 @@
               <p><strong>Ответ уровня Senior/Staff:</strong> анемичная модель (Transaction Script) <strong>полностью оправдана</strong> для простых CRUD-справочников, Read-проекций CQRS (DTO/Read Models), конфигурационных таблиц и тонких BFF-прослоек, где нет нетривиальных инвариантов состояния. Rich Domain Model окупается именно в Core Domain со сложными правилами консистентности (жизненный цикл заказа, резервирование стока, расчёт денег и идемпотентность чекаута) — в ProductsFlow используется прагматичный гибрид: богатые инварианты на Write-стороне и плоские Read-модели на чтении.</p>
             </div>
           </details>
+        </section>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>Когда абстракция сохраняет контракт</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>Подстановка реализации требует сохранения наблюдаемого поведения: транзакционной границы, ошибок, дедлайна и семантики повторов. Кэш и повтор в декораторе меняют характеристики доступа. Для записи повтор допустим только когда операция имеет надёжную семантику идемпотентности.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>Напишите один контрактный набор для двух адаптеров. Проверьте успех, конфликт версии, отмену и неизвестный результат после записи. Сопоставьте итоговое состояние, а затем логи декоратора.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>Одинаковые бизнес-исходы на обоих адаптерах и отсутствие дополнительной мутации после повтора.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#delivery">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-ddd">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/companies/raiffeisenbank/articles/910294/">Habr · Event Storming: как построить модель вокруг событий</a>
+          </div>
         </section>
 
         <div class="chapter-footer"></div>

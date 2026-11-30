@@ -41,6 +41,7 @@
             атомарные CAS-операции, новый <code>System.Threading.Lock</code> и выбор правильного примитива синхронизации.
           </p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="#t-conc-1">1. Memory Model, Cache Lines &amp; volatile</a>
             <a href="#t-conc-2">2. Interlocked, CAS и ABA-проблема</a>
             <a href="#t-conc-3">3. Матрица примитивов синхронизации</a>
@@ -635,6 +636,25 @@ await Parallel.ForEachAsync(
             </div>
           </details>
         </article>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>Атомарность, видимость и поколение значения</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>Volatile управляет наблюдением и порядком отдельных чтений и записей. Инкремент включает чтение, вычисление и запись, поэтому требует атомарной операции или критической секции. CAS проверяет прежнее значение, а последовательность A → B → A может потребовать версии, если важна история изменения.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>Два потока многократно увеличивают счётчик. Сравните обычный ++, volatile-счётчик с ++ и Interlocked.Increment. Для CAS отдельно подмените A значением B и верните A, затем повторите с парой «значение, версия».</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>Итоговое число инкрементов и число повторов CAS. Проверяйте инвариант даже при редком воспроизведении гонки.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#runtime">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-async">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/articles/470830/">Habr · Async/await в C#: концепция, внутреннее устройство, полезные приемы</a>
+          </div>
+        </section>
 
         <div class="chapter-footer"></div>
       </div>

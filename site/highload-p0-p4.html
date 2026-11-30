@@ -41,6 +41,7 @@
             R/W-разделения реплик, lock-free retention pruning и тюнинга Server GC DATAS.
           </p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="k6-load-testing.html#stages">k6: нагрузка 5 000–20 000 RPS</a>
             <a href="storage-resilience.html#acceptance">Очереди, autovacuum и защита кэша</a>
             <a href="database-sharding.html#operations">Проверка репликации, партиций и шардов</a>
@@ -574,6 +575,25 @@ DOTNET_GCHeapHardLimitPercent=0x4B  # 0x4B = 75% от cgroup memory limit (25% �
           <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Resilience/BffRetryBudget.cs" target="_blank" rel="noopener">BffRetryBudget.cs</a>
           <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability.Core/Maintenance/OutboxRetentionCleanupService.cs" target="_blank" rel="noopener">OutboxRetentionCleanupService.cs</a>
         </div>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>Почему повтор может усилить перегрузку</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>Каждый слой с автономным retry умножает запросы к следующему. Повторы ограничивают бюджетом и общей длительностью запроса. Circuit breaker может снизить давление на зависимость, но не восстанавливает её ёмкость. Для тяжёлых операций полезны отдельные ограничения конкуренции и контролируемая очередь.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>Добавьте задержку зависимости и сравните число запросов к ней для двух вложенных retry-циклов и одного ограниченного retry. Проверьте latency, долю отказов и время восстановления.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>Коэффициент усиления трафика и момент насыщения видны вместе с клиентскими ошибками.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#operations">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-load">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/articles/910760/">Habr · Нагрузочное тестирование без самообмана: как планировать фазы и правильно снимать метрики</a>
+          </div>
+        </section>
 
         <div class="chapter-footer">
           <a class="btn" href="storefront-auth.html">← Глава 09: Storefront, gRPC и Keycloak</a>

@@ -41,6 +41,7 @@
             и как защитить оформление заказа от гонок цены и повторных списаний.
           </p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="k6-load-testing.html#checkout-smoke">Практическая проверка checkout с JWT</a>
             <a href="#channels">Каналы /api/web/v1 и /api/ios/v1</a>
             <a href="#token-exchange">OIDC PKCE и Token Exchange V2</a>
@@ -308,6 +309,25 @@ if (GrpcRichStatus.TryReadError(rpcException, out var rich) &amp;&amp; rich is n
           <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Contracts.Grpc/GrpcRichStatus.cs" target="_blank" rel="noopener">GrpcRichStatus.cs</a>
           <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Core/ProductsFlow.Storefront.Application/Errors/BffGrpcErrorTranslator.cs" target="_blank" rel="noopener">BffGrpcErrorTranslator.cs</a>
         </div>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>Сессия Web, JWT iOS и граница делегирования</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>Web-запрос к BFF опирается на сессионную cookie и CSRF-проверку для мутаций. Для iOS используется пользовательский access token. Делегирование ограничивает аудиторию downstream. Контекст tenant и субъекта остаётся частью авторизации независимо от канала и способа получения токена.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>Проверьте одну мутацию из обоих каналов с правильными данными. Затем повторите Web без CSRF и iOS с чужой аудиторией. Измерьте долю 401/403 отдельно от бизнес-конфликтов 409.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>Каждая проверка ломает ожидаемую границу, а заказ не создаётся при отказе авторизации.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#operations">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-pkce">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/articles/899874/">Habr · Краткое описание спецификаций OAuth 2.0</a>
+          </div>
+        </section>
 
         <div class="chapter-footer">
           <a class="btn" href="security-auth-cryptography.html">← Глава 18: Безопасность, Криптография и OAuth2/OIDC</a>

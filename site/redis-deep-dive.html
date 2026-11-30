@@ -41,6 +41,7 @@
             Sentinel vs Cluster, Singleton <code>IConnectionMultiplexer</code> и изоляция отказа Redis в <code>Storefront</code>.
           </p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="storage-resilience.html#stampede">Защита от cache stampede</a>
             <a href="#t9-1">9.1 Event Loop, структуры данных и запрет KEYS *</a>
             <a href="#t9-2">9.2 TTL и Eviction Policies (noeviction vs LRU)</a>
@@ -417,6 +418,25 @@ catch (Exception ex) when (ex is RedisException or TimeoutException or JsonExcep
           <div class="topic-sources">
             <span class="topic-sources-label">Код в репозитории:</span>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs" target="_blank" rel="noopener">RedisBffPublicCache.cs</a>
+          </div>
+        </section>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>TTL по ключам и шторм по одному ключу</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>Джиттер уменьшает совпадение моментов истечения у разных ключей. Для одного горячего ключа требуется координация загрузок. Локальный single-flight ограничивает запросы внутри процесса. Общая аренда объединяет реплики при здоровом Redis, а атомарная проверка токена на записи закрывает гонку с истёкшей арендой.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>Снимите счётчик обращений к источнику в трёх режимах практикума. Затем удержите старого владельца до смены токена и попробуйте запись. При сбое Redis проверьте лимит одновременных обращений к источнику отдельно.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>12, 3 и 1 чтение в учебном прогоне. Поздняя запись с устаревшим токеном отклоняется.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#storage">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-cache">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/companies/badoo/articles/352186/">Habr · Проблемы при работе с кэшем и способы их решения</a>
           </div>
         </section>
 

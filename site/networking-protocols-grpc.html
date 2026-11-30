@@ -42,6 +42,7 @@
             L4 (iptables/IPVS) vs L7 (Envoy/client DNS) балансировка в Kubernetes и строгая семантика REST по RFC 9110.
           </p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="#t17-1">17.1 TCP Handshake, TIME_WAIT и TLS 1.3</a>
             <a href="#t17-2">17.2 HTTP/1.1 vs HTTP/2 vs HTTP/3 (QUIC)</a>
             <a href="#t17-3">17.3 Protobuf Wire Format и совместимость</a>
@@ -586,6 +587,25 @@ message Money {
             <span class="topic-sources-label">Код в репозитории:</span>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Core/ProductsFlow.Storefront.Application/Errors/BffErrors.cs" target="_blank" rel="noopener">BffErrors.cs</a>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffHttpResults.cs" target="_blank" rel="noopener">BffHttpResults.cs</a>
+          </div>
+        </section>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>Дедлайн gRPC как остаток общего времени</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>Дедлайн ограничивает жизненный цикл RPC для клиента. После отмены обработчик должен завершать работу или передавать отмену зависимостям. Повтор расходует остаток общего дедлайна. HTTP/2 мультиплексирует потоки на одном соединении, а проблемы на TCP-уровне могут влиять сразу на несколько потоков.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>Добавьте искусственную задержку второму вызову цепочки. Сравните отдельный таймаут каждого шага с переданным общим дедлайном. Зафиксируйте span клиента и завершение ресурса на сервере.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>Все шаги укладываются в общий бюджет или управляемо отменяются, включая зависимость.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#operations">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-grpc">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/companies/tbank/articles/942014/">Habr · GRPC в деле: проблемы реального сервиса</a>
           </div>
         </section>
 

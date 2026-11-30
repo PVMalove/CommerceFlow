@@ -41,6 +41,7 @@
             Multi-Window Multi-Burn-Rate SLO алерты и автоматический k6 SLO Gate.
           </p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="#otel">OpenTelemetry, RED/USE и PrometheusRule</a>
             <a href="#k8s">Docker, Kubernetes, Helm и ArgoCD</a>
             <a href="#ci">Jenkins Pipeline и k6 SLO Gate</a>
@@ -456,6 +457,25 @@ export const options = {
           <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Inject.cs" target="_blank" rel="noopener">Observability/Inject.cs</a>
           <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Identity/helm/identity/templates/prometheusrule.yaml" target="_blank" rel="noopener">prometheusrule.yaml</a>
         </div>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>Бюджет ошибок и расчёт скорости его расхода</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>Для SLO 99,9% допустимая доля ошибок равна 0,1%. Наблюдаемые 0,5% дают burn rate 5×. В коротком окне видно резкое ухудшение, длинное помогает отфильтровать одиночные скачки. Числитель и знаменатель должны описывать одну группу валидных запросов.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>Рассчитайте burn rate по двум одинаково размеченным временным окнам из тестовой серии; отдельно уберите технические отказы, которые попали в ошибочную тестовую когорту, и проверьте разницу.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>Алёрт связан с ухудшением для пользователей. Метки группировки допускают ограниченную кардинальность.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#operations">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-slo">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/companies/dododev/articles/963720/">Habr · Как приручить SLO&#x27;на в племени микросервисов</a>
+          </div>
+        </section>
 
         <div class="chapter-footer">
           <a class="btn" href="highload-p0-p4.html">← Глава 10: Highload P0–P4</a>

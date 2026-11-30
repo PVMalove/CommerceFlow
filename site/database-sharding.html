@@ -37,6 +37,7 @@
           <h1>Партиции, шарды и реплики</h1>
           <p class="hero-lead">В Catalog карточки распределены по категории, в Inventory остатки — по идентификатору товара. Разберём, куда попадает строка, как меняется план запроса и где искать задержку репликации.</p>
           <div class="toc">
+            <a href="#advanced-theory">Углубление и эксперимент</a>
             <a href="storage-resilience.html#acceptance">Outbox, autovacuum и защита кэша</a>
             <a href="#basics">Три механизма</a>
             <a href="#catalog">Catalog</a>
@@ -262,6 +263,25 @@ docker compose -p inventory-sharding-practice -f services/Inventory/sharding-lab
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/docs/architecture/catalog-highload-spec.md">Спецификация Catalog</a>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/docs/architecture/inventory-highload-spec.md">Спецификация Inventory</a>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/docs/architecture/order-highload-spec.md">Спецификация Order</a>
+          </div>
+        </section>
+
+        <section class="topic" id="advanced-theory">
+          <div class="topic-head"><h2>Изменяемый ключ, асинхронный перенос и общий список</h2></div>
+          <div class="theory-box">
+            <h3>Механизм и границы</h3>
+            <p>Запрос по категории отсекает неподходящие шарды, а поиск по ID без маршрута может обратиться к обоим. При смене категории логические подписки могут независимо применить DELETE и INSERT. Поэтому во время переноса общий список способен кратковременно показать дубликат или пропуск, даже если каждый экземпляр локально согласован.</p>
+          </div>
+          <h3>Проверочный эксперимент</h3>
+          <p>На стенде Catalog перенесите карточку между категориями по обе стороны границы. Измерьте время исчезновения старой строки и появления новой. Сравните EXPLAIN с категорией и без неё.</p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Что должно быть видно</summary>
+            <div class="reveal-body"><p>Одна внешняя партиция при подходящем фильтре. Интервал рассогласования виден при сравнении двух подписчиков.</p></div>
+          </details>
+          <div class="topic-sources">
+            <a class="repo-link" href="deeper-theory.html#storage">Схемы и графики трека</a>
+            <a class="repo-link" href="deeper-theory.html#reading-sharding">Почему выбран этот материал</a>
+            <a class="repo-link" href="https://habr.com/ru/companies/oleg-bunin/articles/791018/">Habr · Шардирование: с нуля до Яндекс Диска</a>
           </div>
         </section>
 
