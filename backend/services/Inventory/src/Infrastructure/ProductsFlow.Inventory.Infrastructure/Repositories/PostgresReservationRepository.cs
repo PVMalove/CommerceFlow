@@ -142,7 +142,8 @@ public sealed class PostgresReservationRepository : IReservationRepository
             OrderId = reservation.OrderId,
             Status = reservation.Status.ToString().ToLowerInvariant(),
             ExpiresAt = reservation.ExpiresAt.ToUniversalTime(),
-            CreatedAt = reservation.CreatedAt.ToUniversalTime()
+            CreatedAt = reservation.CreatedAt.ToUniversalTime(),
+            Version = 1
         };
 
         var created = await PostgresInsert.TryAddAsync(this.context, row, "reservations_pkey", cancellationToken);
@@ -167,7 +168,10 @@ public sealed class PostgresReservationRepository : IReservationRepository
         }
 
         await this.context.SaveChangesAsync(cancellationToken);
-        await this.outbox.AppendAsync(reservation.Events, this.operation.TraceContext, cancellationToken);
+        var versionedEvents = reservation.Events
+            .Select(ev => ev.WithProjectionVersion(row.Version))
+            .ToArray();
+        await this.outbox.AppendAsync(versionedEvents, this.operation.TraceContext, cancellationToken);
 
         return true;
     }
@@ -175,16 +179,24 @@ public sealed class PostgresReservationRepository : IReservationRepository
     private async Task<bool> SaveCoreAsync(Reservation reservation, CancellationToken cancellationToken)
     {
         var status = reservation.Status.ToString().ToLowerInvariant();
-        var updated = await this.context.Reservations
-            .Where(row => row.OrderId == reservation.OrderId)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.Status, status), cancellationToken);
+        var row = await this.context.Reservations
+            .Where(existing => existing.OrderId == reservation.OrderId)
+            .ForUpdate()
+            .SingleOrDefaultAsync(cancellationToken);
 
-        if (updated != 1)
+        if (row is null)
         {
             throw new InvalidOperationException("Reservation must exist before saving.");
         }
 
-        await this.outbox.AppendAsync(reservation.Events, this.operation.TraceContext, cancellationToken);
+        row.Status = status;
+        row.Version = checked(row.Version + 1);
+        await this.context.SaveChangesAsync(cancellationToken);
+
+        var versionedEvents = reservation.Events
+            .Select(ev => ev.WithProjectionVersion(row.Version))
+            .ToArray();
+        await this.outbox.AppendAsync(versionedEvents, this.operation.TraceContext, cancellationToken);
 
         return true;
     }

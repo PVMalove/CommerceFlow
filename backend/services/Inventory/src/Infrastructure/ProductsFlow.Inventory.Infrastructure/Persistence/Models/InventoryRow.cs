@@ -31,4 +31,13 @@ internal sealed class InventoryRow
         get;
         set;
     }
+
+    /// <summary>
+    /// Монотонная версия строки остатка для детерминированного порядка проекций Read-Model.
+    /// </summary>
+    public long Version
+    {
+        get;
+        set;
+    } = 1;
 }

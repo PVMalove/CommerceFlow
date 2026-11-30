@@ -438,3 +438,16 @@ docker exec productsflow-inventory-db-1 psql -U productsflow -d inventory -c "
 | **Redis-кэш Search (`catalog_search_cache_requests_total`)** | **`292` hit / `7` miss** (**97.7% hit ratio**) | В OpenSearch ушло по 1 запросу на каждый поисковый термин |
 | **EF Core SQL-логи уровня `Information` в Loki (за 2 мин)** | **`0`** | Паразитное логирование `DbCommand` полностью устранено |
 | **Unit-тесты Catalog (`-warnaserror`)** | **111 / 111 PASS** (`0` warnings) | Включая 8 новых тестов [`CatalogHighloadSpecTests.cs`](../services/Catalog/tests/ProductsFlow.Catalog.Infrastructure.Tests/CatalogHighloadSpecTests.cs) |
+
+---
+
+## 9. Внедрение `inventory-highload-spec.md` и обновление `k6/inventory.js` (2026-11-30)
+
+По спецификации [`docs/architecture/inventory-highload-spec.md`](../../docs/architecture/inventory-highload-spec.md) (§2–§5) выполнен полный набор инженерных доработок микросервиса **Inventory** и нагрузочного сценария [`k6/inventory.js`](k6/inventory.js):
+
+| Область | Реализовано | Статус / Проверка |
+| :--- | :--- | :--- |
+| **§4 Полнота проекции остатков и монотонные версии** | Колонка `version bigint NOT NULL DEFAULT 1` в `inventory` и `reservations`; атомарная публикация полного снимка `(quantity, reserved, projection_version)` в `outbox_messages` при `CreateZero`, `Adjust`, `Reserve`, `Release`; приоритет явной `projection_version` в `ReadModelWorker`; перечитывание и повтор условного upsert в `MongoInventoryReadModelStore` при конкурентном `E11000`. | **50 / 50 PASS** (`InventoryHighloadSpecTests`) |
+| **§2 Outbox, Kafka DLQ, PostgreSQL 18 autovacuum и логи** | `InventoryOutboxMetrics` (`batch_size`, `messages`, `publish_lag_ms`, `tx_duration_ms`), частичная фиксация подтверждённого Kafka-префикса пакета, разделение poison-pill (`InventoryInvalidPayloadException` → `.dlq.v1` + commit offset) vs transient error (rethrow без сдвига offset), обратимая миграция `003_highload_versions_and_autovacuum.sql` (`fillfactor=80` на `inventory_p0..p7`, per-table `autovacuum`, фильтрованные индексы retention) и `EF Core=Warning` в Compose и всех 4 Helm Deployment. | **0 ошибок / 0 предупреждений** (`ProductsFlow.sln`, Release `-warnaserror`) |
+| **§3–§4 MongoDB durability/freshness, Saga-метрики и шардирование** | `writeConcern: majority` (`journal: true`), `ReadPreference` с ограниченной устарелостью (`≥ 90s`), заголовки `X-Inventory-Projection-Version` / `X-Inventory-Projection-Age-Ms` и управляемый `503 inventory_projection_stale` при нарушении бюджета свежести (`10s`), `InventorySagaMetrics`, `ReadOnlyConnectionString` для HA read-replica и детерминированный `InventoryShardRouter` (FNV-1a, fencing старого writer, детекция межшардовых заказов). | `InventoryHighloadSpecTests` |
+| **§5 Сценарий [`k6/inventory.js`](k6/inventory.js)** | Исправлен импорт (`./lib/common.js`), добавлена строгая проверка `200 OK` + тела и инварианта `0 <= reserved <= quantity` + заголовка версии, профиль горячего SKU (`HOT_SKU_SHARE`), отдельная контрольная когорта `404` (`cohort:control_missing`), SLO-пороги `P99 < 100 ms` и `< 0.5%` ошибок, а также запуск из Jenkins (`productsFlow/platform/k6-loadtest`) с визуальным KPI/Checks/Thresholds дашбордом. | Готов к живому прогону после `make build-group GROUP=inventory && make dev-up-group GROUP=inventory` |

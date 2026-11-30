@@ -62,9 +62,15 @@ internal static partial class InventoryReadModelWorkerLog
 /// Маршрутизатор входящих событий <c>inventory.*.v1</c> из Apache Kafka в CQRS-проекторы MongoDB Read-Model БД.
 /// </summary>
 /// <param name="scopeFactory">Фабрика DI-областей для запуска CQRS-обработчиков.</param>
-public sealed class InventoryReadModelKafkaEventHandler(IServiceScopeFactory scopeFactory) : IInventoryKafkaEventHandler
+/// <param name="mongoMetrics">Опциональный сборщик метрик задержки проекции MongoDB.</param>
+/// <param name="clock">Опциональный источник времени UTC для измерения задержки проекции.</param>
+public sealed class InventoryReadModelKafkaEventHandler(
+    IServiceScopeFactory scopeFactory,
+    InventoryMongoMetrics? mongoMetrics = null,
+    TimeProvider? clock = null) : IInventoryKafkaEventHandler
 {
     private static readonly JsonDocumentOptions ParseOptions = new() { MaxDepth = 16 };
+    private readonly TimeProvider timeProvider = clock ?? TimeProvider.System;
 
     /// <inheritdoc />
     public async Task HandleAsync(KafkaEnvelope envelope, CancellationToken cancellationToken = default)
@@ -79,7 +85,7 @@ public sealed class InventoryReadModelKafkaEventHandler(IServiceScopeFactory sco
 
         if (envelope.EventType == InventoryEventType.StockAdjusted.Name)
         {
-            var productId = Guid.Parse(root.GetProperty("product_id").GetString()!);
+            var productId = ParseRequiredGuid(root, "product_id");
             var quantityAfter = root.GetProperty("quantity_after").GetInt32();
             var reserved = ResolveReservedAfter(root);
 
@@ -89,15 +95,18 @@ public sealed class InventoryReadModelKafkaEventHandler(IServiceScopeFactory sco
                 cancellationToken);
             if (result.IsFailure)
             {
-                throw new InvalidOperationException($"Stock projection failed: {result.Error.Code}");
+                throw new InventoryInvalidPayloadException(
+                    result.Error.Code,
+                    $"Stock projection validation failed: {result.Error.Code}");
             }
 
+            mongoMetrics?.RecordProjectionLag("stock", (timeProvider.GetUtcNow() - envelope.OccurredAtUtc).TotalMilliseconds);
             return;
         }
 
         if (envelope.EventType is "inventory.reserved.v1" or "inventory.allocated.v1" or "inventory.released.v1")
         {
-            var orderId = Guid.Parse(root.GetProperty("order_id").GetString()!);
+            var orderId = ParseRequiredGuid(root, "order_id");
             var status = envelope.EventType switch
             {
                 "inventory.reserved.v1" => "active",
@@ -117,27 +126,47 @@ public sealed class InventoryReadModelKafkaEventHandler(IServiceScopeFactory sco
                 cancellationToken);
             if (result.IsFailure)
             {
-                throw new InvalidOperationException($"Reservation projection failed: {result.Error.Code}");
+                throw new InventoryInvalidPayloadException(
+                    result.Error.Code,
+                    $"Reservation projection validation failed: {result.Error.Code}");
             }
+
+            mongoMetrics?.RecordProjectionLag("reservation", (timeProvider.GetUtcNow() - envelope.OccurredAtUtc).TotalMilliseconds);
         }
     }
 
-    private static long ResolveProjectionVersion(JsonElement root, DateTimeOffset occurredAtUtc)
+    private static Guid ParseRequiredGuid(JsonElement root, string propertyName)
     {
-        if (root.TryGetProperty("outbox_id", out var outboxProp)
-            && outboxProp.ValueKind == JsonValueKind.Number
-            && outboxProp.TryGetInt64(out var outboxId)
-            && outboxId > 0)
+        if (!root.TryGetProperty(propertyName, out var prop)
+            || prop.ValueKind != JsonValueKind.String
+            || !Guid.TryParse(prop.GetString(), out var value))
         {
-            return outboxId;
+            throw new InventoryInvalidPayloadException(
+                $"invalid_{propertyName}",
+                $"Required UUID field '{propertyName}' is missing or malformed.");
         }
 
+        return value;
+    }
+
+    internal static long ResolveProjectionVersion(JsonElement root, DateTimeOffset occurredAtUtc)
+    {
+        // Приоритет 1: явная монотонная версия агрегата из PostgreSQL (не зависит от шарда и часов).
         if (root.TryGetProperty("projection_version", out var versionProp)
             && versionProp.ValueKind == JsonValueKind.Number
             && versionProp.TryGetInt64(out var explicitVersion)
             && explicitVersion > 0)
         {
             return explicitVersion;
+        }
+
+        // Приоритет 2 (legacy): outbox_id для обратной совместимости со старыми событиями.
+        if (root.TryGetProperty("outbox_id", out var outboxProp)
+            && outboxProp.ValueKind == JsonValueKind.Number
+            && outboxProp.TryGetInt64(out var outboxId)
+            && outboxId > 0)
+        {
+            return outboxId;
         }
 
         return occurredAtUtc.ToUnixTimeMilliseconds();

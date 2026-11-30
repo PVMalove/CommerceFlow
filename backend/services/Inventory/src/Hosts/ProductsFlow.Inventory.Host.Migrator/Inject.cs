@@ -93,6 +93,12 @@ public sealed class InventoryMigratorOptions
     /// </summary>
     [Required]
     public string PartitionScriptPath { get; set; } = Path.Combine(AppContext.BaseDirectory, "Migrations", "002_partition_inventory.sql");
+
+    /// <summary>
+    /// Путь к миграции монотонных версий, индексов retention и autovacuum PostgreSQL 18.
+    /// </summary>
+    [Required]
+    public string HighloadTuningScriptPath { get; set; } = Path.Combine(AppContext.BaseDirectory, "Migrations", "003_highload_versions_and_autovacuum.sql");
 }
 
 /// <summary>
@@ -146,7 +152,7 @@ public sealed class InventoryMigrationRunner(
             await migrationLock.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        foreach (var scriptPath in new[] { options.InitialScriptPath, options.PartitionScriptPath })
+        foreach (var scriptPath in new[] { options.InitialScriptPath, options.PartitionScriptPath, options.HighloadTuningScriptPath })
         {
             InventoryMigratorLog.ApplyingPostgresSchema(logger, scriptPath);
             var sql = await File.ReadAllTextAsync(scriptPath, cancellationToken);

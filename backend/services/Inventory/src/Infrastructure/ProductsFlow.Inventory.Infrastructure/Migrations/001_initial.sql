@@ -3,6 +3,7 @@ CREATE TABLE IF NOT EXISTS inventory (
     product_id uuid PRIMARY KEY,
     quantity integer NOT NULL DEFAULT 0,
     reserved integer NOT NULL DEFAULT 0,
+    version bigint NOT NULL DEFAULT 1,
     CONSTRAINT ck_inventory_reserved_le_quantity CHECK (reserved <= quantity),
     CONSTRAINT ck_inventory_nonnegative CHECK (quantity >= 0 AND reserved >= 0)
 );
@@ -20,7 +21,8 @@ CREATE TABLE IF NOT EXISTS reservations (
     order_id uuid PRIMARY KEY,
     status text NOT NULL,
     expires_at timestamptz NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT now()
+    created_at timestamptz NOT NULL DEFAULT now(),
+    version bigint NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS ix_reservations_active_expires_at ON reservations (expires_at) WHERE status = 'active';
 

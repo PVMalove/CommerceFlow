@@ -65,4 +65,33 @@ public sealed class InventoryMongoOptions
     /// </summary>
     [Range(1, 120)]
     public int SocketTimeoutSeconds { get; set; } = 15;
+
+    /// <summary>
+    /// Уровень долговечности записи проектора (<c>majority</c> по умолчанию для replica set, либо <c>w1</c>).
+    /// </summary>
+    [Required]
+    public string WriteConcernMode { get; set; } = "majority";
+
+    /// <summary>
+    /// Режим выбора узла для чтения MongoDB (<c>Primary</c>, <c>PrimaryPreferred</c>, <c>SecondaryPreferred</c>).
+    /// </summary>
+    [Required]
+    public string ReadPreferenceMode { get; set; } = "Primary";
+
+    /// <summary>
+    /// Максимально допустимое отставание secondary-узла MongoDB в секундах (для non-Primary режимов, минимум 90с по протоколу MongoDB).
+    /// </summary>
+    [Range(90, 3600)]
+    public int MaxStalenessSeconds { get; set; } = 90;
+
+    /// <summary>
+    /// Целевой бюджет свежести проекции (PostgreSQL commit → видимость через API) в секундах (по умолчанию 10с).
+    /// </summary>
+    [Range(1, 600)]
+    public int FreshnessBudgetSeconds { get; set; } = 10;
+
+    /// <summary>
+    /// Включает строгую проверку бюджета свежести на HTTP-чтении API (при превышении возвращается <c>503 Service Unavailable</c>).
+    /// </summary>
+    public bool EnforceStrictFreshnessOnApi { get; set; }
 }

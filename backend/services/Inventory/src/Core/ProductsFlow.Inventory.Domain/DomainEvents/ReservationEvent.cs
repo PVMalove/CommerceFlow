@@ -18,6 +18,7 @@ namespace ProductsFlow.Inventory.Domain.DomainEvents;
 /// <param name="UnavailableLines">Позиции, для которых не хватило доступного остатка.</param>
 /// <param name="Reason">Причина освобождения резерва; <c>null</c>, если не применимо.</param>
 /// <param name="EventId">Уникальный идентификатор события.</param>
+/// <param name="ProjectionVersion">Монотонная версия агрегата резерва для детерминированного порядка проекций (0 — не задана).</param>
 public sealed record ReservationEvent(
     InventoryEventType EventKind,
     Guid OrderId,
@@ -26,7 +27,8 @@ public sealed record ReservationEvent(
     IReadOnlyList<ReservationLine> ConfirmedLines,
     IReadOnlyList<ReservationLine> UnavailableLines,
     ReservationReleaseReason? Reason,
-    Guid EventId) : IDomainEvent
+    Guid EventId,
+    long ProjectionVersion = 0) : IDomainEvent
 {
     /// <summary>
     /// Создаёт событие резерва с автоматической генерацией <see cref="EventId"/> и явным временем <paramref name="occurredOnUtc"/>.
@@ -83,6 +85,17 @@ public sealed record ReservationEvent(
         }).ToArray();
 
     /// <summary>
+    /// Возвращает копию события с присвоенной монотонной версией агрегата резерва из PostgreSQL.
+    /// </summary>
+    /// <param name="projectionVersion">Монотонная версия строки резерва (<c>&gt; 0</c>).</param>
+    /// <returns>Событие с установленным <see cref="ProjectionVersion"/>.</returns>
+    public ReservationEvent WithProjectionVersion(long projectionVersion)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(projectionVersion);
+        return this with { ProjectionVersion = projectionVersion };
+    }
+
+    /// <summary>
     /// Возвращает полезную нагрузку события в формате межсервисного контракта.
     /// </summary>
     /// <returns>Набор полей межсервисного контракта события.</returns>
@@ -92,6 +105,11 @@ public sealed record ReservationEvent(
         {
             ["order_id"] = OrderId.ToString("D")
         };
+
+        if (ProjectionVersion > 0)
+        {
+            payload["projection_version"] = ProjectionVersion;
+        }
 
         if (EventKind == InventoryEventType.ReservationCreated)
         {

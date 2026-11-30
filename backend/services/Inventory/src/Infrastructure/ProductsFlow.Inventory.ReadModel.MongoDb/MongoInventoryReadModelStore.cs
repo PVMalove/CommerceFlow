@@ -117,21 +117,16 @@ public sealed class MongoInventoryReadModelStore
 
         var bson = MongoInventoryStockDocument.From(document);
         var collection = GetStockCollection();
-        var filter = Builders<MongoInventoryStockDocument>.Filter.And(
-            Builders<MongoInventoryStockDocument>.Filter.Eq(x => x.ProductId, bson.ProductId),
-            Builders<MongoInventoryStockDocument>.Filter.Lt(x => x.ProjectionVersion, bson.ProjectionVersion));
-
-        try
-        {
-            await collection.ReplaceOneAsync(filter, bson, new ReplaceOptions { IsUpsert = true }, cancellationToken);
-            metrics.RecordOperation("stock", "upsert", "success");
-        }
-        catch (MongoWriteException exception) when (exception.WriteError?.Code == DuplicateKeyErrorCode)
-        {
-            // Документ уже существует с ProjectionVersion >= incoming: дублированное или устаревшее событие пропускается идемпотентно.
-            metrics.RecordOperation("stock", "upsert", "stale_skipped");
-            InventoryMongoLog.StaleProjectionSkipped(logger, "stock", bson.ProductId, bson.ProjectionVersion);
-        }
+        await UpsertMonotonicAsync(
+            collection,
+            collectionLabel: "stock",
+            key: bson.ProductId,
+            incomingVersion: bson.ProjectionVersion,
+            idFilter: Builders<MongoInventoryStockDocument>.Filter.Eq(x => x.ProductId, bson.ProductId),
+            versionFilter: Builders<MongoInventoryStockDocument>.Filter.Lt(x => x.ProjectionVersion, bson.ProjectionVersion),
+            bson: bson,
+            extractVersion: existing => existing.ProjectionVersion,
+            cancellationToken: cancellationToken);
     }
 
     /// <inheritdoc />
@@ -143,19 +138,65 @@ public sealed class MongoInventoryReadModelStore
 
         var bson = MongoInventoryReservationDocument.From(document);
         var collection = GetReservationCollection();
-        var filter = Builders<MongoInventoryReservationDocument>.Filter.And(
-            Builders<MongoInventoryReservationDocument>.Filter.Eq(x => x.OrderId, bson.OrderId),
-            Builders<MongoInventoryReservationDocument>.Filter.Lt(x => x.ProjectionVersion, bson.ProjectionVersion));
+        await UpsertMonotonicAsync(
+            collection,
+            collectionLabel: "reservation",
+            key: bson.OrderId,
+            incomingVersion: bson.ProjectionVersion,
+            idFilter: Builders<MongoInventoryReservationDocument>.Filter.Eq(x => x.OrderId, bson.OrderId),
+            versionFilter: Builders<MongoInventoryReservationDocument>.Filter.Lt(x => x.ProjectionVersion, bson.ProjectionVersion),
+            bson: bson,
+            extractVersion: existing => existing.ProjectionVersion,
+            cancellationToken: cancellationToken);
+    }
 
-        try
+    private async Task UpsertMonotonicAsync<TDocument>(
+        IMongoCollection<TDocument> collection,
+        string collectionLabel,
+        string key,
+        long incomingVersion,
+        FilterDefinition<TDocument> idFilter,
+        FilterDefinition<TDocument> versionFilter,
+        TDocument bson,
+        Func<TDocument, long> extractVersion,
+        CancellationToken cancellationToken)
+    {
+        var conditionalFilter = Builders<TDocument>.Filter.And(idFilter, versionFilter);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+
+        for (var attempt = 0; attempt < 2; attempt++)
         {
-            await collection.ReplaceOneAsync(filter, bson, new ReplaceOptions { IsUpsert = true }, cancellationToken);
-            metrics.RecordOperation("reservation", "upsert", "success");
-        }
-        catch (MongoWriteException exception) when (exception.WriteError?.Code == DuplicateKeyErrorCode)
-        {
-            metrics.RecordOperation("reservation", "upsert", "stale_skipped");
-            InventoryMongoLog.StaleProjectionSkipped(logger, "reservation", bson.OrderId, bson.ProjectionVersion);
+            try
+            {
+                await collection.ReplaceOneAsync(
+                    conditionalFilter,
+                    bson,
+                    new ReplaceOptions { IsUpsert = true },
+                    cancellationToken);
+
+                sw.Stop();
+                metrics.RecordOperation(collectionLabel, "upsert", "success", sw.Elapsed.TotalMilliseconds);
+                return;
+            }
+            catch (MongoWriteException exception) when (exception.WriteError?.Code == DuplicateKeyErrorCode)
+            {
+                // При конкурентном первом upsert перечитываем фактическую версию документа:
+                // если сохранённая версия младше входящей — повторяем условную замену (без потери свежего снимка).
+                if (attempt == 0)
+                {
+                    var existing = await collection.Find(idFilter).FirstOrDefaultAsync(cancellationToken);
+                    if (existing is not null && extractVersion(existing) < incomingVersion)
+                    {
+                        metrics.RecordOperation(collectionLabel, "upsert", "duplicate_key_retry");
+                        continue;
+                    }
+                }
+
+                sw.Stop();
+                metrics.RecordOperation(collectionLabel, "upsert", "stale_skipped", sw.Elapsed.TotalMilliseconds);
+                InventoryMongoLog.StaleProjectionSkipped(logger, collectionLabel, key, incomingVersion);
+                return;
+            }
         }
     }
 
@@ -206,7 +247,30 @@ public sealed class MongoInventoryReadModelStore
         settings.MinConnectionPoolSize = Math.Min(options.MinConnectionPoolSize, options.MaxConnectionPoolSize);
         settings.ConnectTimeout = TimeSpan.FromSeconds(options.ConnectTimeoutSeconds);
         settings.SocketTimeout = TimeSpan.FromSeconds(options.SocketTimeoutSeconds);
+        settings.WriteConcern = ResolveWriteConcern(options.WriteConcernMode);
+        settings.ReadPreference = ResolveReadPreference(options.ReadPreferenceMode, options.MaxStalenessSeconds);
         return settings;
+    }
+
+    private static WriteConcern ResolveWriteConcern(string mode) =>
+        mode.Trim().ToLowerInvariant() switch
+        {
+            "majority" => WriteConcern.WMajority.With(journal: true),
+            "w1" => WriteConcern.W1,
+            "acknowledged" => WriteConcern.Acknowledged,
+            _ => WriteConcern.WMajority.With(journal: true)
+        };
+
+    private static ReadPreference ResolveReadPreference(string mode, int maxStalenessSeconds)
+    {
+        var staleness = TimeSpan.FromSeconds(Math.Max(90, maxStalenessSeconds));
+        return mode.Trim().ToLowerInvariant() switch
+        {
+            "primarypreferred" => new ReadPreference(ReadPreferenceMode.PrimaryPreferred, maxStaleness: staleness),
+            "secondarypreferred" => new ReadPreference(ReadPreferenceMode.SecondaryPreferred, maxStaleness: staleness),
+            "secondary" => new ReadPreference(ReadPreferenceMode.Secondary, maxStaleness: staleness),
+            _ => ReadPreference.Primary
+        };
     }
 
     private IMongoClient CreateMongoClient() => new MongoClient(CreateClientSettings(optionsMonitor.CurrentValue));

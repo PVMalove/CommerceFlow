@@ -54,6 +54,8 @@ spec:
               value: {{ include "inventory.gcHeapHardLimitPercentHex" . | quote }}
             - name: Observability__ShutdownTimeoutSeconds
               value: {{ .Values.global.shutdownTimeoutSeconds | quote }}
+            - name: Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command
+              value: "Warning"
             {{- if .Values.observability.otlpEndpoint }}
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: {{ .Values.observability.otlpEndpoint | quote }}

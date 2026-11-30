@@ -17,5 +17,6 @@ internal sealed class InventoryRowConfiguration : IEntityTypeConfiguration<Inven
         builder.Property(row => row.ProductId).HasColumnName("product_id").ValueGeneratedNever();
         builder.Property(row => row.Quantity).HasColumnName("quantity");
         builder.Property(row => row.Reserved).HasColumnName("reserved");
+        builder.Property(row => row.Version).HasColumnName("version").HasDefaultValue(1L);
     }
 }

@@ -111,6 +111,7 @@ public static class Inject
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
+        services.TryAddSingleton(TimeProvider.System);
         services.AddInventoryUseCases(options =>
             configuration.GetSection("Inventory:Reservation").Bind(options));
         services.AddInventoryReadQueries();

@@ -12,13 +12,15 @@ namespace ProductsFlow.Inventory.Domain.DomainEvents;
 /// <param name="OccurredOnUtc">Явное время возникновения события в UTC.</param>
 /// <param name="EventId">Идентификатор события (для детерминированных тестов может быть задан явно).</param>
 /// <param name="ReservedAfter">Текущий зарезервированный остаток после корректировки (чтобы проекция чтения не обнуляла резервы).</param>
+/// <param name="ProjectionVersion">Монотонная версия агрегата остатка для детерминированного порядка проекций (0 — не задана).</param>
 public sealed record InventoryAdjusted(
     Guid ProductId,
     int Delta,
     int QuantityAfter,
     DateTimeOffset OccurredOnUtc,
     Guid EventId,
-    int ReservedAfter = 0) : IDomainEvent
+    int ReservedAfter = 0,
+    long ProjectionVersion = 0) : IDomainEvent
 {
     /// <summary>
     /// Создаёт событие корректировки с автоматической генерацией <see cref="EventId"/>, явной меткой времени и текущим резервом.
@@ -81,14 +83,35 @@ public sealed record InventoryAdjusted(
     public Guid AggregateId => ProductId;
 
     /// <summary>
+    /// Возвращает копию события с присвоенной монотонной версией агрегата из PostgreSQL.
+    /// </summary>
+    /// <param name="projectionVersion">Монотонная версия строки остатка (<c>&gt; 0</c>).</param>
+    /// <returns>Событие с установленным <see cref="ProjectionVersion"/>.</returns>
+    public InventoryAdjusted WithProjectionVersion(long projectionVersion)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(projectionVersion);
+        return this with { ProjectionVersion = projectionVersion };
+    }
+
+    /// <summary>
     /// Возвращает полезную нагрузку события в формате межсервисного контракта.
     /// </summary>
     /// <returns>Набор полей межсервисного контракта события.</returns>
-    public IReadOnlyDictionary<string, object?> ToPayload() => new Dictionary<string, object?>
+    public IReadOnlyDictionary<string, object?> ToPayload()
     {
-        ["product_id"] = ProductId.ToString("D"),
-        ["delta"] = Delta,
-        ["quantity_after"] = QuantityAfter,
-        ["reserved_after"] = ReservedAfter
-    };
+        var payload = new Dictionary<string, object?>
+        {
+            ["product_id"] = ProductId.ToString("D"),
+            ["delta"] = Delta,
+            ["quantity_after"] = QuantityAfter,
+            ["reserved_after"] = ReservedAfter
+        };
+
+        if (ProjectionVersion > 0)
+        {
+            payload["projection_version"] = ProjectionVersion;
+        }
+
+        return payload;
+    }
 }

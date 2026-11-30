@@ -61,7 +61,7 @@ services/Inventory/
 # 0. Поднять локальный Apache Kafka (KRaft) + MongoDB 8.0
 docker compose -f backend/services/Inventory/docker-compose.inventory.yml up -d
 
-# 1. Применить миграции PostgreSQL (001_initial.sql, 002_partition_inventory.sql и inventory_inbox) и создать индексы MongoDB
+# 1. Применить миграции PostgreSQL (001_initial.sql, 002_partition_inventory.sql, 003_highload_versions_and_autovacuum.sql и inventory_inbox) и создать индексы MongoDB
 dotnet run --project backend/services/Inventory/src/Hosts/ProductsFlow.Inventory.Host.Migrator -- --migrate --bootstrap-readmodel
 
 # 2. Запустить HTTP API (:8080, /api/v1/inventory/*, /health/live, /health/ready, /metrics)
@@ -76,3 +76,12 @@ dotnet run --project backend/services/Inventory/src/Hosts/ProductsFlow.Inventory
 # 5. Запустить воркер проекций Apache Kafka -> MongoDB Read-Model
 dotnet run --project backend/services/Inventory/src/Hosts/ProductsFlow.Inventory.Host.ReadModelWorker
 ```
+
+---
+
+## 4. Нагрузочная готовность (`docs/architecture/inventory-highload-spec.md`)
+
+- **Закрыт разрыв проекции остатков и введены монотонные версии:** `inventory` и `reservations` ведут `version bigint`; `PostgresInventoryRepository` атомарно пишет полный снимок `(quantity, reserved, projection_version)` в `outbox_messages` на `CreateZero`, `Adjust`, `Reserve` и `Release`; `MongoInventoryReadModelStore` при `E11000` перечитывает версию и повторяет условный upsert, если входящая версия новее.
+- **Outbox, Kafka DLQ и PostgreSQL 18 autovacuum:** добавлены `InventoryOutboxMetrics`, частичная фиксация подтверждённого префикса пакета Outbox, разделение poison-pill (`InventoryInvalidPayloadException` → `.dlq.v1`) vs transient error в `InventoryKafkaEventProcessor`, обратимая миграция `003_highload_versions_and_autovacuum.sql` (`fillfactor=80` для `inventory_p0..p7`, per-table autovacuum, фильтрованные индексы retention) и `EF Core=Warning` в Helm/Compose.
+- **MongoDB durability/freshness, Saga-метрики и шардирование:** `writeConcern: majority` + `ReadPreference` с ограниченной устарелостью, заголовки `X-Inventory-Projection-Version` / `X-Inventory-Projection-Age-Ms` и опциональный `503` при нарушении бюджета свежести (`10s`), `InventorySagaMetrics` и детерминированный `InventoryShardRouter` с fencing старого writer и детекцией межшардовых заказов.
+- **Тесты и k6:** `50/50` юнит-тестов Inventory (включая `InventoryHighloadSpecTests`) и обновлённый [`backend/loadtests/k6/inventory.js`](../../loadtests/k6/inventory.js) с проверкой инварианта `0 <= reserved <= quantity`, профилем горячего SKU и контрольной когортой `404`.

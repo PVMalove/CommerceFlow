@@ -188,3 +188,8 @@ kubectl apply -f deploy/k8s/argocd/root-app-prod.yaml
    - Все 7 изолированных PostgreSQL 18 контейнеров (`pf-*-db`) в статусе `healthy`;
    - Сквозной запрос `Storefront → Catalog (gRPC)` `GET http://127.0.0.1:8080/api/ios/v1/catalog/products?limit=5` → `HTTP 200`;
    - Grafana (`:3000`) и Prometheus (`:9090`) отвечают `HTTP 200`, все **19/19** `.NET 10` хостов передают OTel-метрики в Prometheus через `pf-otel-collector`.
+4. **Визуальный Jenkins (`productsflow-ci` / `pf-jenkins`, `http://localhost:8092/`):**
+   - Установлены плагины `pipeline-graph-view`, `pipeline-stage-view`, `ansicolor`, `antisamy-markup-formatter` и `simple-theme-plugin`; через JCasC подключена компактная тема [`deploy/jenkins/theme/productsflow-theme.css`](jenkins/theme/productsflow-theme.css) (уменьшение 48px-иконок summary до 20px, оформление карточек и графа этапов).
+   - Добавлен отдельный пошаговый пайплайн [`productsFlow/platform/k6-loadtest`](jenkins/pipelines/Jenkinsfile.k6-loadtest) (4 этапа: Preflight → Warmup → k6 → SLO Report с встроенным HTML KPI/Checks/Thresholds/Latency дашбордом через [`render-k6-card.jq`](jenkins/theme/render-k6-card.jq), автонормализацией `K6_DURATION` и ссылками на Grafana).
+   - Лимит памяти контейнера `pf-jenkins` увеличен до **16 ГБ** (`16G`, JVM `-Xms512m -Xmx14g -XX:+UseG1GC`).
+   - Контрольный прогон `#7` (`catalog.js`, `4 VUs × 5s`) завершён `SUCCESS` (`7/7` зелёных `PASS`, артефакт `k6-summary-7.json`).

@@ -1,0 +1,793 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>TechCertify.pro: Карта тем, кейсы и адаптивный тренажёр — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="techcertify-interview">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">46 · TechCertify.pro</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Глава 46 · Подготовка к сертификации на app.techcertify.pro · Middle++ / Senior Backend</div>
+          <h1>TechCertify.pro: карта тем, боевые кейсы и тренажёр адаптивного интервью</h1>
+          <p class="hero-lead">
+            Специализированный раздел под формат адаптивного ИИ-интервью и технической аттестации на
+            <a href="https://app.techcertify.pro/" target="_blank" rel="noopener">app.techcertify.pro</a>.
+            Все кейсы, Failure Modes и цепочки уточняющих вопросов привязаны к реальному коду <strong>ProductsFlow</strong>
+            — без выдуманных абстракций, с точными файлами, компромиссами и слабыми местами под нагрузкой.
+          </p>
+          <div class="hero-actions">
+            <button type="button" class="btn btn-primary" id="qaRandomBtn">Случайная цепочка</button>
+            <button type="button" class="btn" onclick="window.print()">Печать / PDF</button>
+            <a class="btn" href="interview-simulator.html">Симулятор 45 мин</a>
+            <a class="btn" href="interview-cheatsheet.html">Шпаргалка 30 мин</a>
+            <a class="btn" href="livecoding-sql-csharp.html">SQL + C# лайвкодинг</a>
+          </div>
+          <div class="toc">
+            <a href="#tactics">1. Тактика TechCertify</a>
+            <a href="#topics-map">2. Карта тем (6 модулей)</a>
+            <a href="#project-map">3. Карта проекта</a>
+            <a href="#real-cases">4. 4 боевых кейса</a>
+            <a href="#adaptive-drills">5. 10 адаптивных цепочек</a>
+            <a href="#pre-flight">6. Чеклист перед стартом</a>
+          </div>
+        </section>
+
+        <!-- ==================== SECTION 1: TACTICS ==================== -->
+        <h2 id="tactics">1. Как проходить адаптивное интервью на TechCertify.pro увереннее</h2>
+        <p>
+          Адаптивный интервьюер на <strong>TechCertify</strong> строит каждый следующий вопрос от терминов и решений,
+          которые вы сами назвали в предыдущем ответе. Если упомянули Kafka, Outbox, Redis, Single-Flight, Circuit Breaker
+          или индексы — будьте готовы в течение 15 секунд разобрать отказ любого узла в этой цепочке.
+        </p>
+
+        <div class="grid-2">
+          <div class="card">
+            <span class="pill pill-blue">Правило 1 · До старта</span>
+            <h3>Собери карту 4 реальных кейсов</h3>
+            <p>
+              Держи в голове структуру <strong>Симптом → Причина → Действие → Компромисс / Отказ узла</strong>.
+              Интервьюер мгновенно отличает пересказ учебника от практики по тому, называете ли вы побочный эффект
+              своего решения и что сломается при отказе одного звена.
+            </p>
+          </div>
+          <div class="card">
+            <span class="pill pill-cyan">Правило 2 · Тайминг и паузы</span>
+            <h3>Не заполняй паузы водой</h3>
+            <p>
+              Между вопросами на платформе бывают задержки в несколько секунд. Спокойно выдержите паузу и ответьте
+              структурно на 60–90 секунд, вместо монолога на 3 минуты с лишними словами: каждое лишнее упоминание
+              технологии — новый крючок для углубляющего follow-up.
+            </p>
+          </div>
+          <div class="card">
+            <span class="pill pill-green">Правило 3 · Формула ответа</span>
+            <h3>Отвечай «слоями»: Суть → Детали → Ограничения</h3>
+            <p>
+              <strong>Слой 1 (2–3 предложения):</strong> прямой ответ на вопрос.<br />
+              <strong>Слой 2 (30–40 сек):</strong> механика под капотом (блокировки, память, сеть, конкретное узкое место).<br />
+              <strong>Слой 3 (15–20 сек):</strong> edge cases, компромиссы и условия, при которых решение перестаёт работать.
+            </p>
+          </div>
+          <div class="card">
+            <span class="pill pill-purple">Правило 4 · Честность</span>
+            <h3>Фиксируй границы знания, но показывай ход мысли</h3>
+            <p>
+              Не угадывайте наугад. Скажите прямо: <em>«Точный дефолт параметра X в этой версии не помню наизусть,
+              проверю в конфиге/документации, но принцип диагностики такой: ...»</em>. Отчёт TechCertify оценивает
+              реальную инженерную зрелость и ход рассуждений, а не «угадайку».
+            </p>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Сигнал интервьюера</th>
+                <th>Ответ уровня Middle (потолок)</th>
+                <th>Ответ уровня Middle++ / Senior (цель TechCertify)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>«У тебя Outbox — а если брокер ляжет?»</td>
+                <td>«События полежат в таблице и потом отправятся».</td>
+                <td>Разделяю Leased Outbox (<code>SqlServerOutboxTransactionFactory</code>, <code>IdentityLeasedOutbox</code>) и Transactional Outbox (<code>OrderOutboxWorker</code>, <code>SupportDomainOutboxWorker</code>): во втором случае открытая PG-транзакция держится на сетевом I/O, замораживая <code>xmin</code> и <code>autovacuum</code>; плюс нужен retention pruning и идемпотентный Inbox на стороне консьюмера.</td>
+              </tr>
+              <tr>
+                <td>«Зачем Redis перед Catalog?»</td>
+                <td>«Чтобы снизить нагрузку на базу и ускорить ответы».</td>
+                <td>Снижаем чтение горячих карточек/первой страницы поиска (TTL 30s/10s + jitter), но главная проблема — <em>cache stampede</em> и <em>отказ Redis</em>: делаем fail-open на публичном контуре, Single-Flight + Redis lease fencing token, а для Web-сессий наоборот fail-closed (503) с полной изоляцией iOS Bearer-канала.</td>
+              </tr>
+              <tr>
+                <td>«Как защищаете Checkout от дублей?»</td>
+                <td>«Добавили <code>Idempotency-Key</code> и транзакцию».</td>
+                <td>3-фазный Checkout (котировки Catalog вне транзакции БД), проверка <code>cart_version</code> + HMAC-SHA256 отпечаток (7d replay), общая физическая транзакция <code>OrderDbContext</code> + <code>OrderSagaDbContext</code>. И честно называю узкое место: порядок проверки idempotency <em>до</em> <code>FOR UPDATE</code> на корзине даёт 409 при параллельном реплее двух одинаковых запросов.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- ==================== SECTION 2: TOPICS MAP ==================== -->
+        <h2 id="topics-map">2. Тематическая карта экзамена TechCertify.pro (6 модулей)</h2>
+        <p>
+          Отмечайте закрытые темы — прогресс сохраняется в <code>localStorage</code> и экспортируется вместе со всеми главами справочника.
+        </p>
+
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+            <strong id="planProgressText" class="tabular">Выполнено 0 шагов (0%)</strong>
+            <button type="button" class="btn" id="planResetBtn">Сбросить чеклист</button>
+          </div>
+          <div class="progress-bar-track" style="margin-top:10px;">
+            <div class="progress-bar-fill" id="planProgressFill" style="width:0%"></div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <span class="pill pill-blue">Модуль 1 · Architecture &amp; System Design</span>
+            <h3>Highload 10k RPS, p99 &lt; 200ms, CQRS, Saga</h3>
+            <p class="muted">Разделение read/write путей, Bulkhead-хосты, деградация под нагрузкой, capacity estimation.</p>
+            <label class="checklist-item" data-check-id="tc-arch-1"><input type="checkbox" /><span>3-зонная Clean Architecture, Bulkhead-хосты (API / Workers / Migrator) и Database-per-Service — <a href="architecture.html">Глава 14</a></span></label>
+            <label class="checklist-item" data-check-id="tc-arch-2"><input type="checkbox" /><span>CQRS без MediatR (Scrutor-декораторы) и Event Sourcing в <code>Catalog</code> (плюсы, отсутствие снапшотов) — <a href="ddd-cqrs-es.html">Глава 16</a></span></label>
+            <label class="checklist-item" data-check-id="tc-arch-3"><input type="checkbox" /><span>Распределённые системы: Raft, Split-Brain, Fencing Tokens, Clock Skew NTP — <a href="distributed-systems-ddia.html">Глава 17</a></span></label>
+            <label class="checklist-item" data-check-id="tc-arch-4"><input type="checkbox" /><span>Capacity Estimation: закон Литтла, Tail Latency P99, пулы БД и партиции Kafka — <a href="sd-calculator.html">Калькулятор SD</a> · <a href="interview-system-design.html">Глава 32</a></span></label>
+          </div>
+
+          <div class="card">
+            <span class="pill pill-green">Модуль 2 · Databases &amp; Performance</span>
+            <h3>PostgreSQL, MS SQL, MongoDB, Индексы и Блокировки</h3>
+            <p class="muted">N+1, уровни изоляции, MVCC/autovacuum, блокировки строк, read-реплики и шардирование.</p>
+            <label class="checklist-item" data-check-id="tc-db-1"><input type="checkbox" /><span>PostgreSQL 18: MVCC (<code>xmin</code>/<code>xmax</code>), <code>FOR UPDATE SKIP LOCKED</code>, autovacuum bloat, Read-Replica lag — <a href="databases-sql.html">Глава 09</a></span></label>
+            <label class="checklist-item" data-check-id="tc-db-2"><input type="checkbox" /><span>MS SQL Server 2022: RCSI, <code>WITH (UPDLOCK, ROWLOCK, READPAST)</code>, коды <code>2601/2627/1205</code>, Event Store — <a href="mssql-deep-dive.html">Глава 10</a></span></label>
+            <label class="checklist-item" data-check-id="tc-db-3"><input type="checkbox" /><span>MongoDB &amp; OpenSearch: WiredTiger, atomic watermark-upsert (код <code>11000</code>), <code>search_after</code>, alias swap — <a href="mongodb-deep-dive.html">Глава 11</a> · <a href="nosql-search-storage.html">Глава 13</a></span></label>
+            <label class="checklist-item" data-check-id="tc-db-4"><input type="checkbox" /><span>Шардирование, партиционирование и борьба с N+1 (пример <code>CatalogQuoteGrpcService</code>) — <a href="database-sharding.html">Глава 42</a></span></label>
+          </div>
+
+          <div class="card">
+            <span class="pill pill-purple">Модуль 3 · Core Stack .NET 10 &amp; Concurrency</span>
+            <h3>CLR, GC в K8s, async/await, DI и Lock-Free</h3>
+            <p class="muted">Память и GC под cgroups v2, ThreadPool starvation, синхронизация потоков, ASP.NET Core pipeline.</p>
+            <label class="checklist-item" data-check-id="tc-dotnet-1"><input type="checkbox" /><span>Server GC + DATAS + <code>GCHeapHardLimitPercent=0x4B</code> (hex!), LOH &ge; 85KB, <code>TimeProvider</code> — <a href="dotnet-runtime-async.html">Глава 03</a></span></label>
+            <label class="checklist-item" data-check-id="tc-dotnet-2"><input type="checkbox" /><span>Многопоточность: C# 13 <code>Lock</code>, <code>SemaphoreSlim</code>, <code>ConcurrentDictionary</code> + <code>Lazy</code> Single-Flight, <code>Channels</code> — <a href="concurrency-multithreading-dotnet.html">Глава 04</a></span></label>
+            <label class="checklist-item" data-check-id="tc-dotnet-3"><input type="checkbox" /><span>ASP.NET Core 10: DI scopes (Captive Dependency, transient state bug), <code>ForwardedHeaders</code> до Rate Limiter — <a href="aspnet-di-middleware.html">Глава 06</a></span></label>
+            <label class="checklist-item" data-check-id="tc-dotnet-4"><input type="checkbox" /><span>Диагностика продакшена: <code>dotnet-counters</code>, <code>dotnet-gcdump</code>, <code>dotnet-dump</code>, OOM Exit 137 vs CPU throttling — <a href="profiling-diagnostics.html">Глава 07</a> · <a href="linux-os-internals.html">Глава 08</a></span></label>
+          </div>
+
+          <div class="card">
+            <span class="pill pill-amber">Модуль 4 · Messaging, Caching &amp; Resilience</span>
+            <h3>Outbox/Inbox, Kafka, RabbitMQ, MassTransit, Redis</h3>
+            <p class="muted">Гарантии доставки, дедупликация, компенсации Saga, cache stampede, circuit breaker и retry budget.</p>
+            <label class="checklist-item" data-check-id="tc-msg-1"><input type="checkbox" /><span>Dual-Write, Leased vs Transactional Outbox, Inbox, retention pruning — <a href="messaging-sagas.html">Глава 18</a> · <a href="storage-resilience.html">Глава 43</a></span></label>
+            <label class="checklist-item" data-check-id="tc-msg-2"><input type="checkbox" /><span>Kafka (<code>acks=all</code>, <code>EnableIdempotence</code>, ручной commit, DLT) vs RabbitMQ (Publisher Confirms, <code>prefetch</code>, DLQ) — <a href="kafka-deep-dive.html">Глава 19</a> · <a href="rabbitmq-deep-dive.html">Глава 20</a></span></label>
+            <label class="checklist-item" data-check-id="tc-msg-3"><input type="checkbox" /><span>MassTransit Saga: <code>OrderSagaStateMachine</code>, Pivot <code>AwaitingCapture</code>, <code>CompensationVersion</code>, persisted timeouts — <a href="masstransit-deep-dive.html">Глава 21</a> · <a href="saga-visualizer.html">Визуализатор</a></span></label>
+            <label class="checklist-item" data-check-id="tc-msg-4"><input type="checkbox" /><span>Redis 8.2 (fail-open vs fail-closed, eviction), Circuit Breaker, 5% Retry Budget, Bulkhead — <a href="redis-deep-dive.html">Глава 12</a> · <a href="highload-p0-p4.html">Глава 27</a></span></label>
+          </div>
+
+          <div class="card">
+            <span class="pill pill-cyan">Модуль 5 · Security, gRPC, Observability &amp; Ops</span>
+            <h3>Zero-Trust BFF, OIDC/PKCE, gRPC, OTel, K8s</h3>
+            <p class="muted">Границы безопасности, протоколы, сквозная трассировка, SLO и развёртывание.</p>
+            <label class="checklist-item" data-check-id="tc-sec-1"><input type="checkbox" /><span>Storefront BFF: Web OIDC PKCE + AES-256-GCM cookie + CSRF vs iOS Bearer JWT + RFC 8693 Token Exchange V2 — <a href="storefront-auth.html">Глава 26</a> · <a href="security-auth-cryptography.html">Глава 25</a></span></label>
+            <label class="checklist-item" data-check-id="tc-sec-2"><input type="checkbox" /><span>gRPC поверх HTTP/2 (h2c), Deadlines, <code>google.rpc.Status</code> allowlist, контракты и backward compatibility — <a href="networking-protocols-grpc.html">Глава 23</a> · <a href="api-design-contracts.html">Глава 24</a></span></label>
+            <label class="checklist-item" data-check-id="tc-sec-3"><input type="checkbox" /><span>OpenTelemetry (LGTM: Collector → Tempo/Loki/Prometheus/Grafana), W3C <code>traceparent</code> через Outbox, RED/USE — <a href="observability-devops.html">Глава 28</a></span></label>
+            <label class="checklist-item" data-check-id="tc-sec-4"><input type="checkbox" /><span>Kubernetes &amp; CI/CD: HPA/PDB, graceful shutdown, <code>/health/live</code> vs <code>/health/ready</code>, Testcontainers — <a href="cicd-k8s-gitops.html">Глава 29</a> · <a href="testing-practice.html">Глава 30</a></span></label>
+          </div>
+
+          <div class="card">
+            <span class="pill pill-red">Модуль 6 · Troubleshooting, Live-Coding &amp; Algorithms</span>
+            <h3>Разбор инцидентов, SQL/C# задачи и Code Review</h3>
+            <p class="muted">Поиск багов в коде, разбор OOM/CPU/латентности, практические алгоритмы и SQL-запросы.</p>
+            <label class="checklist-item" data-check-id="tc-code-1"><input type="checkbox" /><span>Нагрузочный разбор k6 (<code>reports/k6-summary-9.json</code>): 429-шторм, 68.5s tail latency, открытая модель — <a href="k6-load-testing.html">Глава 44</a></span></label>
+            <label class="checklist-item" data-check-id="tc-code-2"><input type="checkbox" /><span>Code Review (6 задач) и 5 сценариев продакшен-инцидентов «Прод горит» — <a href="interview-livecoding.html">Глава 34</a></span></label>
+            <label class="checklist-item" data-check-id="tc-code-3"><input type="checkbox" /><span>Live-coding: 10 SQL-задач (оконные функции, SKIP LOCKED, Keyset) + 8 системных C#-задач — <a href="livecoding-sql-csharp.html">Глава 35</a></span></label>
+            <label class="checklist-item" data-check-id="tc-code-4"><input type="checkbox" /><span>10 прикладных алгоритмов Backend на C# 13 (LRU Cache, Sliding Window, PriorityQueue, TopoSort) — <a href="algorithms-backend-csharp.html">Глава 36</a></span></label>
+          </div>
+        </div>
+
+        <!-- ==================== SECTION 3: PROJECT MAP ==================== -->
+        <h2 id="project-map">3. Шпаргалка «Карта проекта ProductsFlow» (строго по коду)</h2>
+
+        <div class="theory-box">
+          <h4>Elevator Pitch (30 секунд — проговорить вслух)</h4>
+          <p>
+            «<strong>ProductsFlow</strong> — микросервисная e-commerce платформа на <strong>.NET 10 LTS</strong> (6 активных сервисов —
+            <code>Storefront</code>, <code>Catalog</code>, <code>Order</code>, <code>Inventory</code>, <code>Identity</code>, <code>Support</code> — плюс
+            <code>Payment</code> в виде доменного скелета на паузе, 12 общих библиотек в <code>backend/libs</code> и 443 xUnit-теста в 17 тестовых проектах).
+            Внешний трафик Web и iOS изолирован на периметре <code>Storefront BFF</code>; внутри — <strong>gRPC h2c</strong> с узкими аудиториями через
+            Keycloak Token Exchange V2 и асинхронный обмен через <strong>Transactional Outbox/Inbox</strong> поверх RabbitMQ и Kafka.
+            Архитектура — 3-зонная Clean Architecture с Bulkhead-разделением хостов (API / Workers / Migrator) и Polyglot Persistence
+            (PostgreSQL 18, MS SQL 2022 для Event Sourcing каталога, MongoDB для read-модели склада, OpenSearch, Redis 8.2, MinIO S3),
+            выбранная ради изоляции отказов, независимого масштабирования и проверяемых гарантий консистентности.»
+          </p>
+        </div>
+
+        <h3>Топ-5 инженерных решений в коде (файл → проблема → trade-offs)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Решение и точный файл</th>
+                <th>Какую проблему решает</th>
+                <th>Компромиссы (Trade-offs)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>1. 3-фазный Checkout v2 + общая физическая транзакция Outbox</strong><br /><code>Order/Application/Checkout/CheckoutCommandHandler.cs</code><br /><code>Order/Infrastructure/Checkout/MassTransitCheckoutTransaction.cs</code></td>
+                <td>Убирает сетевой вызов цен в <code>Catalog</code> из транзакции PostgreSQL (не держит соединения пула и блокировки строк), атомарно фиксирует <code>Order</code> + <code>Cart</code> + <code>IdempotencyKeys</code> + <code>StartOrderSaga</code> (MassTransit Bus Outbox) в одной транзакции.</td>
+                <td>Повышается риск <code>409 CartVersionConflict</code> / <code>CheckoutTotalChanged</code> при конкурентном изменении корзины или цены; из-за проверки idempotency <em>до</em> <code>FOR UPDATE</code> на корзине в Strict V2 два параллельных одинаковых POST дают 409 второму вместо 200 Replay.</td>
+              </tr>
+              <tr>
+                <td><strong>2. Leased Outbox с <code>UPDLOCK, READPAST</code> / <code>SKIP LOCKED</code> и partial flush</strong><br /><code>Persistence.SqlServer/Outbox/SqlServerOutboxTransactionFactory.cs</code><br /><code>Identity/Infrastructure/Outbox/IdentityLeasedOutbox.cs</code><br /><code>Kernel.Platform/Outbox/OutboxPublisher.cs</code></td>
+                <td>Освобождает транзакцию БД <em>до</em> сетевой публикации в RabbitMQ, допускает параллельных воркеров без блокировок друг друга, при SIGTERM/обрыве брокера фиксирует подтверждённый префикс.</td>
+                <td>Доставка строго <em>at-least-once</em> (при истечении <code>lease_id</code> до <code>CompleteAsync</code> другой воркер опубликует дубль → обязателен Inbox); публикация внутри пакета последовательная (RTT-bound); <code>PostgresOutboxFactory</code> не реализует <code>ILeasedOutbox</code>, поэтому <code>Order</code>/<code>Inventory</code>/<code>Support</code> всё ещё держат открытую транзакцию БД.</td>
+              </tr>
+              <tr>
+                <td><strong>3. MassTransit Saga с Pivot-точкой <code>AwaitingCapture</code> и <code>CompensationVersion</code></strong><br /><code>Order/Sagas/OrderSagaStateMachine.cs</code><br /><code>Order/Sagas/Timeouts/OrderSagaTimeoutDispatcher.cs</code></td>
+                <td>Переживает поздние/переупорядоченные ответы (<code>Reserved</code>/<code>Authorized</code>/<code>Allocated</code> пришедшие уже в <code>Compensating</code>), не отменяет заказ после старта списания (<code>ReconcileCapture</code>), хранит таймеры в PostgreSQL с <code>SKIP LOCKED</code> и fencing по <code>TimeoutId</code>.</td>
+                <td>Реализация <code>Payment</code> на паузе (только <code>MockPspAdapter</code>), нет лимита итераций <code>TimedOut</code> в <code>AwaitingCapture</code>/<code>Compensating</code>, а консьюмер <code>OrderSagaFinished</code> обратно в таблицу <code>orders</code> ещё не дописан.</td>
+              </tr>
+              <tr>
+                <td><strong>4. Изоляция каналов Storefront BFF + 5% Retry Budget + Route Bulkhead</strong><br /><code>Storefront/Infrastructure/Auth/BffChannelAuthenticator.cs</code><br /><code>Storefront/Infrastructure/Resilience/BffGrpcCallExecutor.cs</code><br /><code>Storefront/Infrastructure/Resilience/BffRetryBudget.cs</code></td>
+                <td>Сбой Redis отключает только Web-сессии (503 fail-closed), публичная витрина деградирует fail-open, iOS Bearer вообще не зависит от Redis; ретраи разрешены только для идемпотентных gRPC-чтений и ограничены 5% окном против Retry Storm.</td>
+                <td><code>BffRetryBudget</code> хранит все таймстемпы 10с окна в <code>Queue&lt;long&gt;</code> под одним <code>lock</code> (contention на 10k RPS); в Single-Flight кэша и Token Exchange прокидывается <code>CancellationToken</code> первого клиента (каскадная отмена ожидающих).</td>
+              </tr>
+              <tr>
+                <td><strong>5. Event Sourcing в Catalog (MS SQL) + Polyglot проекции (PG Shards + OpenSearch) + Owner Barrier</strong><br /><code>Persistence.SqlServer/EventSourcing/SqlServerEventStore.cs</code><br /><code>Catalog/ReadModel.Postgres/CatalogReadModelShardRouter.cs</code><br /><code>Identity/Domain/Users/User.cs</code></td>
+                <td>Полный аудит версий карточек, строгий порядок блокировок (<code>dbo.products</code> → <code>dbo.event_streams</code>), чтение с реплик с контролем replication lag, двухфазный барьер деактивации владельца с HMAC-подтверждением от Catalog.</td>
+                <td>Нет снапшотов (каждая запись перечитывает всю историю потока с версии 1); <code>CatalogReadModelWorker</code> слушает <code>inventory.*.v1</code> / <code>order.completed.v1</code> в RabbitMQ, тогда как Order и Inventory шлют их в Kafka (разрыв интеграции).</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Сценарии отказов (Failure Modes — что сломается первым по факту)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Сбой</th>
+                <th>Что происходит в текущем коде</th>
+                <th>Реальная точка деградации</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Падает PostgreSQL</strong></td>
+                <td><code>/health/ready</code> падает у доменных API; write-операции возвращают 5xx; <code>Storefront</code> отдаёт закэшированную витрину (до 30s TTL) и деградирует детали корзины.</td>
+                <td>7 инстансов PG в Compose имеют <code>max_connections=100</code>, при этом <code>SupportInfrastructure</code> задаёт <code>MaxPoolSize=100</code> (а <code>Support.Host.Api</code> создаёт 2 пула) → мгновенное исчерпание соединений при масштабировании.</td>
+              </tr>
+              <tr>
+                <td><strong>Падает Redis</strong></td>
+                <td><strong>Web-канал</strong> → <code>503</code> (fail-closed, сессии в Redis AES-GCM); <strong>публичный каталог</strong> → fail-open в gRPC (<code>RedisBffPublicCache</code>); <strong>iOS-канал</strong> → работает штатно (<code>/health/ready</code> возвращает 200 <code>degraded</code>).</td>
+                <td>Пропадает распределённый lease в Catalog-кэше — локальный Single-Flight защищает только в пределах одного пода, нагрузка на PostgreSQL/OpenSearch умножается на число реплик.</td>
+              </tr>
+              <tr>
+                <td><strong>Падает Kafka / RabbitMQ</strong></td>
+                <td>Заказы и доменные записи продолжают коммититься в БД и копиться в <code>outbox_messages</code>; саги и проекции (MongoDB, OpenSearch, PG-карточки) отстают.</td>
+                <td>В <code>OrderOutboxWorker</code>, <code>InventoryOutboxWorkerService</code> и <code>SupportDomainOutboxWorker</code> (non-leased) открытая транзакция PG висит на таймаутах брокера → заморозка <code>xmin</code>, рост dead tuples и исчерпание пула БД; в <code>OrderOutboxWorker</code> падение на 50-м сообщении откатывает 49 уже опубликованных.</td>
+              </tr>
+              <tr>
+                <td><strong>Тормозит или падает внешний сервис (Keycloak / Catalog / Whisper)</strong></td>
+                <td>Срабатывают таймауты (220–750ms gRPC, 5s Keycloak) и <code>ProductsFlowCircuitBreaker</code> (5 сбоев → Open 15s).</td>
+                <td><strong>Критичный баг в <code>ProductsFlowCircuitBreaker</code> + <code>ProductsFlowHttpResilienceHandler</code>:</strong> если единственная проба в <code>HalfOpen</code> отменена по <code>CancellationToken</code> клиента, флаг <code>halfOpenProbeInFlight</code> никогда не сбрасывается → CB залипает навсегда до рестарта пода! У Whisper глобальный <code>asyncio.Lock</code> + запуск нового процесса Python на каждый файл → <code>503 worker_busy</code> уже на 2-м запросе.</td>
+              </tr>
+              <tr>
+                <td><strong>Рост RPS &times;10</strong></td>
+                <td>Сначала срабатывает in-memory FixedWindow Rate Limiter (<code>600 req/min/IP</code> = 10 req/s) и Bulkhead-семафоры (<code>Catalog:256</code>, <code>Checkout:64</code>).</td>
+                <td>Подтверждено в <code>reports/k6-summary-9.json</code> (100 VUs): <strong>97.85% отказов</strong>, max latency <strong>68.5s</strong>. Дальше упрёмся в N+1 батч-котировок (<code>CatalogQuoteGrpcService</code> делает до 100 транзакций SQL Server), отсутствие снапшотов ES, <code>prefetch=1</code> в RabbitMQ, синхронный per-message Kafka <code>Commit()</code> и единый <code>lock</code> в <code>BffRetryBudget</code>.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Что бы я улучшил (честный ответ на вопрос про техдолг)</h3>
+        <div class="grid-2">
+          <div class="card">
+            <span class="pill pill-red">P0 · Надёжность и контракты</span>
+            <h3>1. Починить <code>HalfOpen</code> deadlock CB, Single-Flight CT и wiring</h3>
+            <p>
+              Добавить <code>try/finally</code> сброс <code>halfOpenProbeInFlight</code> (и монотонные тики <code>TimeProvider.GetTimestamp()</code>) в
+              <code>ProductsFlowCircuitBreaker</code>; отвязать общий <code>Lazy&lt;Task&gt;</code> в Single-Flight от <code>CancellationToken</code> первого вызывающего
+              через <code>.WaitAsync(callerToken)</code>; дорегистрировать <code>OrderSagaDbContext</code>/MassTransit в <code>Order.Host.Api</code>,
+              починить <code>Identity__BaseAddress</code> в Compose (<code>http://identity-api:8080</code>) и перевести <code>CatalogReadModelWorker</code> на Kafka-бридж.
+            </p>
+          </div>
+          <div class="card">
+            <span class="pill pill-amber">P1 · БД и Outbox под нагрузкой</span>
+            <h3>2. Унифицировать <code>ILeasedOutbox</code> для PostgreSQL и убрать N+1</h3>
+            <p>
+              Реализовать <code>ILeasedOutbox</code> в <code>PostgresOutboxFactory</code> (по образцу <code>IdentityLeasedOutbox</code> с <code>jsonb_to_recordset</code>),
+              чтобы <code>Order</code>, <code>Inventory</code> и <code>Support</code> не держали PG-транзакции на сетевом I/O и не делали N отдельных <code>UPDATE</code>.
+              В <code>CatalogQuoteGrpcService</code> заменить цикл из до 100 запросов одним батч-запросом, а в <code>CheckoutCommandHandler.HandleStrictV2Async</code>
+              перенести проверку idempotency <em>после</em> <code>GetLockedForUserAsync</code>.
+            </p>
+          </div>
+          <div class="card">
+            <span class="pill pill-blue">P2 · Масштабирование ES и воркеров</span>
+            <h3>3. Снапшоты Event Store, батч-коммиты Kafka и пул Whisper</h3>
+            <p>
+              Добавить периодические снапшоты (каждые 50–100 событий) в <code>SqlServerEventStore</code>/<code>PostgresEventStore</code>, чтобы убрать O(N) replay на каждую запись;
+              поднять <code>prefetch</code> в RabbitMQ (16–32) и перейти на батчевый commit offset в Kafka; в <code>Support.Whisper</code> держать прогретую модель в памяти воркера вместо <code>subprocess.run</code> на каждый файл.
+            </p>
+          </div>
+          <div class="card">
+            <span class="pill pill-purple">P3 · Production Readiness &amp; CI</span>
+            <h3>4. Реальный CI-гейт интеграции и k6 с write-сценариями</h3>
+            <p>
+              Убрать исключение <code>FullyQualifiedName!~IntegrationTests</code> из <code>Jenkinsfile</code>, добавить Testcontainers для Kafka/MongoDB/OpenSearch/MinIO,
+              настроить распределённый Rate Limiter в Redis (Sliding Window вместо in-memory Fixed Window) и прогнать k6 с пулом IP и реальными JWT для <code>cart_write</code> и <code>checkout</code> (сейчас в отчётах 0 write-запросов).
+            </p>
+          </div>
+        </div>
+
+        <!-- ==================== SECTION 4: 4 REAL CASES ==================== -->
+        <h2 id="real-cases">4. 4 боевых кейса ProductsFlow в формате TechCertify</h2>
+        <p>
+          Каждый кейс разложен по схеме, которую ждут на TechCertify: <strong>Симптом → Причина → Что сделано → Компромисс и отказ одного узла в цепочке</strong>.
+        </p>
+
+        <div class="tabs">
+          <div class="tab-list">
+            <button type="button" class="tab-btn active">Кейс 1: 3-фазный Checkout v2</button>
+            <button type="button" class="tab-btn">Кейс 2: Leased vs Tx Outbox</button>
+            <button type="button" class="tab-btn">Кейс 3: BFF Redis &amp; Single-Flight</button>
+            <button type="button" class="tab-btn">Кейс 4: k6 97.85% Fail &amp; CB Bug</button>
+          </div>
+
+          <div class="tab-panel active">
+            <div class="card">
+              <span class="pill pill-blue">Order · CheckoutCommandHandler.cs + MassTransitCheckoutTransaction.cs</span>
+              <h3>Вынос сетевых котировок из транзакции БД и защита от двойного списания</h3>
+              <ul>
+                <li><strong>Симптом / Проблема:</strong> При запросе авторитетных цен в <code>Catalog</code> внутри транзакции PostgreSQL блокировка строки корзины и соединение пула держались на всё время сетевого RTT (20–300ms), что при пиковом checkout быстро клало пул БД.</li>
+                <li><strong>Почему так произошло:</strong> Классическая попытка сделать «read cart → HTTP/gRPC Catalog → insert order + outbox» внутри одного <code>BeginTransactionAsync</code>.</li>
+                <li><strong>Что сделано:</strong> Внедрён <strong>3-фазный Checkout v2</strong>: Фаза 1 — короткое чтение корзины и проверка <code>Idempotency-Key</code> (HMAC-SHA256 отпечаток, 7d replay); Фаза 2 — батч-запрос цен в Catalog <em>вне</em> транзакции; Фаза 3 — короткая физическая транзакция, объединяющая <code>OrderDbContext</code> и <code>OrderSagaDbContext</code>, с <code>SELECT ... FOR UPDATE</code> на корзине, сверкой <code>cart_version</code> и записью <code>StartOrderSaga</code> в MassTransit Bus Outbox.</li>
+                <li><strong>Компромисс и отказ узла:</strong> Цена — возможен <code>409</code> при изменении корзины/цены между Фазой 1 и 3 (клиент переподтверждает котировку). <strong>Отказ узла:</strong> если упал <code>Catalog</code> — Фаза 2 падает до открытия write-транзакции (БД Order не страдает); если два идентичных POST пришли одновременно — в текущей версии <code>HandleStrictV2Async</code> проверяет idempotency <em>до</em> <code>FOR UPDATE</code>, и второй запрос получает <code>409 CartVersionConflict</code> вместо <code>200 Replayed</code> (нужно переставить проверку после лока, как в V1).</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="tab-panel">
+            <div class="card">
+              <span class="pill pill-green">Catalog &amp; Identity · SqlServerOutboxTransactionFactory.cs + OutboxPublisher.cs</span>
+              <h3>Отказ от удержания транзакции БД при публикации в брокер (Leased Outbox)</h3>
+              <ul>
+                <li><strong>Симптом / Проблема:</strong> Когда брокер тормозит или недоступен, воркеры с транзакционным outbox (<code>PostgresOutboxFactory</code>) держат открытую транзакцию БД с <code>FOR UPDATE SKIP LOCKED</code> на весь пакет (50–100 сообщений &times; 5s timeout), блокируя <code>autovacuum</code> и сжигая пул соединений.</li>
+                <li><strong>Почему так произошло:</strong> Паттерн «BEGIN → claim batch → publish over network → UPDATE → COMMIT» смешивает время жизни транзакции БД с сетевой латентностью брокера.</li>
+                <li><strong>Что сделано:</strong> В <code>Catalog</code> (<code>SqlServerOutboxTransactionFactory</code> с <code>UPDLOCK, READPAST, READCOMMITTEDLOCK</code> + <code>OPENJSON</code>) и <code>Identity</code> (<code>IdentityLeasedOutbox</code> с <code>SKIP LOCKED</code> + <code>jsonb_to_recordset</code>) реализован <code>ILeasedOutbox</code>: короткий захват выставляет <code>lease_id</code> и <code>next_attempt_at = lease_until</code>, публикация идёт без открытой транзакции, а при прерывании <code>OutboxPublisher</code> фиксирует уже подтверждённый префикс.</li>
+                <li><strong>Компромисс и отказ узла:</strong> Доставка становится строго <em>at-least-once</em> (если воркер завис дольше срока аренды после ACK от RabbitMQ, второй воркер переотправит событие → консьюмер обязан проверять Inbox). <strong>Честный долг:</strong> <code>OrderOutboxWorker</code>, <code>Inventory</code> и <code>Support</code> всё ещё используют <code>PostgresOutboxFactory</code> без lease — перенос их на <code>ILeasedOutbox</code> первый в очереди рефакторинга.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="tab-panel">
+            <div class="card">
+              <span class="pill pill-purple">Storefront BFF · BffChannelAuthenticator.cs + RedisBffPublicCache.cs + BffGrpcCallExecutor.cs</span>
+              <h3>Изоляция отказа Redis между Web, Public и iOS + защита от Retry Storm</h3>
+              <ul>
+                <li><strong>Симптом / Проблема:</strong> Общая зависимость BFF от Redis при его падении роняла бы весь периметр — включая мобильное приложение iOS и публичную витрину — а массовые ретраи при деградации апстрима вызывали бы Retry Storm.</li>
+                <li><strong>Почему так произошло:</strong> В классическом BFF healthcheck привязан ко всем зависимостям (Redis падает → K8s снимает поды с трафика), а ретраи без бюджета умножают нагрузку на уже упавший сервис.</li>
+                <li><strong>Что сделано:</strong> Разделили политику по каналам: Web-сессии (AES-256-GCM) работают <strong>fail-closed</strong> (503); публичный кэш каталога работает <strong>fail-open</strong> с Single-Flight; iOS Bearer JWT вообще не касается Redis, поэтому <code>/health/ready</code> возвращает 200 <code>degraded</code>. Для gRPC-чтений добавили per-upstream Circuit Breaker + скользящий <strong>5% Retry Budget</strong> (<code>BffRetryBudget</code>), а для мутаций авто-ретраи полностью запретили.</li>
+                <li><strong>Компромисс и отказ узла:</strong> При отказе Redis нагрузка публичных чтений идёт напрямую в <code>Catalog</code> (смягчается локальным Single-Flight и Bulkhead-семафором <code>Catalog: 256</code>). <strong>Найденный edge case:</strong> в <code>RedisBffPublicCache</code> и <code>KeycloakBffTokenExchangeClient</code> в общий <code>Lazy&lt;Task&gt;</code> передаётся <code>CancellationToken</code> первого запроса — его таймаут роняет всех ожидающих; решение — внутренний <code>CancellationTokenSource</code> + <code>.WaitAsync(callerToken)</code>.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="tab-panel">
+            <div class="card">
+              <span class="pill pill-red">Load &amp; Resilience · reports/k6-summary-9.json + ProductsFlowCircuitBreaker.cs</span>
+              <h3>Разбор провального k6-прогона (97.85% ошибок, 68.5s) и аудит Circuit Breaker</h3>
+              <ul>
+                <li><strong>Симптом / Проблема:</strong> Нагрузочный прогон Storefront на 100 VUs (<code>k6-summary-9.json</code>) показал 97.85% проваленных запросов (141,264 из 144,372) и максимальную задержку 68.5 секунд при медиане 2.5ms.</li>
+                <li><strong>Почему так произошло:</strong> Наложение двух факторов: (1) весь трафик шёл с одного IP генератора и мгновенно выбил глобальный per-IP лимит <code>600 req/min</code> (10 RPS) → <code>429</code> с присутствующим <code>X-Request-Id</code> (64,698 ответов от самого приложения); (2) при аудите слоя resilience обнаружился скрытый баг в <code>ProductsFlowCircuitBreaker</code> + <code>ProductsFlowHttpResilienceHandler</code>: отмена единственной <code>HalfOpen</code>-пробы по <code>CancellationToken</code> оставляет <code>halfOpenProbeInFlight = true</code> навсегда.</li>
+                <li><strong>Что сделано / план исправления:</strong> Для корректного k6-бенчмарка нужен пул <code>X-Forwarded-For</code> (с доверенной подсетью в <code>ForwardedHeaders</code>) + реальные токены для write-сценариев; в <code>ProductsFlowCircuitBreaker</code> — обязательный <code>ReleaseProbe()</code> в <code>finally</code>, перевод <code>openUntil</code> на монотонный <code>TimeProvider.GetTimestamp()</code> и вынесение Rate Limiter в Redis для multi-replica согласованности.</li>
+                <li><strong>Компромисс:</strong> Распределённый Redis Rate Limiter добавляет ~1ms RTT на запрос и требует политики fail-open при отказе Redis (либо гибрид: локальный token bucket + периодическая синхронизация).</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <!-- ==================== SECTION 5: ADAPTIVE DRILLS ==================== -->
+        <h2 id="adaptive-drills">5. Тренажёр адаптивных цепочек (10 глубоких вопросов по коду)</h2>
+        <p>
+          Тренируйтесь по правилам TechCertify: прочитайте вопрос, выдержите 2 секунды, проговорите ответ вслух <strong>слоями (Суть → Механика → Ограничения)</strong>,
+          затем раскройте карточку и проверьте себя на <strong>копающий Follow-up L2</strong>.
+        </p>
+
+        <div class="filter-bar" id="qa-bank">
+          <span class="filter-label">Модуль:</span>
+          <button type="button" class="filter-btn active" data-filter-cat="all">Все (10)</button>
+          <button type="button" class="filter-btn" data-filter-cat="arch">Architecture &amp; Saga (2)</button>
+          <button type="button" class="filter-btn" data-filter-cat="db">Databases &amp; Locks (2)</button>
+          <button type="button" class="filter-btn" data-filter-cat="dotnet">.NET 10 &amp; Resilience (2)</button>
+          <button type="button" class="filter-btn" data-filter-cat="messaging">Outbox &amp; Messaging (2)</button>
+          <button type="button" class="filter-btn" data-filter-cat="troubleshoot">Security &amp; Incidents (2)</button>
+        </div>
+
+        <div class="filter-bar">
+          <span class="filter-label">Уровень:</span>
+          <button type="button" class="filter-btn active" data-filter-lvl="all">Любой</button>
+          <button type="button" class="filter-btn" data-filter-lvl="middle">Middle+</button>
+          <button type="button" class="filter-btn" data-filter-lvl="senior">Senior</button>
+          <button type="button" class="filter-btn" data-filter-lvl="staff">Staff</button>
+          <button type="button" class="filter-btn" id="filterUnmastered">Только невыученные</button>
+          <input type="search" id="qaFilterSearch" class="search-input ml-auto" placeholder="Поиск по цепочкам..." aria-label="Поиск по цепочкам" />
+        </div>
+
+        <div class="qa-stats-bar">
+          <div id="qaStatsText">Загрузка...</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn" id="qaExpandAll">Раскрыть все</button>
+            <button type="button" class="btn" id="qaCollapseAll">Скрыть все</button>
+          </div>
+        </div>
+
+        <!-- Drill 1 -->
+        <details class="qa-card" data-qa-id="tc-1" data-cat="dotnet" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-purple">.NET 10 &amp; Resilience</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">1. В <code>ProductsFlowCircuitBreaker</code> используется <code>HalfOpen</code> с одним пробным запросом. Что произойдёт, если клиент отменит этот запрос по <code>CancellationToken</code>?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями (Суть → Механика → Ограничения)</span>
+              <p><strong>Суть:</strong> Цепь навсегда застрянет в <code>HalfOpen</code> с флагом <code>halfOpenProbeInFlight = true</code>, отклоняя 100% дальнейших запросов с 503 до рестарта процесса.</p>
+              <p><strong>Механика:</strong> <code>TryAcquire()</code> переводит <code>Open → HalfOpen</code> и взводит <code>halfOpenProbeInFlight = true</code>. В <code>ProductsFlowHttpResilienceHandler.SendAsync</code> блок <code>catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)</code> делает <code>throw</code> без вызова <code>RecordSuccess()</code> или <code>RecordFailure()</code>. Все следующие вызовы видят <code>halfOpenProbeInFlight == true</code> и немедленно возвращают <code>false</code>.</p>
+              <p><strong>Ограничения и фикс:</strong> Нужен явный <code>finally</code> (или <code>IDisposable</code>-токен пробы) с вызовом <code>ReleaseProbe()</code> при выходе без результата, плюс замена <code>clock.GetUtcNow()</code> на монотонные тики <code>clock.GetTimestamp()</code> для защиты от скачка NTP.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Реальный код в ProductsFlow</span>
+              <code>backend/libs/ProductsFlow.Kernel.Platform/Resilience/ProductsFlowCircuitBreaker.cs:99-112</code> и <code>ProductsFlowHttpResilienceHandler.cs:81-84</code>.
+            </div>
+            <div class="qa-box-trap">
+              <span class="qa-label qa-label-trap">Follow-up L2 от ИИ: «А нужно ли считать отмену клиента (<code>OperationCanceledException</code>) сбоем апстрима для Circuit Breaker?»</span>
+              Нет! Клиент может закрыть вкладку через 100ms — это не означает, что апстрим болен. Если засчитывать клиентские отмены как failure, при всплеске медленных клиентов CB ложно разомкнётся. Но флаг <code>halfOpenProbeInFlight</code> обязан быть освобождён, чтобы следующий запрос мог сделать пробу.
+            </div>
+            <div class="qa-box-red">
+              <span class="qa-label qa-label-red">Red Flag</span>
+              Ответить «просто вернётся обратно в Open через 15 секунд» — в текущем коде таймер <code>openUntilUtc</code> проверяется только в состоянии <code>Open</code>, а не в <code>HalfOpen</code>!
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <!-- Drill 2 -->
+        <details class="qa-card" data-qa-id="tc-2" data-cat="db" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-green">Databases &amp; Locks</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">2. В <code>CheckoutCommandHandler.HandleStrictV2Async</code> два одинаковых POST-запроса с одним <code>Idempotency-Key</code> приходят одновременно. Что получит второй запрос?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями (Суть → Механика → Ограничения)</span>
+              <p><strong>Суть:</strong> В текущей реализации второй запрос ошибочно получит <code>409 CartVersionConflict</code> (или <code>LineLocked</code>) вместо идемпотентного <code>200 Replayed: true</code>.</p>
+              <p><strong>Механика:</strong> В Фазе 3 оба потока проходят <code>TryResolveStrictIdempotencyAsync</code> <em>до</em> захвата <code>FOR UPDATE</code> на корзине и оба видят <code>null</code> (под <code>READ COMMITTED</code> незафиксированный insert первого не виден). Первый захватывает <code>GetLockedForUserAsync</code>, лочит корзину (меняя <code>Version</code>/<code>HasLockedLines</code>), пишет ключ и коммитит. Второй просыпается, PostgreSQL перечитывает обновлённую строку корзины, и проверка <code>lockedCart.Version != expectedCartVersion</code> падает с 409.</p>
+              <p><strong>Ограничения и фикс:</strong> В Фазе 3 сначала брать <code>FOR UPDATE</code> на корзине (как уже сделано в <code>HandleLegacyV1Async</code>), а <em>затем</em> перепроверять <code>TryResolveStrictIdempotencyAsync</code> — либо ловить <code>23505</code> по уникальному индексу <code>idempotency_keys</code> и отдавать сохранённый заказ.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Реальный код в ProductsFlow</span>
+              <code>backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs:197-226</code> vs <code>HandleLegacyV1Async:423-439</code>.
+            </div>
+            <div class="qa-box-trap">
+              <span class="qa-label qa-label-trap">Follow-up L2 от ИИ: «А почему бы просто не перевести транзакцию в <code>SERIALIZABLE</code>?»</span>
+              В <code>SERIALIZABLE</code> (SSI в PostgreSQL) конкурентные транзакции не блокируют друг друга на чтении, а падают на коммите с <code>SQLSTATE 40001</code> — всё равно придётся писать retry-цикл на уровне приложения, плюс появятся ложные откаты (false positive SIRead-конфликты) под высокой нагрузкой. Точечный <code>FOR UPDATE</code> на строке корзины пользователя + уникальный индекс дешевле и предсказуемее.
+            </div>
+            <div class="qa-box-red">
+              <span class="qa-label qa-label-red">Red Flag</span>
+              Сказать «у нас есть <code>Idempotency-Key</code>, поэтому дубль всегда вернёт 200» — не учитывая окно между <code>SELECT</code> ключа и <code>COMMIT</code> в <code>READ COMMITTED</code>.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <!-- Drill 3 -->
+        <details class="qa-card" data-qa-id="tc-3" data-cat="messaging" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-amber">Outbox &amp; Messaging</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">3. Чем <code>IdentityLeasedOutbox</code> принципиально лучше <code>OrderOutboxWorker</code> (<code>PostgresOutboxFactory</code>) при деградации Kafka/RabbitMQ?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями (Суть → Механика → Ограничения)</span>
+              <p><strong>Суть:</strong> <code>IdentityLeasedOutbox</code> освобождает соединение и транзакцию PostgreSQL <em>до</em> сетевой отправки в брокер, тогда как <code>OrderOutboxWorker</code> держит транзакцию БД открытой на весь цикл публикации пакета.</p>
+              <p><strong>Механика:</strong> В <code>IdentityLeasedOutbox</code> один CTE (<code>FOR UPDATE SKIP LOCKED</code>) атомарно ставит <code>lease_id</code> + <code>next_attempt_at = lease_until</code> и сразу завершается; публикация идёт вне транзакции; финализация — одним батчевым <code>UPDATE ... FROM jsonb_to_recordset</code> с проверкой <code>WHERE lease_id = @lease</code>. В <code>OrderOutboxWorker</code> на 50 сообщений открытая транзакция висит на сетевом I/O, делает N отдельных <code>UPDATE</code> и при падении на 50-м сообщении откатывает 49 уже опубликованных (массовые дубли).</p>
+              <p><strong>Ограничения:</strong> Leased Outbox всё равно <em>at-least-once</em> (аренда может истечь во время GC-паузы), а <code>OutboxPublisher</code> публикует сообщения в пакете последовательно (throughput упирается в <code>1 / RTT</code>).</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Реальный код в ProductsFlow</span>
+              <code>Identity/Infrastructure/Outbox/IdentityLeasedOutbox.cs:14-38</code> vs <code>Order/Host.OutboxWorker/OrderOutboxWorker.cs:58-97</code> и <code>Persistence.Postgres/Outbox/PostgresOutboxTransaction.cs:42-53</code>.
+            </div>
+            <div class="qa-box-trap">
+              <span class="qa-label qa-label-trap">Follow-up L2 от ИИ: «Чем конкретно опасна долгая транзакция в PostgreSQL для самой таблицы <code>outbox_messages</code>?»</span>
+              Долгая открытая транзакция удерживает глобальный горизонт <code>xmin</code>: <code>autovacuum</code> не может удалять dead tuples, созданные после старта этой транзакции, во <em>всей</em> базе данных! На интенсивно обновляемой таблице outbox это приводит к взрывному table/index bloat и деградации последовательного сканирования.
+            </div>
+            <div class="qa-box-red">
+              <span class="qa-label qa-label-red">Red Flag</span>
+              Сказать «главное что есть <code>SKIP LOCKED</code>, значит всё масштабируется» — <code>SKIP LOCKED</code> решает конкуренцию воркеров, но не решает проблему открытой транзакции во время сетевого I/O.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <!-- Drill 4 -->
+        <details class="qa-card" data-qa-id="tc-4" data-cat="arch" data-lvl="staff">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-blue">Architecture &amp; Saga</span><span class="pill pill-amber">Staff</span></div>
+              <div class="qa-q-title">4. В <code>OrderSagaStateMachine</code> состояние <code>AwaitingCapture</code> — точка невозврата (Pivot). Что происходит при таймауте на этом шаге и какие риски есть сейчас?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями (Суть → Механика → Ограничения)</span>
+              <p><strong>Суть:</strong> В <code>AwaitingCapture</code> автоматическая отмена запрещена — при таймауте сага отправляет <code>ReconcileCapture</code> и сверяет фактический статус списания у PSP, вместо слепого возврата товара.</p>
+              <p><strong>Механика:</strong> <code>OrderSagaTimeoutWorker</code> вычитывает просроченные саги через <code>FOR UPDATE SKIP LOCKED</code> и публикует <code>OrderSagaTimeout</code> с <code>TimeoutId</code> (fencing от устаревших таймеров). В <code>OrderSagaStateMachine</code> для <code>AwaitingCapture</code> публикуется <code>ReconcileCapture</code> и вызывается <code>RenewDeadline</code>. При ответе <code>Captured</code> → <code>Completed</code>; при <code>NotCaptured</code> → <code>Compensating</code> (<code>ReleaseInventory</code> + <code>VoidPayment</code>); при <code>Unknown</code> → снова продление дедлайна.</p>
+              <p><strong>Ограничения:</strong> В текущем коде нет счётчика максимального числа попыток reconciliation/compensation (бесконечный цикл при мёртвом PSP, нужен перевод в <code>NeedsManualIntervention</code> + алерт), а сервис <code>Payment</code> сейчас на паузе (только <code>MockPspAdapter</code>).</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Реальный код в ProductsFlow</span>
+              <code>Order/Sagas/OrderSagaStateMachine.cs:304-356</code> и <code>Order/Sagas/Timeouts/OrderSagaTimeoutDispatcher.cs:28-47</code>.
+            </div>
+            <div class="qa-box-trap">
+              <span class="qa-label qa-label-trap">Follow-up L2 от ИИ: «А что если <code>OrderInventoryReserved</code> пришёл с опозданием уже после того, как сага ушла в <code>Cancelled</code> по таймауту?»</span>
+              В <code>OrderSagaStateMachine:252-260</code> это обработано через <code>DuringAny</code> + проверку <code>IsCompensation(saga)</code>: инкрементируется <code>CompensationVersion</code>, сбрасывается <code>ReleaseConfirmed = false</code>, сага возвращается в <code>Compensating</code> и шлёт новый <code>ReleaseInventory</code> с новой версией компенсации — поэтому старый ответ <code>Released</code> не сможет преждевременно закрыть новую компенсацию.
+            </div>
+            <div class="qa-box-red">
+              <span class="qa-label qa-label-red">Red Flag</span>
+              Сказать «если платёж не ответил по таймауту, просто отменяем заказ и возвращаем сток» — деньги могли уже списаться на стороне PSP, и вы отдадите товар другому покупателю, украв деньги у первого.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <!-- Drill 5 -->
+        <details class="qa-card" data-qa-id="tc-5" data-cat="dotnet" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-purple">.NET 10 &amp; Resilience</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">5. В <code>Storefront</code> для защиты от cache stampede используется Single-Flight на <code>ConcurrentDictionary&lt;string, Lazy&lt;Task&gt;&gt;</code>. Какая скрытая проблема есть при отмене первого запроса?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями (Суть → Механика → Ограничения)</span>
+              <p><strong>Суть:</strong> Если первый запрос передаёт свой <code>HttpContext.RequestAborted</code> (или route timeout 300ms) напрямую в фабрику <code>Lazy&lt;Task&gt;</code>, его отмена роняет с <code>OperationCanceledException</code> <strong>все</strong> остальные запросы, склеившиеся по этому ключу.</p>
+              <p><strong>Механика:</strong> 50 пользователей одновременно запросили горячую карточку. Запрос #1 создал <code>Lazy</code> и передал свой <code>ct1</code> в gRPC-вызов. Через 50ms клиент #1 закрыл браузер → <code>ct1</code> отменился → общий <code>Task</code> завершился как <code>Canceled</code> → все 49 остальных запросов тоже получили ошибку вместо ответа.</p>
+              <p><strong>Ограничения и фикс:</strong> Саму фоновую загрузку запускать с независимым <code>CancellationTokenSource</code> (с жёстким upstream-таймаутом, не привязанным к конкретному клиенту), а каждого ожидающего подписывать через <code>sharedTask.WaitAsync(callerCancellationToken)</code> — тогда отмена клиента #1 отпустит только его, а остальные 49 получат результат.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Реальный код в ProductsFlow</span>
+              <code>Storefront/Infrastructure/Caching/RedisBffPublicCache.cs:41,53</code> и <code>Storefront/Infrastructure/Auth/KeycloakBffTokenExchangeClient.cs:62,67</code>.
+            </div>
+            <div class="qa-box-trap">
+              <span class="qa-label qa-label-trap">Follow-up L2 от ИИ: «А что с памятью и CPU в <code>BffRetryBudget</code> под 10 000 RPS?»</span>
+              <code>BffRetryBudget</code> хранит таймстемп каждого запроса за 10-секундное окно в <code>Queue&lt;long&gt;</code> под одним глобальным <code>lock (sync)</code> (до 100 000 элементов на под!). На 10k RPS это создаст lock contention и рост буфера. Лучше заменить на кольцевой буфер фиксированного размера (например, 10–20 бакетов по 0.5–1с с <code>Interlocked.Increment</code>).
+            </div>
+            <div class="qa-box-red">
+              <span class="qa-label qa-label-red">Red Flag</span>
+              Сказать «Single-Flight полностью решает stampede в кластере» — in-process Single-Flight работает только внутри одного пода; между подами нужен distributed lease (как в <code>Catalog</code> через Redis fencing token) или probabilistic early expiration.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <!-- Drill 6 -->
+        <details class="qa-card" data-qa-id="tc-6" data-cat="db" data-lvl="middle">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-green">Databases &amp; Locks</span><span class="pill pill-cyan">Middle+</span></div>
+              <div class="qa-q-title">6. В <code>Catalog</code> write-модель построена на Event Sourcing поверх MS SQL Server. Как предотвращаются конфликты версий и где главное узкое место при росте истории?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями (Суть → Механика → Ограничения)</span>
+              <p><strong>Суть:</strong> Конфликты версий блокируются комбинацией пессимистичной блокировки заголовка потока и оптимистичной проверки <code>ExpectedVersion</code>, но отсутствие снапшотов делает каждую запись линейной <code>O(N)</code> от длины истории товара.</p>
+              <p><strong>Механика:</strong> В <code>SqlServerProductRepository</code> сначала берётся <code>WITH (UPDLOCK, ROWLOCK)</code> на <code>dbo.products</code>, затем <code>SqlServerEventStore.ReadAsync</code> блокирует <code>dbo.event_streams WITH (UPDLOCK, ROWLOCK)</code> (строгий порядок против дедлоков), вычитывает <em>все</em> события от версии 1 до <code>head.Version</code>, проигрывает их в памяти, а <code>AppendAsync</code> делает атомарный <code>ExecuteUpdateAsync</code> с условием <code>Version == expectedVersion</code> и ловит уникальность <code>event_id</code> (коды 2601/2627).</p>
+              <p><strong>Ограничения:</strong> Для товара с 5 000 изменений цены даже загрузка картинки (<code>UpsertProductImageCommandHandler</code>) перечитывает и десериализует все 5 000 событий. Нужны снапшоты каждые 50–100 версий + отдельный контур эволюции схем (upcasting).</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Реальный код в ProductsFlow</span>
+              <code>Persistence.SqlServer/EventSourcing/SqlServerEventStore.cs:32-75,130-173</code> и <code>Catalog/Persistence.SqlServer/Repositories/SqlServerProductRepository.cs:63-73,119-149</code>.
+            </div>
+            <div class="qa-box-trap">
+              <span class="qa-label qa-label-trap">Follow-up L2 от ИИ: «Зачем в MS SQL указывать и <code>UPDLOCK</code>, и <code>ROWLOCK</code>, и почему важен RCSI?»</span>
+              По умолчанию в MS SQL <code>READ COMMITTED</code> пессимистичный — читатели ставят S-блокировки и блокируются писателями. Включение RCSI (Read Committed Snapshot Isolation) даёт MVCC через <code>tempdb</code> для обычных чтений, а <code>WITH (UPDLOCK, ROWLOCK)</code> прицельно сериализует только конкурентных писателей одной строки, избегая классического conversion deadlock (S → X) и сдерживая преждевременную эскалацию блокировки на страницу/таблицу.
+            </div>
+            <div class="qa-box-red">
+              <span class="qa-label qa-label-red">Red Flag</span>
+              Сказать «Event Sourcing ускоряет чтение» — ES наоборот усложняет чтение агрегата и имеет смысл только в паре с отдельными проекциями CQRS и аудитом.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <!-- Drill 7 -->
+        <details class="qa-card" data-qa-id="tc-7" data-cat="messaging" data-lvl="middle">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-amber">Outbox &amp; Messaging</span><span class="pill pill-cyan">Middle+</span></div>
+              <div class="qa-q-title">7. Как устроена проекция <code>Inventory</code> из PostgreSQL через Kafka в MongoDB, и как она защищена от переупорядочивания и дублей?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями (Суть → Механика → Ограничения)</span>
+              <p><strong>Суть:</strong> Запись остатков идёт в PostgreSQL с монотонной <code>Version</code> + Outbox → Kafka (<code>acks=all</code>, <code>EnableIdempotence</code>, ручной commit offset) → <code>InventoryReadModelWorker</code> делает атомарный watermark-upsert в MongoDB.</p>
+              <p><strong>Механика:</strong> В <code>MongoInventoryReadModelStore.UpsertMonotonicAsync</code> выполняется <code>ReplaceOneAsync</code> с фильтром <code>_id == id &amp;&amp; projection_version &lt; incomingVersion</code> и <code>IsUpsert = true</code>. Если документ уже существует с версией &ge; входящей, MongoDB пытается вставить дубль и бросает код <code>11000</code> (DuplicateKey) — консьюмер трактует это как безопасный skip (с 1 ретраем на гонку первой вставки).</p>
+              <p><strong>Ограничения (реальные баги из аудита):</strong> (1) при <code>Allocate</code>/<code>Release</code> событие не несёт <code>ExpiresAt</code> и <code>Unavailable</code>, и полный <code>ReplaceOneAsync</code> затирает эти поля в MongoDB (нужен partial <code>UpdateOneAsync</code> с <code>$set</code>); (2) строгая проверка свежести в <code>StockEndpoints</code> сравнивает <code>now - stock.UpdatedAtUtc</code> (время последней мутации SKU, а не lag консьюмера) — тихий товар без продаж навсегда отдаёт 503; (3) консьюмер делает синхронный <code>Commit()</code> на каждое сообщение (узкое горлышко throughput).</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Реальный код в ProductsFlow</span>
+              <code>Inventory/ReadModel.Mongo/MongoInventoryReadModelStore.cs:153-201</code>, <code>Inventory/Host.ReadModelWorker/Inject.cs:118-125,281-292</code>, <code>Inventory/Host.Api/Endpoints/Stock/StockEndpoints.cs:38-58</code>.
+            </div>
+            <div class="qa-box-trap">
+              <span class="qa-label qa-label-trap">Follow-up L2 от ИИ: «Почему при резервировании 5 товаров в одном заказе не возникает дедлок в PostgreSQL Inventory?»</span>
+              В <code>ReserveInventoryLinesCommandHandler</code>, <code>ReleaseInventoryReservationCommandHandler</code> и <code>ExpireReservationsUseCase</code> строки <code>inventory</code> захватываются через <code>FOR UPDATE</code> строго в <strong>детерминированном возрастающем порядке <code>ProductId</code></strong>. Канонический порядок захвата локов исключает циклическое ожидание (deadlock) между конкурентными заказами с пересекающимися SKU.
+            </div>
+            <div class="qa-box-red">
+              <span class="qa-label qa-label-red">Red Flag</span>
+              Путать <code>UpdatedAtUtc</code> (время последнего изменения бизнес-сущности) с replication/consumer lag (отставание консьюмера от текущего offset/времени) — классический прод-баг, который в коде реально воспроизвёлся!
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <!-- Drill 8 -->
+        <details class="qa-card" data-qa-id="tc-8" data-cat="troubleshoot" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-red">Security &amp; Incidents</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">8. Как в <code>Identity</code> работает кэш профилей с инвалидацией через PostgreSQL <code>LISTEN/NOTIFY</code>, и какие у этого подхода ограничения в продакшене?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями (Суть → Механика → Ограничения)</span>
+              <p><strong>Суть:</strong> <code>Identity</code> не использует Redis — профили кэшируются in-process в <code>ConcurrentDictionary</code> (до 10 000 записей, TTL 30s, Single-Flight), а кросс-под инвалидация идёт через PostgreSQL <code>LISTEN/NOTIFY</code> после коммита.</p>
+              <p><strong>Механика:</strong> При изменении профиля публикуется <code>pg_notify('identity_profile_cache_invalidation', userId)</code> через bounded channel 1024 (<code>DropOldest</code>, fail-open). Каждый под <code>identity-api</code> держит постоянное соединение <code>LISTEN</code> и удаляет ключ из локального словаря.</p>
+              <p><strong>Ограничения:</strong> (1) <code>LISTEN/NOTIFY</code> <strong>несовместим с PgBouncer в режиме transaction pooling</strong> — нужен прямой коннект к PostgreSQL от каждого пода; (2) <code>NOTIFY</code> не персистентен (при обрыве сети события теряются → остаётся окно до 30s TTL); (3) в коде есть гонка <code>Invalidate</code> во время in-flight <code>FetchAndCacheAsync</code> + отсутствие <code>pg_notify</code> при завершении реактивации в <code>KeycloakWorker</code>; (4) при переполнении 10 000 записей без LRU новые пользователи просто перестают кэшироваться.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Реальный код в ProductsFlow</span>
+              <code>Identity/Infrastructure/Caching/CachedIdentityProfileReader.cs:16-108</code>, <code>PostgresIdentityProfileInvalidationListener.cs:15-84</code>, <code>IdentityReactivationCompletion.cs:24-30</code>.
+            </div>
+            <div class="qa-box-trap">
+              <span class="qa-label qa-label-trap">Follow-up L2 от ИИ: «Как в <code>Identity</code> гарантируется, что деактивированный пользователь не сможет редактировать товары в <code>Catalog</code>, пока его JWT ещё жив?»</span>
+              Реализован двухфазный барьер деактивации: <code>User.Deactivate()</code> мгновенно ставит <code>IsActive = false</code> и шлёт запрос барьера в <code>Catalog</code> + задачу отзыва в <code>KeycloakWorker</code> (отключает аккаунт, делает <code>POST /logout</code> и удаляет offline-сессии). <code>Catalog</code> обновляет свой <code>owner_read_model</code> в локальной БД и шлёт обратно HMAC-подписанный <code>OwnerWriteBarrierCommitted</code>. Только после <em>обоих</em> подтверждений публикуется <code>user.deactivated.v1</code>.
+            </div>
+            <div class="qa-box-red">
+              <span class="qa-label qa-label-red">Red Flag</span>
+              Сказать «мы просто удалили JWT из базы и пользователь сразу разлогинен» — stateless JWT валиден до <code>exp</code>, пока нет отзыва/барьера или короткого TTL + проверки состояния.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <!-- Drill 9 -->
+        <details class="qa-card" data-qa-id="tc-9" data-cat="troubleshoot" data-lvl="middle">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-red">Security &amp; Incidents</span><span class="pill pill-cyan">Middle+</span></div>
+              <div class="qa-q-title">9. В нагрузочном тесте <code>k6-summary-9.json</code> 97.85% запросов провалились, а max latency ушла в 68.5s при медиане 2.5ms. Как ты будешь диагностировать такой инцидент?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями (Суть → Механика → Ограничения)</span>
+              <p><strong>Суть:</strong> Разрыв между медианой 2.5ms и max 68.5s при 97.85% ошибок указывает на сочетание мгновенных отказов периметра (429/503) и редких зависших запросов без корректного сброса или с исчерпанием очередей/пулов.</p>
+              <p><strong>Механика (порядок диагностики):</strong> (1) Смотрим распределение HTTP-кодов и заголовок <code>X-Request-Id</code>: в отчёте заголовок пришёл на 64,698 ответах → режет само приложение, а не NGINX; (2) проверяем Rate Limiter — дефолтный <code>600 req/min/IP</code> (10 RPS) с одного IP k6-генератора объясняет 97% мгновенных <code>429</code> (отсюда медиана 2.5ms!); (3) смотрим трейсы в Tempo/Grafana для хвоста 68.5s (`http_req_receiving` до 68.3s) — ищем threadpool starvation, timeout-дыры, очереди коннектов в <code>SocketsHttpHandler</code> / Npgsql или GC-паузы через <code>dotnet-counters</code>.</p>
+              <p><strong>Ограничения:</strong> Всегда проверять, какие именно роуты реально попали в прогон: в <code>k6-summary-9.json</code> для <code>cart_write</code> и <code>checkout</code> было <strong>0 запросов</strong> (не передали <code>BEARER_TOKEN</code>) — нельзя делать вывод о готовности checkout по read-only прогону.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Реальный артефакт в ProductsFlow</span>
+              <code>reports/k6-summary-9.json:8-105</code> и <code>ProductsFlow.Observability/Hardening/ProductsFlowWebHardeningOptions.cs:24-60</code>.
+            </div>
+            <div class="qa-box-trap">
+              <span class="qa-label qa-label-trap">Follow-up L2 от ИИ: «Почему <code>ForwardedHeaders</code> обязан стоять в pipeline ASP.NET Core СТРОГО ДО <code>UseRateLimiter()</code>?»</span>
+              Если <code>UseRateLimiter()</code> стоит раньше, <code>HttpContext.Connection.RemoteIpAddress</code> для всех пользователей будет равен IP-адресу Ingress/NGINX — один активный клиент или 10 пользователей за общим прокси исчерпают лимит 600 req/min и заблокируют <strong>весь продакшен</strong> (глобальный DoS самим себе). При этом <code>KnownIPNetworks</code>/<code>KnownProxies</code> обязательны, иначе любой клиент подделает заголовок <code>X-Forwarded-For</code> и обойдёт лимит.
+            </div>
+            <div class="qa-box-red">
+              <span class="qa-label qa-label-red">Red Flag</span>
+              Сказать «увеличим число реплик API и проблема уйдёт» без проверки кодов ответа (429 vs 503 vs 504) и без понимания, что in-memory Rate Limiter и single-IP тест искажают метрики.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <!-- Drill 10 -->
+        <details class="qa-card" data-qa-id="tc-10" data-cat="arch" data-lvl="staff">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-blue">Architecture &amp; Saga</span><span class="pill pill-amber">Staff</span></div>
+              <div class="qa-q-title">10. Зачем в ProductsFlow разделять сервисы на 4–6 отдельных хостов (API, OutboxWorker, ReadModelWorker, Migrator) и какие реальные баги породила эта декомпозиция?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями (Суть → Механика → Ограничения)</span>
+              <p><strong>Суть:</strong> Bulkhead-изоляция по процессам защищает синхронный HTTP/gRPC API от голодания CPU/ThreadPool/GC из-за тяжёлых фоновых воркеров и позволяет независимо масштабировать чтение, запись и обработку очередей.</p>
+              <p><strong>Механика:</strong> У <code>API</code>-хостов включён <code>Server GC</code> и строгий HPA по RPS/латентности; у <code>Migrator</code> — Workstation GC и запуск как K8s PreSync Job; у <code>OutboxWorker</code>/<code>SagaWorker</code>/<code>VoiceWorker</code> — независимые пулы подключений к БД и брокерам, падение Whisper или OpenSearch не роняет приём HTTP-трафика.</p>
+              <p><strong>Ограничения (реальная цена из аудита):</strong> Взрывной рост сложности DI-композиции и конфигурации! В ProductsFlow это привело к трём конкретным дефектам: (1) в <code>Order.Host.Api</code> забыли зарегистрировать <code>OrderSagaDbContext</code>/MassTransit нужные для <code>MassTransitCheckoutTransactionFactory</code>; (2) в <code>Support</code> после распила на <code>Host.TicketWorker</code>/<code>VoiceWorker</code> отвалился консьюмер GDPR <code>user.deleted.v1</code> и повис MassTransit outbox из <code>Host.Api</code>; (3) в <code>docker-compose</code> разъехались URL (<code>https://identity-api:8443</code> вместо <code>http://:8080</code>). Без E2E smoke-тестов реальной многохостовой сборки такие разрывы не ловятся юнит-тестами.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Реальный код в ProductsFlow</span>
+              <code>Order/Host.Api/Inject.cs:74</code>, <code>Support/Host.Api/Program.cs:17-21</code>, <code>Support/Infrastructure/SupportInfrastructure.cs:144,220</code>, <code>docker-compose.services.yml:183,342,588</code>.
+            </div>
+            <div class="qa-box-trap">
+              <span class="qa-label qa-label-trap">Follow-up L2 от ИИ: «Когда бы ты НЕ стал дробить один сервис на 5 хостов?»</span>
+              На ранней стадии продукта или в небольшой команде (2–5 инженеров), где нет жёсткой нагрузки &gt;1–2k RPS и нет зрелого CI/CD с автоматическими contract/E2E-тестами на сборку хостов. Модульный монолит или 1 API + 1 общий Worker дешевле в поддержке на порядок, а выносить отдельный хост стоит только когда профилировщик доказал contention (например, тяжёлая CPU-транскрипция Whisper или массовая переиндексация OpenSearch).
+            </div>
+            <div class="qa-box-red">
+              <span class="qa-label qa-label-red">Red Flag</span>
+              Хвалить 20+ микросервисных хостов как «идеальный best practice для любого проекта» без признания операционной цены и рисков рассогласования DI/конфигов.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <!-- ==================== SECTION 6: PRE-FLIGHT ==================== -->
+        <h2 id="pre-flight">6. Чеклист «За 15 минут до звонка на TechCertify.pro»</h2>
+        <div class="callout info">
+          <strong>Быстрая самопроверка перед стартом сессии</strong>
+          <ol style="margin-top:8px;margin-bottom:0;">
+            <li>Проговори вслух <strong>30-секундный Elevator Pitch</strong> (6 активных сервисов, .NET 10, gRPC h2c + RabbitMQ/Kafka Outbox, Polyglot Persistence).</li>
+            <li>Выбери в голове <strong>3 главных кейса</strong>: (1) 3-фазный Checkout v2, (2) Leased vs Transactional Outbox, (3) Storefront Redis isolation + k6 / Circuit Breaker диагностика.</li>
+            <li>Повтори <strong>формулу ответа</strong>: <em>Суть (2–3 предложения) → Механика под капотом → Ограничения и отказ узла</em>.</li>
+            <li>Дай себе установку на <strong>спокойную паузу</strong> 2–4 секунды между вопросами — никакой воды, никаких случайных терминов, которые не готов защищать на глубине L3.</li>
+          </ol>
+        </div>
+
+        <div class="chapter-footer"></div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

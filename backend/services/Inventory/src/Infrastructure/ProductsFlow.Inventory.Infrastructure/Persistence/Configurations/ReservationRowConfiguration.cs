@@ -18,5 +18,6 @@ internal sealed class ReservationRowConfiguration : IEntityTypeConfiguration<Res
         builder.Property(row => row.Status).HasColumnName("status");
         builder.Property(row => row.ExpiresAt).HasColumnName("expires_at");
         builder.Property(row => row.CreatedAt).HasColumnName("created_at");
+        builder.Property(row => row.Version).HasColumnName("version").HasDefaultValue(1L);
     }
 }

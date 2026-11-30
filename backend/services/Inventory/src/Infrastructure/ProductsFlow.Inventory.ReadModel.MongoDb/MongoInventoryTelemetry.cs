@@ -17,9 +17,12 @@ public sealed class InventoryMongoMetrics : IDisposable
     private readonly Meter meter;
     private readonly Counter<long> operations;
     private readonly Counter<long> staleSkipped;
+    private readonly Counter<long> duplicateKeyRetries;
+    private readonly Histogram<double> operationDurationMs;
+    private readonly Histogram<double> projectionLagMs;
 
     /// <summary>
-    /// Инициализирует счётчики операций и пропущенных устаревших событий MongoDB Read-Model.
+    /// Инициализирует счётчики операций, повторов duplicate-key и гистограммы задержки проекций MongoDB Read-Model.
     /// </summary>
     public InventoryMongoMetrics()
     {
@@ -32,6 +35,18 @@ public sealed class InventoryMongoMetrics : IDisposable
             name: "inventory.mongo.stale_skipped",
             unit: "{event}",
             description: "Количество устаревших/дублированных проекций, отброшенных по watermark ProjectionVersion.");
+        duplicateKeyRetries = meter.CreateCounter<long>(
+            name: "inventory.mongo.duplicate_key_retries",
+            unit: "{retry}",
+            description: "Количество повторных условных upsert после конкурентного duplicate-key (E11000).");
+        operationDurationMs = meter.CreateHistogram<double>(
+            name: "inventory.mongo.operation_duration_ms",
+            unit: "ms",
+            description: "Длительность операций чтения/записи MongoDB Read-Model в миллисекундах.");
+        projectionLagMs = meter.CreateHistogram<double>(
+            name: "inventory.mongo.projection_lag_ms",
+            unit: "ms",
+            description: "Сквозная задержка от возникновения события в PostgreSQL до записи проекции в MongoDB.");
     }
 
     /// <summary>
@@ -39,8 +54,13 @@ public sealed class InventoryMongoMetrics : IDisposable
     /// </summary>
     /// <param name="collection">Логическое имя коллекции (<c>stock</c> или <c>reservation</c>).</param>
     /// <param name="operation">Операция (<c>get</c>, <c>upsert</c>, <c>indexes</c>).</param>
-    /// <param name="outcome">Исход (<c>success</c>, <c>stale_skipped</c>, <c>failure</c>).</param>
-    public void RecordOperation(string collection, string operation, string outcome)
+    /// <param name="outcome">Исход (<c>success</c>, <c>stale_skipped</c>, <c>duplicate_key_retry</c>, <c>failure</c>).</param>
+    /// <param name="durationMilliseconds">Опциональная длительность операции в миллисекундах.</param>
+    public void RecordOperation(
+        string collection,
+        string operation,
+        string outcome,
+        double? durationMilliseconds = null)
     {
         var tags = new TagList
         {
@@ -54,6 +74,26 @@ public sealed class InventoryMongoMetrics : IDisposable
         {
             staleSkipped.Add(1, tags);
         }
+        else if (outcome == "duplicate_key_retry")
+        {
+            duplicateKeyRetries.Add(1, tags);
+        }
+
+        if (durationMilliseconds.HasValue)
+        {
+            operationDurationMs.Record(Math.Max(0, durationMilliseconds.Value), tags);
+        }
+    }
+
+    /// <summary>
+    /// Фиксирует сквозную задержку (commit → MongoDB projection) в миллисекундах.
+    /// </summary>
+    /// <param name="collection">Логическое имя коллекции (<c>stock</c> или <c>reservation</c>).</param>
+    /// <param name="lagMilliseconds">Измеренная задержка в миллисекундах.</param>
+    public void RecordProjectionLag(string collection, double lagMilliseconds)
+    {
+        var tags = new TagList { { "collection", collection } };
+        projectionLagMs.Record(Math.Max(0, lagMilliseconds), tags);
     }
 
     /// <inheritdoc />

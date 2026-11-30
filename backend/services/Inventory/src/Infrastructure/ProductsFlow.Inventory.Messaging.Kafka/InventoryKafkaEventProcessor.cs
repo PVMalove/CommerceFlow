@@ -1,7 +1,33 @@
+using System.Text.Json;
 using Confluent.Kafka;
 using ProductsFlow.Messaging.Kafka.Serialization;
 
 namespace ProductsFlow.Inventory.Messaging.Kafka;
+
+/// <summary>
+/// Постоянная ошибка контракта или полезной нагрузки входящего события Kafka (poison-pill):
+/// повторная обработка того же сообщения бессмысленна, поэтому процессор изолирует его в <c>.dlq.v1</c>
+/// и разрешает фиксацию offset без блокировки партиции.
+/// </summary>
+public sealed class InventoryInvalidPayloadException : Exception
+{
+    /// <summary>
+    /// Машиночитаемый код причины отклонения полезной нагрузки.
+    /// </summary>
+    public string ReasonCode { get; }
+
+    /// <summary>
+    /// Создаёт исключение невалидной полезной нагрузки события Kafka.
+    /// </summary>
+    /// <param name="reasonCode">Краткий машиночитаемый код причины (например, <c>invalid_stock_projection</c>).</param>
+    /// <param name="message">Описание нарушения контракта.</param>
+    /// <param name="innerException">Исходное исключение парсинга или валидации.</param>
+    public InventoryInvalidPayloadException(string reasonCode, string message, Exception? innerException = null)
+        : base(message, innerException)
+    {
+        ReasonCode = string.IsNullOrWhiteSpace(reasonCode) ? "invalid_payload" : reasonCode;
+    }
+}
 
 /// <summary>
 /// Обработчик декодированного входящего события из топика Apache Kafka (<c>productsflow.inventory.events.v1</c>).
@@ -18,8 +44,8 @@ public interface IInventoryKafkaEventHandler
 
 /// <summary>
 /// Процессор входящих сообщений Apache Kafka для <c>Host.ReadModelWorker</c>:
-/// декодирует через платформенный <see cref="KafkaMessageCodec"/> и изолирует poison-pill в <c>.dlq.v1</c>
-/// до ручной фиксации offset без блокировки партиции.
+/// различает невалидный конверт, невалидный payload (poison-pill → <c>.dlq.v1</c> с фиксацией offset)
+/// и временный сбой зависимости (например, MongoDB → повтор без продвижения offset мимо необработанной записи).
 /// </summary>
 /// <param name="producer">Продюсер для перенаправления poison-pill в DLQ.</param>
 /// <param name="metrics">Синглтон метрик Kafka.</param>
@@ -29,13 +55,13 @@ public sealed class InventoryKafkaEventProcessor(
 {
     /// <summary>
     /// Обрабатывает одно сообщение из партиции Kafka: декодирует, передаёт в <paramref name="handler"/>
-    /// либо отправляет некорректное сообщение в DLQ-топик.
+    /// либо отправляет poison-pill (невалидный конверт или payload) в DLQ-топик.
     /// </summary>
     /// <param name="sourceTopic">Исходный топик.</param>
     /// <param name="message">Входящее сообщение <c>Confluent.Kafka</c>.</param>
     /// <param name="handler">Целевой обработчик валидного события.</param>
     /// <param name="cancellationToken">Токен отмены операции.</param>
-    /// <returns><c>true</c>, если offset можно фиксировать (успех либо DLQ-изоляция).</returns>
+    /// <returns><c>true</c>, если offset можно фиксировать (успех либо подтверждённая DLQ-изоляция).</returns>
     public async Task<bool> ProcessAsync(
         string sourceTopic,
         Message<string, byte[]>? message,
@@ -52,8 +78,9 @@ public sealed class InventoryKafkaEventProcessor(
                 sourceTopic,
                 message?.Key,
                 message?.Value ?? Array.Empty<byte>(),
-                failureReason ?? "decode_failed",
+                failureReason ?? "invalid_envelope",
                 cancellationToken);
+            metrics.RecordConsumed(sourceTopic, "unknown", "dlq_invalid_envelope");
             return true;
         }
 
@@ -63,9 +90,32 @@ public sealed class InventoryKafkaEventProcessor(
             metrics.RecordConsumed(sourceTopic, envelope.EventType, "success");
             return true;
         }
+        catch (InventoryInvalidPayloadException invalidPayload)
+        {
+            await producer.PublishDeadLetterAsync(
+                sourceTopic,
+                message?.Key,
+                message?.Value ?? Array.Empty<byte>(),
+                $"invalid_payload:{invalidPayload.ReasonCode}",
+                cancellationToken);
+            metrics.RecordConsumed(sourceTopic, envelope.EventType, "dlq_invalid_payload");
+            return true;
+        }
+        catch (Exception ex) when (ex is JsonException or FormatException or KeyNotFoundException)
+        {
+            await producer.PublishDeadLetterAsync(
+                sourceTopic,
+                message?.Key,
+                message?.Value ?? Array.Empty<byte>(),
+                $"invalid_payload:{ex.GetType().Name}",
+                cancellationToken);
+            metrics.RecordConsumed(sourceTopic, envelope.EventType, "dlq_invalid_payload");
+            return true;
+        }
         catch (Exception)
         {
-            metrics.RecordConsumed(sourceTopic, envelope.EventType, "failure");
+            // Временный сбой зависимости (например, MongoDB недоступна): offset НЕ продвигается.
+            metrics.RecordConsumed(sourceTopic, envelope.EventType, "transient_failure");
             throw;
         }
     }

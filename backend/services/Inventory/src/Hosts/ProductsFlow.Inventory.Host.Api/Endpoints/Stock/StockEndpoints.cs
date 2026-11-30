@@ -1,4 +1,6 @@
+using System.Globalization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 using ProductsFlow.Inventory.Application.Abstractions;
 using ProductsFlow.Inventory.Application.Queries;
 using ProductsFlow.Inventory.Application.Stock;
@@ -6,6 +8,7 @@ using ProductsFlow.Inventory.Application.Stock.AdjustStock;
 using ProductsFlow.Inventory.Application.Stock.CreateZero;
 using ProductsFlow.Inventory.Host.Api.Authentication;
 using ProductsFlow.Inventory.Host.Api.Http;
+using ProductsFlow.Inventory.ReadModel.MongoDb;
 using ProductsFlow.Kernel.Platform.Cqrs;
 using ProductsFlow.Observability.Hardening;
 
@@ -24,12 +27,36 @@ public sealed class GetStockEndpoint : IEndpoint
                 HttpContext httpContext,
                 IQueryHandler<GetInventoryStockQuery, InventoryStockReadView> handler,
                 InventoryHttpResults results,
+                IOptionsMonitor<InventoryMongoOptions> mongoOptions,
+                TimeProvider clock,
                 CancellationToken cancellationToken) =>
             {
                 var result = await handler.Handle(new GetInventoryStockQuery(productId), cancellationToken);
                 if (result.IsSuccess)
                 {
                     var stock = result.Value;
+                    var ageMs = Math.Max(0, (long)(clock.GetUtcNow() - stock.UpdatedAtUtc).TotalMilliseconds);
+                    httpContext.Response.Headers["X-Inventory-Projection-Version"] =
+                        stock.ProjectionVersion.ToString(CultureInfo.InvariantCulture);
+                    httpContext.Response.Headers["X-Inventory-Projection-Age-Ms"] =
+                        ageMs.ToString(CultureInfo.InvariantCulture);
+
+                    var options = mongoOptions.CurrentValue;
+                    if (options.EnforceStrictFreshnessOnApi && ageMs > options.FreshnessBudgetSeconds * 1000L)
+                    {
+                        httpContext.Response.Headers["Retry-After"] = "2";
+                        return Results.Json(
+                            new
+                            {
+                                error = new
+                                {
+                                    code = "inventory_projection_stale",
+                                    message = "Проекция остатка устарела сверх бюджета свежести; повторите запрос позже."
+                                }
+                            },
+                            statusCode: StatusCodes.Status503ServiceUnavailable);
+                    }
+
                     var etag = HttpCacheHeaders.ComputeWeakETag(
                         $"{stock.ProductId:N}:{stock.Quantity}:{stock.Reserved}:{stock.Available}:{stock.ProjectionVersion}:{stock.UpdatedAtUtc.UtcTicks}");
                     var notModified = HttpCacheHeaders.TryApplyPublicCache(

@@ -40,4 +40,13 @@ internal sealed class ReservationRow
         get;
         set;
     }
+
+    /// <summary>
+    /// Монотонная версия строки резерва для детерминированного порядка проекций Read-Model.
+    /// </summary>
+    public long Version
+    {
+        get;
+        set;
+    } = 1;
 }

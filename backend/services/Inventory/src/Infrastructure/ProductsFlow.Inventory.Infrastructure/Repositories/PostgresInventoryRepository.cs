@@ -1,6 +1,7 @@
 using CSharpFunctionalExtensions;
 using EFCore.PostgresExtensions.Extensions;
 using Microsoft.EntityFrameworkCore;
+using ProductsFlow.Inventory.Domain.DomainEvents;
 using ProductsFlow.Inventory.Domain.Repositories;
 using ProductsFlow.Inventory.Domain.Snapshots;
 using ProductsFlow.Inventory.Infrastructure.Persistence;
@@ -64,11 +65,26 @@ public sealed class PostgresInventoryRepository : IInventoryRepository
         {
             var inserted = await this.context.Database.ExecuteSqlInterpolatedAsync(
                 $"""
-                 INSERT INTO inventory (product_id, quantity, reserved)
-                 VALUES ({productId}, 0, 0)
+                 INSERT INTO inventory (product_id, quantity, reserved, version)
+                 VALUES ({productId}, 0, 0, 1)
                  ON CONFLICT (product_id) DO NOTHING
                  """,
                 ct);
+
+            if (inserted == 1)
+            {
+                var snapshotEvent = new InventoryAdjusted(
+                    productId,
+                    Delta: 0,
+                    QuantityAfter: 0,
+                    OccurredOnUtc: this.clock.GetUtcNow(),
+                    EventId: Guid.NewGuid(),
+                    ReservedAfter: 0,
+                    ProjectionVersion: 1);
+
+                await this.outbox.AppendAsync([snapshotEvent], this.operation.TraceContext, ct);
+            }
+
             return inserted == 1;
         }, ct);
     }
@@ -130,9 +146,14 @@ public sealed class PostgresInventoryRepository : IInventoryRepository
         }
 
         row.Quantity = inventory.Quantity;
+        row.Version = checked(row.Version + 1);
 
         await this.context.SaveChangesAsync(cancellationToken);
-        await this.outbox.AppendAsync(inventory.Events, this.operation.TraceContext, cancellationToken);
+
+        var versionedEvents = inventory.Events
+            .Select(ev => ev.WithProjectionVersion(row.Version))
+            .ToArray();
+        await this.outbox.AppendAsync(versionedEvents, this.operation.TraceContext, cancellationToken);
 
         inventory.PullEvents();
 
@@ -159,8 +180,30 @@ public sealed class PostgresInventoryRepository : IInventoryRepository
             return Result.Failure<InventoryAggregate, DomainError>(result.Error);
         }
 
+        var reservedChanged = row.Reserved != inventory.Reserved;
         row.Reserved = inventory.Reserved;
+        if (reservedChanged)
+        {
+            row.Version = checked(row.Version + 1);
+        }
+
         await this.context.SaveChangesAsync(cancellationToken);
+
+        if (reservedChanged)
+        {
+            // Полный снимок остатков (quantity, reserved, monotonic version) в той же транзакции PostgreSQL,
+            // чтобы проекция inventory_stock_views в MongoDB не расходилась при резервировании и освобождении.
+            var stockSnapshot = new InventoryAdjusted(
+                row.ProductId,
+                Delta: 0,
+                QuantityAfter: inventory.Quantity,
+                OccurredOnUtc: this.clock.GetUtcNow(),
+                EventId: Guid.NewGuid(),
+                ReservedAfter: inventory.Reserved,
+                ProjectionVersion: row.Version);
+
+            await this.outbox.AppendAsync([stockSnapshot], this.operation.TraceContext, cancellationToken);
+        }
 
         return Result.Success<InventoryAggregate, DomainError>(inventory);
     }

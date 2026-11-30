@@ -55,7 +55,8 @@
     { id: "interview-cheatsheet", num: "38", href: "interview-cheatsheet.html", group: "interview", title: "Шпаргалка «30 мин» + Печать PDF" },
     { id: "interview-simulator", num: "39", href: "interview-simulator.html", group: "interview", title: "Симулятор 45-мин собеседования" },
     { id: "glossary", num: "40", href: "glossary.html", group: "interview", title: "Инженерный глоссарий A–Z (85)" },
-    { id: "study-plan-14days", num: "41", href: "study-plan-14days.html", group: "interview", title: "План подготовки за 14 дней" }
+    { id: "study-plan-14days", num: "41", href: "study-plan-14days.html", group: "interview", title: "План подготовки за 14 дней" },
+    { id: "techcertify-interview", num: "46", href: "techcertify-interview.html", group: "interview", title: "TechCertify.pro: Темы и Кейсы" }
   ];
 
   const NAV_GROUPS = [
@@ -121,7 +122,9 @@
     { title: "38. Шпаргалка «За 30 минут до собеседования» + Печать PDF", href: "interview-cheatsheet.html", desc: "Все формулы, коды ошибок PG/MSSQL/Mongo/HTTP, GC 0x4B и CLI-команды" },
     { title: "39. Интерактивный симулятор 45-минутного собеседования", href: "interview-simulator.html", desc: "Таймер, генератор случайного билета (Middle+/Senior/Staff), самооценка" },
     { title: "40. Инженерный глоссарий A–Z (85 терминов Senior/Staff)", href: "glossary.html", desc: "Мгновенный поиск по CLR, MVCC, Raft, Fencing Token, Zero-Copy, PKCE" },
-    { title: "41. Интерактивный план подготовки к собеседованию за 14 дней", href: "study-plan-14days.html", desc: "Пошаговый спринт по всем главам с трекером прогресса" }
+    { title: "41. Интерактивный план подготовки к собеседованию за 14 дней", href: "study-plan-14days.html", desc: "Пошаговый спринт по всем главам с трекером прогресса" },
+    { title: "46. TechCertify.pro: Карта тем, 4 боевых кейса и адаптивный тренажёр", href: "techcertify-interview.html", desc: "app.techcertify.pro, адаптивное ИИ-интервью, 6 модулей, ответы слоями, Failure Modes, HalfOpen CB, Checkout v2" },
+    { title: "TechCertify.pro: 10 адаптивных цепочек Q&A по коду ProductsFlow", href: "techcertify-interview.html#adaptive-drills", desc: "Follow-up вопросы по Circuit Breaker, Idempotency race, Leased Outbox, Saga Pivot, Single-Flight, LISTEN/NOTIFY, k6" }
   ];
 
   const ICONS = {

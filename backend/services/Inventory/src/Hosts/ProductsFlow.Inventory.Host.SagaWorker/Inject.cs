@@ -90,7 +90,8 @@ public sealed class InventoryReservationTtlSweepWorker(
     IServiceScopeFactory scopeFactory,
     IOptionsMonitor<InventorySagaWorkerOptions> optionsMonitor,
     TimeProvider clock,
-    ILogger<InventoryReservationTtlSweepWorker> logger) : BackgroundService
+    ILogger<InventoryReservationTtlSweepWorker> logger,
+    InventorySagaMetrics? metrics = null) : BackgroundService
 {
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -132,6 +133,7 @@ public sealed class InventoryReservationTtlSweepWorker(
 
         if (result.Value.ExpiredCount > 0)
         {
+            metrics?.RecordTtlSweep(result.Value.ExpiredCount, result.Value.ReleasedLinesCount);
             InventorySagaWorkerLog.TtlSweepReleased(logger, result.Value.ExpiredCount, result.Value.ReleasedLinesCount);
         }
 
@@ -199,6 +201,7 @@ public static class Inject
             });
         });
 
+        services.TryAddSingleton<InventorySagaMetrics>();
         services.TryAddSingleton<InventoryReservationTtlSweepWorker>();
         services.AddHostedService(provider => provider.GetRequiredService<InventoryReservationTtlSweepWorker>());
 
@@ -206,7 +209,7 @@ public static class Inject
             configuration,
             serviceName: "inventory-saga-worker",
             activitySourceNames: [InventoryKafkaDiagnostics.SourceName],
-            meterNames: [InventoryApplicationMetrics.MeterName, InventoryKafkaDiagnostics.SourceName]);
+            meterNames: [InventoryApplicationMetrics.MeterName, InventoryKafkaDiagnostics.SourceName, InventorySagaMetrics.MeterName]);
 
         return services;
     }
