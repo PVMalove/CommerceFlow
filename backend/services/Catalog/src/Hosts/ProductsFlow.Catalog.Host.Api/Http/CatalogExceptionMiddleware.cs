@@ -1,3 +1,4 @@
+using ProductsFlow.Catalog.Application.Errors;
 using ProductsFlow.Catalog.Domain.UnitOfWork;
 
 namespace ProductsFlow.Catalog.Api.Http;
@@ -42,6 +43,23 @@ public sealed class CatalogExceptionMiddleware(
         catch (CatalogTenantAccessDeniedException) when (!context.Response.HasStarted)
         {
             await results.TransportError(StatusCodes.Status403Forbidden).ExecuteAsync(context);
+        }
+        catch (CatalogShardNotAssignedException) when (!context.Response.HasStarted)
+        {
+            await results.Failure(
+                    StatusCodes.Status400BadRequest,
+                    "CATALOG_TENANT_SHARD_UNASSIGNED",
+                    "Указанный tenant не назначен на активный шард витрины")
+                .ExecuteAsync(context);
+        }
+        catch (CatalogCapacityExceededException exception) when (!context.Response.HasStarted)
+        {
+            context.Response.Headers.RetryAfter = exception.RetryAfterSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            await results.Failure(
+                    StatusCodes.Status503ServiceUnavailable,
+                    "CATALOG_CAPACITY_EXCEEDED",
+                    "Сервис каталога временно перегружен; повторите запрос позже")
+                .ExecuteAsync(context);
         }
         catch (InvalidDataException exception) when (!context.Response.HasStarted)
         {

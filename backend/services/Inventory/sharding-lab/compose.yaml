@@ -1,0 +1,109 @@
+x-mongo: &mongo
+  image: mongo:8.0
+
+x-mongod: &mongod
+  <<: *mongo
+  healthcheck:
+    test: ["CMD", "mongosh", "--quiet", "--port", "27017", "--eval", "quit(db.adminCommand({ping: 1}).ok === 1 ? 0 : 1)"]
+    interval: 2s
+    timeout: 5s
+    retries: 30
+
+x-postgres: &postgres
+  image: postgres:18.0
+  environment:
+    POSTGRES_DB: inventory_lab
+    POSTGRES_USER: inventory_lab
+    POSTGRES_PASSWORD: inventory_lab
+  healthcheck:
+    test: ["CMD", "pg_isready", "-h", "localhost", "-U", "inventory_lab", "-d", "inventory_lab"]
+    interval: 2s
+    timeout: 5s
+    retries: 30
+
+
+services:
+  postgres:
+    <<: *postgres
+    command: ["postgres", "-c", "wal_level=logical"]
+    ports: ["127.0.0.1:55432:5432"]
+    volumes: ["postgres-data:/var/lib/postgresql"]
+
+  postgres-shard-low:
+    <<: *postgres
+    profiles: ["postgres-sharding"]
+    volumes: ["postgres-shard-low-data:/var/lib/postgresql"]
+
+  postgres-shard-high:
+    <<: *postgres
+    profiles: ["postgres-sharding"]
+    volumes: ["postgres-shard-high-data:/var/lib/postgresql"]
+
+  postgres-sharding:
+    image: postgres:18.0
+    profiles: ["postgres-sharding"]
+    environment:
+      PGDATABASE: inventory_lab
+      PGUSER: inventory_lab
+      PGPASSWORD: inventory_lab
+      PGCONNECT_TIMEOUT: 5
+    depends_on:
+      postgres:
+        condition: service_healthy
+      postgres-shard-low:
+        condition: service_healthy
+      postgres-shard-high:
+        condition: service_healthy
+    volumes: ["./init-postgres-shards.sh:/lab/init-postgres-shards.sh:ro", "./verify-postgres-shards.sh:/lab/verify-postgres-shards.sh:ro"]
+    entrypoint: ["/bin/sh"]
+    command: ["/lab/init-postgres-shards.sh"]
+
+  mongo-config:
+    <<: *mongod
+    command: ["mongod", "--configsvr", "--replSet", "inventory-config", "--port", "27017", "--bind_ip_all"]
+
+  mongo-shard-a:
+    <<: *mongod
+    command: ["mongod", "--shardsvr", "--replSet", "inventory-a", "--port", "27017", "--bind_ip_all"]
+
+  mongo-shard-b:
+    <<: *mongod
+    command: ["mongod", "--shardsvr", "--replSet", "inventory-b", "--port", "27017", "--bind_ip_all"]
+
+  mongo-replicas:
+    <<: *mongo
+    depends_on:
+      mongo-config:
+        condition: service_healthy
+      mongo-shard-a:
+        condition: service_healthy
+      mongo-shard-b:
+        condition: service_healthy
+    volumes: ["./init-replicas.js:/lab/init-replicas.js:ro"]
+    entrypoint: ["mongosh", "--nodb", "--quiet", "/lab/init-replicas.js"]
+
+  mongo-router:
+    <<: *mongo
+    entrypoint: ["mongos", "--configdb", "inventory-config/mongo-config:27017", "--port", "27017", "--bind_ip_all"]
+    depends_on:
+      mongo-replicas:
+        condition: service_completed_successfully
+    ports: ["127.0.0.1:57017:27017"]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--port", "27017", "--eval", "quit(db.adminCommand({ping: 1}).ok === 1 ? 0 : 1)"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  mongo-sharding:
+    <<: *mongo
+    depends_on:
+      mongo-router:
+        condition: service_healthy
+    volumes: ["./init-shards.js:/lab/init-shards.js:ro"]
+    entrypoint: ["mongosh", "mongodb://mongo-router:27017/admin", "--quiet", "/lab/init-shards.js"]
+
+volumes:
+  postgres-data:
+  postgres-shard-low-data:
+  postgres-shard-high-data:

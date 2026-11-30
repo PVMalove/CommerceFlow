@@ -15,6 +15,7 @@ x-dotnet-runtime: &dotnet-runtime
   DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
   Observability__ShutdownTimeoutSeconds: ${SHUTDOWN_TIMEOUT_SECONDS:-20}
   Observability__PrometheusEnabled: "true"
+  Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command: ${EF_CORE_SQL_LOG_LEVEL:-Warning}
   OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
   OTEL_EXPORTER_OTLP_PROTOCOL: grpc
   SSL_CERT_FILE: /etc/ssl/certs/productsflow-keycloak.crt
@@ -189,6 +190,7 @@ services:
       CatalogSearch__IndexAlias: catalog-products
       CatalogSearch__EnableRedisCache: "true"
       CatalogSearch__RedisConnectionString: redis:6379,password=${REDIS_PASSWORD},abortConnect=false
+      CatalogReadModelCache__Enabled: "true"
       CatalogStorage__Endpoint: http://minio:9000
       CatalogStorage__PublicEndpoint: http://localhost:${MINIO_API_PORT:-9000}
       CatalogStorage__BucketName: ${CATALOG_S3_BUCKET:-product-chunks}

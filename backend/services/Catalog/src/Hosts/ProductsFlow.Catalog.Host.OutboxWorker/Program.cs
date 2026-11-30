@@ -1,4 +1,5 @@
 using ProductsFlow.Catalog.OutboxWorker;
+using ProductsFlow.Kernel.Platform.Outbox;
 using ProductsFlow.Observability.Core;
 
 var builder = Host.CreateApplicationBuilder(args);
@@ -6,6 +7,7 @@ var builder = Host.CreateApplicationBuilder(args);
 builder.Services.AddProductsFlowObservability(
     builder.Configuration,
     serviceName: "catalog-outbox-worker",
+    meterNames: [OutboxMetrics.MeterName],
     activitySourceNames: ["ProductsFlow.Messaging.RabbitMq", "ProductsFlow.Messaging.RabbitMq.Events"]);
 
 var useLegacyPostgres = string.Equals(

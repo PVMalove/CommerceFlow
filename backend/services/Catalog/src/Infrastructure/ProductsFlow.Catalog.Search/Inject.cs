@@ -35,7 +35,11 @@ public static class Inject
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<ISearchCursorCodec, SearchCursorCodec>();
         services.TryAddSingleton<CatalogSearchMetrics>();
-        services.TryAddSingleton<SearchSingleFlightCoordinator>();
+        services.TryAddSingleton(provider =>
+        {
+            var options = provider.GetRequiredService<IOptionsMonitor<CatalogSearchOptions>>().CurrentValue;
+            return new SearchSingleFlightCoordinator(options.MaxConcurrentOpenSearchLoads);
+        });
 
         var optionsBuilder = services.AddOptions<CatalogSearchOptions>()
             .BindConfiguration(sectionName)

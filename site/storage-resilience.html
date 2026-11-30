@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <meta name="description" content="Outbox и Inbox, autovacuum PostgreSQL и защита от cache stampede на примерах Catalog, Order и Inventory." />
+  <title>Outbox, Inbox, autovacuum и cache stampede — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/storage-resilience.css" />
+  <script defer src="assets/app.js"></script>
+  <script defer src="assets/storage-resilience.js"></script>
+</head>
+<body data-page="storage-resilience">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html"><span class="brand-logo">PF</span><span>ProductsFlow</span><span class="brand-sub">Базы данных</span></a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+  <div class="layout">
+    <aside class="sidebar" id="sidebar"><nav id="sidebarNav" aria-label="Главы"></nav></aside>
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <h1>Outbox, Inbox, autovacuum и защита кэша</h1>
+          <p class="hero-lead">Проследите путь события от коммита до обработки, оцените время дренирования очереди и сравните нагрузку на источник при одновременном промахе кэша.</p>
+          <div class="toc">
+            <a href="#outbox-inbox">Outbox и Inbox</a>
+            <a href="#backlog">График очереди</a>
+            <a href="#autovacuum">Autovacuum</a>
+            <a href="#stampede">Cache stampede</a>
+            <a href="#acceptance">Приёмка</a>
+            <a href="#local-lab">Локальный стенд</a>
+          </div>
+        </section>
+
+        <section class="topic" id="outbox-inbox">
+          <div class="topic-head"><h2>Outbox и Inbox · от коммита до ACK</h2></div>
+          <figure class="diagram-card resilience-figure">
+            <ol class="resilience-flow">
+              <li><strong>Издатель · транзакция</strong><span>Сохраняет заказ или остаток вместе с записью Outbox.</span></li>
+              <li><strong>Ретранслятор Outbox</strong><span>Захватывает запись, отправляет в брокер и ждёт подтверждения.</span></li>
+              <li><strong>Получатель · транзакция</strong><span>Фиксирует ID сообщения в Inbox, бизнес-изменение и ответный Outbox.</span></li>
+              <li><strong>Подтверждение доставки</strong><span>После коммита отправляет ACK либо продвигает Kafka offset.</span></li>
+            </ol>
+            <figcaption>Между подтверждением брокера и отметкой отправки, а также между коммитом получателя и ACK возможен сбой. В обоих случаях сообщение может прийти повторно.</figcaption>
+          </figure>
+          <p>Transactional Outbox устраняет разрыв между записью бизнес-операции и намерением опубликовать событие. Ретранслятор помечает запись доставленной после подтверждения брокера. Inbox защищает бизнес-эффект при повторной доставке. Уникальный ключ обычно включает стабильный ID сообщения и идентификатор получателя.</p>
+          <div class="code-block">
+            <div class="code-header"><span>Упрощённая транзакция получателя</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>BEGIN;
+INSERT INTO consumer_inbox (consumer_id, message_id)
+VALUES ($1, $2)
+ON CONFLICT (consumer_id, message_id) DO NOTHING
+RETURNING message_id;
+
+-- Обработчик применяет изменение и пишет ответный Outbox,
+-- только если INSERT вернул строку.
+COMMIT;
+-- После коммита транспорт подтверждает сообщение.</code></pre>
+          </div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Сбой</th><th>Что происходит при восстановлении</th><th>Что проверить</th></tr></thead>
+            <tbody>
+              <tr><td>Брокер подтвердил публикацию, но отметка Outbox ещё не записана</td><td>Воркер может отправить событие повторно с тем же ID</td><td>Получатель фиксирует один бизнес-эффект</td></tr>
+              <tr><td>Получатель завершил коммит, ACK или offset потерян</td><td>Повторный claim Inbox обнаруживает зафиксированный ключ</td><td>Второе списание, начисление или удержание отсутствует</td></tr>
+              <tr><td>Публикация задержалась, пока аренда истекла</td><td>Другой воркер получает запись. Результат старого воркера сверяется с токеном аренды</td><td>Просроченный воркер не перезаписывает результат нового</td></tr>
+              <tr><td>Временная ошибка обработчика Kafka</td><td>Offset партиции остаётся перед необработанной записью. Невалидное сообщение можно пропустить после подтверждённой отправки в DLQ</td><td>Следующие offsets не скрывают необработанное сообщение</td></tr>
+            </tbody>
+          </table></div>
+          <p>У <code>FOR UPDATE SKIP LOCKED</code> измеряйте время удержания транзакции, особенно при медленном брокере. Захват с арендой позволяет ждать подтверждения вне транзакции БД. Настраивайте размер пакета, число воркеров и backoff вместе с бюджетом соединений. Срок хранения Inbox должен покрывать поддерживаемое окно повторов и восстановления из DLQ. Дельты, например начисление продаж Catalog, требуют сохранённой дедупликации и при позднем replay. <a href="messaging-sagas.html">Брокеры и сага в ProductsFlow</a></p>
+        </section>
+
+        <section class="topic" id="backlog">
+          <div class="topic-head"><h2>За сколько очередь догонит поток</h2></div>
+          <figure class="diagram-card resilience-figure">
+            <div class="resilience-controls">
+              <label for="publish-rate">Скорость публикации после восстановления: <output id="publish-rate-value" for="publish-rate">900</output> событий/с</label>
+              <input id="publish-rate" type="range" min="300" max="1500" step="50" value="900" />
+            </div>
+            <div class="resilience-series">
+              <label for="queue-now">В момент восстановления <output id="queue-now-value">72 000</output></label>
+              <progress id="queue-now" max="252000" value="72000"></progress>
+              <label for="queue-two">Через 2 минуты <output id="queue-two-value">36 000</output></label>
+              <progress id="queue-two" max="252000" value="36000"></progress>
+              <label for="queue-ten">Через 10 минут <output id="queue-ten-value">0</output></label>
+              <progress id="queue-ten" max="252000" value="0"></progress>
+            </div>
+            <p id="queue-result" role="status">Очередь уйдёт за 4 мин.</p>
+            <figcaption>Учебная модель. Входящий поток — 600 событий/с, издатель остановлен на 120 с, шкала — до 252 000 событий. Если публикация быстрее входа, время дренирования равно размеру очереди, делённому на разницу скоростей.</figcaption>
+          </figure>
+          <p>На стенде измеряйте возраст старейшей готовой записи, P99 от коммита до подтверждения, скорость публикации и lag получателя. Порог из нагрузочной спецификации ProductsFlow — стартовая цель для приёмки: P99 публикации до 5 с, а очередь после двухминутной остановки возвращается к исходному уровню за 10 минут при продолжающемся трафике. <a href="https://github.com/PVMalove/CommerceFlow/blob/main/docs/architecture/highload-capacity-spec.md">Нагрузочная спецификация</a></p>
+        </section>
+
+        <section class="topic" id="autovacuum">
+          <div class="topic-head"><h2>Autovacuum · откуда берутся мёртвые версии</h2></div>
+          <figure class="diagram-card resilience-figure">
+            <ol class="resilience-flow">
+              <li><strong>UPDATE / DELETE</strong><span>Outbox отмечает публикацию, фоновая очистка удаляет старые записи.</span></li>
+              <li><strong>MVCC</strong><span>Старые версии остаются видимыми для нужных снимков транзакций.</span></li>
+              <li><strong>VACUUM</strong><span>Освобождает место, когда версии больше не видны активным снимкам.</span></li>
+              <li><strong>ANALYZE</strong><span>Обновляет статистику для планировщика запросов.</span></li>
+            </ol>
+            <figcaption>Обычный VACUUM освобождает место прежде всего для повторного использования внутри таблицы. VACUUM FULL переписывает таблицу и требует эксклюзивной блокировки.</figcaption>
+          </figure>
+          <p>Порог обычного autovacuum для UPDATE/DELETE складывается из базового порога и доли оценочного размера таблицы с учётом верхнего ограничения PostgreSQL 18. Для 1 млн строк комбинация <code>50 + 0.02 × 1 000 000</code> даёт ориентир в 20 050 изменённых или удалённых строк. Фактическое начало зависит от доступности воркеров и расписания. Для INSERT и AUTOANALYZE действуют свои пороги. <a href="https://www.postgresql.org/docs/18/runtime-config-vacuum.html">Параметры PostgreSQL 18</a></p>
+          <div class="code-block">
+            <div class="code-header"><span>Срез PostgreSQL перед изменением параметров</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>SELECT schemaname, relname, n_live_tup, n_dead_tup,
+       last_autovacuum, last_autoanalyze,
+       pg_size_pretty(pg_total_relation_size(relid)) AS total_size
+FROM pg_stat_user_tables
+WHERE relname IN ('outbox_messages', 'InboxState', 'OutboxState', 'OutboxMessage')
+ORDER BY n_dead_tup DESC;
+
+SELECT pid, now() - xact_start AS age, state, backend_xmin
+FROM pg_stat_activity
+WHERE xact_start IS NOT NULL
+ORDER BY xact_start;</code></pre>
+          </div>
+          <div class="code-block">
+            <div class="code-header"><span>Учебный пример параметров одной таблицы</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>ALTER TABLE outbox_messages SET (
+    autovacuum_vacuum_scale_factor = 0.02,
+    autovacuum_analyze_scale_factor = 0.05
+);</code></pre>
+          </div>
+          <p>Сначала сравните темп UPDATE/DELETE, долгие транзакции, I/O, WAL и планы захвата на нагрузочном стенде. Затем подберите пороги и проверьте, что фоновые воркеры успевают чистить таблицу без просадки целевых маршрутов. Удаляйте подтверждённый Outbox пакетами, а параметры и наблюдение партиционированных таблиц сверяйте на физических дочерних таблицах. В Catalog контур записи работает на SQL Server, а этот тюнинг относится к его PostgreSQL Read-Model и переходному PostgreSQL-адаптеру, если он включён. <a href="https://www.postgresql.org/docs/18/routine-vacuuming.html">Обслуживание PostgreSQL</a></p>
+        </section>
+
+        <section class="topic" id="stampede">
+          <div class="topic-head"><h2>Cache stampede · один ключ и много одновременных промахов</h2></div>
+          <p>После истечения популярной записи десятки клиентов могут одновременно пойти в PostgreSQL или OpenSearch. Локальный single-flight объединяет загрузку внутри одного процесса. Межрепличная координация уменьшает число загрузок одного ключа на весь кластер при исправном Redis. В Catalog и Storefront уже есть локальные участки single-flight. Межрепличная координация описана в спецификации доработок.</p>
+          <figure class="diagram-card resilience-figure">
+            <div class="resilience-controls">
+              <label for="replica-count">Реплики приложения: <output id="replica-count-value" for="replica-count">4</output></label>
+              <input id="replica-count" type="range" min="1" max="12" value="4" />
+            </div>
+            <div class="resilience-series">
+              <label for="cache-raw">Каждый запрос грузит источник <output id="cache-raw-value">80</output></label>
+              <progress id="cache-raw" max="240" value="80"></progress>
+              <label for="cache-local">Single-flight на реплике <output id="cache-local-value">4</output></label>
+              <progress id="cache-local" max="240" value="4"></progress>
+              <label for="cache-cluster">Общая аренда по ключу <output id="cache-cluster-value">1</output></label>
+              <progress id="cache-cluster" max="240" value="1"></progress>
+            </div>
+            <p id="cache-result" role="status">При 4 репликах — 80, 4 или 1 загрузка источника.</p>
+            <figcaption>Учебная модель одного холодного ключа. На каждую реплику одновременно приходят 20 запросов. Общая аренда действует на весь цикл успешного наполнения.</figcaption>
+          </figure>
+          <figure class="diagram-card resilience-figure">
+            <ol class="resilience-flow">
+              <li><strong>Промах Redis</strong><span>Ключ учитывает tenant, видимость, версию ответа и параметры запроса.</span></li>
+              <li><strong>Победитель аренды</strong><span>Повторно читает кэш и вызывает источник с отдельным дедлайном.</span></li>
+              <li><strong>Запись и освобождение</strong><span>Операции проверяют токен аренды. Поздний владелец не перезаписывает новое значение.</span></li>
+              <li><strong>Остальные запросы</strong><span>Ждут до своего дедлайна. При сбое Redis действуют ограничение конкуренции и управляемый отказ.</span></li>
+            </ol>
+            <figcaption>При Redis Cluster ключ аренды и значение должны находиться в одном слоте, если их проверяет одна атомарная команда или Lua-операция.</figcaption>
+          </figure>
+          <div class="code-block">
+            <div class="code-header"><span>Redis Lua · атомарная запись с токеном владельца</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>-- KEYS[1] — catalog:{hash}:lease, KEYS[2] — catalog:{hash}:value
+-- ARGV[1] — токен владельца, ARGV[2] — значение, ARGV[3] — TTL, мс
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then
+  return 0
+end
+redis.call('SET', KEYS[2], ARGV[2], 'PX', ARGV[3])
+redis.call('DEL', KEYS[1])
+return 1</code></pre>
+          </div>
+          <p>Джиттер TTL разносит одновременное истечение разных ключей. <em>Stale-while-revalidate</em> допускается для публичных представлений в согласованном окне свежести. Учитывайте срок подписанных URL и деактивацию товаров. Персональные ответы и авторитетные цены checkout остаются вне общего публичного кэша. Отмена одного ожидающего клиента не отменяет общую загрузку. Ограничение источника обязательно даже при недоступном Redis. <a href="https://redis.io/docs/latest/develop/clients/patterns/distributed-locks/">Аренды и токены владельца Redis</a> · <a href="redis-deep-dive.html">Redis в ProductsFlow</a></p>
+        </section>
+
+        <section class="topic" id="acceptance">
+          <div class="topic-head"><h2>Что проверять в ProductsFlow</h2></div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Сервис</th><th>Данные и транспорт</th><th>Сценарий проверки</th></tr></thead>
+            <tbody>
+              <tr><td>Catalog и Storefront</td><td>Catalog: SQL Server Outbox с арендой, PostgreSQL Read-Model и OpenSearch. Кэш витрины поверх Redis</td><td>Синхронное истечение популярных ключей, отказ Redis и потеря владельца аренды. Считать число загрузок на источник и время видимости деактивации</td></tr>
+              <tr><td>Order</td><td>Доменный Outbox Kafka, MassTransit Inbox/Outbox и ключи checkout в PostgreSQL</td><td>Потеря ответа после коммита, повтор checkout, восстановление по ключу, переключение primary и сверка с PSP</td></tr>
+              <tr><td>Inventory</td><td>Kafka Outbox, Inbox MassTransit, таблицы остатков и резервов, MongoDB-проекции</td><td>Один горячий SKU, повтор команды, гонка release/TTL, пауза проектора и проверка <code>0 ≤ reserved ≤ quantity</code></td></tr>
+            </tbody>
+          </table></div>
+          <p>Для EF Core в нагрузочном окружении сравните поток SQL-событий до и после установки <code>Microsoft.EntityFrameworkCore.Database.Command=Warning</code>. Сохраняйте метрики запросов, ошибки и корреляцию с трассировкой. Проводите сравнение на одинаковом профиле с валидными JWT и фактическими успешными операциями.</p>
+          <div class="topic-sources">
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/docs/architecture/catalog-highload-spec.md">Спецификация Catalog</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/docs/architecture/order-highload-spec.md">Спецификация Order</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/docs/architecture/inventory-highload-spec.md">Спецификация Inventory</a>
+          </div>
+        </section>
+        <section class="topic" id="local-lab">
+          <div class="topic-head"><h2>Практика на локальном стенде</h2></div>
+          <p>Понадобятся Bash, Docker и curl. Выполняйте блоки в одном терминале, чтобы сохранить функции <code>pg</code>, <code>pgc</code>, <code>rabbit</code> и <code>redis</code>. Команды поднимают три отдельных учебных контейнера. Только RabbitMQ Management API доступен с хоста через loopback.</p>
+          <div class="code-block">
+            <div class="code-header"><span>Запуск PostgreSQL, RabbitMQ и Redis</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code data-lab-command="setup">docker run --rm -d --name pf-lab-pg \
+  -e POSTGRES_USER=practice -e POSTGRES_PASSWORD=practice -e POSTGRES_DB=practice \
+  postgres:18.0 -c autovacuum_naptime=1s
+docker run --rm -d --name pf-lab-rabbit -p 127.0.0.1:55673:15672 \
+  -e RABBITMQ_DEFAULT_USER=practice -e RABBITMQ_DEFAULT_PASS=practice \
+  rabbitmq:4.1-management
+docker run --rm -d --name pf-lab-redis redis:8.2-alpine
+
+pg() { docker exec -i pf-lab-pg psql -X -v ON_ERROR_STOP=1 -U practice -d practice "$@"; }
+pgc() { docker exec pf-lab-pg psql -X -v ON_ERROR_STOP=1 -U practice -d practice "$@"; }
+redis() { docker exec pf-lab-redis redis-cli --raw "$@"; }
+rabbit() { curl -fsS -u practice:practice --json "$2" "http://127.0.0.1:55673/api/$1"; }
+
+ready=0
+for attempt in {1..60}; do
+  if docker exec pf-lab-pg pg_isready -h 127.0.0.1 -U practice -d practice &gt;/dev/null &amp;&amp;
+     curl -fsS -u practice:practice http://127.0.0.1:55673/api/overview &gt;/dev/null 2&gt;&amp;1 &amp;&amp;
+     [ "$(redis PING)" = PONG ]; then ready=1; break; fi
+  sleep 1
+done
+[ "$ready" = 1 ] || { echo 'Стенд не готов. Проверьте docker logs.'; return 1 2&gt;/dev/null || exit 1; }</code></pre>
+          </div>
+
+          <h3>Outbox и Inbox · повторная доставка</h3>
+          <p>Сначала выполните откат транзакции, затем опубликуйте одно событие дважды с тем же ID. Первый <code>get</code> возвращает сообщение в очередь. После первого применения последующие доставки используют тот же ключ Inbox.</p>
+          <div class="code-block">
+            <div class="code-header"><span>Транзакция, повтор публикации и проверка Inbox</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code data-lab-command="outbox">pg &lt;&lt;'SQL'
+CREATE TABLE IF NOT EXISTS lab_orders (id uuid PRIMARY KEY, effects int NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS lab_outbox
+  (id uuid PRIMARY KEY REFERENCES lab_orders(id), published boolean NOT NULL DEFAULT false);
+CREATE TABLE IF NOT EXISTS lab_inbox
+  (consumer text, message_id uuid, PRIMARY KEY (consumer, message_id));
+
+BEGIN;
+WITH pending AS (INSERT INTO lab_orders VALUES ('00000000-0000-0000-0000-000000000001', 0) RETURNING id)
+INSERT INTO lab_outbox (id) SELECT id FROM pending;
+ROLLBACK;
+SELECT (SELECT count(*) FROM lab_orders WHERE id = '00000000-0000-0000-0000-000000000001')
+     + (SELECT count(*) FROM lab_outbox WHERE id = '00000000-0000-0000-0000-000000000001')
+       AS rows_after_rollback;
+SQL
+
+event=$(pg -qAt &lt;&lt;'SQL'
+WITH created AS (INSERT INTO lab_orders (id) VALUES (gen_random_uuid()) RETURNING id)
+INSERT INTO lab_outbox (id) SELECT id FROM created RETURNING id;
+SQL
+)
+queue="lab-$event"
+curl -fsS -u practice:practice -X PUT --json '{"auto_delete":false,"durable":false}' \
+  "http://127.0.0.1:55673/api/queues/%2F/$queue"
+
+publish() {
+  rabbit "exchanges/%2F/amq.default/publish" \
+    "{\"routing_key\":\"$queue\",\"payload\":\"$event\",\"payload_encoding\":\"string\",\"properties\":{\"message_id\":\"$event\"}}"
+}
+
+publish  # routed:true. Имитируем сбой и оставляем published=false.
+pgc -c "SELECT published FROM lab_outbox WHERE id='$event'"
+publish  # Повтор с тем же message_id.
+pgc -c "UPDATE lab_outbox SET published=true WHERE id='$event'"
+
+rabbit "queues/%2F/$queue/get" \
+  '{"count":1,"ackmode":"ack_requeue_true","encoding":"auto","truncate":500}'
+
+apply_delivery() {
+  pg -v event="$event" &lt;&lt;'SQL'
+BEGIN;
+WITH claim AS (
+  INSERT INTO lab_inbox VALUES ('fulfillment', :'event')
+  ON CONFLICT DO NOTHING RETURNING message_id
+)
+UPDATE lab_orders SET effects=effects+1 WHERE id IN (SELECT message_id FROM claim);
+COMMIT;
+SQL
+}
+apply_delivery
+
+rabbit "queues/%2F/$queue/get" \
+  '{"count":2,"ackmode":"ack_requeue_false","encoding":"auto","truncate":500}'
+apply_delivery
+apply_delivery
+
+pgc -c "SELECT o.effects, x.published, count(i.message_id) AS inbox_rows
+       FROM lab_orders o JOIN lab_outbox x USING(id)
+       LEFT JOIN lab_inbox i ON i.message_id=o.id AND i.consumer='fulfillment'
+       WHERE o.id='$event' GROUP BY 1,2"</code></pre>
+          </div>
+
+          <p>Ожидается <code>rows_after_rollback = 0</code>. После первой публикации <code>published = false</code>. В повторной выборке одна доставка помечена <code>redelivered: true</code>. Итоговая строка — <code>effects = 1</code>, <code>published = true</code>, <code>inbox_rows = 1</code>. HTTP API подтверждает маршрутизацию через <code>routed</code> и позволяет воспроизвести повтор. Production-сценарий с AMQP publisher confirm описан выше.</p>
+          <h3>Autovacuum · старый снимок и очистка</h3>
+          <p>Фоновый сеанс удерживает снимок во время UPDATE. Сравните <code>n_dead_tup</code> до и после завершения сеанса. Вторая проверка ждёт запуска штатного autovacuum.</p>
+          <div class="code-block">
+            <div class="code-header"><span>Проверка PostgreSQL без ручного VACUUM</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code data-lab-command="vacuum">table="vacuum_probe_$(pgc -qAt -c "SELECT replace(gen_random_uuid()::text, '-', '')")"
+pg &lt;&lt;SQL
+CREATE TABLE $table (id int PRIMARY KEY, payload text) WITH (
+  autovacuum_vacuum_threshold=50, autovacuum_vacuum_scale_factor=0,
+  autovacuum_vacuum_insert_threshold=-1
+);
+INSERT INTO $table SELECT n, repeat('a', 200) FROM generate_series(1, 3000) AS g(n);
+SQL
+
+pgc -c "BEGIN ISOLATION LEVEL REPEATABLE READ;
+       SELECT count(*) FROM $table;
+       SELECT pg_sleep(10) /* $table */;
+       COMMIT;" &amp;
+snapshot_pid=$!
+for attempt in {1..40}; do
+  [ "$(pgc -qAt -c "SELECT EXISTS (
+    SELECT 1 FROM pg_stat_activity WHERE wait_event='PgSleep' AND query LIKE '%/* $table */%'
+  )")" = t ] &amp;&amp; break
+  sleep 0.2
+done
+[ "$attempt" -lt 40 ] || { echo 'Снимок не открыт.'; return 1 2&gt;/dev/null || exit 1; }
+
+pg &lt;&lt;SQL
+UPDATE $table SET payload=repeat('b', 200);
+SELECT pg_stat_force_next_flush();
+SQL
+
+stats="SELECT n_dead_tup, autovacuum_count, last_autovacuum
+       FROM pg_stat_user_tables WHERE relname='$table'"
+pgc -c "$stats"
+wait "$snapshot_pid"
+for attempt in {1..30}; do
+  [ "$(pgc -qAt -c "SELECT n_dead_tup=0 AND autovacuum_count&gt;0 AND last_autovacuum IS NOT NULL
+     FROM pg_stat_user_tables WHERE relname='$table'")" = t ] &amp;&amp; break
+  sleep 1
+done
+pgc -c "$stats"</code></pre>
+          </div>
+
+          <p>Ожидается переход примерно с 3 000 мёртвых версий до нуля и рост <code>autovacuum_count</code>. Поле <code>last_autovacuum</code> содержит время запуска фоновой очистки.</p>
+          <h3>Cache stampede · реальные чтения PostgreSQL</h3>
+          <p>Три группы по четыре клиента читают один холодный ключ. Второй режим моделирует локальный single-flight одним чтением на группу. В третьем 12 клиентов конкурируют за одну Redis-аренду, а запись значения проверяет токен владельца.</p>
+          <div class="code-block">
+            <div class="code-header"><span>Сравнение доступа к источнику</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code data-lab-command="cache">pg &lt;&lt;'SQL'
+CREATE TABLE IF NOT EXISTS lab_origin (id int PRIMARY KEY, value text NOT NULL);
+INSERT INTO lab_origin VALUES (1, 'catalog-card') ON CONFLICT DO NOTHING;
+SQL
+
+scope="cache:{$(pgc -qAt -c 'SELECT gen_random_uuid()')}"
+origin() {
+  redis INCR "$scope:$1:reads" &gt;/dev/null
+  pgc -qAt -c 'SELECT value FROM lab_origin WHERE id=1'
+}
+burst() {
+  local mode=$1 groups=$2 clients=$3 group client child
+  local -a children=()
+  for ((group=0; group&lt;groups; group++)); do
+    for ((client=0; client&lt;clients; client++)); do
+      if [ "$mode" = lease ]; then
+        lease_client "$group-$client" &amp;
+      else
+        origin "$mode" &gt;/dev/null &amp;
+      fi
+      children+=("$!")
+    done
+  done
+  for child in "${children[@]}"; do wait "$child" || return 1; done
+}
+lease_client() {
+  local token=$1 decision
+  decision=$(redis EVAL "
+    if redis.call('EXISTS', KEYS[1]) == 1 then return 'ready' end
+    if redis.call('SET', KEYS[2], ARGV[1], 'NX', 'PX', 10000) then return 'won' end
+    return 'wait'
+  " 2 "$scope:value" "$scope:lease" "$token")
+  if [ "$decision" = won ]; then
+    local value
+    value=$(origin lease)
+    [ "$(redis EVAL "
+      if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+      redis.call('SET', KEYS[2], ARGV[2], 'PX', 30000)
+      redis.call('DEL', KEYS[1])
+      return 1
+    " 2 "$scope:lease" "$scope:value" "$token" "$value")" = 1 ] || return 1
+  fi
+  for attempt in {1..20}; do
+    [ "$(redis GET "$scope:value")" = catalog-card ] &amp;&amp; return 0
+    sleep 0.2
+  done
+  return 1
+}
+
+burst direct 3 4   # 4 независимых промаха в каждой из 3 групп.
+burst local 3 1    # Моделируем локальный single-flight одним чтением на группу.
+burst lease 3 4    # 12 клиентов конкурируют за реальную Redis-аренду.
+redis MGET "$scope:direct:reads" "$scope:local:reads" "$scope:lease:reads"</code></pre>
+          </div>
+
+          <p>Ожидаемый результат <code>MGET</code> — <code>12</code>, <code>3</code>, <code>1</code>. Это число чтений PostgreSQL на один ключ в трёх режимах. Учебная модель с графиком выше позволяет менять число клиентов и групп.</p>
+          <div class="code-block">
+            <div class="code-header"><span>Остановка и удаление учебных контейнеров</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code data-lab-command="stop">docker stop pf-lab-pg pf-lab-rabbit pf-lab-redis</code></pre>
+          </div>
+
+          <p>Контейнеры созданы с <code>--rm</code>, поэтому остановка удаляет данные этого эксперимента.</p>
+        </section>
+        <div class="chapter-footer">
+          <a class="btn" href="database-sharding.html">Партиции, шарды и реплики</a>
+          <a class="btn" href="highload-p0-p4.html">Highload ProductsFlow</a>
+        </div>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

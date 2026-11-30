@@ -367,6 +367,14 @@ namespace ProductsFlow.Catalog.Persistence.SqlServer.Persistence.Migrations
                         .HasDatabaseName("IX_outbox_messages_unpublished")
                         .HasFilter("[published_at] IS NULL");
 
+                    b.HasIndex("OccurredAt")
+                        .HasDatabaseName("IX_outbox_messages_unpublished_age")
+                        .HasFilter("[published_at] IS NULL");
+
+                    b.HasIndex("PublishedAt", "Id")
+                        .HasDatabaseName("IX_outbox_messages_published_retention")
+                        .HasFilter("[published_at] IS NOT NULL");
+
                     b.ToTable("outbox_messages", "dbo", t =>
                         {
                             t.HasCheckConstraint("CK_outbox_messages_payload_json", "ISJSON([payload]) = 1");

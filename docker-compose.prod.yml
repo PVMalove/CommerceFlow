@@ -60,6 +60,7 @@ x-prod-dotnet-env: &prod-dotnet-env
   DOTNET_GCHeapHardLimitPercent: ${DOTNET_GC_HEAP_HARD_LIMIT_PERCENT:-0x4B}
   Observability__ShutdownTimeoutSeconds: ${SHUTDOWN_TIMEOUT_SECONDS:-20}
   Observability__PrometheusEnabled: "true"
+  Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command: "Warning"
   OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:?Set OTEL_EXPORTER_OTLP_ENDPOINT in .env.prod}
   OTEL_EXPORTER_OTLP_PROTOCOL: grpc
 
@@ -249,6 +250,8 @@ services:
       Keycloak__CatalogClientSecret: ${KEYCLOAK_CATALOG_CLIENT_SECRET:?Set KEYCLOAK_CATALOG_CLIENT_SECRET}
       CatalogSqlServer__ConnectionString: ${CATALOG_MSSQL_RUNTIME_CONN:?Set CATALOG_MSSQL_RUNTIME_CONN}
       CatalogReadModelPostgres__ConnectionString: ${CATALOG_PG_RUNTIME_CONN:?Set CATALOG_PG_RUNTIME_CONN}
+      CatalogReadModelPostgres__ReadReplicaConnectionString: ${CATALOG_PG_READONLY_CONN:-}
+      CatalogReadModelCache__Enabled: "true"
       CatalogSearch__OpenSearchAddress: ${OPENSEARCH_ADDRESS:?Set OPENSEARCH_ADDRESS}
       CatalogSearch__IndexAlias: ${CATALOG_SEARCH_INDEX_ALIAS:-catalog-products}
       CatalogSearch__EnableRedisCache: "true"
@@ -306,6 +309,8 @@ services:
     environment:
       <<: *prod-dotnet-env
       CatalogReadModelPostgres__ConnectionString: ${CATALOG_PG_RUNTIME_CONN:?Set CATALOG_PG_RUNTIME_CONN}
+      CatalogReadModelPostgres__ReadReplicaConnectionString: ${CATALOG_PG_READONLY_CONN:-}
+      CatalogReadModelCache__Enabled: "true"
       CatalogReadModelWorker__RabbitMqAddress: ${RABBITMQ_ADDRESS:?Set RABBITMQ_ADDRESS}
       CatalogReadModelWorker__RabbitMqUsername: ${RABBITMQ_USER:?Set RABBITMQ_USER}
       CatalogReadModelWorker__RabbitMqPassword: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}

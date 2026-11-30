@@ -12,12 +12,13 @@
     { id: "profiling-diagnostics", num: "07", href: "profiling-diagnostics.html", group: "dotnet", title: "Профилирование и диагностика .NET" },
     { id: "linux-os-internals", num: "08", href: "linux-os-internals.html", group: "dotnet", title: "Linux, Контейнеры, Kestrel, Channels" },
 
-    // Group 2: Databases & Storage (5)
+    // Group 2: Databases & Storage (6)
     { id: "databases-sql", num: "09", href: "databases-sql.html", group: "storage", title: "PostgreSQL 18, SQL, EF Core, Dapper" },
     { id: "mssql-deep-dive", num: "10", href: "mssql-deep-dive.html", group: "storage", title: "MS SQL Server: RCSI, READPAST, ES" },
     { id: "mongodb-deep-dive", num: "11", href: "mongodb-deep-dive.html", group: "storage", title: "MongoDB: BSON, WiredTiger, Upsert" },
     { id: "redis-deep-dive", num: "12", href: "redis-deep-dive.html", group: "storage", title: "Redis 8.2: Eviction, AOF/RDB, Cache" },
     { id: "nosql-search-storage", num: "13", href: "nosql-search-storage.html", group: "storage", title: "OpenSearch, MinIO S3 и выбор БД" },
+    { id: "database-sharding", num: "42", href: "database-sharding.html", group: "storage", title: "Партиции, шарды и реплики" },
 
     // Group 3: Architecture, DDD & Messaging (9)
     { id: "architecture", num: "14", href: "architecture.html", group: "arch", title: "Чистая архитектура и Bulkhead" },
@@ -30,12 +31,14 @@
     { id: "masstransit-deep-dive", num: "21", href: "masstransit-deep-dive.html", group: "arch", title: "MassTransit: State Machine и Саги" },
     { id: "saga-visualizer", num: "22", href: "saga-visualizer.html", group: "arch", title: "Визуализатор Saga и Checkout" },
 
-    // Group 4: Networking, Security, Highload & CI/CD (8)
+    // Group 4: Networking, Security, Highload & CI/CD (10)
     { id: "networking-protocols-grpc", num: "23", href: "networking-protocols-grpc.html", group: "systems", title: "Сети, TCP/TLS, HTTP/2–3 и gRPC" },
     { id: "api-design-contracts", num: "24", href: "api-design-contracts.html", group: "systems", title: "API Design и Эволюция контрактов" },
     { id: "security-auth-cryptography", num: "25", href: "security-auth-cryptography.html", group: "systems", title: "Безопасность, Криптография, OIDC" },
     { id: "storefront-auth", num: "26", href: "storefront-auth.html", group: "systems", title: "Storefront (BFF), PKCE, AES-GCM" },
     { id: "highload-p0-p4", num: "27", href: "highload-p0-p4.html", group: "systems", title: "Highload P0–P4: Кэш, БД, Resilience" },
+    { id: "storage-resilience", num: "43", href: "storage-resilience.html", group: "systems", title: "Outbox, Inbox, autovacuum и кэш" },
+    { id: "k6-load-testing", num: "44", href: "k6-load-testing.html", group: "systems", title: "Практика k6: JWT, пул IP и checkout" },
     { id: "observability-devops", num: "28", href: "observability-devops.html", group: "systems", title: "Observability: OTel, RED/USE, SLO" },
     { id: "cicd-k8s-gitops", num: "29", href: "cicd-k8s-gitops.html", group: "systems", title: "Docker, K8s, Helm, ArgoCD, CI/CD" },
     { id: "testing-practice", num: "30", href: "testing-practice.html", group: "systems", title: "Тестирование, Guardrails и Квиз" },
@@ -63,6 +66,16 @@
   ];
 
   const SEARCH_INDEX = [
+    { title: "Практика k6 с JWT и пулом IP", href: "k6-load-testing.html", desc: "Keycloak PKCE, iOS, пользователи, X-Forwarded-For, Docker" },
+    { title: "Нагрузочная проверка checkout", href: "k6-load-testing.html#checkout-smoke", desc: "Котировка, Idempotency-Key, восстановление заказа, Location, сага" },
+    { title: "Как измерять 5 000–20 000 RPS в k6", href: "k6-load-testing.html#metrics", desc: "constant-arrival-rate, dropped_iterations, PromQL, P95/P99, ingress" },
+    { title: "Outbox, Inbox и доставка после сбоя", href: "storage-resilience.html#outbox-inbox", desc: "ACK, offset, дедупликация, SKIP LOCKED, аренда, очередь" },
+    { title: "Autovacuum PostgreSQL для Outbox и Inbox", href: "storage-resilience.html#autovacuum", desc: "MVCC, dead tuples, VACUUM FULL, ANALYZE, pg_stat_user_tables" },
+    { title: "Защита от cache stampede", href: "storage-resilience.html#stampede", desc: "Холодный ключ, single-flight, Redis-аренда, джиттер TTL, stale-while-revalidate" },
+    { title: "Локальный стенд Outbox, Inbox, autovacuum и cache stampede", href: "storage-resilience.html#local-lab", desc: "Docker, Bash, RabbitMQ, PostgreSQL, Redis, запуск и проверка" },
+    { title: "Партиции, шарды и реплики PostgreSQL и MongoDB", href: "database-sharding.html", desc: "LIST, RANGE, HASH, partition pruning, EXPLAIN, postgres_fdw, логическая репликация" },
+    { title: "Шардирование Catalog по категориям", href: "database-sharding.html#catalog", desc: "Смена категории, REPLICA IDENTITY FULL, перенос карточки, симулятор маршрутизации" },
+    { title: "Партиции PostgreSQL и MongoDB-шарды Inventory", href: "database-sharding.html#inventory", desc: "Горячий SKU, inventory_shards.stock, HASH по product_id, mongos, hashed _id" },
     { title: "01. Карта 6 микросервисов и сквозной путь Checkout", href: "index.html#topology", desc: "Storefront, Catalog, Order, Inventory, Identity, Support и libs/" },
     { title: "02. C# 13/14: readonly record struct, sealed, NRT, Result, Span, IAsyncDisposable", href: "csharp-fundamentals.html#t2-1", desc: "Money, RyuJIT, FixedTimeEquals, [LoggerMessage], await using" },
     { title: "03. CLR, async/await, ThreadPool, C# 13 Lock, Single-Flight, GC DATAS 0x4B", href: "dotnet-runtime-async.html#t3-1", desc: "State Machine, AsyncLocal, TimeProvider, SocketsHttpHandler" },

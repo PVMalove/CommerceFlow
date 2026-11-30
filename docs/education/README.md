@@ -4,7 +4,7 @@
 
 ---
 
-## Карта материалов (9 тематических модулей)
+## Карта материалов (11 тематических модулей)
 
 | № | Файл | Тема и ключевое содержание |
 | --- | --- | --- |
@@ -17,6 +17,8 @@
 | 7 | [07-databases-indexes-locks-consistency.md](07-databases-indexes-locks-consistency.md) | **БД, Индексы, Блокировки и Согласованность:** ACID, уровни изоляции и аномалии (вкл. Write Skew), MVCC PostgreSQL vs MS SQL Lock Manager + RCSI, `UPDLOCK/READPAST` vs `FOR UPDATE SKIP LOCKED`, дедлоки и Savepoints, B-Tree / Leftmost Prefix / Covering / Clustered vs UUIDv7 / Partial / Expression индексы, Zero-Downtime миграции (`CONCURRENTLY`, `NOT VALID`), оптимизация EF Core |
 | 8 | [08-background-workers-and-hosting.md](08-background-workers-and-hosting.md) | **Фоновые воркеры и Хостинг (.NET 10):** `IHostedService`/`BackgroundService` lifecycle, Captive Dependency и 3 решения, полный каталог всех 14 воркеров + MassTransit, Reconnect Loop, Lease + Budget (Fencing Token), Priority Polling, Backpressure, Exponential Backoff + Jitter, Zero-Ingress worker hosts |
 | 9 | [09-microservices-breakdown.md](09-microservices-breakdown.md) | **Разбор всех 6 микросервисов ProductsFlow:** карта системы, глубокие карточки **`Catalog`**, **`Order`**, **`Identity`**, **`Inventory`**, **`Payment`**, **`Support`** (БД, инварианты, хосты, интеграции) + два сквозных E2E-потока (Checkout Saga и Deactivation/GDPR) |
+| 10 | [10-inventory-sharding-and-partitioning.md](10-inventory-sharding-and-partitioning.md) | **Партиционирование и шардирование Inventory:** PostgreSQL HASH-партиции, два PostgreSQL-шарда с логической репликацией, MongoDB с двумя шардами, проверка маршрутизации и практический стенд |
+| 11 | [11-catalog-category-sharding.md](11-catalog-category-sharding.md) | **Шардирование Catalog по категориям:** два PostgreSQL-сервера, LIST-партиции, маршрутизация SQL и смена категории |
 
 ---
 

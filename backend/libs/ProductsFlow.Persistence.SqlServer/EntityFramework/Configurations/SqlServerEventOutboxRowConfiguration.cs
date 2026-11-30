@@ -34,5 +34,15 @@ public sealed class SqlServerEventOutboxRowConfiguration : IEntityTypeConfigurat
         builder.HasIndex(row => new { row.NextAttemptAt, row.Id })
             .HasDatabaseName("IX_outbox_messages_unpublished")
             .HasFilter("[published_at] IS NULL");
+
+        // Фильтрованный индекс для lock-free пакетной очистки (DELETE TOP (@batchSize) ... WHERE published_at < @olderThan).
+        builder.HasIndex(row => new { row.PublishedAt, row.Id })
+            .HasDatabaseName("IX_outbox_messages_published_retention")
+            .HasFilter("[published_at] IS NOT NULL");
+
+        // Фильтрованный индекс для O(1) подсчёта возраста самого старого неопубликованного сообщения.
+        builder.HasIndex(row => row.OccurredAt)
+            .HasDatabaseName("IX_outbox_messages_unpublished_age")
+            .HasFilter("[published_at] IS NULL");
     }
 }

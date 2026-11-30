@@ -67,8 +67,11 @@ public sealed class CatalogStep4InfrastructureTests
 
         var designModel = context.GetService<IDesignTimeModel>().Model;
         var outboxEntity = designModel.FindEntityType(typeof(SqlServerEventOutboxRow))!;
-        var outboxIndex = Assert.Single(outboxEntity.GetIndexes());
-        Assert.Equal("[published_at] IS NULL", outboxIndex.GetFilter());
+        var outboxIndexes = outboxEntity.GetIndexes().ToArray();
+        Assert.Equal(3, outboxIndexes.Length);
+        Assert.Contains(outboxIndexes, idx => idx.GetDatabaseName() == "IX_outbox_messages_unpublished" && idx.GetFilter() == "[published_at] IS NULL");
+        Assert.Contains(outboxIndexes, idx => idx.GetDatabaseName() == "IX_outbox_messages_unpublished_age" && idx.GetFilter() == "[published_at] IS NULL");
+        Assert.Contains(outboxIndexes, idx => idx.GetDatabaseName() == "IX_outbox_messages_published_retention" && idx.GetFilter() == "[published_at] IS NOT NULL");
         Assert.Contains(outboxEntity.GetCheckConstraints(),
             check => check.Sql.Contains("ISJSON", StringComparison.Ordinal));
         Assert.False(context.Database.HasPendingModelChanges());
@@ -76,6 +79,7 @@ public sealed class CatalogStep4InfrastructureTests
             .GenerateScript(options: MigrationsSqlGenerationOptions.Idempotent);
         Assert.Contains("CREATE TABLE [dbo].[outbox_messages]", migrationScript);
         Assert.Contains("ADD [lease_id] uniqueidentifier NULL", migrationScript);
+        Assert.Contains("IX_outbox_messages_published_retention", migrationScript);
 
         // 2. Проверяем трансляцию keyset-курсора в T-SQL (без Postgres ValueTuple!).
         var listQuery = new SqlServerProductListQuery(context, new CatalogCursorCodec());

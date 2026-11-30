@@ -422,3 +422,19 @@ docker exec productsflow-inventory-db-1 psql -U productsflow -d inventory -c "
 - `http://localhost:3000/d/productsflow-top-hotspots` — Top Hotspots, Errors & Events
 - `http://localhost:3000/d/productsflow-logs-traces` — Logs (Loki) & Traces (Tempo) Explorer
 - `http://localhost:3000/d/productsflow-highload-slo` — Highload RED / USE & SLO
+
+---
+
+## 8. Прямой прогон `k6/catalog.js` после внедрения `catalog-highload-spec.md` (2026-11-30)
+
+После реализации [`docs/architecture/catalog-highload-spec.md`](../../docs/architecture/catalog-highload-spec.md) (частичная фиксация Outbox + фильтрованные индексы MS SQL, обратимая миграция `autovacuum`/`fillfactor=85` в `catalog-db`, `EF Core SQL = Warning`, межрепличная аренда Redis с fencing-токенами + кэш Read-Model карточек/1-й страницы, маршрутизация read-реплик и шардирование по tenant) выполнен прямой smoke-прогон обновлённого [`k6/catalog.js`](k6/catalog.js) против `http://catalog-api:8080` (`5 VUs`, `20s`, заголовок `X-Catalog-Tenant`):
+
+| Метрика | Значение | SLO / Примечание |
+| :--- | :---: | :--- |
+| **Всего запросов / RPS** | **980** (`48.80 req/s`, `0` прерванных итераций) | `600` × `200 OK` + `380` × `429` (single-IP Rate Limiter) |
+| **Read-Model список (`GET /api/v1/catalog/cards`)** | avg **`2.10 ms`**, P95 **`4.41 ms`**, **P99 = `12.45 ms`** | **PASS** (`SLO P99 < 100 ms`, запас **8×**) |
+| **OpenSearch поиск (`GET /api/v1/products/search`)** | avg **`1.77 ms`**, P95 **`4.40 ms`**, **P99 = `18.82 ms`** | **PASS** (`SLO P99 < 200 ms`, запас **10×**) |
+| **Redis-кэш Read-Model (`catalog_readmodel_cache_requests_total`)** | **`295` hit / `2` miss** (**99.3% hit ratio**) | В PostgreSQL `catalog-db` ушло всего 2 запроса из 300 |
+| **Redis-кэш Search (`catalog_search_cache_requests_total`)** | **`292` hit / `7` miss** (**97.7% hit ratio**) | В OpenSearch ушло по 1 запросу на каждый поисковый термин |
+| **EF Core SQL-логи уровня `Information` в Loki (за 2 мин)** | **`0`** | Паразитное логирование `DbCommand` полностью устранено |
+| **Unit-тесты Catalog (`-warnaserror`)** | **111 / 111 PASS** (`0` warnings) | Включая 8 новых тестов [`CatalogHighloadSpecTests.cs`](../services/Catalog/tests/ProductsFlow.Catalog.Infrastructure.Tests/CatalogHighloadSpecTests.cs) |

@@ -57,6 +57,11 @@ public static class Inject
             .AddCatalogSearch(enableRedisCache: enableRedisCache)
             .AddCatalogStorage();
 
+        if (enableRedisCache)
+        {
+            services.AddCatalogReadModelRedisCache();
+        }
+
         services.AddCatalogIdentityClient();
 
         if (configuration.GetValue("CatalogApi:AllowLegacyIdentityTokens", false))
@@ -87,7 +92,8 @@ public static class Inject
             [
                 CatalogApplicationMetrics.MeterName,
                 CatalogSearchMetrics.MeterName,
-                CatalogIdentityClientMetrics.MeterName
+                CatalogIdentityClientMetrics.MeterName,
+                CatalogReadModelMetrics.MeterName
             ],
             activitySourceNames:
             [

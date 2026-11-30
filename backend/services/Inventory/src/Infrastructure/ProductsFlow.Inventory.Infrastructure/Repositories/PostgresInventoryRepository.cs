@@ -60,12 +60,17 @@ public sealed class PostgresInventoryRepository : IInventoryRepository
     /// <inheritdoc />
     public async Task<bool> CreateZeroAsync(Guid productId, CancellationToken ct = default)
     {
-        var row = new InventoryRow
+        return await PostgresAtomic.ExecuteAsync(this.context, async () =>
         {
-            ProductId = productId
-        };
-
-        return await PostgresInsert.TryAddAsync(this.context, row, "inventory_pkey", ct);
+            var inserted = await this.context.Database.ExecuteSqlInterpolatedAsync(
+                $"""
+                 INSERT INTO inventory (product_id, quantity, reserved)
+                 VALUES ({productId}, 0, 0)
+                 ON CONFLICT (product_id) DO NOTHING
+                 """,
+                ct);
+            return inserted == 1;
+        }, ct);
     }
 
     /// <inheritdoc />

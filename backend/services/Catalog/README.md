@@ -118,6 +118,8 @@ dotnet test backend/tests/ProductsFlow.Infrastructure.IntegrationTests -c Releas
 
 ## Согласованность и пропускная способность
 
+[Практикум по PostgreSQL-шардам и LIST-партициям Catalog по категориям](../../../docs/education/11-catalog-category-sharding.md) содержит запуск отдельных серверов и проверки маршрутизации и переноса карточки.
+
 **CQRS и event sourcing.** При записи товар, его синхронный снимок, аудит и outbox обновляются в одной транзакции. Поэтому `GET product` и checkout quote читают текущий снимок по ключу с предсказуемым числом запросов, независимым от длины истории. Команды восстанавливают агрегат для проверки инвариантов и записи новых событий с ожидаемой версией. История остаётся источником восстановления. Для команд с длинными потоками стоимость replay стоит измерять отдельно.
 
 **Публикация outbox.** В SQL Server один короткий `UPDATE … OUTPUT` выдаёт пакету токен и срок аренды. Соединение возвращается в пул до первого RabbitMQ confirm. Результаты сохраняются одним SQL-оператором, причём токен защищает от запоздалой записи воркера, утратившего аренду. Простой воркер ждёт `PollInterval` после пустого пакета, а при backlog продолжает обработку сразу. В Helm каждый pod по умолчанию запускает два независимых издателя с отдельными каналами. SQL Server должен поддерживать `OPENJSON` на уровне совместимости 130 или выше. Переходный PostgreSQL-издатель сохраняет транзакционную обработку пакета под `FOR UPDATE SKIP LOCKED`.
@@ -129,6 +131,12 @@ dotnet test backend/tests/ProductsFlow.Infrastructure.IntegrationTests -c Releas
 **Поисковая проекция.** Версия товара и версия активности владельца хранятся независимо в документе. Удаление оставляет скрытый tombstone с последней ревизией, чтобы запоздавшая доставка не вернула товар в выдачу. При сбое OpenSearch повторная доставка заново применяет актуальное состояние владельца. Конфликты и ошибки отдельных документов в ответе массового обновления инициируют повтор. При обновлении существующего индекса запустите `--reindex-search`, чтобы заполнить поля ревизий из текущего состояния Catalog. Redis-кэш первой страницы по-прежнему имеет окно устаревания до TTL; оно настраивается отдельно. [OpenSearch Update API](https://docs.opensearch.org/latest/api-reference/document-apis/update-document/), [OpenSearch Update by Query](https://docs.opensearch.org/latest/api-reference/document-apis/update-by-query/)
 
 **Транзакции PostgreSQL-адаптера.** Контекст EF Core пулируется. Область DI привязывает все адаптеры операции, включая outbox и проекцию владельца, к одному экземпляру контекста. Это позволяет проверять отказ отдельного адаптера в реальном сценарии и доказывать общий откат транзакции.
+
+**Масштабирование Highload (`catalog-highload-spec.md`).** Реализованы:
+- частичная фиксация префикса пакета Outbox при прерывании, метрики `OutboxMetrics` (`commit_to_confirm` ≤ 5 с) и фильтрованные индексы MS SQL (`IX_outbox_messages_published_retention`, `IX_outbox_messages_unpublished_age`);
+- обратимая миграция `autovacuum` / `fillfactor=85` для PostgreSQL Read-Model, метрики Dapper/Npgsql (`CatalogReadModelMetrics`) без SQL-параметров и уровень `Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command=Warning` в Helm/Compose;
+- межрепличная защита от Cache Stampede в Redis с Lua fencing-токенами, джиттером TTL в пределах бюджета видимости (≤ 30 с) и отдельными бюджетами конкурентности OpenSearch/PostgreSQL с управляемым `503` (`Retry-After`) как для поиска (`CachedProductSearchReader`), так и для публичных карточек/1-й страницы витрины (`CachedCatalogProductCardReader`);
+- маршрутизатор `CatalogReadModelShardRouter` с раздельными пулами `primary`/`replica`, фоновым монитором свежести реплики, ограниченной квотой fallback на primary и версионированным шардированием `tenant_id → shard_id` (с выделенным `LegacyShardId`, отказом без fan-out для неизвестного tenant и доставкой событий `Identity` на все активные шарды). Подробности — в [спецификации масштабирования Catalog](../../../docs/architecture/catalog-highload-spec.md).
 
 ## Хосты Catalog
 

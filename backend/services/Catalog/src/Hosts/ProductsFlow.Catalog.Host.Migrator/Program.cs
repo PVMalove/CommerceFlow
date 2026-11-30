@@ -9,6 +9,8 @@ using ProductsFlow.Catalog.Host.Migrator;
 using ProductsFlow.Catalog.Infrastructure.EventSourcing;
 using ProductsFlow.Catalog.Infrastructure.Persistence;
 using ProductsFlow.Catalog.Persistence.SqlServer.Persistence;
+using ProductsFlow.Catalog.ReadModel.Postgres;
+using ProductsFlow.Catalog.ReadModel.Postgres.Routing;
 using ProductsFlow.Catalog.ReadModel.Postgres.Schema;
 using ProductsFlow.Catalog.Storage;
 using ProductsFlow.Observability.Core;
@@ -16,6 +18,7 @@ using ProductsFlow.Observability.Core;
 string[] supportedCommands =
 [
     "--migrate",
+    "--migrate-read-model",
     "--bootstrap-storage",
     "--reindex-search",
     "--import-product-history",
@@ -29,7 +32,7 @@ var selectedCommands = args
 if (selectedCommands.Length != 1)
 {
     throw new ArgumentException(
-        "Specify exactly one maintenance command: --migrate, --bootstrap-storage, --reindex-search, --import-product-history, or --rebuild-product-projections.");
+        "Specify exactly one maintenance command: --migrate, --migrate-read-model, --bootstrap-storage, --reindex-search, --import-product-history, or --rebuild-product-projections.");
 }
 
 var command = selectedCommands[0];
@@ -41,6 +44,14 @@ var builder = Host.CreateApplicationBuilder(hostArgs);
 builder.Services.AddProductsFlowObservability(
     builder.Configuration,
     serviceName: "catalog-migrator");
+
+if (command == "--migrate-read-model")
+{
+    builder.Services.AddCatalogReadModelPostgres();
+    using var readModelHost = builder.Build();
+    await MigrateReadModelAsync(readModelHost.Services);
+    return;
+}
 
 if (command == "--bootstrap-storage")
 {
@@ -114,14 +125,7 @@ if (command == "--migrate" && !useLegacyPostgres)
         polyglotLogger.LogInformation("Схема MS SQL Server (Write DB Catalog) успешно применена");
     }
 
-    await using (var readModelContext = await polyglotHost.Services
-                     .GetRequiredService<IDbContextFactory<CatalogReadModelDbContext>>()
-                     .CreateDbContextAsync())
-    {
-        await readModelContext.Database.MigrateAsync();
-
-        polyglotLogger.LogInformation("Схема PostgreSQL Read-Model БД (catalog_product_cards) успешно применена");
-    }
+    await MigrateReadModelAsync(polyglotHost.Services);
 
     return;
 }
@@ -159,3 +163,30 @@ if (command == "--import-product-history")
 
 var rebuiltCount = await maintenance.RebuildAllAsync();
 logger.LogInformation("Восстановлены проекции {ProductCount} потоков товара", rebuiltCount);
+
+static async Task MigrateReadModelAsync(IServiceProvider services)
+{
+    var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger("CatalogMigrator");
+    var router = services.GetService<ICatalogReadModelShardRouter>();
+    if (router is not null)
+    {
+        var shards = router.GetAllPrimaryShards();
+        foreach (var (shardId, primaryDataSource) in shards)
+        {
+            var options = new DbContextOptionsBuilder<CatalogReadModelDbContext>()
+                .UseNpgsql(primaryDataSource, npgsql =>
+                    npgsql.MigrationsAssembly(typeof(CatalogReadModelDbContext).Assembly.FullName))
+                .Options;
+            await using var shardContext = new CatalogReadModelDbContext(options);
+            await shardContext.Database.MigrateAsync();
+            logger.LogInformation("Схема PostgreSQL Read-Model БД (шард '{ShardId}') успешно применена", shardId);
+        }
+
+        return;
+    }
+
+    var factory = services.GetRequiredService<IDbContextFactory<CatalogReadModelDbContext>>();
+    await using var context = await factory.CreateDbContextAsync();
+    await context.Database.MigrateAsync();
+    logger.LogInformation("Схема PostgreSQL Read-Model БД (catalog_product_cards) успешно применена");
+}

@@ -1,0 +1,50 @@
+x-postgres: &postgres
+  image: postgres:18.0
+  environment:
+    POSTGRES_DB: catalog_lab
+    POSTGRES_USER: catalog_lab
+    POSTGRES_PASSWORD: catalog_lab
+  healthcheck:
+    test: ["CMD", "pg_isready", "-h", "localhost", "-U", "catalog_lab", "-d", "catalog_lab"]
+    interval: 2s
+    timeout: 5s
+    retries: 30
+
+services:
+  postgres:
+    <<: *postgres
+    command: ["postgres", "-c", "wal_level=logical"]
+    ports: ["127.0.0.1:55433:5432"]
+    volumes: ["source-data:/var/lib/postgresql"]
+
+  postgres-featured:
+    <<: *postgres
+    volumes: ["featured-data:/var/lib/postgresql"]
+
+  postgres-other:
+    <<: *postgres
+    volumes: ["other-data:/var/lib/postgresql"]
+
+  category-sharding:
+    image: postgres:18.0
+    profiles: ["bootstrap"]
+    environment:
+      PGDATABASE: catalog_lab
+      PGUSER: catalog_lab
+      PGPASSWORD: catalog_lab
+      PGCONNECT_TIMEOUT: 5
+    depends_on:
+      postgres:
+        condition: service_healthy
+      postgres-featured:
+        condition: service_healthy
+      postgres-other:
+        condition: service_healthy
+    volumes: ["./init-category-shards.sh:/lab/init-category-shards.sh:ro", "./verify-category-shards.sh:/lab/verify-category-shards.sh:ro"]
+    entrypoint: ["/bin/sh"]
+    command: ["/lab/init-category-shards.sh"]
+
+volumes:
+  source-data:
+  featured-data:
+  other-data:

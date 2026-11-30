@@ -70,6 +70,8 @@ spec:
               value: {{ include "catalog.gcHeapHardLimitPercentHex" . | quote }}
             - name: Observability__ShutdownTimeoutSeconds
               value: {{ .Values.global.shutdownTimeoutSeconds | quote }}
+            - name: Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command
+              value: {{ .Values.config.efCoreCommandLogLevel | default "Warning" | quote }}
             - name: Observability__PrometheusEnabled
               value: {{ .Values.observability.prometheusEnabled | quote }}
             {{- if .Values.observability.otlpEndpoint }}
@@ -106,6 +108,8 @@ spec:
             - name: CatalogSearch__IndexAlias
               value: {{ .Values.config.openSearchIndexAlias | quote }}
             - name: CatalogSearch__EnableRedisCache
+              value: {{ .Values.config.enableRedisCache | quote }}
+            - name: CatalogReadModelCache__Enabled
               value: {{ .Values.config.enableRedisCache | quote }}
             - name: CatalogSearch__RedisConnectionString
               valueFrom:

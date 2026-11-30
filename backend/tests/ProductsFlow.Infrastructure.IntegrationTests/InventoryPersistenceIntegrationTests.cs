@@ -180,9 +180,56 @@ public class InventoryPersistenceIntegrationTests
         Assert.Equal(1L, reader.GetInt64(3));
     }
 
+    /// <summary>
+    /// Проверяет перенос старого остатка, повторный запуск миграции и отсечение партиций.
+    /// </summary>
+    [Fact]
+    public async Task PartitionMigrationPreservesExistingStockAndPrunesByProductIdAsync()
+    {
+        await using var postgres = TestInfrastructure.PostgreSql();
+        await postgres.StartAsync();
+        await using var source = NpgsqlDataSource.Create(postgres.GetConnectionString());
+        await ApplyScriptAsync(source, "001_initial.sql");
+        const string productId = "be5933df-9f4e-4f66-8f77-dc7a74b75f46";
+        await using (var seed = source.CreateCommand(
+            $"INSERT INTO inventory (product_id, quantity, reserved) VALUES ('{productId}', 12, 7)"))
+        {
+            await seed.ExecuteNonQueryAsync();
+        }
+
+        await ApplySchemaAsync(source);
+        await ApplySchemaAsync(source);
+
+        await using (var read = source.CreateCommand(
+            $"SELECT quantity, reserved, tableoid::regclass::text FROM inventory WHERE product_id = '{productId}'"))
+        await using (var reader = await read.ExecuteReaderAsync())
+        {
+            Assert.True(await reader.ReadAsync());
+            Assert.Equal(12, reader.GetInt32(0));
+            Assert.Equal(7, reader.GetInt32(1));
+            Assert.StartsWith("inventory_p", reader.GetString(2));
+            Assert.False(await reader.ReadAsync());
+        }
+
+        await using var count = source.CreateCommand("SELECT count(*) FROM pg_partition_tree('inventory') WHERE isleaf");
+        Assert.Equal(8L, await count.ExecuteScalarAsync());
+
+        await using var explain = source.CreateCommand(
+            $"EXPLAIN (FORMAT JSON) SELECT * FROM inventory WHERE product_id = '{productId}'");
+        using var plan = JsonDocument.Parse(Assert.IsType<string>(await explain.ExecuteScalarAsync()));
+        var relation = plan.RootElement[0].GetProperty("Plan").GetProperty("Relation Name").GetString();
+        Assert.StartsWith("inventory_p", relation);
+    }
+
     private static async Task ApplySchemaAsync(NpgsqlDataSource source)
     {
-        var sql = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Migrations", "Inventory", "001_initial.sql"));
+        await ApplyScriptAsync(source, "001_initial.sql");
+        await ApplyScriptAsync(source, "002_partition_inventory.sql");
+    }
+
+    private static async Task ApplyScriptAsync(NpgsqlDataSource source, string scriptName)
+    {
+        var sql = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Migrations", "Inventory", scriptName));
         await using var command = source.CreateCommand(sql);
         await command.ExecuteNonQueryAsync();
     }

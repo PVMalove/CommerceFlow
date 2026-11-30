@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <meta name="description" content="Практикум ProductsFlow по PostgreSQL LIST, HASH и RANGE, postgres_fdw, логической репликации и шардированию MongoDB." />
+  <title>Партиции, шарды и реплики в Catalog и Inventory — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/database-sharding.css" />
+  <script defer src="assets/app.js"></script>
+  <script defer src="assets/database-sharding.js"></script>
+</head>
+<body data-page="database-sharding">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">Базы данных</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar"><nav id="sidebarNav" aria-label="Главы"></nav></aside>
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <h1>Партиции, шарды и реплики</h1>
+          <p class="hero-lead">В Catalog карточки распределены по категории, в Inventory остатки — по идентификатору товара. Разберём, куда попадает строка, как меняется план запроса и где искать задержку репликации.</p>
+          <div class="toc">
+            <a href="storage-resilience.html#acceptance">Outbox, autovacuum и защита кэша</a>
+            <a href="#basics">Три механизма</a>
+            <a href="#catalog">Catalog</a>
+            <a href="#routing">Маршрутизация</a>
+            <a href="#inventory">Inventory</a>
+            <a href="#charts">Графики</a>
+            <a href="#operations">Эксплуатация</a>
+            <a href="#practice">Запуск практикумов</a>
+          </div>
+        </section>
+
+        <section class="topic" id="basics">
+          <div class="topic-head"><h2>Как разложены данные</h2></div>
+          <figure class="diagram-card shard-figure">
+            <div class="shard-grid">
+              <div class="shard-node"><h3>Партиционирование</h3><p>Одна таблица на одном экземпляре.</p><div class="shard-parts"><span>A–M</span><span>N–Z</span></div></div>
+              <div class="shard-node"><h3>Шардирование</h3><p>Разные строки на разных экземплярах.</p><div class="shard-parts"><span>Шард A · A–M</span><span>Шард B · N–Z</span></div></div>
+              <div class="shard-node"><h3>Репликация</h3><p>Копии одного набора строк.</p><div class="shard-parts"><span>Primary · A–Z</span><span>Replica · A–Z</span></div></div>
+            </div>
+            <figcaption>Один шард может содержать несколько партиций и иметь свои реплики. Логическая репликация с фильтрами также умеет разносить разные подмножества строк по подписчикам.</figcaption>
+          </figure>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Ключ PostgreSQL</th><th>Когда подходит</th><th>Пример</th></tr></thead>
+            <tbody>
+              <tr><td><code>LIST</code></td><td>Известные группы значений требуют явного размещения. <code>DEFAULT</code> принимает оставшиеся значения.</td><td>Книги и электроника в Catalog</td></tr>
+              <tr><td><code>RANGE</code></td><td>Запросы задают интервалы. Нижняя граница включается, верхняя исключается.</td><td>Диапазоны UUID на шардах PostgreSQL Inventory</td></tr>
+              <tr><td><code>HASH</code></td><td>Много разных ключей и преобладают точечные запросы. Размещение задают модуль и остаток от хеша.</td><td>Восемь локальных партиций остатков Inventory</td></tr>
+            </tbody>
+          </table></div>
+          <p>При <em>partition pruning</em> PostgreSQL исключает партиции, чьи границы несовместимы с условием запроса. Составной <code>PRIMARY KEY</code> родителя должен включать ключ партиционирования. Проверяйте оба свойства через DDL и <code>EXPLAIN</code>. <a href="https://www.postgresql.org/docs/18/ddl-partitioning.html">Партиционирование PostgreSQL 18</a></p>
+        </section>
+
+        <section class="topic" id="catalog">
+          <div class="topic-head"><h2>Catalog · категория как ключ</h2></div>
+          <p>Штатный проектор обновляет <code>public.catalog_product_cards</code> по <code>product_id</code>. SQL Server хранит команды Catalog. Учебная PostgreSQL-проекция разделяет чтение карточек на два экземпляра с <code>LIST</code>-партициями.</p>
+          <figure class="diagram-card shard-figure">
+            <h3>Запись и чтение карточек</h3>
+            <div class="shard-node shard-node--source"><strong>PostgreSQL-источник</strong><span>public.catalog_product_cards · PK product_id</span></div>
+            <div class="shard-connector">Логическая репликация с фильтрами строк</div>
+            <div class="shard-grid shard-grid--two">
+              <div class="shard-node"><strong>postgres-featured</strong><span>Шард выбранных категорий</span><div class="shard-parts"><span>books</span><span>electronics</span></div></div>
+              <div class="shard-node"><strong>postgres-other</strong><span>Шард остальных категорий</span><div class="shard-parts"><span>clothing</span><span>DEFAULT</span></div></div>
+            </div>
+            <div class="shard-connector">Чтение через внешние партиции</div>
+            <div class="shard-node shard-node--source"><strong>Единый SQL-вход</strong><span>catalog_category_shards.catalog_product_cards</span></div>
+            <figcaption>На каждом подписчике первичный ключ <code>(category, product_id)</code> совместим с локальным <code>LIST</code>. Исходный <code>ON CONFLICT (product_id)</code> продолжает работать на таблице источника.</figcaption>
+          </figure>
+
+          <div class="code-block">
+            <div class="code-header"><span>Публикация выбранных категорий</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>ALTER TABLE public.catalog_product_cards REPLICA IDENTITY FULL;
+
+CREATE PUBLICATION catalog_featured
+FOR TABLE public.catalog_product_cards
+WHERE (category = 'books' OR category = 'electronics')
+WITH (publish = 'insert, update, delete');</code></pre>
+          </div>
+          <p><code>REPLICA IDENTITY FULL</code> даёт фильтру прежнее значение категории для <code>UPDATE</code> и <code>DELETE</code>. При <code>electronics → books</code> подписчик перемещает строку между своими партициями. При <code>books → clothing</code> одна подписка получает <code>DELETE</code>, вторая — <code>INSERT</code>. Пока независимые подписки догоняют источник, чтение обоих шардов может временно увидеть две версии или пропуск. <a href="https://www.postgresql.org/docs/18/logical-replication-row-filter.html">Фильтры и преобразование UPDATE</a></p>
+        </section>
+
+        <section class="topic" id="routing">
+          <div class="topic-head"><h2>Куда пойдёт запрос Catalog</h2></div>
+          <div class="theory-box" data-route-demo>
+            <label class="shard-control" for="category-query">Фильтр по категории</label>
+            <select id="category-query">
+              <option value="books">books</option>
+              <option value="electronics">electronics</option>
+              <option value="clothing">clothing</option>
+              <option value="garden">garden</option>
+              <option value="all">Без фильтра</option>
+            </select>
+            <div class="shard-grid shard-grid--two shard-demo-grid">
+              <div class="shard-node is-target" data-shard-node="featured"><strong>postgres-featured</strong><span data-shard-state>Читает catalog_cards_books</span></div>
+              <div class="shard-node" data-shard-node="other"><strong>postgres-other</strong><span data-shard-state>Пропущен</span></div>
+            </div>
+            <p id="route-result" role="status">Один шард и одна локальная партиция.</p>
+            <div class="code-block">
+              <div class="code-header"><span>SQL и форма плана</span><button type="button" class="copy-btn">Копировать</button></div>
+              <pre><code id="route-sql">EXPLAIN (VERBOSE, COSTS OFF)
+SELECT product_id
+FROM catalog_category_shards.catalog_product_cards
+WHERE category = 'books';</code></pre>
+            </div>
+            <p class="muted" id="route-plan"><code>Foreign Scan on cards_featured</code>. На самом шарде запрос ограничивается <code>catalog_cards_books</code>.</p>
+          </div>
+          <p><code>postgres_fdw</code> отправляет поддерживаемые условия на удалённый сервер. Без категории, например при поиске только по <code>product_id</code>, координатор может читать оба шарда. В рабочей витрине дополнительно сохраняют фильтр tenant и правила видимости владельца, проверяют keyset-пагинацию и бюджет отставания. <a href="https://www.postgresql.org/docs/18/postgres-fdw.html">Документация postgres_fdw</a></p>
+        </section>
+
+        <section class="topic" id="inventory">
+          <div class="topic-head"><h2>Inventory · ключ товара и ключ заказа</h2></div>
+          <figure class="diagram-card shard-figure">
+            <div class="shard-node shard-node--source"><strong>PostgreSQL primary · inventory</strong><span>Восемь HASH-партиций по product_id · резервирование и проверка остатков</span></div>
+            <div class="shard-grid shard-grid--two shard-demo-grid">
+              <div class="shard-node"><h3>Шарды PostgreSQL</h3><p>Логические публикации делят UUID по границе <code>80000000-…</code>.</p><div class="shard-parts"><span>stock_low</span><span>stock_high</span></div><span>SQL-вход inventory_shards.stock</span></div>
+              <div class="shard-node"><h3>Шарды MongoDB</h3><p>Outbox и Kafka передают события проектору. <code>mongos</code> маршрутизирует чтение.</p><div class="shard-parts"><span>inventory-a</span><span>inventory-b</span></div><span>Хешированный _id в двух коллекциях</span></div>
+            </div>
+            <figcaption>Оба распределённых контура содержат асинхронные проекции. Резервирование нескольких SKU и проверка <code>0 ≤ reserved ≤ quantity</code> выполняются в транзакции primary.</figcaption>
+          </figure>
+          <h3>Локальные HASH-партиции PostgreSQL</h3>
+          <p>Фильтр по <code>product_id</code> отсекает семь партиций. Повторная инициализация SKU использует <code>ON CONFLICT (product_id) DO NOTHING</code>. Конкурентное резервирование одного товара по-прежнему ждёт блокировку той же строки. Замеряйте lock wait и время транзакции при одинаковой доле горячего SKU.</p>
+          <p>Миграция <code>002_partition_inventory.sql</code> копирует существующие строки под <code>ACCESS EXCLUSIVE</code> и меняет таблицу в одной транзакции. Перед выкладкой измерьте время блокировки, объём WAL и место для двух копий. Откат после коммита должен учитывать новые записи.</p>
+          <div class="code-block">
+            <div class="code-header"><span>Проверка локальной партиции</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>SELECT relid FROM pg_partition_tree('inventory') WHERE isleaf;
+
+EXPLAIN (COSTS OFF) SELECT *
+FROM inventory
+WHERE product_id = 'be5933df-9f4e-4f66-8f77-dc7a74b75f46';</code></pre>
+          </div>
+          <h3>Два PostgreSQL-шарда проекции</h3>
+          <p>Каждая подписка сначала копирует подходящие строки, затем применяет зафиксированные <code>INSERT</code>, <code>UPDATE</code> и <code>DELETE</code>. <code>publish_via_partition_root</code> использует фильтр родителя, хотя строки лежат в хеш-партициях источника. Планы <code>inventory_shards.stock</code> показывают одну внешнюю партицию для точечного запроса. Независимые подписки могут показать разные моменты времени. <a href="https://www.postgresql.org/docs/18/logical-replication-row-filter.html">Логическая репликация с фильтрами</a></p>
+          <h3>Два MongoDB-шарда проекций</h3>
+          <p>В <code>inventory_stock_views</code> ключ <code>_id</code> — ID товара, в <code>inventory_reservation_views</code> — ID заказа. Хеш распределяет разные ключи, а <code>mongos</code> направляет точечный запрос на один шард. Поиск по <code>available</code> без ключа может обратиться к обоим. Один горячий документ сохраняет один маршрут. В лаборатории у каждого replica set один член. Для проверки failover нужны дополнительные узлы. <a href="https://www.mongodb.com/docs/v8.0/core/hashed-sharding/">Hashed Sharding MongoDB 8.0</a></p>
+          <div class="code-block">
+            <div class="code-header"><span>Размещение коллекции и запрос к одному ключу</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>const stock = db.getSiblingDB('productsflow_inventory_read').inventory_stock_views;
+stock.aggregate([{ $collStats: { count: {} } }]);
+stock.find({ _id: '10000000-0000-0000-0000-000000000000' }).explain('queryPlanner');</code></pre>
+          </div>
+        </section>
+
+        <section class="topic" id="charts">
+          <div class="topic-head"><h2>Распределение данных и нагрузки</h2></div>
+          <figure class="diagram-card shard-figure">
+            <h3>Документы MongoDB на учебном стенде</h3>
+            <dl class="shard-chart">
+              <div><dt>Остатки</dt><dd class="shard-bar"><span class="shard-bar-a" style="--share:53.125%">A · 68</span><span class="shard-bar-b" style="--share:46.875%">B · 60</span></dd></div>
+              <div><dt>Резервы</dt><dd class="shard-bar"><span class="shard-bar-a" style="--share:54.6875%">A · 70</span><span class="shard-bar-b" style="--share:45.3125%">B · 58</span></dd></div>
+            </dl>
+            <figcaption>Измеренный пример из проверки <code>$collStats</code>, по 128 документов на коллекцию. A и B соответствуют <code>inventory-a</code> и <code>inventory-b</code>.</figcaption>
+          </figure>
+          <figure class="diagram-card shard-figure" data-traffic-demo>
+            <h3>Горячая категория Catalog</h3>
+            <label class="shard-control" for="hot-share">Доля electronics <output id="hot-percent" for="hot-share">40%</output></label>
+            <input id="hot-share" type="range" min="0" max="100" step="1" value="40" />
+            <div class="shard-bar shard-traffic-bar" aria-hidden="true">
+              <span class="shard-bar-a" id="featured-bar" style="--share:55%"></span><span class="shard-bar-b" id="other-bar" style="--share:45%"></span>
+            </div>
+            <p id="traffic-result" role="status">postgres-featured — 550 RPS · postgres-other — 450 RPS</p>
+            <figcaption>Модель на 1 000 запросов в секунду с фильтром по категории. Из остатка трафика четверть идёт в <code>books</code> на первый шард, три четверти — на второй. График показывает распределение запросов в модели.</figcaption>
+          </figure>
+        </section>
+
+        <section class="topic" id="operations">
+          <div class="topic-head"><h2>Как проверять перед выпуском</h2></div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Проверка</th><th>Что наблюдать</th><th>Где искать</th></tr></thead>
+            <tbody>
+              <tr><td>Маршрут по ключу и без ключа</td><td>Число партиций и шардов, удалённый SQL, P95/P99 при той же выборке</td><td><code>EXPLAIN (VERBOSE)</code>, <code>mongosh … explain()</code></td></tr>
+              <tr><td>Восстановление проекции</td><td>Время начальной копии, задержка применения, догон после паузы, повторы и перенос ключа</td><td><code>pg_stat_subscription</code>, Kafka lag, сверка версий MongoDB</td></tr>
+              <tr><td>Нагрузка на источник</td><td>WAL, блокировки горячих строк, живые и мёртвые версии, возраст Outbox</td><td><code>pg_replication_slots</code>, <code>pg_stat_user_tables</code>, метрики воркеров</td></tr>
+              <tr><td>Сохранность бизнес-операций</td><td>Отсутствие повторного удержания товара и утечек резервов. Сохранение уникальности ключей checkout</td><td>Сверка PostgreSQL, Inbox, Outbox и событий саги</td></tr>
+            </tbody>
+          </table></div>
+          <p>В PostgreSQL логические слоты удерживают WAL при отставании подписчика. DDL применяется на подписчиках отдельно. Перед изменением схемы согласуйте порядок развёртывания, бюджет диска и сценарий догоняния. Сопоставляйте распределение объёма с распределением RPS. Равные размеры шардов могут скрывать горячий ключ. <a href="https://www.postgresql.org/docs/18/logical-replication-restrictions.html">Ограничения логической репликации</a></p>
+          <h3>Задержка проекций и отказ primary</h3>
+          <figure class="diagram-card shard-figure">
+            <div class="shard-grid">
+              <div class="shard-node"><strong>Коммит PostgreSQL</strong><span>Данные и событие Outbox записаны вместе</span></div>
+              <div class="shard-node"><strong>Подтверждение брокера</strong><span>Первый интервал измеряется от коммита</span></div>
+              <div class="shard-node"><strong>Видимость в API</strong><span>Отдельно измеряются применение проекции и задержка чтения</span></div>
+            </div>
+            <figcaption>Трассировка Inventory связывает запись, публикацию Kafka, обновление MongoDB и ответ API. Lag брокера показывает очередь, а сквозная задержка показывает свежесть для клиента.</figcaption>
+          </figure>
+          <p>Реплика PostgreSQL может обслуживать чтение с допуском устаревания. Чтения, от которых зависит мутация, идут через primary или подтверждённую позицию коммита. Например, Order восстанавливает checkout по ключу на primary, а чтение статуса допускает реплику при контроле lag. После переключения проверяют неизвестный результат коммита повтором операции с тем же ключом. <a href="messaging-sagas.html">Outbox, Inbox и Saga</a></p>
+          <h3>Когда переходить к шардам</h3>
+          <ul>
+            <li><strong>Catalog.</strong> Измеряйте популярность категорий, объём fan-out и свежесть карточек. При росте одного tenant или одной категории проверьте распределение ключей и цену слияния страниц. Публичный кэш с single-flight и джиттером TTL снижает всплеск повторных чтений при истечении записей.</li>
+            <li><strong>Inventory.</strong> Сравните равномерный поток с сериями на одном горячем SKU. При упоре в строковую блокировку сокращайте транзакцию и ограничивайте конкуренцию на ключе. При упоре в общий CPU, WAL или I/O сравните варианты после тюнинга очередей, пулов и autovacuum.</li>
+            <li><strong>Order.</strong> Начальный кандидат на шардирование записи — <code>user_id</code>. Корзина, заказ, идемпотентность и запуск саги требуют локальности транзакции. Ответы брокера по <code>order_id</code> должны попадать в тот же шард. Решение требует замеров на целевом профиле.</li>
+          </ul>
+          <p>На сравнимых прогонах фиксируйте число успешных запросов с валидными пользователями, P95/P99, возраст старейшей записи Outbox и задержку проекций. Проверяйте очистку подтверждённых записей пакетами и срок Inbox для повторной доставки. Для autovacuum отдельно измеряйте рост dead tuples, длительные транзакции и I/O каждой горячей таблицы. <a href="highload-p0-p4.html">Highload и эксплуатация ProductsFlow</a></p>
+          <details class="reveal-box">
+            <summary class="reveal-trigger">Упражнение · почему нельзя перенести reserve на любой SKU-шард?</summary>
+            <div class="reveal-body"><p>Одна корзина может содержать товары на разных шардах. Текущий Inventory фиксирует все складские изменения, запись резерва и Outbox одной транзакцией PostgreSQL. При распределённой записи понадобятся координатор заказа, стабильные идентификаторы операций по позициям и правила компенсации после частичного сбоя.</p></div>
+          </details>
+        </section>
+
+        <section class="topic" id="practice">
+          <div class="topic-head"><h2>Запуск практикумов</h2></div>
+          <p>Команды выполняйте из корня репозитория. Порты доступны на loopback, строки подключения относятся к учебным базам.</p>
+          <h3>Catalog · вставка, перенос и удаление карточки</h3>
+          <div class="code-block">
+            <div class="code-header"><span>Три экземпляра PostgreSQL</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>cd backend
+lab=services/Catalog/sharding-lab/compose.yaml
+docker compose -p catalog-category-practice -f "$lab" up -d --wait postgres postgres-featured postgres-other
+
+CatalogReadModelPostgres__ConnectionString='Host=127.0.0.1;Port=55433;Database=catalog_lab;Username=catalog_lab;Password=catalog_lab' \
+  dotnet run --project services/Catalog/src/Hosts/ProductsFlow.Catalog.Host.Migrator -- --migrate-read-model
+
+docker compose -p catalog-category-practice -f "$lab" run --rm category-sharding
+docker compose -p catalog-category-practice -f "$lab" run --rm category-sharding /lab/verify-category-shards.sh</code></pre>
+          </div>
+          <p>После проверки сравните <code>EXPLAIN</code> на координаторе для <code>WHERE category = 'books'</code> и для запроса без фильтра. На <code>postgres-featured</code> выполните тот же запрос к <code>public.catalog_product_cards</code> и найдите <code>catalog_cards_books</code> в плане.</p>
+          <h3>Inventory · локальные партиции PostgreSQL и два контура шардов</h3>
+          <div class="code-block">
+            <div class="code-header"><span>PostgreSQL и MongoDB</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>cd backend
+lab=services/Inventory/sharding-lab/compose.yaml
+docker compose -p inventory-sharding-practice -f "$lab" up -d postgres mongo-sharding
+docker compose -p inventory-sharding-practice -f "$lab" wait mongo-sharding
+
+InventoryPostgres__ConnectionString='Host=127.0.0.1;Port=55432;Database=inventory_lab;Username=inventory_lab;Password=inventory_lab' \
+InventoryMongo__ConnectionString='mongodb://127.0.0.1:57017' \
+  dotnet run --project services/Inventory/src/Hosts/ProductsFlow.Inventory.Host.Migrator -- --migrate --bootstrap-readmodel
+
+docker compose -p inventory-sharding-practice -f "$lab" run --rm postgres-sharding
+docker compose -p inventory-sharding-practice -f "$lab" run --rm postgres-sharding /lab/verify-postgres-shards.sh
+docker compose -p inventory-sharding-practice -f "$lab" exec -T mongo-router \
+  mongosh --quiet --file /dev/stdin &lt; services/Inventory/sharding-lab/verify-shards.js</code></pre>
+          </div>
+          <p>В PostgreSQL ожидаются восемь локальных партиций, раздельное размещение контрольных SKU и доставка изменений обоим подписчикам по их диапазонам. В MongoDB ожидаются документы обеих коллекций на двух шардах и <code>SINGLE_SHARD</code> для поиска по ID.</p>
+          <div class="code-block">
+            <div class="code-header"><span>Остановка стендов с сохранением томов</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>docker compose -p catalog-category-practice -f services/Catalog/sharding-lab/compose.yaml stop
+docker compose -p inventory-sharding-practice -f services/Inventory/sharding-lab/compose.yaml --profile postgres-sharding stop</code></pre>
+          </div>
+          <div class="topic-sources">
+            <span class="topic-sources-label">Исходники и спецификации</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/tree/main/backend/services/Catalog/sharding-lab">Стенд Catalog</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/tree/main/backend/services/Inventory/sharding-lab">Стенд Inventory</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/docs/architecture/catalog-highload-spec.md">Спецификация Catalog</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/docs/architecture/inventory-highload-spec.md">Спецификация Inventory</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/docs/architecture/order-highload-spec.md">Спецификация Order</a>
+          </div>
+        </section>
+
+        <div class="chapter-footer">
+          <a class="btn" href="databases-sql.html">PostgreSQL и SQL</a>
+          <a class="btn" href="mongodb-deep-dive.html">Устройство MongoDB</a>
+        </div>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

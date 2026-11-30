@@ -72,6 +72,11 @@ public sealed class SqlServerOutboxTransactionFactory(
     public async Task CompleteAsync(Guid leaseId, IReadOnlyList<OutboxMessage> messages,
         CancellationToken cancellationToken)
     {
+        if (messages.Count == 0)
+        {
+            return;
+        }
+
         var json = JsonSerializer.Serialize(messages.Select(message => new
         {
             id = message.Id,

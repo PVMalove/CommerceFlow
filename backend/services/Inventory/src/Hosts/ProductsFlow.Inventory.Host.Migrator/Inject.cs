@@ -87,6 +87,12 @@ public sealed class InventoryMigratorOptions
     /// </summary>
     [Required]
     public string InitialScriptPath { get; set; } = Path.Combine(AppContext.BaseDirectory, "Migrations", "001_initial.sql");
+
+    /// <summary>
+    /// Путь к миграции хеш-партиционирования остатков.
+    /// </summary>
+    [Required]
+    public string PartitionScriptPath { get; set; } = Path.Combine(AppContext.BaseDirectory, "Migrations", "002_partition_inventory.sql");
 }
 
 /// <summary>
@@ -131,18 +137,24 @@ public sealed class InventoryMigrationRunner(
     /// <param name="cancellationToken">Токен отмены операции.</param>
     public async Task MigratePostgresAsync(CancellationToken cancellationToken = default)
     {
-        var scriptPath = migratorOptions.Value.InitialScriptPath;
-        if (!File.Exists(scriptPath))
-        {
-            throw new FileNotFoundException($"Inventory SQL migration script not found at '{scriptPath}'.", scriptPath);
-        }
-
-        InventoryMigratorLog.ApplyingPostgresSchema(logger, scriptPath);
-        var sql = await File.ReadAllTextAsync(scriptPath, cancellationToken);
+        var options = migratorOptions.Value;
         await using var connection = new NpgsqlConnection(postgresOptions.Value.BuildEffectiveConnectionString());
         await connection.OpenAsync(cancellationToken);
-        await using var command = new NpgsqlCommand(sql, connection);
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await using (var migrationLock = new NpgsqlCommand("SELECT pg_advisory_xact_lock(692103, 2)", connection, transaction))
+        {
+            await migrationLock.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        foreach (var scriptPath in new[] { options.InitialScriptPath, options.PartitionScriptPath })
+        {
+            InventoryMigratorLog.ApplyingPostgresSchema(logger, scriptPath);
+            var sql = await File.ReadAllTextAsync(scriptPath, cancellationToken);
+            await using var command = new NpgsqlCommand(sql, connection, transaction);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
 
         await inboxDbContext.Database.MigrateAsync(cancellationToken);
         InventoryMigratorLog.PostgresMigrationsCompleted(logger);

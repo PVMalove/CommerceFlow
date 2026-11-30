@@ -118,6 +118,7 @@ public static class Inject
             };
         });
 
+        services.AddSingleton<OutboxMetrics>();
         services.AddSingleton<CatalogOutboxPublisherFactory>();
         services.AddSingleton<CatalogOutboxWorker>();
         services.AddHostedService(provider => provider.GetRequiredService<CatalogOutboxWorker>());

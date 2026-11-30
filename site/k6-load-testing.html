@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <meta name="description" content="Практика k6 для ProductsFlow: JWT, пул пользователей и IP, checkout и разбор нагрузки 5 000–20 000 RPS." />
+  <title>Нагрузочное тестирование k6 с JWT — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/storage-resilience.css" />
+  <script defer src="assets/app.js"></script>
+</head>
+<body data-page="k6-load-testing">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html"><span class="brand-logo">PF</span><span>ProductsFlow</span><span class="brand-sub">Highload</span></a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+  <div class="layout">
+    <aside class="sidebar" id="sidebar"><nav id="sidebarNav" aria-label="Главы"></nav></aside>
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <h1>Нагрузочное тестирование k6 с JWT</h1>
+          <p class="hero-lead">Сначала проведите одну покупку через iOS API. Затем проверьте пул пользователей и разные исходящие IP на локальном стенде. На staging сопоставьте заданные 5 000–20 000 RPS с запросами ingress и успешными заказами.</p>
+          <div class="toc">
+            <a href="#setup">JWT и данные</a>
+            <a href="#checkout-smoke">Checkout локально</a>
+            <a href="#source-ips">Пул IP</a>
+            <a href="#stages">5 000–20 000 RPS</a>
+            <a href="#metrics">Метрики и разбор</a>
+          </div>
+        </section>
+
+        <section class="topic" id="setup">
+          <div class="topic-head"><h2>Локальный стенд и пул JWT</h2></div>
+          <p>Из корня репозитория запустите DEV-стек с API и воркерами. Нужны Docker, Bash, curl и jq. Для запуска можно использовать установленный k6 или контейнер. Стандартные порты DEV — Storefront <code>8080</code> и Keycloak <code>8180</code>. Проверьте значения в своём окружении. <a href="https://github.com/PVMalove/CommerceFlow#readme">Запуск DEV-стека</a></p>
+          <div class="code-block">
+            <div class="code-header"><span>Запуск DEV и рабочая папка вне репозитория</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>make dev-up
+curl -fsS http://127.0.0.1:8080/health/ready
+
+umask 077
+LAB=$(mktemp -d)
+cp site/assets/k6-storefront-lab.js "$LAB/k6-storefront-lab.js"
+mkdir "$LAB/auth"
+export BASE_URL=http://127.0.0.1:8080
+export KEYCLOAK_REALM_URL=http://localhost:8180/realms/productsflow</code></pre>
+          </div>
+          <p><a href="assets/k6-storefront-lab.js" download>Скачать учебный сценарий k6</a>. Для запуска с опубликованного сайта сохраните файл в <code>$LAB</code> вместо команды <code>cp</code>.</p>
+          <ul>
+            <li>Подготовьте реальных тестовых покупателей. Для iOS пройдите Authorization Code + PKCE через клиент <code>productsflow-ios</code> в тестовом realm. Используйте пользовательский <code>access_token</code> с ожидаемой аудиторией BFF и привязкой к покупателю. У импортированного iOS-клиента прямой парольный grant выключен.</li>
+            <li>Для checkout подготовьте пустые корзины, тестовые товары, достаточный остаток и токены тестового PSP. Один аккаунт закреплён за одним VU в процессе k6. У разных генераторов и режимов записи отдельные пулы. Для каждого файла минимум <code>MAX_VUS</code> уникальных покупателей.</li>
+            <li>JWT, PKCE verifier и PSP-токены хранятся рядом с тестом с ограниченным доступом. Срок каждого JWT покрывает весь прогон, включая завершение запросов. Этот сценарий использует готовый пул. Refresh, OIDC-обмены и Web-сессии измеряются отдельными сериями.</li>
+          </ul>
+          <p>Если тестовый iOS-клиент уже получил access token, поместите ответ token endpoint в отдельный файл на покупателя. Для QA-клиента, который передаёт полученные при интерактивном OIDC-входе код и verifier в локальные файлы, тот же обмен можно выполнить командой ниже. Код одноразовый, verifier должен совпадать с тем, которым начат вход.</p>
+          <div class="code-block">
+            <div class="code-header"><span>Обмен кода PKCE и сборка пула</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code># QA-клиент сохранил code и verifier одного тестового покупателя в $LAB/auth.
+curl -fsS "$KEYCLOAK_REALM_URL/protocol/openid-connect/token" \
+  --data-urlencode grant_type=authorization_code \
+  --data-urlencode client_id=productsflow-ios \
+  --data-urlencode redirect_uri=productsflow://auth/callback \
+  --data-urlencode "code@$LAB/auth/code" \
+  --data-urlencode "code_verifier@$LAB/auth/verifier" \
+  &gt; "$LAB/auth/buyer-01.json"
+
+# В product-id лежит UUID тестового SKU, в payment-token — токен тестового PSP.
+jq -e --rawfile product "$LAB/auth/product-id" --rawfile payment "$LAB/auth/payment-token" \
+  'if (.access_token | type) != "string" then error("access_token") else
+     {jwt: .access_token, product_id: ($product | rtrimstr("\n")),
+      payment_method_token: ($payment | rtrimstr("\n"))} end' \
+  "$LAB/auth/buyer-01.json" &gt; "$LAB/buyer-01.row.json"
+
+# Для нескольких покупателей создайте отдельный *.row.json на каждого.
+jq -s '.' "$LAB"/buyer-*.row.json &gt; "$LAB/buyers.json"</code></pre>
+          </div>
+          <div class="code-block">
+            <div class="code-header"><span>Два непересекающихся read-пула из ответов token endpoint</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code># Подготовьте ответы для разных покупателей в read-a-01.json, read-a-02.json,
+# read-b-01.json и read-b-02.json внутри $LAB/auth.
+for shard in a b; do
+  jq -es 'map(if (.access_token | type) == "string"
+     then {jwt: .access_token} else error("access_token") end)' \
+    "$LAB"/auth/read-"$shard"-*.json &gt; "$LAB/read-$shard.json"
+done</code></pre>
+          </div>
+          <p>Сценарий проверяет формат JWT, уникальность покупателя и срок жизни, а подпись, аудиторию и права подтверждает Storefront на запросе. Не выводите токены в консоль и не включайте HTTP debug. <a href="storefront-auth.html">iOS и Web-аутентификация Storefront</a></p>
+        </section>
+
+        <section class="topic" id="checkout-smoke">
+          <div class="topic-head"><h2>Локальная проверка checkout</h2></div>
+          <figure class="diagram-card resilience-figure">
+            <ol class="resilience-flow">
+              <li><strong><code>GET /me</code>, корзина</strong><span>Проверка JWT, пустая корзина, добавление SKU и чтение версии.</span></li>
+              <li><strong>Котировка и POST</strong><span>Подтверждённая сумма, cart_version и новый Idempotency-Key. Ожидается 201.</span></li>
+              <li><strong>Повтор и восстановление</strong><span>Тот же POST и GET checkout-result возвращают тот же order_id.</span></li>
+              <li><strong>Опрос по Location</strong><span>Статус completed за 60 с. Отдельно сверяются заказ, резерв и платёж.</span></li>
+            </ol>
+            <figcaption>Тест разрешает Location только из ожидаемого маршрута заказа того же Storefront. При неожиданном ответе или незавершённой саге VU прекращает мутации своей корзины.</figcaption>
+          </figure>
+          <div class="code-block">
+            <div class="code-header"><span>Одна покупка с проверкой заказа, replay и recovery</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>MODE=smoke BASE_URL="$BASE_URL" POOL="$LAB/buyers.json" MIN_TOKEN_TTL_S=120 \
+  k6 run "$LAB/k6-storefront-lab.js"</code></pre>
+          </div>
+          <p>Если k6 доступен только как Docker-образ, используйте ту же команду через Docker-сеть из следующего раздела. В Linux рабочая папка монтируется с правами пользователя, который создал файл пула.</p>
+          <p>Ожидаются успешные проверки <code>JWT: profile accessible</code>, <code>idempotency: both return the same order</code> и <code>saga: completed within 60s</code>. Повтор POST использует то же тело и ключ. GET восстановления отправляет только ключ и JWT. Для отдельной проверки потери ответа на staging оборвите ответ после коммита контролируемым fault injection и сверяйте тот же заказ по ключу. Для подтверждения единственного эффекта сопоставьте количество заказов, резервов и списаний по контрольным попыткам. HTTP-проверка сама по себе сверяет один <code>order_id</code>. <a href="https://github.com/PVMalove/CommerceFlow/blob/main/docs/architecture/bff-spec.md#3-checkout-подтверждение-суммы-и-восстановление-заказа">Контракт checkout</a></p>
+        </section>
+
+        <section class="topic" id="source-ips">
+          <div class="topic-head"><h2>Проверка пула IP локально</h2></div>
+          <p>На локальном Docker-стенде запустите два контейнера k6 в сети Storefront и обращайтесь к <code>storefront-api:8080</code>. Docker выдаст им разные адреса. Блок ниже рассчитан на Linux и сохранённые <code>read-a.json</code>, <code>read-b.json</code> с двумя покупателями в каждом. Полученные контейнеры остаются доступны для проверки IP и логов. Для checkout через Docker запустите тот же образ с <code>MODE=smoke</code> и <code>POOL=/lab/buyers.json</code> в этой сети.</p>
+          <div class="code-block">
+            <div class="code-header"><span>Два генератора, по 4 запроса/с с каждого IP</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>service=$(docker compose -f docker-compose.dev.yml --profile apis ps -q storefront-api)
+NET=$(docker inspect "$service" | jq -er '.[0].NetworkSettings.Networks | keys
+  | map(select(endswith("productsflow-net"))) | first')
+run_id=$(date +%s)
+K6_IMAGE=grafana/k6:2.4.0
+
+for shard in a b; do
+  docker run -d --name "pf-k6-$run_id-$shard" --network "$NET" \
+    --user "$(id -u):$(id -g)" -v "$LAB:/lab:ro" \
+    -e MODE=read -e BASE_URL=http://storefront-api:8080 \
+    -e "POOL=/lab/read-$shard.json" -e RATE=4 -e DURATION=30s \
+    -e ALLOCATED_VUS=2 -e MAX_VUS=2 -e MIN_TOKEN_TTL_S=90 \
+    "$K6_IMAGE" run --tag "testid=$run_id" --tag "generator=$shard" /lab/k6-storefront-lab.js
+done
+
+for shard in a b; do
+  name="pf-k6-$run_id-$shard"
+  printf '%s ' "$name"
+  docker inspect "$name" | jq -r --arg net "$NET" '.[0].NetworkSettings.Networks[$net].IPAddress'
+done
+for shard in a b; do
+  name="pf-k6-$run_id-$shard"
+  docker logs -f "$name"
+  docker wait "$name"
+done</code></pre>
+          </div>
+          <p>Проверяйте IP, пока генераторы работают. Ожидаются два разных адреса и код завершения <code>0</code> у каждого прогона. В ingress staging убедитесь, что edge видит разные клиентские адреса и передаёт их по настроенной цепочке доверенных прокси. Клиентский k6-сценарий не задаёт <code>X-Forwarded-For</code>. Если генераторы находятся за одним NAT, проверьте фактические адреса по журналу ingress. Вариант <code>--local-ips</code> распределяет VU по адресам, реально назначенным интерфейсам генератора. <a href="https://grafana.com/docs/k6/latest/using-k6/k6-options/reference/#local-ips">Опция local-ips</a></p>
+          <p>Пул JWT даёт разные корзины и субъекты. Пул IP даёт разные корзины квот. Оцените число адресов по каждой активной квоте. При квоте 600 запросов в минуту на IP 5 000 RPS требуют теоретически 500 адресов, а 20 000 — 2 000, ещё до запаса и отдельных лимитов. Формула для каждой применяемой квоты — <code>ceil(RPS_класса × 60 / квота_в_минуту)</code>. Берите максимум по классам и проверяйте распределение фактически. Локальные два IP служат проверкой маршрута и квот. <a href="https://github.com/PVMalove/CommerceFlow/blob/main/docs/architecture/highload-capacity-spec.md">Требования к нагрузочному стенду</a></p>
+        </section>
+
+        <section class="topic" id="stages">
+          <div class="topic-head"><h2>Как выйти на 5 000–20 000 RPS</h2></div>
+          <p>После локальной проверки откалибруйте на staging профиле 2 100 RPS. Используйте репрезентативные SKU и поисковые фразы через <code>SEARCH_TERMS</code>, измерьте фактическую долю промахов кэша. На изолированном staging запускайте <code>MODE=read</code> и <code>MODE=checkout</code> параллельно с разных генераторов. В режиме read итерация делает один HTTP-запрос. В режиме checkout <code>RATE</code> означает начатые клиентские потоки в секунду. Один поток включает подготовку корзины, котировку, POST и несколько запросов опроса. Открытый профиль <code>constant-arrival-rate</code> сохраняет скорость стартов, пока есть свободные VU. <a href="https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/constant-arrival-rate/">Открытая модель k6</a></p>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Входной профиль</th><th>Время плато</th><th>Новые checkout/с</th><th>Пример read RPS при 7 HTTP на поток</th></tr></thead>
+            <tbody>
+              <tr><td>5 000 RPS</td><td>60 мин</td><td>95</td><td>4 335</td></tr>
+              <tr><td>10 000 RPS</td><td>60 мин</td><td>190</td><td>8 670</td></tr>
+              <tr><td>20 000 RPS</td><td>30 мин, два прогона</td><td>381</td><td>17 333</td></tr>
+            </tbody>
+          </table></div>
+          <p>Последний столбец — расчётный пример. На калибровке измерьте фактические HTTP-запросы на checkout-поток, включая запуски, опрос и выборочные повторы. Затем используйте <code>read RPS = target RPS − checkout/s × HTTP на поток</code>. В начале и конце плато опросы предыдущих заказов меняют фактические доли. Таблица масштабирует долю новых checkout из проектного профиля BFF. Учебный сценарий покрывает iOS и четыре маршрута чтения, полный профиль выпуска включает также Web, OIDC и остальные маршруты. <a href="https://github.com/PVMalove/CommerceFlow/blob/main/docs/architecture/bff-spec.md#11-план-нагрузочной-приёмки-bff">Профиль маршрутов BFF</a></p>
+          <div class="code-block">
+            <div class="code-header"><span>Один генератор staging · свою долю RATE задаёт оператор</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>: "${TARGET:?Укажите origin своего staging}"
+: "${ROLE:?read или checkout}"
+: "${RATE_SHARE:?Укажите долю стартов в секунду}"
+: "${VUS:?Укажите рассчитанные VU для генератора}"
+: "${POOL:?Укажите отдельный файл пула}"
+: "${PLATEAU:?Укажите длительность, например 60m}"
+: "${JWT_TTL:?Укажите минимальный остаток JWT в секундах}"
+: "${RUN_ID:?Одинаковый ID прогона для всех генераторов}"
+: "${GENERATOR:?Уникальная метка генератора}"
+: "${PROM_RW_URL:?Укажите собственный Prometheus remote write endpoint}"
+
+MODE="$ROLE" BASE_URL="$TARGET" POOL="$POOL" RATE="$RATE_SHARE" DURATION="$PLATEAU" \
+  ALLOCATED_VUS="$VUS" MAX_VUS="$VUS" MIN_TOKEN_TTL_S="$JWT_TTL" \
+  REPLAY_EVERY=100 K6_PROMETHEUS_RW_SERVER_URL="$PROM_RW_URL" \
+  k6 run --tag "testid=$RUN_ID" --tag "generator=$GENERATOR" \
+  -o experimental-prometheus-rw "$LAB/k6-storefront-lab.js"</code></pre>
+          </div>
+          <p>Разделите расчётные старты между генераторами, проверьте часы и измеряйте общее окно плато после разогрева. Прикидка количества VU — <code>старты/с × длительность итерации в секундах</code> с запасом по наблюдаемой задержке. Для checkout в длительность входят паузы между опросами. На 20 000 RPS готовьте примерно 686 тыс. попыток за 30 минут с учётом тестовых товаров, запасов и платежей. Количество уникальных пользователей определяется необходимым числом VU и политикой повторного использования корзины. При недостатке пользователей или сроке JWT меньше окна плато прогон к приёмке не годится. <a href="https://grafana.com/docs/k6/latest/results-output/real-time/prometheus-remote-write/">Метрики k6 в Prometheus</a></p>
+        </section>
+
+        <section class="topic" id="metrics">
+          <div class="topic-head"><h2>Как разбирать метрики</h2></div>
+          <figure class="diagram-card resilience-figure">
+            <div class="resilience-series">
+              <label for="planned-http">План на секунду <strong>20 000</strong></label>
+              <progress id="planned-http" max="20000" value="20000"></progress>
+              <label for="sent-http">Фактически начато <strong>19 600</strong></label>
+              <progress id="sent-http" max="20000" value="19600"></progress>
+              <label for="ok-http">Успешные ответы <strong>19 110</strong></label>
+              <progress id="ok-http" max="20000" value="19110"></progress>
+            </div>
+            <figcaption>Учебный пример. При 19 600 стартах выполнено 98% плана. Если из них 392 запроса получили 429, а 98 — 5xx, доля технических ошибок равна 2,5%. Плато не проходит по объёму и ошибкам, даже если задержка успешных ответов низкая.</figcaption>
+          </figure>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Показатель</th><th>Как читать</th><th>Следующая проверка</th></tr></thead>
+            <tbody>
+              <tr><td><code>lab_http_sent</code>, <code>http_reqs</code>, ingress</td><td>Сравнить заданный объём, старты клиента, завершения HTTP и принятые ingress запросы в одном окне.</td><td>При нехватке стартов проверить VU, CPU и сеть генераторов. Сверять старты и завершения также по границам плато.</td></tr>
+              <tr><td><code>dropped_iterations</code></td><td>k6 пропустил старт итерации. В checkout один такой пропуск означает пропущенный пользовательский поток.</td><td>Проверить длительность итераций, <code>maxVUs</code>, занятие VU опросом и насыщение генератора. Учебный скрипт требует ноль пропусков.</td></tr>
+              <tr><td><code>http_req_failed</code> и статусы</td><td>401/403 — JWT, права или обмен. 429 — квота. 5xx и таймауты — сбои и перегрузка. Неожиданный 409 относится к ошибкам бизнес-валидного профиля.</td><td>Проверить issuer, audience и срок JWT. Для 429 посмотреть IP и политику. Для роста 5xx проверить пулы БД и зависимости.</td></tr>
+              <tr><td>Маршрутные P95/P99</td><td>Проверять успешную выборку по маршрутам вместе с долей ошибок и числом ответов. Сравнивать по каждому каналу и всему плато.</td><td>Для checkout стартовые пороги BFF — P95 &lt; 350 мс, P99 &lt; 700 мс. Это задержка ответа POST, время саги измеряется отдельно.</td></tr>
+              <tr><td><code>lab_checkout_accepted</code>, <code>lab_saga_within_60s</code></td><td>Первая метрика проверяет получение или восстановление заказа, вторая — завершение успешной саги за 60 с. Знаменатель обеих — начатые checkout, которые завершили итерацию.</td><td>Сверить начатые и завершившиеся потоки. Проверить отдельно успешность PSP, очередь Outbox, lag проекций и наличие лишних резервов. Для проверенных повторов <code>lab_idempotency_ok</code> должна быть равна 100%.</td></tr>
+            </tbody>
+          </table></div>
+          <p>По спецификации фактические старты на плато должны укладываться в ±1% от плана, пропуски — менее 1%, технические ошибки — менее 0,5%. Для бизнес-валидного checkout целевая доля принятия — не менее 99,5%. Для когорты с одобрением тестового PSP та же стартовая цель действует для завершения за 60 с. Искусственные отказы, неверные JWT и проверки квот измеряйте раздельными сериями. <a href="https://github.com/PVMalove/CommerceFlow/blob/main/docs/architecture/highload-capacity-spec.md#2-матрица-прогонов-и-slo">Матрица прогонов и SLO</a></p>
+          <div class="code-block">
+            <div class="code-header"><span>PromQL · подставьте ID своего прогона</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code># Фактические старты HTTP и завершения по маршрутам.
+sum(rate(k6_lab_http_sent_total{testid="$run"}[1m]))
+sum by (route) (rate(k6_http_reqs_total{testid="$run"}[1m]))
+
+# Неуспешные ответы: разложение по маршруту и статусу.
+sum by (route,status) (rate(k6_http_reqs_total{testid="$run",expected_response="false"}[1m]))
+
+# Пропуски по сценарию и генератору.
+sum by (scenario,generator) (increase(k6_dropped_iterations_total{testid="$run"}[1m]))
+
+# P99 на стороне Storefront из его гистограммы, в секундах.
+histogram_quantile(0.99,
+  sum by (le,http_route) (
+    rate(http_server_request_duration_seconds_bucket{service_name="storefront-api"}[5m])
+  )
+)</code></pre>
+          </div>
+          <p>Суммируйте счётчики всех генераторов, а перцентили объединяйте через общую гистограмму. Среднее от P99 генераторов и максимум P99 отвечают на другие вопросы. Для отчёта сохраните фактическое окно, маршрутный профиль, распределение ответов, ограничения генераторов и сверку заказов. <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/loadtests/LOADTEST_REPORT.md">Разбор исходного локального прогона</a></p>
+        </section>
+        <div class="chapter-footer">
+          <a class="btn" href="highload-p0-p4.html">Highload ProductsFlow</a>
+          <a class="btn" href="storage-resilience.html">Outbox, Inbox и защита кэша</a>
+        </div>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

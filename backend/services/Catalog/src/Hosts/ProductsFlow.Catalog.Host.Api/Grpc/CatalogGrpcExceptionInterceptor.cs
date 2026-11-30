@@ -1,5 +1,6 @@
 using Grpc.Core;
 using ProductsFlow.Catalog.Application.Authorization;
+using ProductsFlow.Catalog.Application.Errors;
 using ProductsFlow.Catalog.Domain.UnitOfWork;
 using Grpc.Core.Interceptors;
 using ProductsFlow.Catalog.Api.Http;
@@ -49,6 +50,14 @@ public sealed class CatalogGrpcExceptionInterceptor(
         catch (CatalogTenantAccessDeniedException)
         {
             throw new RpcException(new Status(StatusCode.PermissionDenied, "tenant_access_denied"));
+        }
+        catch (CatalogShardNotAssignedException)
+        {
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "catalog_tenant_shard_unassigned"));
+        }
+        catch (CatalogCapacityExceededException)
+        {
+            throw new RpcException(new Status(StatusCode.Unavailable, "catalog_capacity_exceeded"));
         }
         catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested)
         {

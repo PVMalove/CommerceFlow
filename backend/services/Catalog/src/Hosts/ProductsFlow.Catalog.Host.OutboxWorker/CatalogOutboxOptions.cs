@@ -58,6 +58,15 @@ public sealed class CatalogOutboxOptions
     } = TimeSpan.FromSeconds(5);
 
     /// <summary>
+    /// Явный срок аренды пакета Outbox; <c>null</c> рассчитывает срок по размеру пакета и <see cref="PublishTimeout"/>.
+    /// </summary>
+    public TimeSpan? LeaseDuration
+    {
+        get;
+        set;
+    }
+
+    /// <summary>
     /// Интервал опроса БД после каждого пакета; по умолчанию одна секунда.
     /// </summary>
     public TimeSpan PollInterval

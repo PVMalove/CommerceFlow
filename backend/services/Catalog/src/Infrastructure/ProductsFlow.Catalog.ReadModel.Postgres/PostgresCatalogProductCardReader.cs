@@ -1,4 +1,5 @@
 using System.Data;
+using System.Diagnostics;
 using Dapper;
 using Microsoft.Extensions.Options;
 using Npgsql;
@@ -6,6 +7,7 @@ using ProductsFlow.Catalog.Application.Abstractions;
 using ProductsFlow.Catalog.Application.ReadModels;
 using ProductsFlow.Catalog.Domain.Enums;
 using ProductsFlow.Catalog.Domain.ValueObjects;
+using ProductsFlow.Catalog.ReadModel.Postgres.Routing;
 using ProductsFlow.Catalog.ReadModel.Postgres.Schema;
 using ProductsFlow.Kernel.Domain.Pagination;
 using ProductsFlow.Kernel.Platform.Pagination;
@@ -14,11 +16,13 @@ namespace ProductsFlow.Catalog.ReadModel.Postgres;
 
 /// <summary>
 /// Высокопроизводительный читатель выделенной PostgreSQL Read-Model БД (<c>catalog_product_cards</c>)
-/// на базе <b>Dapper</b> поверх пулируемого <see cref="NpgsqlDataSource"/> без <c>EF Core ChangeTracker</c> и без HTTP-вызовов.
+/// на базе <b>Dapper</b> поверх маршрутизатора primary/read-replica и tenant-шардов (<see cref="ICatalogReadModelShardRouter"/>)
+/// без <c>EF Core ChangeTracker</c> и без HTTP-вызовов.
 /// </summary>
 public sealed class PostgresCatalogProductCardReader(
-    NpgsqlDataSource dataSource,
-    IOptionsMonitor<CatalogReadModelPostgresOptions> optionsMonitor) : ICatalogProductCardReader
+    ICatalogReadModelShardRouter router,
+    IOptionsMonitor<CatalogReadModelPostgresOptions> optionsMonitor,
+    CatalogReadModelMetrics metrics) : ICatalogProductCardReader
 {
     /// <inheritdoc />
     public Task<CatalogProductCardRecord?> GetByIdAsync(
@@ -39,18 +43,37 @@ public sealed class PostgresCatalogProductCardReader(
             return null;
         }
 
+        var route = router.ResolveReadEndpoint(tenantId);
         var timeoutSeconds = optionsMonitor.CurrentValue.CommandTimeoutSeconds;
-        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        var started = Stopwatch.GetTimestamp();
 
-        // CommandDefinition обязателен для проброса CancellationToken и CommandTimeout в Dapper.
-        var command = new CommandDefinition(
-            tenantId.HasValue ? CatalogReadModelSql.GetByTenantAndIdSql : CatalogReadModelSql.GetByIdSql,
-            new { product_id = productId.Value, tenant_id = tenantId },
-            commandTimeout: timeoutSeconds,
-            cancellationToken: cancellationToken);
+        try
+        {
+            var row = await router.ExecuteReadAsync(
+                route,
+                async (dataSource, ct) =>
+                {
+                    await using var connection = await dataSource.OpenConnectionAsync(ct);
 
-        var row = await connection.QuerySingleOrDefaultAsync<CatalogProductCardReadRow>(command);
-        return row?.ToRecord();
+                    // CommandDefinition обязателен для проброса CancellationToken и CommandTimeout в Dapper.
+                    var command = new CommandDefinition(
+                        tenantId.HasValue ? CatalogReadModelSql.GetByTenantAndIdSql : CatalogReadModelSql.GetByIdSql,
+                        new { product_id = productId.Value, tenant_id = tenantId },
+                        commandTimeout: timeoutSeconds,
+                        cancellationToken: ct);
+
+                    return await connection.QuerySingleOrDefaultAsync<CatalogProductCardReadRow>(command);
+                },
+                cancellationToken);
+
+            metrics.RecordQuery("get_by_id", route.Target, route.ShardId, "ok", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            return row?.ToRecord();
+        }
+        catch
+        {
+            metrics.RecordQuery("get_by_id", route.Target, route.ShardId, "error", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            throw;
+        }
     }
 
     /// <inheritdoc />
@@ -71,19 +94,39 @@ public sealed class PostgresCatalogProductCardReader(
             decodedCursor = parsed;
         }
 
+        var route = router.ResolveReadEndpoint(criteria.TenantId);
         var sql = CatalogReadModelSql.BuildListSql(criteria, decodedCursor.HasValue);
         var parameters = BuildListParameters(criteria, decodedCursor);
         var timeoutSeconds = optionsMonitor.CurrentValue.CommandTimeoutSeconds;
+        var started = Stopwatch.GetTimestamp();
 
-        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-        var command = new CommandDefinition(
-            sql,
-            parameters,
-            commandTimeout: timeoutSeconds,
-            flags: CommandFlags.Buffered,
-            cancellationToken: cancellationToken);
+        List<CatalogProductCardReadRow> rawRows;
+        try
+        {
+            rawRows = await router.ExecuteReadAsync(
+                route,
+                async (dataSource, ct) =>
+                {
+                    await using var connection = await dataSource.OpenConnectionAsync(ct);
+                    var command = new CommandDefinition(
+                        sql,
+                        parameters,
+                        commandTimeout: timeoutSeconds,
+                        flags: CommandFlags.Buffered,
+                        cancellationToken: ct);
 
-        var rawRows = (await connection.QueryAsync<CatalogProductCardReadRow>(command)).AsList();
+                    return (await connection.QueryAsync<CatalogProductCardReadRow>(command)).AsList();
+                },
+                cancellationToken);
+
+            metrics.RecordQuery("list", route.Target, route.ShardId, "ok", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        }
+        catch
+        {
+            metrics.RecordQuery("list", route.Target, route.ShardId, "error", Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            throw;
+        }
+
         var hasMore = rawRows.Count > criteria.Limit;
         var count = hasMore ? criteria.Limit : rawRows.Count;
 
@@ -161,125 +204,26 @@ public sealed class PostgresCatalogProductCardReader(
     /// </summary>
     internal sealed class CatalogProductCardReadRow
     {
-        public Guid ProductId
-        {
-            get;
-            init;
-        }
-
-        public string Name
-        {
-            get;
-            init;
-        } = string.Empty;
-
-        public string Description
-        {
-            get;
-            init;
-        } = string.Empty;
-
-        public decimal Price
-        {
-            get;
-            init;
-        }
-
-        public string Category
-        {
-            get;
-            init;
-        } = string.Empty;
-
-        public string Status
-        {
-            get;
-            init;
-        } = string.Empty;
-
-        public DateTime CreatedAtUtc
-        {
-            get;
-            init;
-        }
-
-        public string? ImageS3Key
-        {
-            get;
-            init;
-        }
-
-        public DateTime? ImageUpdatedAtUtc
-        {
-            get;
-            init;
-        }
-
-        public Guid OwnerId
-        {
-            get;
-            init;
-        }
-
-        public string OwnerRole
-        {
-            get;
-            init;
-        } = string.Empty;
-
-        public bool OwnerIsActive
-        {
-            get;
-            init;
-        }
-
-        public int AvailableStock
-        {
-            get;
-            init;
-        }
-
-        public int ReservedStock
-        {
-            get;
-            init;
-        }
-
-        public long TotalSoldCount
-        {
-            get;
-            init;
-        }
-
-        public DateTime? LastSoldAtUtc
-        {
-            get;
-            init;
-        }
-
-        public int CatalogSearchRevision
-        {
-            get;
-            init;
-        }
-
-        public long OwnerProjectionVersion
-        {
-            get;
-            init;
-        }
-
-        public long InventoryProjectionVersion
-        {
-            get;
-            init;
-        }
-
-        public long OrderProjectionVersion
-        {
-            get;
-            init;
-        }
+        public Guid ProductId { get; init; }
+        public string Name { get; init; } = string.Empty;
+        public string Description { get; init; } = string.Empty;
+        public decimal Price { get; init; }
+        public string Category { get; init; } = string.Empty;
+        public string Status { get; init; } = string.Empty;
+        public DateTime CreatedAtUtc { get; init; }
+        public string? ImageS3Key { get; init; }
+        public DateTime? ImageUpdatedAtUtc { get; init; }
+        public Guid OwnerId { get; init; }
+        public string OwnerRole { get; init; } = string.Empty;
+        public bool OwnerIsActive { get; init; }
+        public int AvailableStock { get; init; }
+        public int ReservedStock { get; init; }
+        public long TotalSoldCount { get; init; }
+        public DateTime? LastSoldAtUtc { get; init; }
+        public int CatalogSearchRevision { get; init; }
+        public long OwnerProjectionVersion { get; init; }
+        public long InventoryProjectionVersion { get; init; }
+        public long OrderProjectionVersion { get; init; }
 
         internal CatalogProductCardRecord ToRecord()
         {

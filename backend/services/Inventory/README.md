@@ -55,11 +55,13 @@ services/Inventory/
 
 ## 3. Локальный запуск и проверка
 
+[Практикум по партиционированию и шардированию PostgreSQL и MongoDB](../../../docs/education/10-inventory-sharding-and-partitioning.md) содержит запуск отдельного стенда и проверки распределения.
+
 ```bash
 # 0. Поднять локальный Apache Kafka (KRaft) + MongoDB 8.0
 docker compose -f backend/services/Inventory/docker-compose.inventory.yml up -d
 
-# 1. Применить миграции PostgreSQL (001_initial.sql + inventory_inbox) и создать индексы MongoDB
+# 1. Применить миграции PostgreSQL (001_initial.sql, 002_partition_inventory.sql и inventory_inbox) и создать индексы MongoDB
 dotnet run --project backend/services/Inventory/src/Hosts/ProductsFlow.Inventory.Host.Migrator -- --migrate --bootstrap-readmodel
 
 # 2. Запустить HTTP API (:8080, /api/v1/inventory/*, /health/live, /health/ready, /metrics)
