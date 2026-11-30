@@ -67,6 +67,7 @@
   ];
 
   const SEARCH_INDEX = [
+    { title: "Пошаговая практика, схемы и ответы во всех главах", href: "deeper-theory.html#practice-directory", desc: "Команды Python, ожидаемый вывод, 43 учебных эксперимента и задания для самопроверки" },
     { title: "Углублённая теория ProductsFlow", href: "deeper-theory.html", desc: ".NET, базы данных, репликация, DDD, брокеры, Highload, тестирование и System Design" },
     { title: "Отобранные статьи Habr для ProductsFlow", href: "deeper-theory.html#reading", desc: "Async, PostgreSQL, кэш, Kafka, Outbox, OAuth, Kubernetes, k6, SLO" },
     { title: "Графики нагрузки: дренирование очереди и burn rate", href: "deeper-theory.html#operations", desc: "Скорость обработки, глубина очереди, допустимая доля ошибок и SLO" },

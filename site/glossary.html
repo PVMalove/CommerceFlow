@@ -542,6 +542,52 @@
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Различены граница данных, окно отказа и пользовательский результат.</p></div>
           </details>
+          <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
+            <h3 id="guided-practice-title">Пошаговая практика</h3>
+            <figure class="diagram-card">
+              <ol class="practice-flow" role="list">
+                <li>Запись принята в 0 мс</li>
+                <li>Работник получил событие через 40 мс</li>
+                <li>API увидел результат через 140 мс</li>
+              </ol>
+              <figcaption>Схема учебного эксперимента. Сохраните исходные условия и сравните изменение одного правила или параметра.</figcaption>
+            </figure>
+            <p>Запускайте из корня репозитория с Python 3. Это <a href="deeper-theory.html#practice-directory">учебная модель</a> с фиксированными входными данными.</p>
+            <ol class="practice-steps">
+              <li>
+                <p>Измерьте отрезок до получения события.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Первый прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="baseline">python3 site/assets/theory-practice.py glossary baseline</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Измерьте отрезок до публичной видимости.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Второй прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="compare">python3 site/assets/theory-practice.py glossary compare</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Сверьте результаты. Первая строка относится к первому прогону, вторая — ко второму.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Ожидаемый вывод</span></div>
+                  <pre><code data-practice-output>delivery_elapsed_ms=40, projection_to_visibility_ms=100
+end_to_end_freshness_ms=140, projection_to_visibility_ms=100</code></pre>
+                </div>
+              </li>
+            </ol>
+            <h4>Задания для самопроверки</h4>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Какой результат описывает сквозную свежесть?</summary>
+              <div class="reveal-body"><p>140 мс. Значение 40 мс касается только доставки события.</p></div>
+            </details>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Что входит в оставшиеся 100 мс?</summary>
+              <div class="reveal-body"><p>Обработка и доступность результата до ответа API, в том числе возможное ожидание проекции или кэша.</p></div>
+            </details>
+          </section>
+
           <div class="topic-sources">
             <a class="repo-link" href="deeper-theory.html#interview">Схемы и графики трека</a>
             <a class="repo-link" href="deeper-theory.html#reading-sharding">Почему выбран этот материал</a>

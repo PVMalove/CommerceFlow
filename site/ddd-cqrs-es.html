@@ -40,7 +40,8 @@
             через <code>Scrutor</code>, разделять запись и чтение в <code>Catalog</code> и оформлять заказ в 3 фазы без удержания транзакций БД.
           </p>
           <div class="toc">
-            <a href="#advanced-theory">Углубление и эксперимент</a>
+            <a href="#advanced-theory">Углубление</a>
+            <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#ddd">DDD и Railway-Oriented Errors</a>
             <a href="#cqrs">CQRS-декораторы через Scrutor</a>
             <a href="#es">Event Sourcing и Polyglot CQRS</a>
@@ -385,6 +386,52 @@ LIMIT 21;</code></pre>
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Одна команда выигрывает версионную гонку. Пересборка даёт ожидаемое финальное состояние без повторной дельты.</p></div>
           </details>
+          <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
+            <h3 id="guided-practice-title">Пошаговая практика</h3>
+            <figure class="diagram-card">
+              <ol class="practice-flow" role="list">
+                <li>Две команды прочитали версию 11</li>
+                <li>Поток принимает запись</li>
+                <li>Expected version защищает от гонки</li>
+              </ol>
+              <figcaption>Схема учебного эксперимента. Сохраните исходные условия и сравните изменение одного правила или параметра.</figcaption>
+            </figure>
+            <p>Запускайте из корня репозитория с Python 3. Это <a href="deeper-theory.html#practice-directory">учебная модель</a> с фиксированными входными данными.</p>
+            <ol class="practice-steps">
+              <li>
+                <p>Примените обе команды без сверки ожидаемой версии.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Первый прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="baseline">python3 site/assets/theory-practice.py ddd-cqrs-es baseline</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Проверяйте ожидаемую версию до каждой записи.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Второй прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="compare">python3 site/assets/theory-practice.py ddd-cqrs-es compare</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Сверьте результаты. Первая строка относится к первому прогону, вторая — ко второму.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Ожидаемый вывод</span></div>
+                  <pre><code data-practice-output>accepted=2, conflicts=0, final_version=13
+accepted=1, conflicts=1, final_version=12</code></pre>
+                </div>
+              </li>
+            </ol>
+            <h4>Задания для самопроверки</h4>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Какая версия остаётся после второй серии?</summary>
+              <div class="reveal-body"><p>12. Первая команда изменила версию 11 на 12, вторая получила конфликт.</p></div>
+            </details>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Можно ли после конфликта повторить ту же команду вслепую?</summary>
+              <div class="reveal-body"><p>Нет. Нужно перечитать состояние, заново проверить инвариант и решить, сохраняется ли смысл команды.</p></div>
+            </details>
+          </section>
+
           <div class="topic-sources">
             <a class="repo-link" href="deeper-theory.html#delivery">Схемы и графики трека</a>
             <a class="repo-link" href="deeper-theory.html#reading-ddd">Почему выбран этот материал</a>

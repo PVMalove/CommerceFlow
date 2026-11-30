@@ -42,7 +42,8 @@
             стратегии версионирования с RFC 8594 Sunset и выбор между REST, gRPC, GraphQL (DataLoader &amp; Complexity), SSE и WebSockets.
           </p>
           <div class="toc">
-            <a href="#advanced-theory">Углубление и эксперимент</a>
+            <a href="#advanced-theory">Углубление</a>
+            <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#t-api-1">1. REST, RFC 9457 и идемпотентность</a>
             <a href="#t-api-2">2. Эволюция Protobuf / gRPC</a>
             <a href="#t-api-3">3. Schema Registry и Upcasting</a>
@@ -522,6 +523,52 @@
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Контрактные тесты выявляют удачную десериализацию с неверной семантикой. Номера полей остаются стабильными.</p></div>
           </details>
+          <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
+            <h3 id="guided-practice-title">Пошаговая практика</h3>
+            <figure class="diagram-card">
+              <ol class="practice-flow" role="list">
+                <li>В поле amount передано число 300</li>
+                <li>Клиент понимает число как рубли или копейки</li>
+                <li>Совместимость значения проверяется отдельно от декодирования</li>
+              </ol>
+              <figcaption>Схема учебного эксперимента. Сохраните исходные условия и сравните изменение одного правила или параметра.</figcaption>
+            </figure>
+            <p>Запускайте из корня репозитория с Python 3. Это <a href="deeper-theory.html#practice-directory">учебная модель</a> с фиксированными входными данными.</p>
+            <ol class="practice-steps">
+              <li>
+                <p>Прочитайте поле как 300 рублей и переведите в копейки.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Первый прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="baseline">python3 site/assets/theory-practice.py api-design-contracts baseline</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Прочитайте тот же payload по контракту с копейками.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Второй прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="compare">python3 site/assets/theory-practice.py api-design-contracts compare</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Сверьте результаты. Первая строка относится к первому прогону, вторая — ко второму.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Ожидаемый вывод</span></div>
+                  <pre><code data-practice-output>decode_ok=True, interpreted_minor_units=30000, correct_amount=False
+decode_ok=True, interpreted_minor_units=300, correct_amount=True</code></pre>
+                </div>
+              </li>
+            </ol>
+            <h4>Задания для самопроверки</h4>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Почему decode_ok остаётся true в обоих режимах?</summary>
+              <div class="reveal-body"><p>Тип поля и переданное число совместимы. Ошибка возникает на уровне смысла и единицы измерения.</p></div>
+            </details>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Как вводить изменение единиц в старом API?</summary>
+              <div class="reveal-body"><p>Использовать отдельное поле или версию контракта и проверить сочетания новых и старых клиентов.</p></div>
+            </details>
+          </section>
+
           <div class="topic-sources">
             <a class="repo-link" href="deeper-theory.html#operations">Схемы и графики трека</a>
             <a class="repo-link" href="deeper-theory.html#reading-grpc">Почему выбран этот материал</a>

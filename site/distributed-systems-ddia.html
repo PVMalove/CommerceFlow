@@ -40,7 +40,8 @@
             Kafka KRaft, RabbitMQ Quorum Queues, Redis Cluster и распределённые блокировки — и почему физическое время на серверах врёт.
           </p>
           <div class="toc">
-            <a href="#advanced-theory">Углубление и эксперимент</a>
+            <a href="#advanced-theory">Углубление</a>
+            <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#tdd-1">1. Консенсус Raft (etcd, KRaft, Quorum Queues)</a>
             <a href="#tdd-2">2. Split-Brain, GC-паузы и Fencing Tokens</a>
             <a href="#tdd-3">3. Consistent Hashing и виртуальные ноды</a>
@@ -554,6 +555,53 @@
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>При строгом чтении есть подтверждённая версия или управляемый отказ. Для stale-режима известен предел задержки.</p></div>
           </details>
+          <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
+            <h3 id="guided-practice-title">Пошаговая практика</h3>
+            <figure class="diagram-card">
+              <ol class="practice-flow" role="list">
+                <li>Клиент записал версию 41</li>
+                <li>На реплике доступна версия 40</li>
+                <li>Маршрут выбирает достаточно свежий источник</li>
+              </ol>
+              <figcaption>Схема учебного эксперимента. Сохраните исходные условия и сравните изменение одного правила или параметра.</figcaption>
+            </figure>
+            <p>Запускайте из корня репозитория с Python 3. Это <a href="deeper-theory.html#practice-directory">учебная модель</a> с фиксированными входными данными.</p>
+            <ol class="practice-steps">
+              <li>
+                <p>Прочитайте отставшую версию сразу после записи.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Первый прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="baseline">python3 site/assets/theory-practice.py distributed-systems-ddia baseline</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Учитывайте требуемую версию и переключитесь на primary.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Второй прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="compare">python3 site/assets/theory-practice.py distributed-systems-ddia compare</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Сверьте результаты. Первая строка относится к первому прогону, вторая — ко второму.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Ожидаемый вывод</span></div>
+                  <pre><code data-practice-output>required=41, read_version=40, read_your_writes=False
+required=41, read_version=41, read_your_writes=True</code></pre>
+                </div>
+              </li>
+            </ol>
+            <p><a href="database-sharding.html#practice">Отдельная проверка на локальном стенде</a></p>
+            <h4>Задания для самопроверки</h4>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Почему первый результат нарушает read-your-writes?</summary>
+              <div class="reveal-body"><p>Чтение вернуло 40 после подтверждения версии 41.</p></div>
+            </details>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Как действовать, если primary недоступен, а реплика не догнала?</summary>
+              <div class="reveal-body"><p>Подождать до дедлайна или вернуть управляемый отказ. Выдача старого состояния возможна по маршруту с согласованным stale-режимом.</p></div>
+            </details>
+          </section>
+
           <div class="topic-sources">
             <a class="repo-link" href="deeper-theory.html#delivery">Схемы и графики трека</a>
             <a class="repo-link" href="deeper-theory.html#reading-sharding">Почему выбран этот материал</a>

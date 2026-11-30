@@ -41,7 +41,8 @@
             Multi-Window Multi-Burn-Rate SLO алерты и автоматический k6 SLO Gate.
           </p>
           <div class="toc">
-            <a href="#advanced-theory">Углубление и эксперимент</a>
+            <a href="#advanced-theory">Углубление</a>
+            <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#otel">OpenTelemetry, RED/USE и PrometheusRule</a>
             <a href="#k8s">Docker, Kubernetes, Helm и ArgoCD</a>
             <a href="#ci">Jenkins Pipeline и k6 SLO Gate</a>
@@ -470,6 +471,52 @@ export const options = {
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Алёрт связан с ухудшением для пользователей. Метки группировки допускают ограниченную кардинальность.</p></div>
           </details>
+          <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
+            <h3 id="guided-practice-title">Пошаговая практика</h3>
+            <figure class="diagram-card">
+              <ol class="practice-flow" role="list">
+                <li>SLO допускает 0,1% ошибок</li>
+                <li>Два окна дают разные доли ошибок</li>
+                <li>Отношение к бюджету даёт burn rate</li>
+              </ol>
+              <figcaption>Схема учебного эксперимента. Сохраните исходные условия и сравните изменение одного правила или параметра.</figcaption>
+            </figure>
+            <p>Запускайте из корня репозитория с Python 3. Это <a href="deeper-theory.html#practice-directory">учебная модель</a> с фиксированными входными данными.</p>
+            <ol class="practice-steps">
+              <li>
+                <p>Посчитайте burn rate при 500 ошибках на 100 000 запросов.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Первый прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="baseline">python3 site/assets/theory-practice.py observability-devops baseline</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Уменьшите число ошибок до 90 и сравните коэффициенты.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Второй прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="compare">python3 site/assets/theory-practice.py observability-devops compare</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Сверьте результаты. Первая строка относится к первому прогону, вторая — ко второму.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Ожидаемый вывод</span></div>
+                  <pre><code data-practice-output>error_pct=0.50, budget_pct=0.1, burn=5.0x
+error_pct=0.09, budget_pct=0.1, burn=0.9x</code></pre>
+                </div>
+              </li>
+            </ol>
+            <h4>Задания для самопроверки</h4>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Почему первое значение равно 5×?</summary>
+              <div class="reveal-body"><p>0,50% фактических ошибок делится на 0,10% допустимых.</p></div>
+            </details>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Почему для алёрта полезны два окна?</summary>
+              <div class="reveal-body"><p>Короткое быстро заметит всплеск, длинное подтверждает, что деградация держится. Знаменатель должен быть одинаково определён.</p></div>
+            </details>
+          </section>
+
           <div class="topic-sources">
             <a class="repo-link" href="deeper-theory.html#operations">Схемы и графики трека</a>
             <a class="repo-link" href="deeper-theory.html#reading-slo">Почему выбран этот материал</a>

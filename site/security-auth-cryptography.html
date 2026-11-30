@@ -43,7 +43,8 @@
             мгновенный отзыв доступа с барьерным подтверждением и Supply-Chain Hardening (.NET 10 + Kubernetes).
           </p>
           <div class="toc">
-            <a href="#advanced-theory">Углубление и эксперимент</a>
+            <a href="#advanced-theory">Углубление</a>
+            <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#t18-1">18.1 AES-GCM, RSA, SHA-256, HMAC, Argon2</a>
             <a href="#t18-2">18.2 Анатомия JWT, JWKS и защита от alg:none</a>
             <a href="#t18-3">18.3 OAuth 2.0 / OIDC и RFC 8693</a>
@@ -536,6 +537,52 @@ if (header.Alg != SecurityAlgorithms.RsaSha256 || string.IsNullOrEmpty(header.Ki
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Неверная аудитория и недостаточные права различаются в диагностике. В логах нет самого токена.</p></div>
           </details>
+          <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
+            <h3 id="guided-practice-title">Пошаговая практика</h3>
+            <figure class="diagram-card">
+              <ol class="practice-flow" role="list">
+                <li>Проверка подписи уже успешна</li>
+                <li>JWT предназначен для Catalog</li>
+                <li>Order проверяет свою аудиторию</li>
+              </ol>
+              <figcaption>Схема учебного эксперимента. Сохраните исходные условия и сравните изменение одного правила или параметра.</figcaption>
+            </figure>
+            <p>Запускайте из корня репозитория с Python 3. Это <a href="deeper-theory.html#practice-directory">учебная модель</a> с фиксированными входными данными.</p>
+            <ol class="practice-steps">
+              <li>
+                <p>Примите токен по результату проверки подписи.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Первый прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="baseline">python3 site/assets/theory-practice.py security-auth-cryptography baseline</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Дополнительно сравните аудиторию и срок в учебной модели.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Второй прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="compare">python3 site/assets/theory-practice.py security-auth-cryptography compare</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Сверьте результаты. Первая строка относится к первому прогону, вторая — ко второму.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Ожидаемый вывод</span></div>
+                  <pre><code data-practice-output>signature_ok=True, intended_api=orders, claimed_audience=catalog, accepted=True
+signature_ok=True, intended_api=orders, claimed_audience=catalog, accepted=False</code></pre>
+                </div>
+              </li>
+            </ol>
+            <h4>Задания для самопроверки</h4>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Почему второй вариант отклоняет подписанный токен?</summary>
+              <div class="reveal-body"><p>Токен предназначен для Catalog, а Order ожидает другую аудиторию.</p></div>
+            </details>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Достаточно ли правильной аудитории для доступа к заказу?</summary>
+              <div class="reveal-body"><p>Нет. Нужна отдельная проверка прав на действие и принадлежности ресурса. Модель не проверяет криптографию.</p></div>
+            </details>
+          </section>
+
           <div class="topic-sources">
             <a class="repo-link" href="deeper-theory.html#operations">Схемы и графики трека</a>
             <a class="repo-link" href="deeper-theory.html#reading-pkce">Почему выбран этот материал</a>

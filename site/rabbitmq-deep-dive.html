@@ -42,7 +42,8 @@
             и <code>BasicAck/Nack/Reject</code>, retry-лестница + ловушки петель DLX и мультиплексирование каналов <code>IChannel</code>.
           </p>
           <div class="toc">
-            <a href="#advanced-theory">Углубление и эксперимент</a>
+            <a href="#advanced-theory">Углубление</a>
+            <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#t15-1">15.1 AMQP 0-9-1 Framing, Exchanges и Bindings</a>
             <a href="#t15-2">15.2 Quorum Queues (Raft WAL) vs Classic</a>
             <a href="#t15-3">15.3 Publisher Confirms, mandatory и Persistent</a>
@@ -522,6 +523,53 @@ await this.channel.BasicPublishAsync(
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Нероутируемый сценарий виден издателю, а повтор доставки после сбоя не создаёт второй эффект.</p></div>
           </details>
+          <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
+            <h3 id="guided-practice-title">Пошаговая практика</h3>
+            <figure class="diagram-card">
+              <ol class="practice-flow" role="list">
+                <li>Издатель публикует без подходящего binding</li>
+                <li>Брокер подтверждает обработку публикации</li>
+                <li>Mandatory выявляет отсутствующий маршрут</li>
+              </ol>
+              <figcaption>Схема учебного эксперимента. Сохраните исходные условия и сравните изменение одного правила или параметра.</figcaption>
+            </figure>
+            <p>Запускайте из корня репозитория с Python 3. Это <a href="deeper-theory.html#practice-directory">учебная модель</a> с фиксированными входными данными.</p>
+            <ol class="practice-steps">
+              <li>
+                <p>Проверьте публикацию без обязательной маршрутизации.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Первый прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="baseline">python3 site/assets/theory-practice.py rabbitmq-deep-dive baseline</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Включите mandatory и учтите возврат сообщения.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Второй прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="compare">python3 site/assets/theory-practice.py rabbitmq-deep-dive compare</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Сверьте результаты. Первая строка относится к первому прогону, вторая — ко второму.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Ожидаемый вывод</span></div>
+                  <pre><code data-practice-output>broker_confirmed=True, queue_copies=0, returned=False
+broker_confirmed=True, queue_copies=0, returned=True</code></pre>
+                </div>
+              </li>
+            </ol>
+            <p><a href="storage-resilience.html#local-lab">Отдельная проверка на локальном стенде</a></p>
+            <h4>Задания для самопроверки</h4>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Почему broker_confirmed=true при queue_copies=0?</summary>
+              <div class="reveal-body"><p>Confirm относится к приёму и обработке публикации брокером. Сообщение может не попасть ни в одну очередь.</p></div>
+            </details>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Достаточно ли выставить mandatory в коде издателя?</summary>
+              <div class="reveal-body"><p>Нет. Клиент должен обрабатывать возвраты и не считать такую запись успешно доставленной.</p></div>
+            </details>
+          </section>
+
           <div class="topic-sources">
             <a class="repo-link" href="deeper-theory.html#delivery">Схемы и графики трека</a>
             <a class="repo-link" href="deeper-theory.html#reading-rabbit">Почему выбран этот материал</a>

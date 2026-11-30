@@ -40,7 +40,8 @@
             между Order, Inventory и Payment и масштабировать Telegram-бота на несколько реплик без конфликта long-polling.
           </p>
           <div class="toc">
-            <a href="#advanced-theory">Углубление и эксперимент</a>
+            <a href="#advanced-theory">Углубление</a>
+            <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="storage-resilience.html#outbox-inbox">Outbox и Inbox под нагрузкой</a>
             <a href="#outbox">Dual-Write и Transactional Outbox/Inbox</a>
             <a href="#saga">Распределённая сага Order (MassTransit)</a>
@@ -390,6 +391,53 @@ FOR UPDATE SKIP LOCKED;</code></pre>
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Доставок может быть несколько. Применение бизнес-операции остаётся единственным.</p></div>
           </details>
+          <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
+            <h3 id="guided-practice-title">Пошаговая практика</h3>
+            <figure class="diagram-card">
+              <ol class="practice-flow" role="list">
+                <li>Одно сообщение доставлено трижды</li>
+                <li>Получатель пытается записать его ID</li>
+                <li>Inbox пропускает только первый эффект</li>
+              </ol>
+              <figcaption>Схема учебного эксперимента. Сохраните исходные условия и сравните изменение одного правила или параметра.</figcaption>
+            </figure>
+            <p>Запускайте из корня репозитория с Python 3. Это <a href="deeper-theory.html#practice-directory">учебная модель</a> с фиксированными входными данными.</p>
+            <ol class="practice-steps">
+              <li>
+                <p>Примените бизнес-изменение на каждой доставке.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Первый прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="baseline">python3 site/assets/theory-practice.py messaging-sagas baseline</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Храните ID и выполняйте изменение только при первом claim.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Второй прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="compare">python3 site/assets/theory-practice.py messaging-sagas compare</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Сверьте результаты. Первая строка относится к первому прогону, вторая — ко второму.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Ожидаемый вывод</span></div>
+                  <pre><code data-practice-output>deliveries=3, inbox_keys=1, effects=3
+deliveries=3, inbox_keys=1, effects=1</code></pre>
+                </div>
+              </li>
+            </ol>
+            <p><a href="storage-resilience.html#local-lab">Отдельная проверка на локальном стенде</a></p>
+            <h4>Задания для самопроверки</h4>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Сколько действий на одно сообщение считается правильным?</summary>
+              <div class="reveal-body"><p>Три доставки возможны, но локальный эффект и сохранённый ключ Inbox должны быть по одному.</p></div>
+            </details>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Почему claim и эффект фиксируются вместе?</summary>
+              <div class="reveal-body"><p>Коммит только claim скрывает потерянный эффект при повторе. Коммит только эффекта оставляет риск повторной обработки.</p></div>
+            </details>
+          </section>
+
           <div class="topic-sources">
             <a class="repo-link" href="deeper-theory.html#delivery">Схемы и графики трека</a>
             <a class="repo-link" href="deeper-theory.html#reading-outbox">Почему выбран этот материал</a>

@@ -41,7 +41,8 @@
             R/W-разделения реплик, lock-free retention pruning и тюнинга Server GC DATAS.
           </p>
           <div class="toc">
-            <a href="#advanced-theory">Углубление и эксперимент</a>
+            <a href="#advanced-theory">Углубление</a>
+            <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="k6-load-testing.html#stages">k6: нагрузка 5 000–20 000 RPS</a>
             <a href="storage-resilience.html#acceptance">Очереди, autovacuum и защита кэша</a>
             <a href="database-sharding.html#operations">Проверка репликации, партиций и шардов</a>
@@ -588,6 +589,53 @@ DOTNET_GCHeapHardLimitPercent=0x4B  # 0x4B = 75% от cgroup memory limit (25% �
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Коэффициент усиления трафика и момент насыщения видны вместе с клиентскими ошибками.</p></div>
           </details>
+          <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
+            <h3 id="guided-practice-title">Пошаговая практика</h3>
+            <figure class="diagram-card">
+              <ol class="practice-flow" role="list">
+                <li>Три последовательных слоя вызовов</li>
+                <li>В каждом могут повторяться попытки</li>
+                <li>Бюджет повторов ограничивает усиление</li>
+              </ol>
+              <figcaption>Схема учебного эксперимента. Сохраните исходные условия и сравните изменение одного правила или параметра.</figcaption>
+            </figure>
+            <p>Запускайте из корня репозитория с Python 3. Это <a href="deeper-theory.html#practice-directory">учебная модель</a> с фиксированными входными данными.</p>
+            <ol class="practice-steps">
+              <li>
+                <p>Разрешите каждому слою сделать до трёх попыток.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Первый прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="baseline">python3 site/assets/theory-practice.py highload-p0-p4 baseline</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Сохраните один повтор на последнем слое.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Второй прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="compare">python3 site/assets/theory-practice.py highload-p0-p4 compare</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Сверьте результаты. Первая строка относится к первому прогону, вторая — ко второму.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Ожидаемый вывод</span></div>
+                  <pre><code data-practice-output>layer_attempts=[3, 3, 3], max_dependency_calls=27
+layer_attempts=[1, 1, 2], max_dependency_calls=2</code></pre>
+                </div>
+              </li>
+            </ol>
+            <p><a href="k6-load-testing.html#metrics">Отдельная проверка на локальном стенде</a></p>
+            <h4>Задания для самопроверки</h4>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Почему верхняя граница равна 27 запросам?</summary>
+              <div class="reveal-body"><p>В худшем случае попытки перемножаются: каждый из трёх вызовов инициирует ещё три, и каждый из них снова три.</p></div>
+            </details>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Значит ли лимит в два вызова, что ждать можно сколь угодно долго?</summary>
+              <div class="reveal-body"><p>Нет. Две попытки также должны уложиться в общий дедлайн и лимиты очередей.</p></div>
+            </details>
+          </section>
+
           <div class="topic-sources">
             <a class="repo-link" href="deeper-theory.html#operations">Схемы и графики трека</a>
             <a class="repo-link" href="deeper-theory.html#reading-load">Почему выбран этот материал</a>

@@ -1201,6 +1201,52 @@
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>В ответе назван механизм, граница применимости и способ проверить гипотезу.</p></div>
           </details>
+          <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
+            <h3 id="guided-practice-title">Пошаговая практика</h3>
+            <figure class="diagram-card">
+              <ol class="practice-flow" role="list">
+                <li>Тезис: ACK гарантирует один эффект</li>
+                <li>В БД уже два зафиксированных эффекта</li>
+                <li>Контрпример проверяет границу утверждения</li>
+              </ol>
+              <figcaption>Схема учебного эксперимента. Сохраните исходные условия и сравните изменение одного правила или параметра.</figcaption>
+            </figure>
+            <p>Запускайте из корня репозитория с Python 3. Это <a href="deeper-theory.html#practice-directory">учебная модель</a> с фиксированными входными данными.</p>
+            <ol class="practice-steps">
+              <li>
+                <p>Оцените тезис по одному ACK брокера.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Первый прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="baseline">python3 site/assets/theory-practice.py interview-qa baseline</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Оцените его по числу эффектов в базе.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Второй прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="compare">python3 site/assets/theory-practice.py interview-qa compare</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Сверьте результаты. Первая строка относится к первому прогону, вторая — ко второму.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Ожидаемый вывод</span></div>
+                  <pre><code data-practice-output>broker_ack=True, effects=2, claim_accepted=True
+broker_ack=True, effects=2, claim_accepted=False</code></pre>
+                </div>
+              </li>
+            </ol>
+            <h4>Задания для самопроверки</h4>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Почему ответ по ACK выглядит успешным, но ошибочен?</summary>
+              <div class="reveal-body"><p>ACK связан с доставкой. В примере зафиксированы два эффекта и инвариант нарушен.</p></div>
+            </details>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Что следует добавить к ответу на собеседовании?</summary>
+              <div class="reveal-body"><p>Границу гарантии, окно сбоя и конкретный эксперимент с повтором после коммита.</p></div>
+            </details>
+          </section>
+
           <div class="topic-sources">
             <a class="repo-link" href="deeper-theory.html#interview">Схемы и графики трека</a>
             <a class="repo-link" href="deeper-theory.html#reading-design">Почему выбран этот материал</a>

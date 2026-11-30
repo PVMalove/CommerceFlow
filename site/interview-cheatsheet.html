@@ -132,6 +132,52 @@ k6 run -e BASE_URL=http://localhost:8080 -e PROFILE=load backend/loadtests/k6/st
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Получаются числа с единицами и дальнейший шаг проверки, а не перечень терминов.</p></div>
           </details>
+          <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
+            <h3 id="guided-practice-title">Пошаговая практика</h3>
+            <figure class="diagram-card">
+              <ol class="practice-flow" role="list">
+                <li>Задан поток и средняя задержка</li>
+                <li>Отдельно измерены бюджет и запас обработки</li>
+                <li>Формулы отвечают на разные вопросы</li>
+              </ol>
+              <figcaption>Схема учебного эксперимента. Сохраните исходные условия и сравните изменение одного правила или параметра.</figcaption>
+            </figure>
+            <p>Запускайте из корня репозитория с Python 3. Это <a href="deeper-theory.html#practice-directory">учебная модель</a> с фиксированными входными данными.</p>
+            <ol class="practice-steps">
+              <li>
+                <p>Посчитайте in-flight, burn rate и время дренирования для 800 запросов/с.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Первый прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="baseline">python3 site/assets/theory-practice.py interview-cheatsheet baseline</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Удвойте только входной HTTP RPS.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Второй прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="compare">python3 site/assets/theory-practice.py interview-cheatsheet compare</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Сверьте результаты. Первая строка относится к первому прогону, вторая — ко второму.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Ожидаемый вывод</span></div>
+                  <pre><code data-practice-output>in_flight=100, burn=4x, drain_seconds=120
+in_flight=200, burn=4x, drain_seconds=120</code></pre>
+                </div>
+              </li>
+            </ol>
+            <h4>Задания для самопроверки</h4>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Какой результат меняется?</summary>
+              <div class="reveal-body"><p>In-flight растёт со 100 до 200. Доли ошибок и запас обработки очереди в этом учебном примере зафиксированы.</p></div>
+            </details>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Какая из трёх величин безразмерна?</summary>
+              <div class="reveal-body"><p>Burn rate. Время дренирования измеряется в секундах, in-flight — числом операций.</p></div>
+            </details>
+          </section>
+
           <div class="topic-sources">
             <a class="repo-link" href="deeper-theory.html#interview">Схемы и графики трека</a>
             <a class="repo-link" href="deeper-theory.html#reading-slo">Почему выбран этот материал</a>

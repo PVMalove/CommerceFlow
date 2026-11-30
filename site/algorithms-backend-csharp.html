@@ -428,6 +428,52 @@
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Отчёт показывает цену синхронизации и изменение качества вытеснения в каждой серии.</p></div>
           </details>
+          <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
+            <h3 id="guided-practice-title">Пошаговая практика</h3>
+            <figure class="diagram-card">
+              <ol class="practice-flow" role="list">
+                <li>Поток обращений ABCABC</li>
+                <li>LRU хранит два или три ключа</li>
+                <li>Вытеснение меняет hit rate</li>
+              </ol>
+              <figcaption>Схема учебного эксперимента. Сохраните исходные условия и сравните изменение одного правила или параметра.</figcaption>
+            </figure>
+            <p>Запускайте из корня репозитория с Python 3. Это <a href="deeper-theory.html#practice-directory">учебная модель</a> с фиксированными входными данными.</p>
+            <ol class="practice-steps">
+              <li>
+                <p>Пропустите последовательность через LRU с двумя слотами.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Первый прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="baseline">python3 site/assets/theory-practice.py algorithms-backend-csharp baseline</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Повторите с тремя слотами и сравните вытеснения.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Второй прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="compare">python3 site/assets/theory-practice.py algorithms-backend-csharp compare</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Сверьте результаты. Первая строка относится к первому прогону, вторая — ко второму.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Ожидаемый вывод</span></div>
+                  <pre><code data-practice-output>capacity=2, hits=0, misses=6, keys=[&#x27;B&#x27;, &#x27;C&#x27;]
+capacity=3, hits=3, misses=3, keys=[&#x27;A&#x27;, &#x27;B&#x27;, &#x27;C&#x27;]</code></pre>
+                </div>
+              </li>
+            </ol>
+            <h4>Задания для самопроверки</h4>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Почему при двух слотах нет попаданий?</summary>
+              <div class="reveal-body"><p>Перед повторным обращением каждый ключ уже вытеснен двумя другими.</p></div>
+            </details>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Что дополнительно проверять на конкурентной нагрузке?</summary>
+              <div class="reveal-body"><p>Время под общей блокировкой. Точный LRU обновляет порядок даже при попадании.</p></div>
+            </details>
+          </section>
+
           <div class="topic-sources">
             <a class="repo-link" href="deeper-theory.html#interview">Схемы и графики трека</a>
             <a class="repo-link" href="deeper-theory.html#reading-cache">Почему выбран этот материал</a>

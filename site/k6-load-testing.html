@@ -31,7 +31,8 @@
           <h1>Нагрузочное тестирование k6 с JWT</h1>
           <p class="hero-lead">Сначала проведите одну покупку через iOS API. Затем проверьте пул пользователей и разные исходящие IP на локальном стенде. На staging сопоставьте заданные 5 000–20 000 RPS с запросами ingress и успешными заказами.</p>
           <div class="toc">
-            <a href="#advanced-theory">Углубление и эксперимент</a>
+            <a href="#advanced-theory">Углубление</a>
+            <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#setup">JWT и данные</a>
             <a href="#checkout-smoke">Checkout локально</a>
             <a href="#source-ips">Пул IP</a>
@@ -242,6 +243,53 @@ histogram_quantile(0.99,
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Пропуск итераций указывает на ограничение генератора или длительные итерации. Разница ingress и 2xx выявляет отказы стенда.</p></div>
           </details>
+          <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
+            <h3 id="guided-practice-title">Пошаговая практика</h3>
+            <figure class="diagram-card">
+              <ol class="practice-flow" role="list">
+                <li>План 20 000 HTTP-стартов за окно</li>
+                <li>Измеряются реальные старты и ошибки</li>
+                <li>Условия приёмки проверяются независимо</li>
+              </ol>
+              <figcaption>Схема учебного эксперимента. Сохраните исходные условия и сравните изменение одного правила или параметра.</figcaption>
+            </figure>
+            <p>Запускайте из корня репозитория с Python 3. Это <a href="deeper-theory.html#practice-directory">учебная модель</a> с фиксированными входными данными.</p>
+            <ol class="practice-steps">
+              <li>
+                <p>Оцените окно с 19 600 стартами и 490 ошибками.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Первый прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="baseline">python3 site/assets/theory-practice.py k6-load-testing baseline</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Пересчитайте то же окно с 19 950 стартами и 79 ошибками.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Второй прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="compare">python3 site/assets/theory-practice.py k6-load-testing compare</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Сверьте результаты. Первая строка относится к первому прогону, вторая — ко второму.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Ожидаемый вывод</span></div>
+                  <pre><code data-practice-output>sent=19600, successful=19110, plan_pct=98.00, error_pct=2.50, pass=False
+sent=19950, successful=19871, plan_pct=99.75, error_pct=0.40, pass=True</code></pre>
+                </div>
+              </li>
+            </ol>
+            <p><a href="k6-load-testing.html#checkout-smoke">Отдельная проверка на локальном стенде</a></p>
+            <h4>Задания для самопроверки</h4>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Почему первое окно не проходит?</summary>
+              <div class="reveal-body"><p>98% плана меньше 99%. Доля ошибок 2,50% также превышает порог 0,5%.</p></div>
+            </details>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Достаточно ли второго окна для приёмки checkout?</summary>
+              <div class="reveal-body"><p>Нет. Этот расчёт проверяет два порога. Отдельно нужны маршруты, P95/P99, завершение саги, повторы и сверка платежей.</p></div>
+            </details>
+          </section>
+
           <div class="topic-sources">
             <a class="repo-link" href="deeper-theory.html#operations">Схемы и графики трека</a>
             <a class="repo-link" href="deeper-theory.html#reading-load">Почему выбран этот материал</a>

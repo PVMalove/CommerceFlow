@@ -41,7 +41,8 @@
             поколения кучи и <code>0x4B</code> в контейнерах, <code>SocketsHttpHandler</code> и HTTP/2.
           </p>
           <div class="toc">
-            <a href="#advanced-theory">Углубление и эксперимент</a>
+            <a href="#advanced-theory">Углубление</a>
+            <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#t3-1">3.1 Машина состояний async/await</a>
             <a href="#t3-2">3.2 ThreadPool, Starvation и AsyncLocal</a>
             <a href="#t3-3">3.3 CancellationToken и TimeProvider</a>
@@ -362,6 +363,52 @@ ENV DOTNET_gcServer=0</code></pre>
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Очередь и число рабочих потоков растут при блокирующем варианте. Готовая задача показывает быстрый путь.</p></div>
           </details>
+          <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
+            <h3 id="guided-practice-title">Пошаговая практика</h3>
+            <figure class="diagram-card">
+              <ol class="practice-flow" role="list">
+                <li>20 запросов на I/O</li>
+                <li>4 рабочих потока</li>
+                <li>Занятые потоки определяют число волн</li>
+              </ol>
+              <figcaption>Схема учебного эксперимента. Сохраните исходные условия и сравните изменение одного правила или параметра.</figcaption>
+            </figure>
+            <p>Запускайте из корня репозитория с Python 3. Это <a href="deeper-theory.html#practice-directory">учебная модель</a> с фиксированными входными данными.</p>
+            <ol class="practice-steps">
+              <li>
+                <p>Оставьте поток ждать 100 мс в каждой операции.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Первый прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="baseline">python3 site/assets/theory-practice.py dotnet-runtime-async baseline</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Смоделируйте освобождение потока при незавершённом await.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Второй прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="compare">python3 site/assets/theory-practice.py dotnet-runtime-async compare</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Сверьте результаты. Первая строка относится к первому прогону, вторая — ко второму.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Ожидаемый вывод</span></div>
+                  <pre><code data-practice-output>io_waves=5, makespan_ms=500, workers_waiting=4
+io_waves=1, makespan_ms=100, workers_waiting=0</code></pre>
+                </div>
+              </li>
+            </ol>
+            <h4>Задания для самопроверки</h4>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Почему время в модели падает с 500 до 100 мс?</summary>
+              <div class="reveal-body"><p>При блокировке 20 запросов проходят пятью волнами по четыре. В асинхронном варианте I/O перекрывается.</p></div>
+            </details>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Всегда ли await возобновляется на другом потоке?</summary>
+              <div class="reveal-body"><p>Нет. Уже завершённая задача может продолжить тот же вызов. Реальное число потоков проверяют в .NET отдельно.</p></div>
+            </details>
+          </section>
+
           <div class="topic-sources">
             <a class="repo-link" href="deeper-theory.html#runtime">Схемы и графики трека</a>
             <a class="repo-link" href="deeper-theory.html#reading-async">Почему выбран этот материал</a>

@@ -42,7 +42,8 @@
             асинхронный backpressure в <code>Channel&lt;T&gt;</code> и TLS-пулинг буферов <code>ArrayPool&lt;T&gt;</code>.
           </p>
           <div class="toc">
-            <a href="#advanced-theory">Углубление и эксперимент</a>
+            <a href="#advanced-theory">Углубление</a>
+            <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#tl-1">1. Namespaces и cgroups v2 (что такое контейнер)</a>
             <a href="#tl-2">2. CPU Throttling (CFS) vs OOMKill (Exit 137)</a>
             <a href="#tl-3">3. Kestrel, epoll и System.IO.Pipelines</a>
@@ -598,6 +599,52 @@ finally
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>P99 соотносится с периодами throttling. Размер памяти процесса учитывается вместе с событиями cgroup.</p></div>
           </details>
+          <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
+            <h3 id="guided-practice-title">Пошаговая практика</h3>
+            <figure class="diagram-card">
+              <ol class="practice-flow" role="list">
+                <li>Задача требует 120 мс CPU</li>
+                <li>Период квоты равен 100 мс</li>
+                <li>После исчерпания квоты работа ждёт нового периода</li>
+              </ol>
+              <figcaption>Схема учебного эксперимента. Сохраните исходные условия и сравните изменение одного правила или параметра.</figcaption>
+            </figure>
+            <p>Запускайте из корня репозитория с Python 3. Это <a href="deeper-theory.html#practice-directory">учебная модель</a> с фиксированными входными данными.</p>
+            <ol class="practice-steps">
+              <li>
+                <p>Запустите модель с квотой 50 мс за период.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Первый прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="baseline">python3 site/assets/theory-practice.py linux-os-internals baseline</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Увеличьте квоту до 100 мс, сохранив объём работы.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Второй прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="compare">python3 site/assets/theory-practice.py linux-os-internals compare</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Сверьте результаты. Первая строка относится к первому прогону, вторая — ко второму.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Ожидаемый вывод</span></div>
+                  <pre><code data-practice-output>cpu_work_ms=120, throttled_ms=100, elapsed_ms=220
+cpu_work_ms=120, throttled_ms=0, elapsed_ms=120</code></pre>
+                </div>
+              </li>
+            </ol>
+            <h4>Задания для самопроверки</h4>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Почему первая задача занимает 220 мс?</summary>
+              <div class="reveal-body"><p>Два раза по 50 мс она ждёт следующего периода. К 120 мс CPU добавляются 100 мс ожидания.</p></div>
+            </details>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Где проверить это на Linux?</summary>
+              <div class="reveal-body"><p>Снимите приращения nr_throttled и throttled_usec в cpu.stat у нужной cgroup.</p></div>
+            </details>
+          </section>
+
           <div class="topic-sources">
             <a class="repo-link" href="deeper-theory.html#runtime">Схемы и графики трека</a>
             <a class="repo-link" href="deeper-theory.html#reading-linux">Почему выбран этот материал</a>

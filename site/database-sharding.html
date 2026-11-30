@@ -37,7 +37,8 @@
           <h1>Партиции, шарды и реплики</h1>
           <p class="hero-lead">В Catalog карточки распределены по категории, в Inventory остатки — по идентификатору товара. Разберём, куда попадает строка, как меняется план запроса и где искать задержку репликации.</p>
           <div class="toc">
-            <a href="#advanced-theory">Углубление и эксперимент</a>
+            <a href="#advanced-theory">Углубление</a>
+            <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="storage-resilience.html#acceptance">Outbox, autovacuum и защита кэша</a>
             <a href="#basics">Три механизма</a>
             <a href="#catalog">Catalog</a>
@@ -278,6 +279,53 @@ docker compose -p inventory-sharding-practice -f services/Inventory/sharding-lab
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Одна внешняя партиция при подходящем фильтре. Интервал рассогласования виден при сравнении двух подписчиков.</p></div>
           </details>
+          <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
+            <h3 id="guided-practice-title">Пошаговая практика</h3>
+            <figure class="diagram-card">
+              <ol class="practice-flow" role="list">
+                <li>Карточка меняет категорию</li>
+                <li>INSERT применён на новом шарде, DELETE запаздывает</li>
+                <li>Общий запрос видит окно рассогласования</li>
+              </ol>
+              <figcaption>Схема учебного эксперимента. Сохраните исходные условия и сравните изменение одного правила или параметра.</figcaption>
+            </figure>
+            <p>Запускайте из корня репозитория с Python 3. Это <a href="deeper-theory.html#practice-directory">учебная модель</a> с фиксированными входными данными.</p>
+            <ol class="practice-steps">
+              <li>
+                <p>Снимите общий список на шестой миллисекунде после начала переноса.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Первый прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="baseline">python3 site/assets/theory-practice.py database-sharding baseline</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Повторите чтение на восемнадцатой миллисекунде.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Второй прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="compare">python3 site/assets/theory-practice.py database-sharding compare</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Сверьте результаты. Первая строка относится к первому прогону, вторая — ко второму.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Ожидаемый вывод</span></div>
+                  <pre><code data-practice-output>snapshot_ms=6, copies_in_combined_read=2, shards_if_filter_clothing=1
+snapshot_ms=18, copies_in_combined_read=1, shards_if_filter_clothing=1</code></pre>
+                </div>
+              </li>
+            </ol>
+            <p><a href="database-sharding.html#practice">Отдельная проверка на локальном стенде</a></p>
+            <h4>Задания для самопроверки</h4>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Откуда взялись две копии на шестой миллисекунде?</summary>
+              <div class="reveal-body"><p>INSERT уже виден на новом шарде, а DELETE со старого будет применён позже.</p></div>
+            </details>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Что изменится в плане при category = &#x27;clothing&#x27;?</summary>
+              <div class="reveal-body"><p>Фильтр отсечёт неподходящий шард. Это меняет маршрут чтения, а не синхронизацию подписок.</p></div>
+            </details>
+          </section>
+
           <div class="topic-sources">
             <a class="repo-link" href="deeper-theory.html#storage">Схемы и графики трека</a>
             <a class="repo-link" href="deeper-theory.html#reading-sharding">Почему выбран этот материал</a>

@@ -41,7 +41,8 @@
             механика <code>IChangeToken</code> и <code>IValidateOptions</code>, алгоритмы Rate Limiting с защитой от <code>X-Forwarded-For</code> спуфинга и HTTP-кэширование (<code>ETag</code>/<code>no-store</code>/<code>Vary</code>).
           </p>
           <div class="toc">
-            <a href="#advanced-theory">Углубление и эксперимент</a>
+            <a href="#advanced-theory">Углубление</a>
+            <a href="#guided-practice">Пошаговая практика и ответы</a>
             <a href="#t4-1">4.1 DI, Scopes и Captive Dependency</a>
             <a href="#t4-2">4.2 Конвейер Middleware и порядок</a>
             <a href="#t4-3">4.3 Minimal API и HttpContext.Features</a>
@@ -619,6 +620,52 @@ group.MapPost("/checkout", HandleAsync)
             <summary class="reveal-trigger">Что должно быть видно</summary>
             <div class="reveal-body"><p>Каждый слой заканчивает работу в пределах бюджета, а пул освобождает соединение. Ошибки отмены видны отдельно от 5xx.</p></div>
           </details>
+          <section class="theory-practice" id="guided-practice" aria-labelledby="guided-practice-title">
+            <h3 id="guided-practice-title">Пошаговая практика</h3>
+            <figure class="diagram-card">
+              <ol class="practice-flow" role="list">
+                <li>Входной дедлайн 100 мс</li>
+                <li>Два шага по 45 и 70 мс</li>
+                <li>Остаток бюджета передаётся зависимости</li>
+              </ol>
+              <figcaption>Схема учебного эксперимента. Сохраните исходные условия и сравните изменение одного правила или параметра.</figcaption>
+            </figure>
+            <p>Запускайте из корня репозитория с Python 3. Это <a href="deeper-theory.html#practice-directory">учебная модель</a> с фиксированными входными данными.</p>
+            <ol class="practice-steps">
+              <li>
+                <p>Дайте каждому шагу полные 100 мс.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Первый прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="baseline">python3 site/assets/theory-practice.py aspnet-di-middleware baseline</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Передайте второму шагу остаток дедлайна запроса.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Второй прогон</span><button type="button" class="copy-btn">Копировать</button></div>
+                  <pre><code data-practice-command="compare">python3 site/assets/theory-practice.py aspnet-di-middleware compare</code></pre>
+                </div>
+              </li>
+              <li>
+                <p>Сверьте результаты. Первая строка относится к первому прогону, вторая — ко второму.</p>
+                <div class="code-block">
+                  <div class="code-header"><span>Ожидаемый вывод</span></div>
+                  <pre><code data-practice-output>elapsed_ms=115, steps_completed=2, within_request_budget=False
+elapsed_ms=100, steps_completed=1, within_request_budget=True</code></pre>
+                </div>
+              </li>
+            </ol>
+            <h4>Задания для самопроверки</h4>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Сколько времени получит второй шаг?</summary>
+              <div class="reveal-body"><p>55 мс. Первый уже потратил 45 мс, поэтому второй завершается по дедлайну.</p></div>
+            </details>
+            <details class="reveal-box">
+              <summary class="reveal-trigger">Что должен сделать настоящий ASP.NET Core обработчик после отмены?</summary>
+              <div class="reveal-body"><p>Передать токен в зависимости, завершить начатое ожидание и освободить свой scope. Числа модели сами этого не проверяют.</p></div>
+            </details>
+          </section>
+
           <div class="topic-sources">
             <a class="repo-link" href="deeper-theory.html#runtime">Схемы и графики трека</a>
             <a class="repo-link" href="deeper-theory.html#reading-grpc">Почему выбран этот материал</a>
