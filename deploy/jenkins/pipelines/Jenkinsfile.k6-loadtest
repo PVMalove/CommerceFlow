@@ -1,0 +1,197 @@
+// =============================================================================
+// ProductsFlow — Визуальный пайплайн нагрузочного тестирования k6
+// Этапы:
+//   1. Preflight & Target Health — проверка сети, API (/health/ready) и Prometheus
+//   2. Warmup (3s)               — прогрев JIT и пулов соединений (без искажения P99)
+//   3. Execute k6 Load Test      — основной прогон k6 (--rm) со стримингом в Grafana
+//   4. SLO Summary & Report      — визуальный KPI-дашборд, таблица задержек, проверок и порогов
+// =============================================================================
+
+pipeline {
+    agent any
+
+    options {
+        timestamps()
+        ansiColor('xterm')
+        buildDiscarder(logRotator(numToKeepStr: '20', artifactNumToKeepStr: '15'))
+        timeout(time: 30, unit: 'MINUTES')
+    }
+
+    parameters {
+        choice(
+            name: 'TARGET_ENV',
+            choices: ['dev', 'test'],
+            description: 'Стенд-цель: dev (сеть productsflow-net) или test (сеть productsflow-test-net)'
+        )
+        choice(
+            name: 'K6_SCRIPT',
+            choices: ['catalog.js', 'storefront.js', 'order.js', 'inventory.js', 'identity.js', 'support.js'],
+            description: 'Сценарий k6 из backend/loadtests/k6/'
+        )
+        string(name: 'K6_VUS', defaultValue: '25', description: 'Количество виртуальных пользователей (VUs)')
+        string(name: 'K6_DURATION', defaultValue: '1m', description: 'Длительность теста (30s, 1m, 2m, 5m)')
+        string(
+            name: 'K6_BASE_URL',
+            defaultValue: '',
+            description: 'Опциональный BASE_URL (пусто = автовыбор по скрипту)'
+        )
+    }
+
+    environment {
+        K6_SUMMARY_FILE = "k6-summary-${env.BUILD_NUMBER}.json"
+        K6_EXIT_FILE    = "k6-exit-${env.BUILD_NUMBER}.code"
+    }
+
+    stages {
+        stage('1. Preflight & Target Health') {
+            steps {
+                script {
+                    currentBuild.displayName = "#${env.BUILD_NUMBER} [${params.TARGET_ENV} | ${params.K6_SCRIPT} | ${params.K6_VUS} VUs × ${params.K6_DURATION}]"
+                }
+                sh '''
+                    set -euo pipefail
+                    NET_NAME="productsflow-net"
+                    [ "${TARGET_ENV}" = "test" ] && NET_NAME="productsflow-test-net"
+
+                    BASE_URL="${K6_BASE_URL:-}"
+                    if [ -z "${BASE_URL}" ]; then
+                        case "${K6_SCRIPT}" in
+                            catalog.js)   BASE_URL="http://catalog-api:8080" ;;
+                            order.js)     BASE_URL="http://order-api:8080" ;;
+                            inventory.js) BASE_URL="http://inventory-api:8080" ;;
+                            identity.js)  BASE_URL="http://identity-api:8080" ;;
+                            support.js)   BASE_URL="http://support-api:8080" ;;
+                            *)            BASE_URL="http://storefront-api:8080" ;;
+                        esac
+                    fi
+
+                    HOST_REPO_DIR="$(docker inspect "$(hostname)" --format '{{range .Mounts}}{{if eq .Destination "/workspace/productsflow"}}{{.Source}}{{end}}{{end}}' 2>/dev/null || true)"
+                    [ -z "${HOST_REPO_DIR}" ] && HOST_REPO_DIR="${PWD}"
+
+                    DUR_NORM="${K6_DURATION}"
+                    if echo "${DUR_NORM}" | grep -qE '^[0-9]+$'; then
+                        echo ">>> Внимание: K6_DURATION='${DUR_NORM}' без единицы времени (s/m/h) — интерпретируем как '${DUR_NORM}s'"
+                        DUR_NORM="${DUR_NORM}s"
+                    fi
+
+                    cat > "${WORKSPACE}/.k6.env" <<EOF
+NET_NAME=${NET_NAME}
+BASE_URL=${BASE_URL}
+HOST_REPO_DIR=${HOST_REPO_DIR}
+DUR_NORM=${DUR_NORM}
+EOF
+
+                    echo "========================================================"
+                    echo " Target Env:   ${TARGET_ENV} (network: ${NET_NAME})"
+                    echo " Target URL:   ${BASE_URL}"
+                    echo " k6 Script:    ${K6_SCRIPT} (${K6_VUS} VUs, ${DUR_NORM})"
+                    echo "========================================================"
+
+                    echo ">>> Проверка /health/ready целевого сервиса..."
+                    curl -fsS "${BASE_URL}/health/ready" && echo " [OK]"
+                    echo ">>> Проверка Prometheus..."
+                    curl -fsS "http://prometheus:9090/-/ready" && echo " [OK]"
+                '''
+            }
+        }
+
+        stage('2. Warmup (3s)') {
+            steps {
+                sh '''
+                    set -euo pipefail
+                    . "${WORKSPACE}/.k6.env"
+                    echo ">>> Прогрев JIT, кэша и пулов соединений (2 VUs × 3s)..."
+                    docker run --rm --network "${NET_NAME}" \
+                        -v "${HOST_REPO_DIR}/backend/loadtests:/loadtests:ro" \
+                        -e "BASE_URL=${BASE_URL}" \
+                        -e "TENANT_ID=11111111-1111-1111-1111-111111111111" \
+                        grafana/k6:latest run \
+                        --no-thresholds --quiet \
+                        --vus 2 --duration 3s \
+                        "/loadtests/k6/${K6_SCRIPT}" >/dev/null || true
+                    echo ">>> Прогрев завершён."
+                '''
+            }
+        }
+
+        stage('3. Execute k6 Load Test') {
+            steps {
+                sh '''
+                    set -euo pipefail
+                    . "${WORKSPACE}/.k6.env"
+                    mkdir -p "${WORKSPACE}/reports" /workspace/productsflow/reports 2>/dev/null || true
+
+                    K6_EXIT=0
+                    docker run --rm --network "${NET_NAME}" \
+                        -v "${HOST_REPO_DIR}/backend/loadtests:/loadtests:ro" \
+                        -v "${HOST_REPO_DIR}/reports:/reports" \
+                        -e "BASE_URL=${BASE_URL}" \
+                        -e "TENANT_ID=11111111-1111-1111-1111-111111111111" \
+                        -e "K6_PROMETHEUS_RW_SERVER_URL=http://prometheus:9090/api/v1/write" \
+                        grafana/k6:latest run \
+                        -o experimental-prometheus-rw \
+                        --summary-export "/reports/${K6_SUMMARY_FILE}" \
+                        --vus "${K6_VUS}" \
+                        --duration "${DUR_NORM}" \
+                        "/loadtests/k6/${K6_SCRIPT}" || K6_EXIT=$?
+
+                    echo "${K6_EXIT}" > "${WORKSPACE}/${K6_EXIT_FILE}"
+
+                    if [ -f "/workspace/productsflow/reports/${K6_SUMMARY_FILE}" ]; then
+                        cp "/workspace/productsflow/reports/${K6_SUMMARY_FILE}" "${WORKSPACE}/reports/${K6_SUMMARY_FILE}"
+                    fi
+                '''
+            }
+        }
+
+        stage('4. SLO Summary & Report') {
+            steps {
+                sh '''
+                    set -euo pipefail
+                    . "${WORKSPACE}/.k6.env"
+                    SUMMARY="${WORKSPACE}/reports/${K6_SUMMARY_FILE}"
+                    EXIT_CODE="$(cat "${WORKSPACE}/${K6_EXIT_FILE}")"
+                    GRAFANA_PORT="3000"
+                    [ "${TARGET_ENV}" = "test" ] && GRAFANA_PORT="13000"
+
+                    if [ ! -f "${SUMMARY}" ]; then
+                        echo "<div>Отчёт ${K6_SUMMARY_FILE} не найден.</div>" > "${WORKSPACE}/reports/summary-card.html"
+                        exit 0
+                    fi
+
+                    JQ_FILTER="deploy/jenkins/theme/render-k6-card.jq"
+                    [ -f "${JQ_FILTER}" ] || JQ_FILTER="/workspace/productsflow/deploy/jenkins/theme/render-k6-card.jq"
+
+                    jq -r \
+                      --arg script "${K6_SCRIPT}" \
+                      --arg envName "${TARGET_ENV}" \
+                      --arg baseUrl "${BASE_URL}" \
+                      --arg vus "${K6_VUS}" \
+                      --arg dur "${DUR_NORM}" \
+                      --arg exitCode "${EXIT_CODE}" \
+                      --arg gPort "${GRAFANA_PORT}" \
+                      --arg buildUrl "${BUILD_URL}" \
+                      -f "${JQ_FILTER}" \
+                      "${SUMMARY}" > "${WORKSPACE}/reports/summary-card.html"
+                '''
+                script {
+                    if (fileExists("${env.WORKSPACE}/reports/summary-card.html")) {
+                        currentBuild.description = readFile("${env.WORKSPACE}/reports/summary-card.html")
+                    }
+                    def exitCode = readFile("${env.WORKSPACE}/${env.K6_EXIT_FILE}").trim().toInteger()
+                    if (exitCode == 99) {
+                        error("k6 завершил прогон с кодом 99 (нарушен SLO-порог). Детальная разбивка отображена в карточке сборки и ${env.K6_SUMMARY_FILE}.")
+                    } else if (exitCode != 0) {
+                        error("k6 завершился с ошибкой запуска/скрипта (exit ${exitCode}). См. этап '3. Execute k6 Load Test' в Stages.")
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            archiveArtifacts artifacts: "reports/${env.K6_SUMMARY_FILE}", allowEmptyArchive: true, fingerprint: true
+        }
+    }
+}

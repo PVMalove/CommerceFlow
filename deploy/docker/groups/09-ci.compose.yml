@@ -18,13 +18,20 @@ services:
       context: ../../../infra/jenkins
     restart: unless-stopped
     user: "${JENKINS_UID:-1000}:${DOCKER_GID:-0}"
+    deploy:
+      resources:
+        limits:
+          memory: ${JENKINS_MEM_LIMIT:-16G}
+        reservations:
+          memory: 512M
     ports:
       - "127.0.0.1:${JENKINS_HTTP_PORT:-8090}:8080"
       - "127.0.0.1:${JENKINS_AGENT_PORT:-50000}:50000"
     environment:
-      JAVA_OPTS: "-Djenkins.install.runSetupWizard=${JENKINS_RUN_WIZARD:-false} -Xmx1024m"
-      JENKINS_OPTS: "--prefix=${JENKINS_PREFIX:-}"
+      JAVA_OPTS: "-Djenkins.install.runSetupWizard=${JENKINS_RUN_WIZARD:-false} -Xms512m -Xmx${JENKINS_JAVA_XMX:-14g} -XX:+UseG1GC"
+      JENKINS_OPTS: "${JENKINS_PREFIX:+--prefix=${JENKINS_PREFIX}}"
       CASC_JENKINS_CONFIG: /var/jenkins_casc/jenkins.yaml
+      JENKINS_PUBLIC_URL: ${JENKINS_PUBLIC_URL:-http://localhost:${JENKINS_HTTP_PORT:-8090}/}
       JENKINS_ADMIN_USER: ${JENKINS_ADMIN_USER:-admin}
       JENKINS_ADMIN_PASSWORD: ${JENKINS_ADMIN_PASSWORD:-productsflow_dev_jenkins}
     volumes:
@@ -33,6 +40,7 @@ services:
       - ../../../:/workspace/productsflow:rw
       - ../../jenkins/casc:/var/jenkins_casc:ro
       - ../../jenkins/dsl:/var/jenkins_dsl:ro
+      - ../../jenkins/theme/productsflow-theme.css:/var/jenkins_home/userContent/productsflow-theme.css:ro
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:8080/login >/dev/null 2>&1"]
       interval: 15s

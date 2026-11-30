@@ -1,0 +1,227 @@
+/* ============================================================================
+ * ProductsFlow — Компактная и информативная тема для Jenkins UI
+ * Уменьшает огромные 48px иконки summary, уплотняет отступы, улучшает граф
+ * пайплайна и стилизует встроенные карточки метрик (KPI / SLO / Checks).
+ * ============================================================================ */
+
+/* 1. Уменьшаем огромные иконки (Артефакты сборки / Создана пользователем / Нет изменений) */
+tr.app-summary > td:first-child svg,
+tr.app-summary > td:first-child img,
+.app-summary > td:first-child svg,
+.app-summary > td:first-child img,
+table.summary td:first-child svg,
+table.summary td:first-child img {
+  width: 20px !important;
+  height: 20px !important;
+  min-width: 20px !important;
+  max-width: 20px !important;
+  max-height: 20px !important;
+  opacity: 0.65;
+  vertical-align: middle !important;
+}
+
+tr.app-summary > td:first-child,
+.app-summary > td:first-child {
+  width: 32px !important;
+  min-width: 32px !important;
+  padding: 6px 10px 6px 2px !important;
+  vertical-align: top !important;
+}
+
+tr.app-summary > td:nth-child(2),
+.app-summary > td:nth-child(2) {
+  padding: 5px 0 8px 0 !important;
+  font-size: 13px;
+}
+
+/* Компактные иконки в списках задач и заголовке сборки */
+.jenkins-build-caption svg,
+.jenkins-build-caption img {
+  width: 24px !important;
+  height: 24px !important;
+}
+
+.jenkins-build-caption {
+  font-size: 1.25rem !important;
+  margin-bottom: 10px !important;
+}
+
+/* 2. Визуальный акцент на графе пайплайна */
+.pgv-graph-card,
+.pipeline-graph-container,
+#pipeline-graph-container {
+  border: 1px solid rgba(148, 163, 184, 0.18) !important;
+  border-radius: 10px !important;
+  background: rgba(15, 23, 42, 0.45) !important;
+  padding: 10px 14px !important;
+  margin: 12px 0 !important;
+}
+
+/* 3. Карточка дашборда ProductsFlow в описании сборки */
+.pf-card {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 10px;
+  padding: 14px 16px;
+  margin: 10px 0 14px 0;
+  font-size: 13px;
+  line-height: 1.45;
+  max-width: 1120px;
+}
+
+.pf-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  margin-bottom: 12px;
+}
+
+.pf-badge {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.pf-badge-pass {
+  background: rgba(34, 197, 94, 0.18);
+  color: #4ade80;
+  border: 1px solid rgba(34, 197, 94, 0.4);
+}
+
+.pf-badge-fail {
+  background: rgba(239, 68, 68, 0.18);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.4);
+}
+
+.pf-badge-info {
+  background: rgba(59, 130, 246, 0.18);
+  color: #60a5fa;
+  border: 1px solid rgba(59, 130, 246, 0.4);
+}
+
+.pf-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pf-link {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 6px;
+  background: rgba(51, 65, 85, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #93c5fd !important;
+  text-decoration: none !important;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.pf-link:hover {
+  background: rgba(59, 130, 246, 0.25);
+  border-color: rgba(96, 165, 250, 0.55);
+}
+
+.pf-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.pf-kpi {
+  background: rgba(30, 41, 59, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.15);
+  border-radius: 8px;
+  padding: 9px 12px;
+}
+
+.pf-kpi-label {
+  font-size: 11px;
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 3px;
+}
+
+.pf-kpi-value {
+  font-size: 18px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.pf-kpi-sub {
+  font-size: 11px;
+  color: #94a3b8;
+  margin-top: 2px;
+}
+
+.pf-ok { color: #4ade80 !important; }
+.pf-bad { color: #f87171 !important; }
+.pf-warn { color: #fbbf24 !important; }
+
+.pf-tables {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 12px;
+}
+
+.pf-section-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin: 0 0 6px 0;
+}
+
+.pf-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  background: rgba(30, 41, 59, 0.45);
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.pf-table th {
+  text-align: left;
+  padding: 6px 8px;
+  background: rgba(51, 65, 85, 0.55);
+  color: #cbd5e1;
+  font-weight: 600;
+  font-size: 11px;
+}
+
+.pf-table td {
+  padding: 5px 8px;
+  border-top: 1px solid rgba(148, 163, 184, 0.1);
+  color: #e2e8f0;
+  font-variant-numeric: tabular-nums;
+}
+
+.pf-bar-bg {
+  width: 72px;
+  height: 6px;
+  background: rgba(239, 68, 68, 0.35);
+  border-radius: 4px;
+  overflow: hidden;
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 6px;
+}
+
+.pf-bar-fill {
+  height: 100%;
+  background: #22c55e;
+}

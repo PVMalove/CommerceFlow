@@ -1,8 +1,12 @@
 // =============================================================================
-// ProductsFlow — Платформенный пайплайн эфемерного тестового стенда + k6 SLO Gate
-// Поддерживает запуск всей платформы (`TARGET_GROUPS=all`) или подмножества групп
-// (например `infra,observability,identity,catalog,storefront`) с уникальным
-// префиксом `productsflow-ci-${BUILD_NUMBER}` и без суффикса `-1`.
+// ProductsFlow — Полный визуальный CI-пайплайн (эфемерный TEST-стенд + k6 SLO Gate)
+// Этапы:
+//   1. Preflight & Config          — валидация Compose, K8s и .env.test
+//   2. Build & Unit Tests (.NET)   — компиляция (-warnaserror) и быстрые тесты
+//   3. Build Group Images          — последовательная сборка Docker-образов (без OOM)
+//   4. Start Ephemeral Stand       — подъём изолированного стенда + --rm init/migrators
+//   5. Readiness Gate (Parallel)   — параллельная проверка /health/live всех API
+//   6. k6 Load Test (SLO Gate)     — нагрузочный тест + экспорт отчёта и метрик
 // =============================================================================
 
 pipeline {
@@ -10,6 +14,7 @@ pipeline {
 
     options {
         timestamps()
+        ansiColor('xterm')
         disableConcurrentBuilds()
         buildDiscarder(logRotator(numToKeepStr: '20', artifactNumToKeepStr: '10'))
         timeout(time: 45, unit: 'MINUTES')
@@ -24,9 +29,9 @@ pipeline {
         booleanParam(name: 'RUN_UNIT_TESTS', defaultValue: true, description: 'Запустить быстрые тесты .NET 10')
         booleanParam(name: 'BUILD_IMAGES', defaultValue: true, description: 'Собрать Docker-образы выбранных групп поочерёдно')
         booleanParam(name: 'RUN_LOAD_TEST', defaultValue: true, description: 'Запустить нагрузочный тест k6 (SLO Quality Gate)')
-        choice(name: 'K6_SCRIPT', choices: ['storefront.js', 'catalog.js', 'order.js', 'inventory.js', 'identity.js', 'support.js'], description: 'Сценарий k6')
+        choice(name: 'K6_SCRIPT', choices: ['catalog.js', 'storefront.js', 'order.js', 'inventory.js', 'identity.js', 'support.js'], description: 'Сценарий k6')
         string(name: 'K6_VUS', defaultValue: '25', description: 'Количество виртуальных пользователей (VUs)')
-        string(name: 'K6_DURATION', defaultValue: '5m', description: 'Длительность теста k6')
+        string(name: 'K6_DURATION', defaultValue: '2m', description: 'Длительность теста k6')
         string(name: 'IMAGE_TAG', defaultValue: 'local', description: 'Тег Docker-образов')
     }
 
@@ -40,101 +45,138 @@ pipeline {
     }
 
     stages {
-        stage('Preflight & Config Validation') {
+        stage('1. Preflight & Config') {
             steps {
+                script {
+                    currentBuild.displayName = "#${env.BUILD_NUMBER} [CI Stand | ${params.TARGET_GROUPS} | ${params.K6_SCRIPT}]"
+                    currentBuild.description = "Эфемерный стенд: <code>${env.CONTAINER_PREFIX}-*</code> | Группы: <b>${params.TARGET_GROUPS}</b> | k6: <code>${params.K6_SCRIPT}</code> (${params.K6_VUS} VUs × ${params.K6_DURATION})"
+                }
                 sh '''
                     set -euo pipefail
+                    [ -f Makefile ] || cd /workspace/productsflow
                     make env certs
                     bash deploy/docker/scripts/stack.sh test check "${TARGET_GROUPS}"
                 '''
             }
         }
 
-        stage('Build & Fast Tests (.NET 10)') {
+        stage('2. Build & Unit Tests (.NET 10)') {
             when { expression { return params.RUN_UNIT_TESTS } }
             steps {
                 sh '''
                     set -euo pipefail
+                    [ -f Makefile ] || cd /workspace/productsflow
                     if command -v dotnet >/dev/null 2>&1; then
                         make dotnet-build
                         make test
                     else
-                        docker run --rm -v "$PWD/backend:/src" -w /src mcr.microsoft.com/dotnet/sdk:10.0 \
+                        HOST_REPO_DIR="$(docker inspect "$(hostname)" --format '{{range .Mounts}}{{if eq .Destination "/workspace/productsflow"}}{{.Source}}{{end}}{{end}}' 2>/dev/null || echo "$PWD")"
+                        docker run --rm -v "${HOST_REPO_DIR}/backend:/src" -w /src mcr.microsoft.com/dotnet/sdk:10.0 \
                             sh -c "dotnet build ProductsFlow.sln -c Release -p:GenerateDocumentationFile=true -warnaserror && dotnet test ProductsFlow.sln -c Release --no-build --filter 'FullyQualifiedName!~IntegrationTests'"
                     fi
                 '''
             }
         }
 
-        stage('Build Selected Group Images') {
+        stage('3. Build Group Images') {
             when { expression { return params.BUILD_IMAGES } }
             steps {
                 sh '''
                     set -euo pipefail
+                    [ -f Makefile ] || cd /workspace/productsflow
                     IMAGE_TAG="${IMAGE_TAG}" bash deploy/docker/scripts/stack.sh test build "${TARGET_GROUPS}"
                 '''
             }
         }
 
-        stage('Start Ephemeral Grouped Stand') {
+        stage('4. Start Ephemeral Stand') {
             steps {
                 sh '''
                     set -euo pipefail
+                    [ -f Makefile ] || cd /workspace/productsflow
                     IMAGE_TAG="${IMAGE_TAG}" bash deploy/docker/scripts/stack.sh test up "${TARGET_GROUPS}"
                     bash deploy/docker/scripts/stack.sh test ps "${TARGET_GROUPS}"
                 '''
             }
         }
 
-        stage('Readiness Gate') {
-            steps {
-                sh '''
-                    set -euo pipefail
-                    check_port() {
-                        local port="$1"
-                        echo "Checking http://127.0.0.1:${port}/health/live ..."
-                        for i in $(seq 1 30); do
-                            if curl -fsS "http://127.0.0.1:${port}/health/live" >/dev/null 2>&1; then
-                                echo "OK :${port}"
-                                return 0
-                            fi
-                            sleep 2
-                        done
-                        echo "FAIL: service on port ${port} did not become live"
-                        return 1
+        stage('5. Readiness Gate (Parallel)') {
+            parallel {
+                stage('Storefront :18080') {
+                    when { expression { return params.TARGET_GROUPS == 'all' || ",${params.TARGET_GROUPS},".contains(',storefront,') } }
+                    steps {
+                        sh 'for i in $(seq 1 30); do curl -fsS http://127.0.0.1:18080/health/live >/dev/null 2>&1 && echo "Storefront OK" && exit 0; sleep 2; done; exit 1'
                     }
-
-                    if [ "${TARGET_GROUPS}" = "all" ]; then
-                        for p in 18080 15001 15002 15003 15004 15005; do check_port "$p"; done
-                    else
-                        echo ",${TARGET_GROUPS}," | grep -q ",storefront," && check_port 18080 || true
-                        echo ",${TARGET_GROUPS}," | grep -q ",identity,"   && check_port 15001 || true
-                        echo ",${TARGET_GROUPS}," | grep -q ",catalog,"    && check_port 15002 || true
-                        echo ",${TARGET_GROUPS}," | grep -q ",order,"      && check_port 15003 || true
-                        echo ",${TARGET_GROUPS}," | grep -q ",inventory,"  && check_port 15004 || true
-                        echo ",${TARGET_GROUPS}," | grep -q ",support,"    && check_port 15005 || true
-                    fi
-                '''
+                }
+                stage('Identity :15001') {
+                    when { expression { return params.TARGET_GROUPS == 'all' || ",${params.TARGET_GROUPS},".contains(',identity,') } }
+                    steps {
+                        sh 'for i in $(seq 1 30); do curl -fsS http://127.0.0.1:15001/health/live >/dev/null 2>&1 && echo "Identity OK" && exit 0; sleep 2; done; exit 1'
+                    }
+                }
+                stage('Catalog :15002') {
+                    when { expression { return params.TARGET_GROUPS == 'all' || ",${params.TARGET_GROUPS},".contains(',catalog,') } }
+                    steps {
+                        sh 'for i in $(seq 1 30); do curl -fsS http://127.0.0.1:15002/health/live >/dev/null 2>&1 && echo "Catalog OK" && exit 0; sleep 2; done; exit 1'
+                    }
+                }
+                stage('Order :15003') {
+                    when { expression { return params.TARGET_GROUPS == 'all' || ",${params.TARGET_GROUPS},".contains(',order,') } }
+                    steps {
+                        sh 'for i in $(seq 1 30); do curl -fsS http://127.0.0.1:15003/health/live >/dev/null 2>&1 && echo "Order OK" && exit 0; sleep 2; done; exit 1'
+                    }
+                }
+                stage('Inventory :15004') {
+                    when { expression { return params.TARGET_GROUPS == 'all' || ",${params.TARGET_GROUPS},".contains(',inventory,') } }
+                    steps {
+                        sh 'for i in $(seq 1 30); do curl -fsS http://127.0.0.1:15004/health/live >/dev/null 2>&1 && echo "Inventory OK" && exit 0; sleep 2; done; exit 1'
+                    }
+                }
+                stage('Support :15005') {
+                    when { expression { return params.TARGET_GROUPS == 'all' || ",${params.TARGET_GROUPS},".contains(',support,') } }
+                    steps {
+                        sh 'for i in $(seq 1 30); do curl -fsS http://127.0.0.1:15005/health/live >/dev/null 2>&1 && echo "Support OK" && exit 0; sleep 2; done; exit 1'
+                    }
+                }
             }
         }
 
-        stage('k6 Load Test (SLO Gate)') {
+        stage('6. k6 Load Test (SLO Gate)') {
             when { expression { return params.RUN_LOAD_TEST } }
             steps {
                 sh '''
                     set -euo pipefail
-                    mkdir -p reports
+                    HOST_REPO_DIR="$(docker inspect "$(hostname)" --format '{{range .Mounts}}{{if eq .Destination "/workspace/productsflow"}}{{.Source}}{{end}}{{end}}' 2>/dev/null || echo "$PWD")"
+                    mkdir -p "${WORKSPACE}/reports" /workspace/productsflow/reports 2>/dev/null || true
+
+                    case "${K6_SCRIPT}" in
+                        catalog.js)   BASE_URL="http://catalog-api:8080" ;;
+                        order.js)     BASE_URL="http://order-api:8080" ;;
+                        inventory.js) BASE_URL="http://inventory-api:8080" ;;
+                        identity.js)  BASE_URL="http://identity-api:8080" ;;
+                        support.js)   BASE_URL="http://support-api:8080" ;;
+                        *)            BASE_URL="http://storefront-api:8080" ;;
+                    esac
+
+                    K6_EXIT=0
                     docker run --rm --network "${NETWORK_NAME}" \
-                        -v "$PWD/backend/loadtests:/loadtests:ro" \
-                        -v "$PWD/reports:/reports" \
-                        -e BASE_URL=http://storefront-api:8080 \
-                        -e K6_PROMETHEUS_RW_SERVER_URL=http://prometheus:9090/api/v1/write \
+                        -v "${HOST_REPO_DIR}/backend/loadtests:/loadtests:ro" \
+                        -v "${HOST_REPO_DIR}/reports:/reports" \
+                        -e "BASE_URL=${BASE_URL}" \
+                        -e "TENANT_ID=11111111-1111-1111-1111-111111111111" \
+                        -e "K6_PROMETHEUS_RW_SERVER_URL=http://prometheus:9090/api/v1/write" \
                         grafana/k6:latest run \
                         -o experimental-prometheus-rw \
                         --summary-export "/reports/${K6_SUMMARY_FILE}" \
                         --vus "${K6_VUS}" \
                         --duration "${K6_DURATION}" \
-                        "/loadtests/k6/${K6_SCRIPT}"
+                        "/loadtests/k6/${K6_SCRIPT}" || K6_EXIT=$?
+
+                    if [ -f "/workspace/productsflow/reports/${K6_SUMMARY_FILE}" ]; then
+                        cp "/workspace/productsflow/reports/${K6_SUMMARY_FILE}" "${WORKSPACE}/reports/${K6_SUMMARY_FILE}"
+                    fi
+
+                    exit "${K6_EXIT}"
                 '''
             }
         }
@@ -148,6 +190,7 @@ pipeline {
                 }
                 sh '''
                     set +e
+                    [ -f Makefile ] || cd /workspace/productsflow
                     bash deploy/docker/scripts/stack.sh test clean "${TARGET_GROUPS}"
                 '''
             }

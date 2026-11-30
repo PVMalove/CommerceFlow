@@ -24,9 +24,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       docker-compose-plugin \
   && rm -rf /var/lib/apt/lists/*
 
-# Устанавливаем минимальный набор плагинов для Pipeline + Git + Credentials + JUnit + JCasC
+# Устанавливаем плагины для визуального Pipeline Graph View, Stage View, цветных логов, Git, JUnit и JCasC
 RUN jenkins-plugin-cli --plugins \
       workflow-aggregator \
+      pipeline-graph-view \
+      pipeline-stage-view \
+      ansicolor \
+      antisamy-markup-formatter \
+      simple-theme-plugin \
       git \
       credentials-binding \
       timestamper \

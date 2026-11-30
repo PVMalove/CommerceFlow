@@ -1,6 +1,11 @@
 // =============================================================================
-// ProductsFlow — Универсальный пайплайн одной группы (productsFlow/infra/*, productsFlow/services/*)
-// Делегирует управление контейнерами в `deploy/docker/scripts/stack.sh`.
+// ProductsFlow — Универсальный визуальный пайплайн одной группы
+// Этапы:
+//   1. Validate Config       — проверка Compose и .env для группы
+//   2. Unit Tests (.NET 10)  — быстрые тесты домена/контрактов сервиса
+//   3. Build Group Images    — пересборка образов группы (опционально)
+//   4. PROD Approval Gate    — ручное подтверждение (только для prod)
+//   5. Deploy & Status       — применение действия (up/migrate/restart/down) + статус
 // =============================================================================
 
 pipeline {
@@ -8,6 +13,7 @@ pipeline {
 
     options {
         timestamps()
+        ansiColor('xterm')
         disableConcurrentBuilds()
         buildDiscarder(logRotator(numToKeepStr: '20'))
         timeout(time: 30, unit: 'MINUTES')
@@ -26,11 +32,11 @@ pipeline {
         )
         choice(
             name: 'ACTION',
-            choices: ['up', 'up-apis', 'migrate', 'restart', 'down', 'check'],
+            choices: ['check', 'up', 'up-apis', 'migrate', 'restart', 'down'],
             description: 'Операция над группой'
         )
-        booleanParam(name: 'RUN_TESTS', defaultValue: true, description: 'Запустить быстрые .NET-тесты группы перед сборкой')
-        booleanParam(name: 'BUILD_IMAGES', defaultValue: true, description: 'Пересобрать Docker-образы группы (для dev/test)')
+        booleanParam(name: 'RUN_TESTS', defaultValue: true, description: 'Запустить быстрые .NET-тесты группы')
+        booleanParam(name: 'BUILD_IMAGES', defaultValue: false, description: 'Пересобрать Docker-образы группы (для dev/test)')
         string(name: 'IMAGE_TAG', defaultValue: 'local', description: 'Тег Docker-образов (для prod — неизменяемый semver/sha)')
     }
 
@@ -40,17 +46,22 @@ pipeline {
     }
 
     stages {
-        stage('Validate Group Config') {
+        stage('1. Validate Config') {
             steps {
+                script {
+                    currentBuild.displayName = "#${env.BUILD_NUMBER} [${params.TARGET_ENV} | ${params.GROUP} | ${params.ACTION}]"
+                    currentBuild.description = "Группа: <b>productsflow-${params.GROUP}</b> | Окружение: <b>${params.TARGET_ENV}</b> | Действие: <code>${params.ACTION}</code> | Tag: <code>${params.IMAGE_TAG}</code>"
+                }
                 sh '''
                     set -euo pipefail
+                    [ -f Makefile ] || cd /workspace/productsflow
                     make env certs
                     bash deploy/docker/scripts/stack.sh "${TARGET_ENV}" check "${GROUP}"
                 '''
             }
         }
 
-        stage('Unit Tests (.NET 10)') {
+        stage('2. Unit Tests (.NET 10)') {
             when {
                 expression {
                     return params.RUN_TESTS &&
@@ -60,13 +71,15 @@ pipeline {
             steps {
                 sh '''
                     set -euo pipefail
+                    [ -f Makefile ] || cd /workspace/productsflow
                     SVC_FILTER="$(echo "${GROUP}" | awk '{print toupper(substr($0,1,1)) tolower(substr($0,2))}')"
                     if command -v dotnet >/dev/null 2>&1; then
                         dotnet test backend/ProductsFlow.sln -c Release \
                             --filter "FullyQualifiedName~${SVC_FILTER}&FullyQualifiedName!~IntegrationTests"
                     else
-                        echo "dotnet SDK не найден на агенте — прогон в mcr.microsoft.com/dotnet/sdk:10.0"
-                        docker run --rm -v "$PWD/backend:/src" -w /src mcr.microsoft.com/dotnet/sdk:10.0 \
+                        HOST_REPO_DIR="$(docker inspect "$(hostname)" --format '{{range .Mounts}}{{if eq .Destination "/workspace/productsflow"}}{{.Source}}{{end}}{{end}}' 2>/dev/null || echo "$PWD")"
+                        echo ">>> Прогон тестов ${SVC_FILTER} внутри mcr.microsoft.com/dotnet/sdk:10.0..."
+                        docker run --rm -v "${HOST_REPO_DIR}/backend:/src" -w /src mcr.microsoft.com/dotnet/sdk:10.0 \
                             dotnet test ProductsFlow.sln -c Release \
                             --filter "FullyQualifiedName~${SVC_FILTER}&FullyQualifiedName!~IntegrationTests"
                     fi
@@ -74,27 +87,29 @@ pipeline {
             }
         }
 
-        stage('Build Group Images') {
+        stage('3. Build Group Images') {
             when { expression { return params.BUILD_IMAGES && params.TARGET_ENV != 'prod' && (params.ACTION == 'up' || params.ACTION == 'up-apis') } }
             steps {
                 sh '''
                     set -euo pipefail
+                    [ -f Makefile ] || cd /workspace/productsflow
                     IMAGE_TAG="${IMAGE_TAG}" bash deploy/docker/scripts/stack.sh "${TARGET_ENV}" build "${GROUP}"
                 '''
             }
         }
 
-        stage('PROD Approval Gate') {
+        stage('4. PROD Approval Gate') {
             when { expression { return params.TARGET_ENV == 'prod' && params.ACTION != 'check' } }
             steps {
                 input message: "Подтвердите действие '${params.ACTION}' для группы productsflow-${params.GROUP} (IMAGE_TAG=${params.IMAGE_TAG}) в PROD?", ok: 'Подтвердить'
             }
         }
 
-        stage('Apply Group Action') {
+        stage('5. Deploy & Status') {
             steps {
                 sh '''
                     set -euo pipefail
+                    [ -f Makefile ] || cd /workspace/productsflow
                     IMAGE_TAG="${IMAGE_TAG}" bash deploy/docker/scripts/stack.sh "${TARGET_ENV}" "${ACTION}" "${GROUP}"
                     bash deploy/docker/scripts/stack.sh "${TARGET_ENV}" ps "${GROUP}"
                 '''

@@ -1,7 +1,5 @@
 // =============================================================================
-// ProductsFlow — Групповой деплой в Kubernetes (Namespaces productsflow-<group>)
-// Поддерживает развёртывание всех групп (`TARGET_GROUPS=all`) или выборочных
-// через Kustomize (`deploy/k8s/groups/*`) либо Helm (`backend/services/*/helm/*`).
+// ProductsFlow — Визуальный групповой деплой в Kubernetes (productsflow-<group>)
 // =============================================================================
 
 pipeline {
@@ -9,6 +7,7 @@ pipeline {
 
     options {
         timestamps()
+        ansiColor('xterm')
         disableConcurrentBuilds()
         buildDiscarder(logRotator(numToKeepStr: '20'))
         timeout(time: 30, unit: 'MINUTES')
@@ -27,10 +26,15 @@ pipeline {
     }
 
     stages {
-        stage('Validate Manifests & Charts') {
+        stage('1. Validate Manifests & Charts') {
             steps {
+                script {
+                    currentBuild.displayName = "#${env.BUILD_NUMBER} [K8s ${params.TARGET_ENV} | ${params.DEPLOY_ENGINE} | ${params.TARGET_GROUPS}]"
+                    currentBuild.description = "Kubernetes: <b>${params.TARGET_ENV}</b> | Engine: <code>${params.DEPLOY_ENGINE}</code> | Группы: <b>${params.TARGET_GROUPS}</b> | Dry-run: <b>${params.DRY_RUN}</b>"
+                }
                 sh '''
                     set -euo pipefail
+                    [ -f Makefile ] || cd /workspace/productsflow
                     if [ "${DEPLOY_ENGINE}" = "helm" ] && command -v helm >/dev/null 2>&1; then
                         make lint-helm
                     fi
@@ -39,17 +43,18 @@ pipeline {
             }
         }
 
-        stage('PROD Approval Gate') {
+        stage('2. PROD Approval Gate') {
             when { expression { return params.TARGET_ENV == 'prod' && !params.DRY_RUN } }
             steps {
                 input message: "Подтвердите выкатку групп '${params.TARGET_GROUPS}' (IMAGE_TAG=${params.IMAGE_TAG}) в PROD Kubernetes?", ok: 'Выкатить'
             }
         }
 
-        stage('Apply Namespaces & NetworkPolicies') {
+        stage('3. Apply Namespaces & Policies') {
             steps {
                 sh '''
                     set -euo pipefail
+                    [ -f Makefile ] || cd /workspace/productsflow
                     DRY_FLAG=""
                     [ "${DRY_RUN}" = "true" ] && DRY_FLAG="--dry-run=client"
                     kubectl apply ${DRY_FLAG} -f deploy/k8s/namespaces/namespaces.yaml
@@ -58,10 +63,11 @@ pipeline {
             }
         }
 
-        stage('Deploy Selected Groups') {
+        stage('4. Deploy Selected Groups') {
             steps {
                 sh '''
                     set -euo pipefail
+                    [ -f Makefile ] || cd /workspace/productsflow
                     GROUPS="${TARGET_GROUPS}"
                     if [ "${GROUPS}" = "all" ]; then
                         GROUPS="infra,observability,identity,catalog,order,inventory,support,storefront"
