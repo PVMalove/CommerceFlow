@@ -388,10 +388,41 @@ public sealed class CatalogStep5HostsTests
         Result<CheckoutQuoteView, DomainError> nextResult = Result.Success<CheckoutQuoteView, DomainError>(
             new CheckoutQuoteView(productId, "Flagship", 19950, 2, 0));
 
+        var singleCalls = 0;
+        var batchCalls = 0;
         var handler =
-            new DelegateQueryHandler<GetCheckoutQuoteQuery, CheckoutQuoteView>((_, _) => Task.FromResult(nextResult));
-        var service = new CatalogQuoteGrpcService(handler, new CatalogActorAccessor());
+            new DelegateQueryHandler<GetCheckoutQuoteQuery, CheckoutQuoteView>((_, _) =>
+            {
+                singleCalls++;
+                return Task.FromResult(nextResult);
+            });
+        var batchHandler =
+            new DelegateQueryHandler<GetCheckoutQuotesBatchQuery, IReadOnlyList<CheckoutQuoteView>>((query, _) =>
+            {
+                batchCalls++;
+                IReadOnlyList<CheckoutQuoteView> views = query.Items
+                    .Select(item => new CheckoutQuoteView(item.ProductId, "BatchItem", 19950, item.Quantity, 0))
+                    .ToArray();
+                return Task.FromResult(Result.Success<IReadOnlyList<CheckoutQuoteView>, DomainError>(views));
+            });
+        var service = new CatalogQuoteGrpcService(handler, batchHandler, new CatalogActorAccessor());
         var callContext = CreateGrpcContext(actorId);
+
+        // 0. Пакетная котировка выполняется одним батчевым вызовом без N+1 обращений к одиночному обработчику
+        var secondProductId = Guid.NewGuid();
+        var batchReply = await service.GetCheckoutQuotesBatch(
+            new GetCheckoutQuotesBatchRequest
+            {
+                Items =
+                {
+                    new GetCheckoutQuoteRequest { ProductId = productId.ToString("D"), Quantity = 2 },
+                    new GetCheckoutQuoteRequest { ProductId = secondProductId.ToString("D"), Quantity = 3 }
+                }
+            },
+            callContext);
+        Assert.Equal(2, batchReply.Quotes.Count);
+        Assert.Equal(1, batchCalls);
+        Assert.Equal(0, singleCalls);
 
         // 1. Успешная котировка
         var reply = await service.GetCheckoutQuote(

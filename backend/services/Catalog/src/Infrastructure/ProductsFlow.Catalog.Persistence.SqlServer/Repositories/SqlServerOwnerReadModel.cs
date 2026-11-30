@@ -24,6 +24,36 @@ public sealed class SqlServerOwnerReadModel(CatalogSqlServerDbContext context) :
     }
 
     /// <inheritdoc />
+    public async Task<IReadOnlyDictionary<Guid, OwnerSnapshot>> GetBatchAsync(
+        IReadOnlyCollection<Guid> userIds,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(userIds);
+        if (userIds.Count == 0)
+        {
+            return new Dictionary<Guid, OwnerSnapshot>();
+        }
+
+        var ids = userIds.Where(id => id != Guid.Empty).Distinct().ToArray();
+        if (ids.Length == 0)
+        {
+            return new Dictionary<Guid, OwnerSnapshot>();
+        }
+
+        var rows = await context.Owners.AsNoTracking()
+            .Where(row => ids.Contains(row.UserId))
+            .ToListAsync(cancellationToken);
+
+        var snapshots = new Dictionary<Guid, OwnerSnapshot>(rows.Count);
+        foreach (var row in rows)
+        {
+            snapshots[row.UserId] = ToSnapshot(row)!;
+        }
+
+        return snapshots;
+    }
+
+    /// <inheritdoc />
     public async Task<OwnerSnapshot?> LockForWriteAsync(Guid userId, CancellationToken cancellationToken = default)
     {
         if (context.Database.CurrentTransaction is null)

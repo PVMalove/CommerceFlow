@@ -37,6 +37,36 @@ public interface IProductRepository : IProductImageReader
         (await GetByIdAsync(productId, cancellationToken: cancellationToken))?.Snapshot();
 
     /// <summary>
+    /// Пакетно читает текущие снимки товаров по списку идентификаторов одним запросом (<c>WHERE id IN (...)</c>)
+    /// без N+1 обращений к БД и повторного применения событий.
+    /// </summary>
+    /// <param name="productIds">Коллекция идентификаторов товаров.</param>
+    /// <param name="cancellationToken">Токен отмены запроса.</param>
+    /// <returns>Словарь найденных снимков по идентификатору товара.</returns>
+    async Task<IReadOnlyDictionary<Guid, ProductState>> GetSnapshotsBatchAsync(
+        IReadOnlyCollection<ProductId> productIds,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(productIds);
+        var result = new Dictionary<Guid, ProductState>(productIds.Count);
+        foreach (var productId in productIds)
+        {
+            if (productId.IsEmpty || result.ContainsKey(productId.Value))
+            {
+                continue;
+            }
+
+            var snapshot = await GetSnapshotAsync(productId, cancellationToken);
+            if (snapshot is not null)
+            {
+                result[productId.Value] = snapshot;
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
     /// Сохраняет вновь созданный агрегат товара: записывает начальное событие в event store, строку витрины, аудит и outbox.
     /// </summary>
     /// <param name="product">Новый агрегат с <see cref="ProductsFlow.Kernel.Domain.Abstractions.EventSourcedAggregate{TId, TEvent}.ExpectedVersion"/> равным <c>0</c>.</param>

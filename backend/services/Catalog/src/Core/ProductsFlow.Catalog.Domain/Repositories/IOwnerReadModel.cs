@@ -15,6 +15,35 @@ public interface IOwnerReadModel
     /// <returns>Снимок либо <c>null</c>, если владелец ещё неизвестен.</returns>
     Task<OwnerSnapshot?> GetAsync(Guid userId, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Пакетно возвращает последние известные состояния владельцев одним запросом (<c>WHERE user_id IN (...)</c>).
+    /// </summary>
+    /// <param name="userIds">Коллекция идентификаторов владельцев.</param>
+    /// <param name="cancellationToken">Токен отмены чтения.</param>
+    /// <returns>Словарь найденных снимков владельцев.</returns>
+    async Task<IReadOnlyDictionary<Guid, OwnerSnapshot>> GetBatchAsync(
+        IReadOnlyCollection<Guid> userIds,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(userIds);
+        var result = new Dictionary<Guid, OwnerSnapshot>(userIds.Count);
+        foreach (var userId in userIds)
+        {
+            if (userId == Guid.Empty || result.ContainsKey(userId))
+            {
+                continue;
+            }
+
+            var owner = await GetAsync(userId, cancellationToken);
+            if (owner is not null)
+            {
+                result[userId] = owner;
+            }
+        }
+
+        return result;
+    }
+
     /// <summary>Читает и блокирует состояние до завершения транзакции записи.</summary>
     /// <param name="userId">Идентификатор инициатора.</param>
     /// <param name="cancellationToken">Токен отмены запроса.</param>

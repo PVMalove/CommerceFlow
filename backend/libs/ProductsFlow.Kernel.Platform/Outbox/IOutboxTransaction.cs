@@ -25,6 +25,21 @@ public interface IOutboxTransaction : IAsyncDisposable
     Task SaveAsync(OutboxMessage message, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Пакетно сохраняет подготовленные изменения в текущей транзакции без N отдельных <c>UPDATE</c>-запросов.
+    /// </summary>
+    /// <param name="messages">Пакет обновлённых сообщений outbox.</param>
+    /// <param name="cancellationToken">Токен отмены асинхронной операции.</param>
+    /// <returns>Задача, завершающаяся после выполнения операции.</returns>
+    async Task SaveBatchAsync(IReadOnlyList<OutboxMessage> messages, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        foreach (var message in messages)
+        {
+            await SaveAsync(message, cancellationToken);
+        }
+    }
+
+    /// <summary>
     /// Фиксирует изменения текущей транзакции.
     /// </summary>
     /// <param name="cancellationToken">Токен отмены асинхронной операции.</param>

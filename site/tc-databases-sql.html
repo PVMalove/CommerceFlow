@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Тема 3: Базы данных, SQL, N+1, EF Core 10 и MongoDB — TechCertify.pro</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="tc-databases-sql">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">TC-3 · БД, SQL, N+1 и EF Core</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Трек TechCertify.pro · Тема 3 из 6 · PostgreSQL 18, MS SQL 2022, EF Core 10, MongoDB</div>
+          <h1>Базы данных, SQL, Индексы, Блокировки, N+1 и EF Core 10</h1>
+          <p class="hero-lead">
+            Всё по БД на одной фокусной странице: MVCC и Write Skew, B-Tree/Partial/Covering индексы, CTE и оконные функции,
+            Connection Pool и PgBouncer, <strong>подробный разбор N+1 + наш рефакторинг Catalog gRPC Batch</strong>,
+            EF Core 10 (Change Tracker, SplitQuery, TPH/TPT/TPC, Savepoints), MS SQL RCSI/Event Sourcing и MongoDB.
+          </p>
+          <div class="hero-actions">
+            <a class="btn" href="techcertify-interview.html#topics-grid">Все темы теории</a>
+            <a class="btn" href="tc-async-concurrency.html">← Тема 2: Async &amp; Многопоточность</a>
+            <a class="btn btn-primary" href="tc-messaging-sagas.html">Тема 4: Outbox, Kafka, RabbitMQ, Saga →</a>
+            <button type="button" class="btn" onclick="window.print()">Печать / PDF</button>
+          </div>
+          <div class="toc">
+            <a href="#mvcc">1. MVCC, Изоляция, Блокировки</a>
+            <a href="#indexes">2. Индексы, Keyset, CTE, Окна, SQL-ловушки</a>
+            <a href="#nplus1">3. Проблема N+1 + Реальный рефакторинг</a>
+            <a href="#pools">4. Пулы БД, PgBouncer, Репликация, CAP</a>
+            <a href="#efcore">5. EF Core 10 vs Dapper &amp; MongoDB</a>
+            <a href="#qa-db">6. Q&amp;A по теме (6 карточек)</a>
+          </div>
+        </section>
+
+        <h2 id="mvcc">1. PostgreSQL MVCC, Уровни изоляции, Write Skew и Блокировки</h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 161" role="img" aria-labelledby="tc-svg-mvcc-title" aria-describedby="tc-svg-mvcc-desc">
+            <title id="tc-svg-mvcc-title">Два покупателя и одна единица</title>
+            <desc id="tc-svg-mvcc-desc">Верхний ряд: Остаток равен 1 → UPDATE: остаток ≥ 1 → 1 строка · резерв создан. Нижний ряд: Остаток равен 1 → UPDATE №2 → 0 строк · отказ.</desc>
+            <defs>
+              <marker id="tc-svg-mvcc-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-mvcc-arrow)">
+              <path d="M135 39.5h17"/>
+              <path d="M283 39.5h17"/>
+              <path d="M135 118.5h17"/>
+              <path d="M283 118.5h17"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="5" y="6" width="130" height="67" rx="8"/>
+              <text><tspan x="70" y="35.5">Остаток равен</tspan><tspan x="70" y="53.5">1</tspan></text>
+              <rect class="svg-box" x="153" y="6" width="130" height="67" rx="8"/>
+              <text><tspan x="218" y="35.5">UPDATE:</tspan><tspan x="218" y="53.5">остаток ≥ 1</tspan></text>
+              <rect class="svg-box-accent" x="301" y="6" width="130" height="67" rx="8"/>
+              <text><tspan x="366" y="35.5">1 строка ·</tspan><tspan x="366" y="53.5">резерв создан</tspan></text>
+              <rect class="svg-box" x="5" y="85" width="130" height="67" rx="8"/>
+              <text><tspan x="70" y="114.5">Остаток равен</tspan><tspan x="70" y="132.5">1</tspan></text>
+              <rect class="svg-box" x="153" y="85" width="130" height="67" rx="8"/>
+              <text><tspan x="218" y="123.5">UPDATE №2</tspan></text>
+              <rect class="svg-box-accent" x="301" y="85" width="130" height="67" rx="8"/>
+              <text><tspan x="366" y="114.5">0 строк ·</tspan><tspan x="366" y="132.5">отказ</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Два покупателя и одна единица.</strong> Учебная схема PostgreSQL Read Committed для одной строки. Второй условный UPDATE проверяет уже изменённую версию после завершения первой транзакции.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="mvcc-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>Возьмите один SKU Inventory с остатком 1. Управляемый тест запускает два независимых запроса резерва в PostgreSQL.</p>
+            <p class="tc-svg-branch"><strong>Первая транзакция</strong></p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Первый клиент видит одну доступную единицу.</p>
+                <p><strong>Как проверить.</strong> Создайте изолированный SKU и снимите начальное значение до запуска обеих операций.</p>
+              </li>
+              <li>
+                <p>Условный UPDATE первой операции уменьшает остаток только при достаточном количестве.</p>
+                <p><strong>Как проверить.</strong> Приостановите первую транзакцию после обновления, но до commit. Сохраните число изменённых строк.</p>
+              </li>
+              <li>
+                <p>Первая транзакция фиксирует один резерв.</p>
+                <p><strong>Как проверить.</strong> После commit прочитайте резерв по ключу команды. Ожидается один созданный резерв.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Вторая транзакция</strong></p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Вторая операция тоже стартует с исходным остатком 1.</p>
+                <p><strong>Как проверить.</strong> Запустите её до commit первой и убедитесь, что обе работают с одним SKU в разных соединениях.</p>
+              </li>
+              <li>
+                <p>Второй UPDATE ждёт освобождения конфликтующей строки и перепроверяет условие.</p>
+                <p><strong>Как проверить.</strong> Снимите ожидание блокировки на стенде. После завершения первой операции дайте второй закончить.</p>
+              </li>
+              <li>
+                <p>Вторая операция получает 0 изменённых строк и возвращает отказ.</p>
+                <p><strong>Как проверить.</strong> Сверьте два результата, одну запись резерва и итоговый остаток 0. Этот сценарий предполагает Read Committed и успешный commit первой операции.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="testing-practice.html#guided-practice">Практика изоляции тестов</a></p>
+          </div>
+        </details>
+
+        <div class="card">
+          <ul>
+            <li><strong>MVCC (<code>xmin</code>/<code>xmax</code>):</strong> <code>UPDATE</code> помечает старую версию <code>xmax</code> и вставляет новую с <code>xmin</code>; читатели и писатели не блокируют друг друга. Старые версии (dead tuples) чистит <code>autovacuum</code> (долгая транзакция морозит <code>xmin</code> → table bloat!). Если не меняются индексированные колонки и есть место на странице — срабатывает <strong>HOT-update</strong> (без обновления индексов; помогает <code>fillfactor=80..90</code>).</li>
+            <li><strong>Уровни изоляции PG:</strong> <code>READ COMMITTED</code> (снимок на каждый SQL-оператор, возможны Non-Repeatable Read и Lost Update) → <code>REPEATABLE READ</code> (снимок на транзакцию, защищает от фантомов, при конфликте записи даёт <code>40001</code>, но остаётся <strong>Write Skew</strong>: две транзакции читают условие и меняют <em>разные</em> строки) → <code>SERIALIZABLE</code> (SSI, даёт ложные откаты <code>40001</code>).</li>
+            <li><strong>Блокировки в ProductsFlow:</strong> оставляем <code>READ COMMITTED</code> + точечный <code>SELECT ... FOR UPDATE</code> (в <code>Inventory</code> строго по возрастанию <code>ProductId</code> против дедлоков <code>40P01</code>) + <code>FOR UPDATE SKIP LOCKED</code> для очередей. В <strong>MS SQL Server</strong> обязательно включаем <strong>RCSI</strong> (MVCC для чтений) и используем <code>WITH (UPDLOCK, ROWLOCK, READPAST)</code> (коды ошибок: <code>2601/2627</code> unique, <code>1205</code> deadlock).</li>
+          </ul>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>Как доказать инвариант на истории двух транзакций</h3>
+          <p>Представьте, что Inventory резервирует последнюю единицу. Два обработчика сначала прочитали одинаковый остаток. Даже если каждый видит согласованный снимок, оба могут принять бизнес-решение по прежнему состоянию. Если меняется одна строка, полезен условный UPDATE, который уменьшает остаток только при достаточном количестве. Число изменённых строк становится частью результата. Если условие связывает несколько строк, нужно обеспечить атомарность всей проверки, учитывать порядок блокировок и обработать конфликт или ошибку сериализации повтором всей транзакции.</p>
+          <p>Для понимания MVCC запишите, какие версии читает каждая транзакция. При Read Committed последовательность операторов может увидеть разные подтверждённые состояния. Повторяемый снимок решает другой класс задач: чтение нескольких связанных отчётных значений. Даже стабильный снимок не делает произвольный набор записей корректным. Для проверки write skew недостаточно одновременно обновить одну строку. Нужны две независимые записи, которые по отдельности допустимы, а вместе нарушают ограничение.</p>
+          <p>Старые снимки также влияют на обслуживание базы. Пока предыдущая версия строки может быть видна активному снимку, её нельзя просто убрать. Для горячей таблицы Outbox, где часто меняется статус, это увеличивает работу обслуживания. Смотрите возраст транзакций, оценку мёртвых версий и загруженность диска на одном временном окне. При входной нагрузке, которая создаёт версии быстрее доступной очистки, наблюдаемый эффект может сохраняться после окончания прогона.</p>
+          <p>На тесте удерживайте две сессии в известной точке, а не полагайтесь только на случайный сон. Сверьте допустимое число резервов, конечный остаток и то, что ответ при повторе соответствует сохранённому состоянию. В отчёте отделите конфликт от ожидаемого отказа «нет товара». Это разные результаты и для пользователя, и для эксплуатации.</p>
+          <p class="muted"><a href="https://www.postgresql.org/docs/18/transaction-iso.html">PostgreSQL. Изоляция транзакций</a></p>
+        </div>
+
+        <h2 id="indexes">2. Индексы, Keyset, CTE, Оконные функции и SQL-ловушки</h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 161" role="img" aria-labelledby="tc-svg-indexes-title" aria-describedby="tc-svg-indexes-desc">
+            <title id="tc-svg-indexes-title">Два способа получить глубокую страницу</title>
+            <desc id="tc-svg-indexes-desc">Верхний ряд: OFFSET → Читаем и пропускаем → Следующая страница. Нижний ряд: Курсор: цена и ID → Переход к границе → Следующая страница.</desc>
+            <defs>
+              <marker id="tc-svg-indexes-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-indexes-arrow)">
+              <path d="M135 39.5h17"/>
+              <path d="M283 39.5h17"/>
+              <path d="M135 118.5h17"/>
+              <path d="M283 118.5h17"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="5" y="6" width="130" height="67" rx="8"/>
+              <text><tspan x="70" y="44.5">OFFSET</tspan></text>
+              <rect class="svg-box" x="153" y="6" width="130" height="67" rx="8"/>
+              <text><tspan x="218" y="35.5">Читаем и</tspan><tspan x="218" y="53.5">пропускаем</tspan></text>
+              <rect class="svg-box-accent" x="301" y="6" width="130" height="67" rx="8"/>
+              <text><tspan x="366" y="35.5">Следующая</tspan><tspan x="366" y="53.5">страница</tspan></text>
+              <rect class="svg-box" x="5" y="85" width="130" height="67" rx="8"/>
+              <text><tspan x="70" y="114.5">Курсор: цена и</tspan><tspan x="70" y="132.5">ID</tspan></text>
+              <rect class="svg-box" x="153" y="85" width="130" height="67" rx="8"/>
+              <text><tspan x="218" y="114.5">Переход к</tspan><tspan x="218" y="132.5">границе</tspan></text>
+              <rect class="svg-box-accent" x="301" y="85" width="130" height="67" rx="8"/>
+              <text><tspan x="366" y="114.5">Следующая</tspan><tspan x="366" y="132.5">страница</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Два способа получить глубокую страницу.</strong> На схеме показана логическая работа запроса. Эффект курсора подтверждают план, реальный индекс и устойчивый порядок сортировки.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="indexes-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>Сравните OFFSET и курсор для одного среза Catalog с сортировкой по цене и ID.</p>
+            <p class="tc-svg-branch"><strong>OFFSET</strong></p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Верхний путь запрашивает глубокую страницу через OFFSET.</p>
+                <p><strong>Как проверить.</strong> Выберите неизменный набор данных, одну категорию и фиксированный размер страницы.</p>
+              </li>
+              <li>
+                <p>PostgreSQL читает и отбрасывает предыдущие строки.</p>
+                <p><strong>Как проверить.</strong> Выполните EXPLAIN с фактическими строками и буферами на стенде. Посмотрите, сколько строк прошло через узел до выдачи страницы.</p>
+              </li>
+              <li>
+                <p>Результат возвращает только запрошенную страницу.</p>
+                <p><strong>Как проверить.</strong> Сохраните ID, первую и последнюю цену для сравнения с курсором.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Курсор</strong></p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Нижний путь начинает с цены и ID последнего товара предшествующей страницы.</p>
+                <p><strong>Как проверить.</strong> Выберите границу на том же наборе. Добавьте одинаковые цены, чтобы проверить роль ID.</p>
+              </li>
+              <li>
+                <p>Предикат курсора задаёт переход к границе.</p>
+                <p><strong>Как проверить.</strong> Сравните фактический план и объём чтения. Выигрыш зависит от соответствия индекса фильтру и порядку.</p>
+              </li>
+              <li>
+                <p>Следующая страница должна совпадать с эталоном OFFSET.</p>
+                <p><strong>Как проверить.</strong> Сравните порядок и набор ID. Отдельным опытом добавьте изменение между страницами и оцените, нужна ли согласованность среза.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="databases-sql.html#guided-practice">Учебная модель пагинации</a></p>
+          </div>
+        </details>
+
+        <div class="card">
+          <ul>
+            <li><strong>B-Tree правило левого префикса:</strong> сначала колонки равенства (<code>=</code>), затем диапазон (<code>&gt;/&lt;/ORDER BY</code>). <strong>Partial-индекс</strong> (<code>WHERE published_at IS NULL</code>) держит только активный хвост. <strong>Covering-индекс</strong> (<code>INCLUDE (total, status)</code>) даёт <code>Index-Only Scan</code> без Key Lookup. В проде — только <code>CREATE INDEX CONCURRENTLY</code>!</li>
+            <li><strong>Scan vs Seek:</strong> <code>Table Scan</code> / <code>Index Scan</code> (читает всё) vs <strong><code>Index Seek</code></strong> (спуск по дереву O(log N)).</li>
+            <li><strong>Keyset vs <code>OFFSET</code>:</strong> <code>OFFSET 100000</code> читает и выбрасывает 100k строк; Keyset <code>WHERE (created_at, id) &lt; (@ts, @id)</code> прыгает сразу в лист B-Tree.</li>
+            <li><strong>SQL-ловушки:</strong> трёхзначная логика <code>NULL</code> (<code>WHERE col = NULL</code> всегда пусто → <code>IS NULL</code>); <code>COUNT(*)</code> vs <code>COUNT(col)</code> (пропускает <code>NULL</code>); <code>WHERE</code> (до <code>GROUP BY</code>) vs <code>HAVING</code> (после); <code>UNION</code> (дорогой <code>DISTINCT</code>) vs <code>UNION ALL</code>; <code>DELETE</code> (WAL + dead tuples) vs <code>TRUNCATE</code> (мгновенно, но <code>ACCESS EXCLUSIVE</code> lock!).</li>
+            <li><strong>Temp tables (MS SQL) &amp; SP vs Function:</strong> <code>#t</code> (локальная, есть статистика/индексы) vs <code>@t TABLE</code> (нет статистики, не откатывается при <code>ROLLBACK</code>). Хранимая процедура может менять данные и транзакции; функция вызывается в <code>SELECT</code> без побочных эффектов.</li>
+          </ul>
+          <div class="code-block" style="margin-bottom:0;">
+            <div class="code-header"><span>sql — Рекурсивный CTE + Оконная функция Top-3 в каждой категории</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>-- 1. Рекурсивный CTE (дерево категорий; живёт 1 запрос в отличие от View):
+WITH RECURSIVE tree AS (
+    SELECT id, parent_id, name, 0 AS depth FROM categories WHERE id = @root_id
+    UNION ALL
+    SELECT c.id, c.parent_id, c.name, t.depth + 1 FROM categories c JOIN tree t ON c.parent_id = t.id
+)
+SELECT * FROM tree ORDER BY depth, name;
+
+-- 2. Оконная функция (не схлопывает строки в отличие от GROUP BY; ROW_NUMBER vs RANK vs DENSE_RANK):
+WITH ranked AS (
+    SELECT id, category, price,
+           ROW_NUMBER() OVER (PARTITION BY category ORDER BY price DESC, id) AS rn
+    FROM products WHERE is_active = true
+)
+SELECT id, category, price FROM ranked WHERE rn &lt;= 3;</code></pre>
+          </div>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>План чтения и стоимость второго индекса</h3>
+          <p>Индекс имеет смысл оценивать одновременно по фильтру, порядку и распределению строк. Для списка категории Catalog интересуют доступные товары и устойчивый порядок при одинаковой цене. Составной индекс помогает, когда его ключи соответствуют этому пути. Запрос по очень распространённому значению может выбрать сканирование, если большая доля таблицы подходит и случайные чтения дороже. План следует проверять на данных нужного размера, а не на пустой таблице.</p>
+          <p>Пагинация OFFSET требует прочитать и отбросить уже пройденные строки. Курсор по полю сортировки и уникальному довеску описывает продолжение от известной позиции. Условия для NULL и направления сортировки нужно задать явно. Если строка изменила поле между страницами, возможны пропуски или повторы. Для строгой выгрузки потребуется контроль снимка или иной устойчивый срез. Такой срез удерживает ресурсы и повышает цену долгой операции.</p>
+          <p>Покрывающий индекс способен уменьшить стоимость чтения, однако PostgreSQL иногда проверяет видимость версии в таблице даже при index-only scan. Наблюдайте фактическое число обращений к таблице, буферы, оценки строк и время. Схожее имя узла плана может сопровождаться разным объёмом работы. При неверных оценках полезно исследовать статистику и распределение значений. При ухудшении записи проверьте, какой индекс увеличил объём журнала и время обслуживания.</p>
+          <p>Оконная функция сохраняет отдельные строки, считая выражение по группе. GROUP BY выдаёт агрегированную строку. В задаче «оставить последнюю попытку по заказу» это меняет смысл решения. Укажите детерминированный порядок по времени и ID, затем проверьте две попытки в один момент. Для прикладной проблемы можно сначала написать эталон, а потом оценить план и стоимость поддерживающего индекса.</p>
+        </div>
+
+        <h2 id="nplus1">3. Проблема N+1 и наш реальный рефакторинг Catalog gRPC Batch</h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 161" role="img" aria-labelledby="tc-svg-nplus1-title" aria-describedby="tc-svg-nplus1-desc">
+            <title id="tc-svg-nplus1-title">Батч за границей gRPC и в хранилище</title>
+            <desc id="tc-svg-nplus1-desc">Верхний ряд: Один gRPC-запрос → Цикл по позициям → Поштучное чтение. Нижний ряд: Один gRPC-запрос → Ограниченный батч ID → Чтение и маппинг.</desc>
+            <defs>
+              <marker id="tc-svg-nplus1-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-nplus1-arrow)">
+              <path d="M135 39.5h17"/>
+              <path d="M283 39.5h17"/>
+              <path d="M135 118.5h17"/>
+              <path d="M283 118.5h17"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="5" y="6" width="130" height="67" rx="8"/>
+              <text><tspan x="70" y="35.5">Один</tspan><tspan x="70" y="53.5">gRPC-запрос</tspan></text>
+              <rect class="svg-box" x="153" y="6" width="130" height="67" rx="8"/>
+              <text><tspan x="218" y="35.5">Цикл по</tspan><tspan x="218" y="53.5">позициям</tspan></text>
+              <rect class="svg-box-accent" x="301" y="6" width="130" height="67" rx="8"/>
+              <text><tspan x="366" y="35.5">Поштучное</tspan><tspan x="366" y="53.5">чтение</tspan></text>
+              <rect class="svg-box" x="5" y="85" width="130" height="67" rx="8"/>
+              <text><tspan x="70" y="114.5">Один</tspan><tspan x="70" y="132.5">gRPC-запрос</tspan></text>
+              <rect class="svg-box" x="153" y="85" width="130" height="67" rx="8"/>
+              <text><tspan x="218" y="114.5">Ограниченный</tspan><tspan x="218" y="132.5">батч ID</tspan></text>
+              <rect class="svg-box-accent" x="301" y="85" width="130" height="67" rx="8"/>
+              <text><tspan x="366" y="114.5">Чтение и</tspan><tspan x="366" y="132.5">маппинг</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Батч за границей gRPC и в хранилище.</strong> Число RPC не раскрывает число SQL-команд. Сравнивайте обе величины при одинаковом наборе товаров, включая повторы и отсутствующие ID.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="nplus1-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>Возьмите корзину с несколькими товарами Catalog, повторяющимся и отсутствующим ProductId.</p>
+            <p class="tc-svg-branch"><strong>Поштучное чтение</strong></p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Клиент отправляет один batch RPC.</p>
+                <p><strong>Как проверить.</strong> Проверьте один входящий gRPC span и сохраните исходный порядок позиций.</p>
+              </li>
+              <li>
+                <p>Учебный контрольный вариант внутри перебирает позиции.</p>
+                <p><strong>Как проверить.</strong> Проследите повторяющиеся вызовы одной и той же операции чтения под этим span.</p>
+              </li>
+              <li>
+                <p>Поштучное чтение создаёт несколько SQL-команд.</p>
+                <p><strong>Как проверить.</strong> Посчитайте команды драйвера при одинаковых правилах кэша. Один входящий RPC сам по себе ничего не сообщает об их числе.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Пакетное чтение</strong></p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Пакетный вариант также получает один gRPC-запрос.</p>
+                <p><strong>Как проверить.</strong> Убедитесь, что профиль запроса, набор товаров и входной span сопоставимы с контрольным вариантом.</p>
+              </li>
+              <li>
+                <p>Обработчик передаёт ограниченный набор идентификаторов для чтения.</p>
+                <p><strong>Как проверить.</strong> Проверьте число ключей у прикладной команды и SQL. Добавьте тест максимального допустимого размера корзины.</p>
+              </li>
+              <li>
+                <p>Результат пакетного чтения сопоставляется с исходными позициями.</p>
+                <p><strong>Как проверить.</strong> Сверьте порядок, повторный ID и статус отсутствующего товара. Затем сравните число SQL-команд и время двух вариантов.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="tc-databases-sql.html#nplus1-example">Код и пояснения к батчу Catalog</a></p>
+          </div>
+        </details>
+
+        <div class="card">
+          <span class="pill pill-blue">Read N+1 · 100 транзакций / 200 SQL → 1 транзакция / 2 SQL</span>
+          <h3>Что такое N+1 и как мы его устраняли в ProductsFlow</h3>
+          <ul>
+            <li><strong>Суть:</strong> 1 запрос берёт <code>N</code> родительских записей, затем цикл делает ещё <code>N</code> отдельных запросов (чтение в БД / write <code>UPDATE</code> в цикле / межсервисные HTTP/gRPC вызовы). При 2ms на запрос 50 строк дают 51 RTT и по закону Литтла кратно сжигают пул БД.</li>
+            <li><strong>Как находить:</strong> «лесенка» одинаковых SQL/gRPC спанов в Tempo (OTel) + высокий <code>calls</code> в <code>pg_stat_statements</code>.</li>
+            <li><strong>Где устранили в ProductsFlow:</strong>
+              (1) <code>Inventory</code> (<code>PostgresReservationRepository.ClaimExpiredAsync</code>) — 1 батч <code>orderIds.Contains(...)</code> + <code>Dictionary</code> (2 SQL вместо 51 под <code>SKIP LOCKED</code>);
+              (2) <code>Storefront GET /cart</code> — 1 батчевый gRPC <code>Catalog.BatchGetCartProducts</code>;
+              (3) <code>CatalogQuoteGrpcService.GetCheckoutQuotesBatch</code> — <strong>убрали скрытый «псевдо-батч»</strong>: вместо цикла до 100 одиночных <code>GetCheckoutQuoteQuery</code> (100 транзакций / 200 SQL) добавили default-методы <code>GetSnapshotsBatchAsync</code> (<code>WHERE id IN (...)</code>) и <code>GetBatchAsync</code> (<code>WHERE user_id IN (...)</code>) и единый <code>GetCheckoutQuotesBatchQueryHandler</code> (<strong>1 транзакция и 2 SQL-запроса</strong>, проверено тестами <code>BeginCalls == 1, ProductSingleCalls == 0</code>);
+              (4) Write N+1 в PG Outbox — см. <a href="tc-messaging-sagas.html#leased-refactoring">Тему 4 (<code>jsonb_to_recordset</code>)</a>.</li>
+          </ul>
+          <div class="code-block" style="margin-bottom:0;">
+            <div class="code-header" id="nplus1-example"><span>backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Products/Queries/GetCheckoutQuotesBatchQueryHandler.cs</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>// 1 транзакция чтения + 2 батч-запроса вместо 100 транзакций / 200 SQL:
+await using var unit = await transactions.BeginAsync(cancellationToken: cancellationToken);
+var productsById = await unit.Products.GetSnapshotsBatchAsync(productIds, cancellationToken);
+
+var ownerIds = new HashSet&lt;Guid&gt;(productsById.Count);
+foreach (var product in productsById.Values) ownerIds.Add(product.OwnerId.Value);
+
+var ownersById = ownerIds.Count &gt; 0
+    ? await unit.Owners.GetBatchAsync(ownerIds, cancellationToken)
+    : new Dictionary&lt;Guid, OwnerSnapshot&gt;();
+
+// Проверка политики CheckoutEligibilityPolicy в памяти с сохранением порядка позиций:
+foreach (var item in query.Items)
+{
+    if (!productsById.TryGetValue(item.ProductId, out var product))
+        return Result.Failure&lt;IReadOnlyList&lt;CheckoutQuoteView&gt;, DomainError&gt;(CatalogApplicationErrors.CheckoutProductNotFound());
+    ownersById.TryGetValue(product.OwnerId.Value, out var owner);
+    var eligibility = eligibilityPolicy.Evaluate(product, owner?.IsActive == true);
+    ...
+}</code></pre>
+          </div>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>Границы батча и сохранение результата</h3>
+          <p>N+1 описывает форму обращения: сначала определяется набор, затем каждый элемент вызывает дополнительный запрос. Она встречается и в ORM, и за границей gRPC. Для checkout у каждого товара нужна цена или причина недоступности. При последовательных запросах задержки складываются. При бесконтрольной параллельности общий хвост может сократиться, но нагрузка на пул и база вырастают. Батч меняет число сетевых границ и позволяет передать несколько ключей одному чтению.</p>
+          <p>Сначала сравните семантику. Вход содержит порядок и может содержать повторы. База способна вернуть строки в другом порядке. Обработчик должен связать результат с исходной позицией, обработать отсутствующий товар и сохранить понятный отказ для каждого элемента. Если часть входа недопустима, определите, возвращается ли частичный набор или отказ целиком. Полезно фиксировать результат для пустого входа и для максимально допустимого батча.</p>
+          <p>Размер батча не следует увеличивать без ограничения. Слишком большой список меняет оценку плана, размер ответа, время выполнения и срок удержания соединения. На стороне приложения важно измерить аллокации для маппинга. На стороне базы — обращение к индексу и действие распределения. Настроить предел можно по реальной длине корзины и частоте крупных заказов. Для длинного списка иногда полезны измеренные порции с понятным бюджетом.</p>
+          <p>Сравнение Catalog проводите на одинаковом наборе товаров и одинаковых условиях кэша. Отдельно записывайте число gRPC-вызовов, SQL-запросов и транзакций. Один batch RPC сам по себе не доказывает одну транзакцию. Дополнительно сравните p95 для типичных корзин и p99 на больших. Сверьте, что ошибки и порядок остались пригодными для checkout, иначе более короткий путь создаст бизнес-регрессию.</p>
+        </div>
+
+        <h2 id="pools">4. Connection Pool, PgBouncer, Репликация и CAP / PACELC</h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 201" role="img" aria-labelledby="tc-svg-pools-title" aria-describedby="tc-svg-pools-desc">
+            <title id="tc-svg-pools-title">Маршрут чтения после записи</title>
+            <desc id="tc-svg-pools-desc">Запрос на чтение. Первая ветка: Обычный список → Реплика в пределах lag. Вторая ветка: Первый экран заказа → Primary или ожидание.</desc>
+            <defs>
+              <marker id="tc-svg-pools-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-pools-arrow)">
+              <path d="M218 53v12H108V79"/>
+              <path d="M218 53v12H328V79"/>
+              <path d="M108 128v16"/>
+              <path d="M328 128v16"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="108" y="5" width="220" height="48" rx="8"/>
+              <text><tspan x="218" y="34">Запрос на чтение</tspan></text>
+              <rect class="svg-box" x="10" y="80" width="196" height="48" rx="8"/>
+              <text><tspan x="108" y="109">Обычный список</tspan></text>
+              <rect class="svg-box-accent" x="10" y="145" width="196" height="48" rx="8"/>
+              <text><tspan x="108" y="165">Реплика в пределах</tspan><tspan x="108" y="183">lag</tspan></text>
+              <rect class="svg-box" x="230" y="80" width="196" height="48" rx="8"/>
+              <text><tspan x="328" y="109">Первый экран заказа</tspan></text>
+              <rect class="svg-box-accent" x="230" y="145" width="196" height="48" rx="8"/>
+              <text><tspan x="328" y="174">Primary или ожидание</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Маршрут чтения после записи.</strong> Для первого чтения после checkout требуется видеть подтверждённое изменение. Допустимость реплики определяется контрактом свежести конкретного маршрута.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="pools-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>Сравните чтение обычного списка и первое открытие только что оформленного заказа при искусственном отставании реплики. Это проверка предлагаемой политики маршрутизации.</p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>После записи пользователь запрашивает список либо конкретный заказ.</p>
+                <p><strong>Как проверить.</strong> Запишите подтверждённую версию заказа и время commit как ориентир для поиска свежего ответа.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Обычный список</strong></p>
+            <ol class="tc-svg-steps" start="2">
+              <li>
+                <p>Обычный список может допускать ограниченное устаревание.</p>
+                <p><strong>Как проверить.</strong> Укажите допустимый возраст и добавьте на стенде отставание меньше и больше этой границы.</p>
+              </li>
+              <li>
+                <p>Реплика используется, пока свежесть соответствует контракту списка.</p>
+                <p><strong>Как проверить.</strong> Проверьте фактический маршрут и возраст найденной версии. По превышении границы ожидайте предусмотренный fallback или иной явный результат.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Первое чтение после checkout</strong></p>
+            <ol class="tc-svg-steps" start="2">
+              <li>
+                <p>Первый экран Order требует увидеть именно подтверждённую запись.</p>
+                <p><strong>Как проверить.</strong> Сразу после успешного checkout снова откройте заказ по ID при контролируемом отставании.</p>
+              </li>
+              <li>
+                <p>Решение использует primary или ждёт нужной позиции реплики в пределах бюджета.</p>
+                <p><strong>Как проверить.</strong> Проверьте маршрут и время ответа. Ожидайте нужную версию заказа либо согласованный результат при истечении срока.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="database-sharding.html#practice">Практикум по репликам и шардам</a></p>
+          </div>
+        </details>
+
+        <div class="card">
+          <ul>
+            <li><strong>Connection Pool PG:</strong> каждое соединение = OS-процесс (~5–10 MB RAM). Оптимум активных: <code>(2..4) &times; DB_vCPU</code>. По закону Литтла (<code>L = &lambda;W</code>) при 1 000 RPS и 5ms SQL нужно всего 5 активных коннектов — пул убивают долгие транзакции и сеть внутри транзакции.</li>
+            <li><strong>PgBouncer (Transaction Pooling):</strong> мультиплексирует тысячи коннектов в 30–50 бэкендов БД. <strong>Ограничения:</strong> не работают <code>LISTEN/NOTIFY</code> (поэтому <code>Identity</code> нужен прямой коннект мимо PgBouncer!), temp tables и session advisory locks (используй <code>pg_advisory_xact_lock</code>).</li>
+            <li><strong>Репликация и CAP / PACELC:</strong> при асинхронной репликации возникает <strong>Read-Your-Own-Writes</strong> (лечим маршрутизацией на primary после записи или контролем lag <code>pg_last_xact_replay_timestamp()</code>, как в <code>CatalogReadModelShardRouter</code>). <strong>CAP:</strong> при разделении сети (P) выбираешь C или A; <strong>PACELC</strong> добавляет, что даже без сбоя (E) есть компромисс между Latency (L) и Consistency (C).</li>
+          </ul>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>Пул, маршрутизация и выбор физического размещения</h3>
+          <p>Пул ограничивает число одновременно используемых соединений. Если запрос ждёт слот пула, время может расти ещё до отправки SQL. Повысить лимит полезно только если БД способна выполнять дополнительную работу. При насыщении CPU или диска это перемещает очередь внутрь базы и усложняет восстановление. Сопоставляйте время получения соединения, время исполнения, число соединений и темп входа. При стабильном потоке число операций в системе связано с их средней длительностью.</p>
+          <p>Реплика разгружает чтение, когда продукт допускает задержку. Подтверждение заказа после успешной записи обычно нуждается в более свежем состоянии, чем общий список. Для такого маршрута используйте источник записи или ожидайте достаточную позицию применения в пределах дедлайна. Тест с известной версией измеряет видимость для пользователя лучше, чем один общий lag. Дополнительно проверьте переключение источника, восстановление пула и работу запросов, которые уже выполнялись.</p>
+          <p>Партиционирование и шардирование решают разные задачи. Партиция PostgreSQL остаётся частью таблицы экземпляра и может отсеиваться по границам категории. Шард распределяет записи по независимым экземплярам, требует маршрутизации и создаёт межшардовые случаи. Для Catalog выпишите выборки с категорией, поиск по ID и смену категории. Проверяйте pruning, перекос горячих категорий, окно дубликата или пропуска и путь отката. Нативное ограничение уникальности партиционированной таблицы должно включать ключи партиционирования.</p>
+          <p>В Inventory запись одного горячего SKU может упереться в конфликт локального инварианта. Реплика чтения помогает проекции, но не ускоряет атомарное списание на том же ключе. Здесь измеряют ожидание конкурирующих действий, свежесть MongoDB и задержку событий отдельно. Переход к другой топологии имеет смысл после подтверждения одного из этих пределов.</p>
+          <h3>Как сравнить отказ PostgreSQL и отставание MongoDB</h3>
+          <p>В одной и той же системе разные хранилища могут быть недоступны независимо. Отказ primary PostgreSQL затрагивает подтверждение новых записей. Отставание MongoDB делает просмотр остатка более старым и не должно менять допустимое число резервов. Чтобы правильно спроектировать проверку, составьте матрицу из операций записи, чтения списка и первого чтения после записи. Для каждой назначьте допустимый ответ и источник. Если оба хранилища отстают от событий, укажите, где искать подтверждённый результат заказа.</p>
+          <p>Ключ MongoDB оценивают по разнообразию значений, частоте самых популярных ключей и по форме запросов. Ключ с большим числом уникальных значений может иметь один чрезвычайно популярный SKU, и нагрузка на него не рассеивается автоматически. Для PostgreSQL проверьте аналогичный перекос категорий и долю межшардовых запросов. Сопоставьте проекты на одном потоке тестовых операций и с одинаковыми целями свежести. В обоих случаях отчёт об испытании должен различать рост общего объёма, концентрацию нагрузки на ключе и задержку доставки новой версии.</p>
+          <p>Имеет смысл сначала проверить масштаб read replica, исходную базу записи и отложенную проекцию отдельно. Иначе добавление шардов увеличит число зависимостей без ответа, какой из трёх пределов действительно препятствовал оформлению заказов. План изменения становится обоснованным, когда одновременно есть наблюдаемая причина, определённый маршрут и понятное восстановление после ошибки.</p>
+          <p class="muted"><a href="database-sharding.html#advanced-theory">Партиции, шарды и реплики в ProductsFlow</a></p>
+        </div>
+
+        <h2 id="efcore">5. EF Core 10 vs Dapper &amp; MongoDB</h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 261" role="img" aria-labelledby="tc-svg-efcore-title" aria-describedby="tc-svg-efcore-desc">
+            <title id="tc-svg-efcore-title">Защита снимка Inventory от старого события</title>
+            <desc id="tc-svg-efcore-desc">Получен полный снимок v9 → Атомарное обновление документа до v9 → Затем приходит снимок v8 → Версия документа остаётся v9</desc>
+            <defs>
+              <marker id="tc-svg-efcore-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-efcore-arrow)">
+              <path d="M218 57v13"/>
+              <path d="M218 121v13"/>
+              <path d="M218 185v13"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="34" y="7" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="37">Получен полный снимок v9</tspan></text>
+              <rect class="svg-box" x="34" y="71" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="101">Атомарное обновление документа до v9</tspan></text>
+              <rect class="svg-box" x="34" y="135" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="165">Затем приходит снимок v8</tspan></text>
+              <rect class="svg-box-accent" x="34" y="199" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="229">Версия документа остаётся v9</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Защита снимка Inventory от старого события.</strong> Для дельт одного сравнения номера недостаточно: пропуск предыдущей операции может изменить остаток.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="efcore-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>В учебном потребителе проекции Inventory используйте полные снимки одного SKU с известными версиями.</p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Приходит полный снимок остатка v9.</p>
+                <p><strong>Как проверить.</strong> Подготовьте снимки v8 и v9 с разными остатками и сначала передайте v9.</p>
+              </li>
+              <li>
+                <p>Запись обновляется атомарным условием версии.</p>
+                <p><strong>Как проверить.</strong> Считайте сохранённый номер и остаток. Оба должны соответствовать одному снимку v9.</p>
+              </li>
+              <li>
+                <p>Затем приходит более старый полный снимок v8.</p>
+                <p><strong>Как проверить.</strong> Проверьте классификацию события как устаревшего. Повтор события той же версии проверьте отдельно.</p>
+              </li>
+              <li>
+                <p>Версия документа остаётся v9.</p>
+                <p><strong>Как проверить.</strong> Снова считайте остаток и версию после старого события. Для дельт отдельно проверьте обработку пропущенной версии.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="mongodb-deep-dive.html#guided-practice">Проверка версий MongoDB</a></p>
+          </div>
+        </details>
+
+        <div class="card">
+          <ul>
+            <li><strong>Change Tracker &amp; <code>AsSplitQuery()</code>:</strong> на чтение всегда ставь <code>.AsNoTracking()</code>. Два <code>.Include()</code> на коллекции дают <strong>Cartesian Explosion</strong> (<code>50 &times; 20 = 1000</code> строк) → используй <code>.AsSplitQuery()</code> (компромисс: без <code>REPEATABLE READ</code> возможен срез разных состояний). <code>ExecuteUpdateAsync</code>/<code>ExecuteDeleteAsync</code> идут прямым SQL в обход Change Tracker. <code>DbContext</code> <strong>не потокобезопасен</strong>!</li>
+            <li><strong>5 <code>EntityState</code> &amp; Наследование (EF Core 10):</strong> <code>Added/Modified/Deleted/Unchanged/Detached</code>. <strong>TPH</strong> (1 таблица + <code>Discriminator</code>, быстрее), <strong>TPT</strong> (таблица на класс + <code>JOIN</code>), <strong>TPC</strong> (<em>поддерживается в EF Core 7–10!</em> <code>UseTpcMappingStrategy()</code> — полная таблица на конкретный подкласс, полиморфно через <code>UNION ALL</code>).</li>
+            <li><strong>MongoDB:</strong> индексы (<code>Single</code>, <code>Compound</code> по правилу ESR, <code>Multikey</code> для массивов, <code>TTL</code>, <code>Hashed</code>, <code>Partial</code>, <code>2dsphere</code>); <code>WriteConcern: majority</code> + <code>ReadConcern: majority/snapshot</code> (транзакции требуют Replica Set); <code>ObjectId</code> = 12B (4B timestamp + 5B random + 3B counter); <code>GridFS</code> для файлов &gt; 16MB.</li>
+          </ul>
+          <div class="code-block" style="margin-bottom:0;">
+            <div class="code-header"><span>csharp — EF Core 10: Optimistic Concurrency, Savepoints и общая транзакция 2 DbContext</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>// Optimistic Concurrency (при конфликте бросит DbUpdateConcurrencyException):
+modelBuilder.Entity&lt;OrderRow&gt;().Property(x =&gt; x.RowVersion).IsRowVersion();
+
+// Savepoint внутри транзакции + общая транзакция 2 DbContext (Order + Saga Outbox):
+await using var sharedTx = await orderDb.Database.BeginTransactionAsync(ct);
+await sagaDb.Database.UseTransactionAsync(sharedTx.GetDbTransaction(), ct);
+await orderDb.SaveChangesAsync(ct);
+await sharedTx.CreateSavepointAsync("before_saga", ct);
+await sagaDb.SaveChangesAsync(ct);
+await sharedTx.CommitAsync(ct);</code></pre>
+          </div>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>Чтение без tracking и обновление проекции</h3>
+          <p>Tracking в EF Core нужен там, где граф объектов затем изменяется и сохраняется. Для выдачи списка проще проецировать ровно нужные поля и не строить долгоживущий граф отслеживания. Однако фильтры и выбор границы материализации всё равно определяют число строк. AsNoTracking не исправляет N+1, дорогой SQL или слишком широкий ответ. Для поиска причины смотрите SQL и план наряду с памятью и временем сериализации.</p>
+          <p>При загрузке нескольких коллекций соединение может умножить количество строк. Split query снижает избыточность передачи, но использует дополнительные обращения, и данные могут измениться между ними в зависимости от изоляции. Нужен тест согласованности тех частей, которые должны быть видны вместе. Для read-only маршрута Dapper позволяет явно управлять SQL и проекцией. Цена подхода — ответственность за отображение полей, обработку ошибок и поддержку запросов.</p>
+          <p>Документная проекция Inventory ускоряет чтение остатков при подходящей схеме. Истиной для резерва остаётся владелец записи. Если потребитель получает полные снимки, старую версию можно отвергнуть, увидев новую. При дельтах пропуск промежуточного события меняет результат, поэтому нужна проверка непрерывности или восстановление снимка. После перестройки сравнивайте известные версии и задержку появления конкретного изменения, а не только число документов.</p>
+          <p>Для анализа нагрузки отметьте различия между записью PostgreSQL, отображением MongoDB и выдачей через кэш. Проверьте партией версий семь, девять, восемь и снова девять. Сравните фактические запросы, версию результата и поведение при повторе. Для чтения и записи получатся отдельные оценки ресурса, что помогает выбрать следующий эксперимент.</p>
+          <p class="muted"><a href="https://learn.microsoft.com/en-us/ef/core/querying/single-split-queries">Microsoft. Один запрос и split query</a></p>
+        </div>
+
+        <h2 id="qa-db">6. Q&amp;A для тренировки по Теме 3 (6 карточек)</h2>
+        <div class="qa-stats-bar"><div id="qaStatsText">Загрузка...</div></div>
+
+        <details class="qa-card" data-qa-id="tc-2" data-cat="db" data-lvl="senior">
+          <summary class="qa-head">
+            <div><div class="qa-meta"><span class="pill pill-green">Checkout &amp; Locks</span><span class="pill pill-purple">Senior</span></div>
+            <div class="qa-q-title">1. В <code>CheckoutCommandHandler.HandleStrictV2Async</code> два одинаковых POST с одним <code>Idempotency-Key</code> пришли одновременно. Что получит второй?</div></div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями</span>
+              <p><strong>Суть:</strong> В текущем коде второй получит <code>409 CartVersionConflict</code> вместо <code>200 Replayed: true</code>, потому что проверка idempotency идёт <em>до</em> <code>FOR UPDATE</code> на корзине. Под <code>READ COMMITTED</code> оба видят <code>null</code>, первый лочит и меняет <code>cart.Version</code>, второй просыпается и падает по версии.</p>
+              <p><strong>Фикс (без <code>SERIALIZABLE</code>):</strong> брать <code>FOR UPDATE</code> на корзине первым (как в V1), затем перепроверять <code>IdempotencyKeys</code> — либо ловить <code>23505</code> по уникальному индексу.</p>
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="tc-6" data-cat="db" data-lvl="middle">
+          <summary class="qa-head">
+            <div><div class="qa-meta"><span class="pill pill-green">MS SQL &amp; ES</span><span class="pill pill-cyan">Middle+</span></div>
+            <div class="qa-q-title">2. Как в <code>Catalog</code> (Event Sourcing на MS SQL) предотвращаются конфликты версий и где узкое место?</div></div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями</span>
+              <p><strong>Суть:</strong> Строгий порядок локов <code>dbo.products → dbo.event_streams</code> (<code>WITH (UPDLOCK, ROWLOCK)</code>) + оптимистичный CAS <code>Version == expectedVersion</code> и уникальность <code>event_id</code> (коды <code>2601/2627</code>). Узкое место: нет снапшотов → каждая запись делает <code>O(N)</code> replay всех событий с версии 1.</p>
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="tc-11" data-cat="db" data-lvl="middle">
+          <summary class="qa-head">
+            <div><div class="qa-meta"><span class="pill pill-green">MVCC</span><span class="pill pill-cyan">Middle+</span></div>
+            <div class="qa-q-title">3. Как работает MVCC в PostgreSQL и чем <code>READ COMMITTED</code> отличается от <code>REPEATABLE READ</code> (Write Skew)?</div></div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями</span>
+              <p><strong>Суть:</strong> <code>xmin/xmax</code> версии; RC берёт снимок на каждый запрос, RR — на транзакцию (убирает фантомы, конфликт = <code>40001</code>, но остаётся Write Skew при изменении разных строк). В <code>Inventory</code> закрываем точечным <code>FOR UPDATE</code> в отсортированном порядке <code>ProductId</code>.</p>
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="tc-12" data-cat="db" data-lvl="middle">
+          <summary class="qa-head">
+            <div><div class="qa-meta"><span class="pill pill-green">Индексы</span><span class="pill pill-cyan">Middle+</span></div>
+            <div class="qa-q-title">4. Составные и partial-индексы, Keyset vs <code>OFFSET</code> и цена лишних индексов?</div></div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями</span>
+              <p><strong>Суть:</strong> Левый префикс (<code>=</code> затем диапазон), partial <code>WHERE published_at IS NULL</code>, Keyset за O(log N) вместо <code>OFFSET</code> O(N), в проде только <code>CONCURRENTLY</code>. Лишние индексы тормозят запись/WAL, убивают HOT-update и съедают <code>shared_buffers</code>.</p>
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="tc-13" data-cat="db" data-lvl="senior">
+          <summary class="qa-head">
+            <div><div class="qa-meta"><span class="pill pill-green">Пулы БД</span><span class="pill pill-purple">Senior</span></div>
+            <div class="qa-q-title">5. Как рассчитать Connection Pool PostgreSQL и что ломает PgBouncer Transaction Pooling?</div></div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями</span>
+              <p><strong>Суть:</strong> <code>(2..4) &times; vCPU</code> активных коннектов; по Литтлу пул убивает сеть внутри транзакции. PgBouncer Transaction Pooling ломает session-фичи: <code>LISTEN/NOTIFY</code>, temp tables, session advisory locks.</p>
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="tc-23" data-cat="db" data-lvl="middle">
+          <summary class="qa-head">
+            <div><div class="qa-meta"><span class="pill pill-green">N+1</span><span class="pill pill-cyan">Middle+</span></div>
+            <div class="qa-q-title">6. Что такое N+1 (Read, Write, RPC), Cartesian Explosion и как вы устраняли N+1 в ProductsFlow?</div></div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями</span>
+              <p><strong>Суть:</strong> 1 запрос за N записями + N запросов в цикле. Лечение: batch <code>IN/ANY</code> + <code>Dictionary</code> (Inventory TTL-sweep, Catalog <code>GetCheckoutQuotesBatchQueryHandler</code>: 100 tx → 1 tx / 2 SQL), batch RPC (<code>Storefront GET /cart</code>), 1 batch <code>UPDATE ... FROM jsonb_to_recordset</code> (Leased Outbox). Осторожно с <code>.Include()</code> на двух коллекциях — Cartesian Explosion → <code>.AsSplitQuery()</code>.</p>
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <div class="callout tip">
+          <strong>Углублённые главы:</strong> <a href="databases-sql.html">Глава 09 (PG)</a> · <a href="mssql-deep-dive.html">Глава 10 (MS SQL)</a> · <a href="mongodb-deep-dive.html">Глава 11 (Mongo)</a> · <a href="database-sharding.html">Глава 42 (Шардинг)</a>.
+        </div>
+
+        <div class="chapter-footer"></div>
+      </div>
+    </main>
+  </div>
+  <script src="assets/app.js"></script>
+</body>
+</html>

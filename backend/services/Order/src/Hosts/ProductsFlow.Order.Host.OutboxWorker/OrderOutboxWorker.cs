@@ -22,6 +22,9 @@ public sealed class OrderOutboxWorker(
     ILogger<OrderOutboxWorker> logger) : BackgroundService
 {
     private static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan PartialFlushTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan PerMessageLeaseBudget = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan BaseLeaseMargin = TimeSpan.FromSeconds(30);
 
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -58,6 +61,11 @@ public sealed class OrderOutboxWorker(
     internal async Task<int> ProcessBatchAsync(CancellationToken cancellationToken = default)
     {
         var options = optionsMonitor.CurrentValue;
+        if (outboxTransactions is ILeasedOutbox leases)
+        {
+            return await ProcessLeasedBatchAsync(leases, options, cancellationToken);
+        }
+
         await using var transaction = await outboxTransactions.BeginAsync(cancellationToken);
         var now = clock.GetUtcNow();
         var messages = await transaction.ClaimUnpublishedAsync(options.BatchSize, now, cancellationToken);
@@ -67,31 +75,103 @@ public sealed class OrderOutboxWorker(
         }
 
         var publishedCount = 0;
+        var updated = new List<OutboxMessage>(messages.Count);
         foreach (var message in messages)
         {
             var delivered = await transport.PublishAsync(message, cancellationToken);
             if (delivered)
             {
                 publishedCount++;
-                await transaction.SaveAsync(
-                    message with { PublishedAt = clock.GetUtcNow() },
-                    cancellationToken);
+                updated.Add(message with { PublishedAt = clock.GetUtcNow() });
             }
             else
             {
                 var attempts = message.Attempts + 1;
                 var delay = ComputeBackoff(attempts);
-                await transaction.SaveAsync(
+                updated.Add(
                     message with
                     {
                         Attempts = attempts,
                         NextAttemptAt = clock.GetUtcNow().Add(delay)
-                    },
-                    cancellationToken);
+                    });
             }
         }
 
+        await transaction.SaveBatchAsync(updated, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        OrderOutboxWorkerLog.BatchCompleted(logger, publishedCount, messages.Count - publishedCount);
+        return publishedCount;
+    }
+
+    private async Task<int> ProcessLeasedBatchAsync(
+        ILeasedOutbox leases,
+        OrderOutboxWorkerOptions options,
+        CancellationToken cancellationToken)
+    {
+        var leaseId = Guid.NewGuid();
+        var now = clock.GetUtcNow();
+        var leaseUntil = now + (PerMessageLeaseBudget * options.BatchSize) + BaseLeaseMargin;
+
+        var messages = await leases.ClaimAsync(options.BatchSize, now, leaseId, leaseUntil, cancellationToken);
+        if (messages.Count == 0)
+        {
+            return 0;
+        }
+
+        var publishedCount = 0;
+        var completed = new List<OutboxMessage>(messages.Count);
+        var interrupted = false;
+        try
+        {
+            foreach (var message in messages)
+            {
+                var delivered = await transport.PublishAsync(message, cancellationToken);
+                if (delivered)
+                {
+                    publishedCount++;
+                    completed.Add(message with { PublishedAt = clock.GetUtcNow(), NextAttemptAt = null });
+                }
+                else
+                {
+                    var attempts = message.Attempts + 1;
+                    var delay = ComputeBackoff(attempts);
+                    completed.Add(
+                        message with
+                        {
+                            Attempts = attempts,
+                            NextAttemptAt = clock.GetUtcNow().Add(delay)
+                        });
+                }
+            }
+        }
+        catch
+        {
+            interrupted = true;
+            throw;
+        }
+        finally
+        {
+            if (completed.Count > 0)
+            {
+                if (interrupted)
+                {
+                    using var flushTimeout = new CancellationTokenSource(PartialFlushTimeout);
+                    try
+                    {
+                        await leases.CompleteAsync(leaseId, completed, flushTimeout.Token);
+                    }
+                    catch
+                    {
+                        // Не маскируем исходную причину прерывания публикации; подтверждённые события дедуплицируются консьюмерами.
+                    }
+                }
+                else
+                {
+                    await leases.CompleteAsync(leaseId, completed, cancellationToken);
+                }
+            }
+        }
+
         OrderOutboxWorkerLog.BatchCompleted(logger, publishedCount, messages.Count - publishedCount);
         return publishedCount;
     }

@@ -63,6 +63,37 @@ public sealed class SupportWorkersUnitTests
     }
 
     /// <summary>
+    /// Проверяет, что <see cref="SupportTicketOutboxRelayService"/> использует <see cref="ILeasedOutbox"/>
+    /// (короткий claim + пакетный complete без открытой транзакции БД).
+    /// </summary>
+    [Fact]
+    public async Task TicketOutboxRelayUsesLeasedBatchWithoutHoldingDbTransaction()
+    {
+        var m1 = new OutboxMessage(1, "Ticket", Guid.NewGuid(), "ticket.created.v1", new Dictionary<string, object?>(), BaseUtc);
+        var m2 = new OutboxMessage(2, "Ticket", Guid.NewGuid(), "ticket.status_changed.v1", new Dictionary<string, object?>(), BaseUtc, Attempts: 1);
+        var leased = new FakeLeasedOutboxFactory([m1, m2]);
+        using var metrics = new SupportTicketWorkerMetrics();
+
+        var service = new SupportTicketOutboxRelayService(
+            new StaticOptionsMonitor<SupportTicketWorkerOptions>(new SupportTicketWorkerOptions()),
+            new FixedTimeProvider(BaseUtc),
+            metrics,
+            NullLogger<SupportTicketOutboxRelayService>.Instance,
+            leased,
+            new FakeOutboxTransport(msg => msg.Id == 1));
+
+        var published = await service.ProcessBatchAsync();
+
+        Assert.Equal(1, published);
+        Assert.Equal(0, leased.BeginCalls);
+        Assert.Equal(1, leased.ClaimCalls);
+        Assert.Equal(1, leased.CompleteCalls);
+        Assert.Equal(2, leased.Completed.Count);
+        Assert.Equal(BaseUtc, leased.Completed[0].PublishedAt);
+        Assert.Equal(2, leased.Completed[1].Attempts);
+    }
+
+    /// <summary>
     /// Проверяет строгий разбор события <c>user.deleted.v1</c> в <see cref="SupportIdentityDeletionParser"/>.
     /// </summary>
     [Fact]
@@ -317,6 +348,17 @@ public sealed class SupportWorkersUnitTests
     private sealed class FakeOutboxTransactionFactory(IOutboxTransaction tx) : IOutboxTransactionFactory
     {
         public Task<IOutboxTransaction> BeginAsync(CancellationToken cancellationToken) => Task.FromResult(tx);
+    }
+
+    private sealed class FakeLeasedOutboxFactory(IReadOnlyList<OutboxMessage> pending) : IOutboxTransactionFactory, ILeasedOutbox
+    {
+        public int BeginCalls { get; private set; }
+        public int ClaimCalls { get; private set; }
+        public int CompleteCalls { get; private set; }
+        public List<OutboxMessage> Completed { get; } = [];
+        public Task<IOutboxTransaction> BeginAsync(CancellationToken cancellationToken) { BeginCalls++; throw new InvalidOperationException(); }
+        public Task<IReadOnlyList<OutboxMessage>> ClaimAsync(int limit, DateTimeOffset now, Guid leaseId, DateTimeOffset leaseUntil, CancellationToken cancellationToken) { ClaimCalls++; return Task.FromResult(pending); }
+        public Task CompleteAsync(Guid leaseId, IReadOnlyList<OutboxMessage> messages, CancellationToken cancellationToken) { CompleteCalls++; Completed.AddRange(messages); return Task.CompletedTask; }
     }
 
     private sealed class FakeOutboxTransaction(IReadOnlyList<OutboxMessage> pending) : IOutboxTransaction

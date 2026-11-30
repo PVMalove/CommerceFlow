@@ -96,6 +96,50 @@ public sealed class CatalogApplicationPipelineTests
     }
 
     /// <summary>
+    /// Проверяет, что <see cref="GetCheckoutQuotesBatchQueryHandler"/> загружает товары и владельцев
+    /// одним батчем в одной транзакции без N+1 и возвращает котировки в исходном порядке.
+    /// </summary>
+    /// <returns>Задача проверки пакетного запроса котировок.</returns>
+    [Fact]
+    public async Task CheckoutQuotesBatchLoadsProductsAndOwnersInSingleTransactionWithoutNPlusOneAsync()
+    {
+        var ownerId = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        var p1 = Product.Create(Guid.NewGuid(), "Phone", "Flagship", 199.50m, "Electronics", ownerId, now).Value.Snapshot();
+        var p2 = Product.Create(Guid.NewGuid(), "Case", "Silicone", 15.00m, "Accessories", ownerId, now).Value.Snapshot();
+
+        var batchFactory = new BatchQuoteUnitOfWorkFactory([p1, p2], [new OwnerSnapshot(ownerId, "user", true, 1)]);
+        await using var provider = new ServiceCollection()
+            .AddSingleton<ICatalogUnitOfWorkFactory>(batchFactory)
+            .AddSingleton<IIdentityGateway>(new StubIdentityGateway())
+            .AddCatalogApplication()
+            .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+
+        var handler = provider.GetRequiredService<IQueryHandler<GetCheckoutQuotesBatchQuery, IReadOnlyList<CheckoutQuoteView>>>();
+        var actor = new CatalogActor(Guid.NewGuid(), "token");
+
+        var result = await handler.Handle(
+            new GetCheckoutQuotesBatchQuery(
+                [new CheckoutQuoteBatchItem(p2.Id.Value, 3), new CheckoutQuoteBatchItem(p1.Id.Value, 2)],
+                actor),
+            CancellationToken.None);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(1, batchFactory.BeginCalls);
+        Assert.Equal(1, batchFactory.ProductBatchCalls);
+        Assert.Equal(0, batchFactory.ProductSingleCalls);
+        Assert.Equal(1, batchFactory.OwnerBatchCalls);
+        Assert.Equal(0, batchFactory.OwnerSingleCalls);
+        Assert.Equal(2, result.Value.Count);
+        Assert.Equal(p2.Id.Value, result.Value[0].ProductId);
+        Assert.Equal(1500, result.Value[0].UnitPriceKopecks);
+        Assert.Equal(3, result.Value[0].Quantity);
+        Assert.Equal(p1.Id.Value, result.Value[1].ProductId);
+        Assert.Equal(19950, result.Value[1].UnitPriceKopecks);
+        Assert.Equal(2, result.Value[1].Quantity);
+    }
+
+    /// <summary>
     /// Проверяет, что <see cref="CreateProductCommandValidator"/> на базе FluentValidation делегирует проверку
     /// фабрикам доменных Value Objects (<c>MustBeValueObject</c>), агрегирует все ошибки в <see cref="DomainErrorList"/>
     /// и отсекает невалидную команду до обращения к БД и Identity.
@@ -670,6 +714,89 @@ public sealed class CatalogApplicationPipelineTests
             {
                 return Task.FromResult(new ProductPage([], new PageInfo(null, null, false, false)));
             }
+        }
+    }
+
+    private sealed class BatchQuoteUnitOfWorkFactory(
+        IReadOnlyList<ProductState> products,
+        IReadOnlyList<OwnerSnapshot> owners) : ICatalogUnitOfWorkFactory
+    {
+        public int BeginCalls { get; private set; }
+        public int ProductBatchCalls { get; private set; }
+        public int ProductSingleCalls { get; private set; }
+        public int OwnerBatchCalls { get; private set; }
+        public int OwnerSingleCalls { get; private set; }
+
+        public Task<ICatalogUnitOfWork> BeginAsync(
+            Guid? actorUserId = null,
+            string? traceContext = null,
+            CancellationToken cancellationToken = default)
+        {
+            BeginCalls++;
+            return Task.FromResult<ICatalogUnitOfWork>(new Unit(this, products, owners));
+        }
+
+        private sealed class Unit(
+            BatchQuoteUnitOfWorkFactory parent,
+            IReadOnlyList<ProductState> products,
+            IReadOnlyList<OwnerSnapshot> owners) : ICatalogUnitOfWork
+        {
+            public IProductRepository Products { get; } = new ProductRepo(parent, products);
+            public IProductAuditReader Audit => throw new NotSupportedException();
+            public IOwnerReadModel Owners { get; } = new OwnerRepo(parent, owners);
+            public IProcessedIdentityEventRepository IdentityEvents => throw new NotSupportedException();
+            public Task AppendOutboxAsync(ProductsFlow.Kernel.Domain.Abstractions.IDomainEvent message, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+            public Task CommitAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+            public Task RollbackAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+
+        private sealed class ProductRepo(BatchQuoteUnitOfWorkFactory parent, IReadOnlyList<ProductState> products) : IProductRepository
+        {
+            public Task<ProductState?> GetSnapshotAsync(ProductId productId, CancellationToken cancellationToken = default)
+            {
+                parent.ProductSingleCalls++;
+                return Task.FromResult(products.FirstOrDefault(p => p.Id == productId));
+            }
+
+            public Task<IReadOnlyDictionary<Guid, ProductState>> GetSnapshotsBatchAsync(
+                IReadOnlyCollection<ProductId> productIds, CancellationToken cancellationToken = default)
+            {
+                parent.ProductBatchCalls++;
+                var set = productIds.Select(id => id.Value).ToHashSet();
+                IReadOnlyDictionary<Guid, ProductState> map = products.Where(p => set.Contains(p.Id.Value)).ToDictionary(p => p.Id.Value);
+                return Task.FromResult(map);
+            }
+
+            public Task<Product?> GetByIdAsync(ProductId productId, bool forUpdate = false, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+            public Task<UnitResult<DomainError>> AddAsync(Product product, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+            public Task<UnitResult<DomainError>> SaveAsync(Product product, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+            public Task<ProductImage?> GetProductImageAsync(ProductId productId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+            public Task<IReadOnlyDictionary<ProductId, ProductImage>> GetProductImagesByIdsAsync(IReadOnlyList<ProductId> productIds, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+            public Task<ProductImage> UpsertProductImageAsync(ProductImage image, OwnerId actorUserId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+            public Task DeleteProductImageAsync(ProductId productId, OwnerId actorUserId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+            public Task<ProductPage> ListAsync(int limit, CatalogListCursor? after = null, CatalogListCursor? before = null, string? category = null, decimal? minPrice = null, decimal? maxPrice = null, ProductListSortOption sort = ProductListSortOption.Newest, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        }
+
+        private sealed class OwnerRepo(BatchQuoteUnitOfWorkFactory parent, IReadOnlyList<OwnerSnapshot> owners) : IOwnerReadModel
+        {
+            public Task<OwnerSnapshot?> GetAsync(Guid userId, CancellationToken cancellationToken = default)
+            {
+                parent.OwnerSingleCalls++;
+                return Task.FromResult(owners.FirstOrDefault(o => o.UserId == userId));
+            }
+
+            public Task<IReadOnlyDictionary<Guid, OwnerSnapshot>> GetBatchAsync(
+                IReadOnlyCollection<Guid> userIds, CancellationToken cancellationToken = default)
+            {
+                parent.OwnerBatchCalls++;
+                var set = userIds.ToHashSet();
+                IReadOnlyDictionary<Guid, OwnerSnapshot> map = owners.Where(o => set.Contains(o.UserId)).ToDictionary(o => o.UserId);
+                return Task.FromResult(map);
+            }
+
+            public Task<OwnerSnapshot?> LockForWriteAsync(Guid userId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+            public Task<bool> ApplyAsync(Guid userId, string? role, bool? isActive, long outboxId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         }
     }
 }

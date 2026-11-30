@@ -1,0 +1,756 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Тема 6: Тестирование, K8s/Ops, Git/CI, Big-O и Аудит ProductsFlow — TechCertify.pro</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="tc-ops-testing-project">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">TC-6 · Ops, Тесты, Big-O, Аудит</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Трек TechCertify.pro · Тема 6 из 6 · Эксплуатация, Тесты, Алгоритмы и Реальный Аудит</div>
+          <h1>Тестирование, K8s/Zero-Downtime, Git/CI, Big-O и Полный аудит ProductsFlow</h1>
+          <p class="hero-lead">
+            Завершающий инженерный блок: <strong>Test Doubles (Dummy/Stub/Spy/Fake/Mock)</strong> и Testcontainers,
+            <strong>Kubernetes Probes / Graceful Shutdown / Expand &amp; Contract / Deployment-паттерны</strong>,
+            <strong>Git &amp; CI/CD</strong>, шпаргалка <strong>Big-O &amp; 6 паттернов live-coding</strong>,
+            а также <strong>полный честный аудит ProductsFlow</strong> (стек, Топ-5 решений, Failure Modes, техдолг P0–P3 и Q&amp;A по Bulkhead-хостам).
+          </p>
+          <div class="hero-actions">
+            <a class="btn" href="techcertify-interview.html#topics-grid">Все темы теории</a>
+            <a class="btn" href="tc-resilience-security.html">← Тема 5: Redis, Resilience, Security</a>
+            <a class="btn btn-primary" href="techcertify-interview.html">На главную трека TechCertify.pro →</a>
+            <a class="btn" href="interview-simulator.html">Симулятор 45 мин</a>
+          </div>
+          <div class="toc">
+            <a href="#test-doubles">1. Test Doubles и Testcontainers</a>
+            <a href="#k8s-deploy">2. K8s Probes, Graceful Shutdown, Expand &amp; Contract</a>
+            <a href="#git-cicd">3. Git-стратегии и CI / Delivery / Deployment</a>
+            <a href="#big-o">4. Алгоритмы и Big-O для Live-Coding</a>
+            <a href="#repo-audit">5. Полный аудит ProductsFlow (Топ-5, Failure Modes, P0–P3)</a>
+            <a href="#qa-ops">6. Q&amp;A по Bulkhead-хостам (1 карточка)</a>
+          </div>
+        </section>
+
+        <!-- ==================== 1. TEST DOUBLES ==================== -->
+        <h2 id="test-doubles">1. Test Doubles (Dummy / Stub / Spy / Fake / Mock) и Testcontainers</h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 201" role="img" aria-labelledby="tc-svg-test-doubles-title" aria-describedby="tc-svg-test-doubles-desc">
+            <title id="tc-svg-test-doubles-title">Где проверять один резерв</title>
+            <desc id="tc-svg-test-doubles-desc">Какой риск проверяем?. Первая ветка: Ошибка правила → Модульный тест. Вторая ветка: Гонка транзакций → Реальная PostgreSQL.</desc>
+            <defs>
+              <marker id="tc-svg-test-doubles-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-test-doubles-arrow)">
+              <path d="M218 53v12H108V79"/>
+              <path d="M218 53v12H328V79"/>
+              <path d="M108 128v16"/>
+              <path d="M328 128v16"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="108" y="5" width="220" height="48" rx="8"/>
+              <text><tspan x="218" y="34">Какой риск проверяем?</tspan></text>
+              <rect class="svg-box" x="10" y="80" width="196" height="48" rx="8"/>
+              <text><tspan x="108" y="109">Ошибка правила</tspan></text>
+              <rect class="svg-box-accent" x="10" y="145" width="196" height="48" rx="8"/>
+              <text><tspan x="108" y="174">Модульный тест</tspan></text>
+              <rect class="svg-box" x="230" y="80" width="196" height="48" rx="8"/>
+              <text><tspan x="328" y="109">Гонка транзакций</tspan></text>
+              <rect class="svg-box-accent" x="230" y="145" width="196" height="48" rx="8"/>
+              <text><tspan x="328" y="174">Реальная PostgreSQL</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Где проверять один резерв.</strong> Макет удобен для входа и результата. Для гонки резерва синхронизируйте две независимые транзакции и сверяйте фактический остаток.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="test-doubles-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>Для Inventory сравните проверку правила остатка и проверку гонки двух транзакций.</p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Сначала фиксируется инвариант: одна единица не может дать два успешных резерва.</p>
+                <p><strong>Как проверить.</strong> Запишите исходный остаток, допустимое число резервов и требуемый конечный статус.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Правило домена</strong></p>
+            <ol class="tc-svg-steps" start="2">
+              <li>
+                <p>Отдельный модульный тест проверяет правило обработки входа.</p>
+                <p><strong>Как проверить.</strong> Передайте граничные данные, например запрос на две единицы при наличии одной, и проверьте отказ домена.</p>
+              </li>
+              <li>
+                <p>Тестовый дубль помогает детерминированно проверить ветку обработчика.</p>
+                <p><strong>Как проверить.</strong> Сверьте его результат и отсутствие вызова изменения остатка в ветке отказа. Этот тест не моделирует блокировку базы.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Гонка транзакций</strong></p>
+            <ol class="tc-svg-steps" start="2">
+              <li>
+                <p>Гонка возникает при двух одновременных операциях для одного SKU.</p>
+                <p><strong>Как проверить.</strong> В интеграционном тесте удержите транзакции в контролируемой точке, используя разные соединения.</p>
+              </li>
+              <li>
+                <p>Реальная PostgreSQL применяет условное обновление и ограничивает число успешных резервов.</p>
+                <p><strong>Как проверить.</strong> Сверьте ответы обоих участников, одну строку резерва и нулевой остаток после завершения транзакций.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="testing-practice.html#guided-practice">Практика тестирования с изоляцией</a></p>
+          </div>
+        </details>
+
+        <div class="card">
+          <ul>
+            <li><strong>Dummy:</strong> заглушка ради сигнатуры, в тесте не вызывается (<code>NullLogger.Instance</code>).</li>
+            <li><strong>Stub:</strong> возвращает заранее зашитый ответ (<code>FakeTimeProvider</code> с фиксированным временем).</li>
+            <li><strong>Spy:</strong> Stub, который <strong>записывает факты вызовов</strong> (как наши тесты проверяют <code>BeginCalls == 1</code>, <code>ProductBatchCalls == 1</code>, <code>ClaimCalls == 1</code>!).</li>
+            <li><strong>Fake:</strong> облегчённая рабочая реализация (in-memory словарь вместо БД для быстрых юнит-тестов).</li>
+            <li><strong>Mock:</strong> объект с заранее заданными ожиданиями поведения и проверкой <code>Verify(...)</code> (Moq / NSubstitute). <em>Правило Senior:</em> не мокай внутреннюю реализацию (хрупкие тесты), мокай только границы (порты/шлюзы).</li>
+            <li><strong>Почему EF Core <code>UseInMemoryDatabase</code> — антипаттерн:</strong> не поддерживает транзакции, <code>FOR UPDATE</code>, уникальные индексы, FK, SQL-диалект и raw SQL — тесты «зелёные», а прод падает. Для проверки SQL, индексов, миграций и транзакций используй <strong>Testcontainers</strong> (реальный PostgreSQL/MS SQL/Redis/RabbitMQ в Docker) + <code>WebApplicationFactory&lt;Program&gt;</code>.</li>
+          </ul>
+          <div class="code-block" style="margin-bottom:0;">
+            <div class="code-header"><span>csharp — Dummy, Stub, Spy и WebApplicationFactory на практике ProductsFlow</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>// Dummy: передаём, чтобы удовлетворить конструктор
+var logger = NullLogger&lt;OrderOutboxWorker&gt;.Instance;
+
+// Stub: всегда возвращает фиксированное время
+var clock = new FakeTimeProvider(new DateTimeOffset(2026, 11, 30, 12, 0, 0, TimeSpan.Zero));
+
+// Spy: фиксирует, сколько раз вызвали Begin / Claim / Complete (без хрупких моков!)
+Assert.Equal(0, leasedSpy.BeginCalls);
+Assert.Equal(1, leasedSpy.ClaimCalls);
+Assert.Equal(1, leasedSpy.CompleteCalls);
+
+// Integration test HTTP API в памяти с реальным pipeline ASP.NET Core:
+// WebApplicationFactory&lt;Program&gt; + Testcontainers (PostgreSQL 18 / Redis 8.2 / RabbitMQ 4.1)</code></pre>
+          </div>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>Разные проверки доказывают разные свойства</h3>
+          <p>Модульный тест хорошо проверяет чистое правило: один и тот же вход даёт одну и ту же цену, а запрещённый переход возвращает ожидаемую ошибку. Он не отвечает за правила видимости строк PostgreSQL, момент ACK или поведение реплики при смене primary. Интеграционный тест поднимает настоящую зависимость и проверяет эти свойства через рабочую границу. Сквозной тест видит весь путь покупки, но локализует отказ труднее и требует устойчивых данных.</p>
+          <p>Для заказа полезно формулировать инвариант до выбора тестового уровня. «Обработчик вызвался один раз» редко совпадает с бизнес-целью. «Подтверждённая команда зарегистрировала один резерв даже при повторной доставке» можно проверить через состояние базы и итоговый статус. В тесте должна быть возможность воспроизвести нужный порядок событий. Используйте управляемый барьер для гонки и контролируемое время для таймаута, где это доступно в модели.</p>
+          <p>Изоляция данных важнее повторного запуска до зелёного результата. Разные проверки должны иметь собственные ключи, транзакции или выделенные пространства. Иначе параллельные тесты могут повлиять друг на друга и создать нерепродуцируемый сбой. Запись seed и номеров исполнений полезна для диагностики, но секреты и реальные пользовательские данные здесь не нужны. Для интеграционного теста сверяйте версию зависимости и бизнес-инвариант, поскольку отклики макета могут скрыть особенности настоящего драйвера.</p>
+          <p>Лучший тест распознаётся по тому, какую ошибку он поймает после удаления важной проверки. Попробуйте мысленно убрать условие наличия, границу commit или ключ идемпотентности. Если тест остаётся зелёным, добавьте отдельный наблюдаемый факт. Для нагрузочного теста таким фактом может быть завершённый заказ, подтверждённый записью, вместо одного ответа шлюза.</p>
+        </div>
+
+        <!-- ==================== 2. KUBERNETES & ZERO-DOWNTIME ==================== -->
+        <h2 id="k8s-deploy">2. Kubernetes Probes, Graceful Shutdown, Expand &amp; Contract и Deployment-паттерны</h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 161" role="img" aria-labelledby="tc-svg-k8s-deploy-title" aria-describedby="tc-svg-k8s-deploy-desc">
+            <title id="tc-svg-k8s-deploy-title">Готовность новой версии и дренирование старой</title>
+            <desc id="tc-svg-k8s-deploy-desc">Верхний ряд: Новая версия стартует → Readiness успешна → Есть трафик. Нижний ряд: Старая версия работает → Новый вход прекращён → Завершает работу.</desc>
+            <defs>
+              <marker id="tc-svg-k8s-deploy-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-k8s-deploy-arrow)">
+              <path d="M135 39.5h17"/>
+              <path d="M283 39.5h17"/>
+              <path d="M135 118.5h17"/>
+              <path d="M283 118.5h17"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="5" y="6" width="130" height="67" rx="8"/>
+              <text><tspan x="70" y="35.5">Новая версия</tspan><tspan x="70" y="53.5">стартует</tspan></text>
+              <rect class="svg-box" x="153" y="6" width="130" height="67" rx="8"/>
+              <text><tspan x="218" y="35.5">Readiness</tspan><tspan x="218" y="53.5">успешна</tspan></text>
+              <rect class="svg-box-accent" x="301" y="6" width="130" height="67" rx="8"/>
+              <text><tspan x="366" y="44.5">Есть трафик</tspan></text>
+              <rect class="svg-box" x="5" y="85" width="130" height="67" rx="8"/>
+              <text><tspan x="70" y="114.5">Старая версия</tspan><tspan x="70" y="132.5">работает</tspan></text>
+              <rect class="svg-box" x="153" y="85" width="130" height="67" rx="8"/>
+              <text><tspan x="218" y="114.5">Новый вход</tspan><tspan x="218" y="132.5">прекращён</tspan></text>
+              <rect class="svg-box-accent" x="301" y="85" width="130" height="67" rx="8"/>
+              <text><tspan x="366" y="114.5">Завершает</tspan><tspan x="366" y="132.5">работу</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Готовность новой версии и дренирование старой.</strong> Модель не предполагает мгновенного переключения везде. Проверьте обработку запросов в полёте и совместимость схемы во время перекрытия.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="k8s-deploy-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>На тестовой выкладке Order оставьте один запрос в полёте. Читайте верхний и нижний ряды как параллельные процессы.</p>
+            <p class="tc-svg-branch"><strong>Новая версия</strong></p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Новый Pod запускается и проходит инициализацию.</p>
+                <p><strong>Как проверить.</strong> Посмотрите события Pod и его начальное состояние в endpoints. Зафиксируйте время старта и используемую версию.</p>
+              </li>
+              <li>
+                <p>Readiness становится успешной, когда новый экземпляр готов обслуживать запросы.</p>
+                <p><strong>Как проверить.</strong> Проверьте условия Pod и соответствующее состояние EndpointSlice. Сравните с началом реального входа.</p>
+              </li>
+              <li>
+                <p>Новые запросы начинают выполняться на готовой версии.</p>
+                <p><strong>Как проверить.</strong> Сопоставьте идентификатор экземпляра и результат checkout по тестовому запросу. Если маршрутизация запаздывает, отметьте фактический момент перехода.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Старая версия</strong></p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Старая версия продолжает уже начатую операцию.</p>
+                <p><strong>Как проверить.</strong> Удерживайте тестовый запрос до начала остановки, чтобы проверить именно работу в полёте.</p>
+              </li>
+              <li>
+                <p>Поступление нового трафика на старый экземпляр прекращается после обновления маршрута.</p>
+                <p><strong>Как проверить.</strong> Сверьте вход по версиям на интервале остановки. Не предполагайте мгновенное распространение изменения.</p>
+              </li>
+              <li>
+                <p>Старый экземпляр завершает работу или передаёт оставшееся устойчивой очереди.</p>
+                <p><strong>Как проверить.</strong> Проверьте исход удержанного заказа, состояние БД и уникальность эффекта после завершения выкладки.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="cicd-k8s-gitops.html#advanced-theory">Разбор готовности и дренирования</a></p>
+          </div>
+        </details>
+
+        <div class="card">
+          <ul>
+            <li><strong>Kubernetes Probes (частая ловушка на интервью!):</strong>
+              <ul>
+                <li><strong><code>startupProbe</code>:</strong> ждёт холодного старта контейнера перед включением остальных проб.</li>
+                <li><strong><code>readinessProbe</code> (<code>/health/ready</code>):</strong> временно убирает под из Service Endpoints при проблемах (можно проверять БД; в Storefront при падении Redis отдаёт 200 <code>degraded</code> ради iOS!).</li>
+                <li><strong><code>livenessProbe</code> (<code>/health/live</code>):</strong> <strong>убивает и перезапускает контейнер!</strong> <em>Никогда не проверяй БД/брокер в <code>livenessProbe</code></em>: если БД мигнула на 10 секунд, K8s перезапустит все поды сразу и устроит thundering herd!</li>
+              </ul>
+            </li>
+            <li><strong>Graceful Shutdown:</strong> при удалении пода K8s <em>параллельно</em> шлёт <code>SIGTERM</code> процессу и асинхронно убирает IP из <code>kube-proxy</code>/Ingress — без <strong><code>preStop: sleep 5</code></strong> часть трафика ещё летит в уже закрытый Kestrel (502).</li>
+            <li><strong>CPU &amp; Memory limits:</strong> <code>requests</code> нужен планировщику; <code>limits.cpu</code> включает <strong>CFS CPU Throttling</strong> (прыжки P99 latency); <code>limits.memory</code> вызывает мгновенный <strong>OOMKill Exit 137</strong> (128 + 9 SIGKILL vs <code>Exit 143</code> = SIGTERM).</li>
+            <li><strong>Zero-Downtime миграции БД (Expand &amp; Contract):</strong> во время rolling update одновременно работают старая (v1) и новая (v2) версии подов! Нельзя в одном релизе переименовать или удалить колонку (v1 упадёт). 4 шага:
+              <strong>(1) Expand:</strong> добавить новую nullable-колонку/таблицу;
+              <strong>(2) Dual-Write + Backfill:</strong> код пишет в обе, скрипт дозаполняет историю;
+              <strong>(3) Switch Read:</strong> переключить чтение на новую;
+              <strong>(4) Contract:</strong> в следующем релизе, когда v1 выведена, удалить старую.</li>
+            <li><strong>Deployment-паттерны:</strong>
+              <strong>Rolling Update</strong> (дефолт K8s; требует backward-compatible API и Expand &amp; Contract);
+              <strong>Blue/Green</strong> (2 окружения, мгновенный switch и rollback, цена &times;2 ресурсов);
+              <strong>Canary</strong> (1% → 5% → 25% → 100% трафика с автооткатом по SLO P99/error rate);
+              <strong>Dark Launch / Feature Toggles</strong> (деплоим код выключенным, включаем сегменту динамически).</li>
+          </ul>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>Совместимость двух версий и критерий отката</h3>
+          <p>Релиз считается состоявшимся, когда клиентская цепочка продолжает работать после переключения. Старт процесса и готовность принимать запросы — разные состояния. Старый экземпляр может ещё обрабатывать начатый запрос, пока новый проходит прогрев. План дренирования должен учитывать прекращение нового входа, завершение операций в работе и политику остановки отложенных задач. Короткое время ожидания снижает время выкладки, но может неожиданно оборвать большой запрос или обработку сообщения между эффектом и подтверждением.</p>
+          <p>Если меняется схема базы, временно должны работать обе версии. Сначала расширьте схему и сохраняйте совместимые чтения. После переноса данных и проверки маршрута можно переключить потребителя. Удаление старых колонок — отдельное решение, которое ограничивает откат. События задерживаются дольше жизни pod, поэтому проверяют и предыдущий формат из уже накопленной очереди.</p>
+          <p>Canary даёт сравнение только при сопоставимых группах. Если новая версия обрабатывает мало checkout, а baseline содержит большой поток тёплых запросов, вывод о P99 может зависеть от профиля. Определите маршрут, интервал, минимальное число операций и условия остановки до начала эксперимента. Назначьте ответственное лицо и проверьте, куда уйдёт трафик при отмене шага. Неявное «разберёмся после алерта» не даёт предсказуемого результата.</p>
+          <p>На локальном стенде запустите длительную операцию, обновите сервис и сравните клиентский результат с состоянием базы. Проверьте, что при откате старый код читает записи новой версии. Для Order отдельно посмотрите дубль, задержку отложенных команд и промежуточные состояния, которым нужно время после восстановления трафика.</p>
+        </div>
+
+        <!-- ==================== 3. GIT & CI/CD ==================== -->
+        <h2 id="git-cicd">3. Git-стратегии и CI vs Continuous Delivery vs Continuous Deployment</h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 261" role="img" aria-labelledby="tc-svg-git-cicd-title" aria-describedby="tc-svg-git-cicd-desc">
+            <title id="tc-svg-git-cicd-title">Как проследить образ от коммита до выхода</title>
+            <desc id="tc-svg-git-cicd-desc">Коммит запускает CI → Собирается и тестируется образ → Продвигается тот же digest → Canary сверяется с baseline</desc>
+            <defs>
+              <marker id="tc-svg-git-cicd-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-git-cicd-arrow)">
+              <path d="M218 57v13"/>
+              <path d="M218 121v13"/>
+              <path d="M218 185v13"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="34" y="7" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="37">Коммит запускает CI</tspan></text>
+              <rect class="svg-box" x="34" y="71" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="101">Собирается и тестируется образ</tspan></text>
+              <rect class="svg-box" x="34" y="135" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="165">Продвигается тот же digest</tspan></text>
+              <rect class="svg-box-accent" x="34" y="199" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="229">Canary сверяется с baseline</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Как проследить образ от коммита до выхода.</strong> Один digest связывает наблюдение в рабочей среде с проверенным артефактом. Схему базы и конфигурацию учитывайте отдельно.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="git-cicd-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>Проследите один тестовый образ Order по цепочке сборки и выкладки. Сравнивайте неизменяемый digest.</p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Коммит запускает pipeline и определяет исходную ревизию.</p>
+                <p><strong>Как проверить.</strong> В журнале CI сверьте SHA коммита и идентификатор запуска.</p>
+              </li>
+              <li>
+                <p>Pipeline собирает артефакт и выполняет выбранные проверки.</p>
+                <p><strong>Как проверить.</strong> Зафиксируйте digest образа, результат тестов и конфигурацию, с которой выпуск прошёл контроль.</p>
+              </li>
+              <li>
+                <p>На тестовую ступень попадает тот же digest.</p>
+                <p><strong>Как проверить.</strong> Сравните артефакт сборки с imageID реально запущенного контейнера. Если проверяете multi-arch образ, сопоставьте также digest нужной платформы.</p>
+              </li>
+              <li>
+                <p>Canary сравнивает клиентские и бизнес-метрики с baseline.</p>
+                <p><strong>Как проверить.</strong> При сопоставимом входе сравните p99 checkout, ошибки и подтверждённые заказы. Проверьте, что отклонение останавливает продление выкладки.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="cicd-k8s-gitops.html#advanced-theory">Проверки rollout</a></p>
+          </div>
+        </details>
+
+        <div class="card">
+          <ul>
+            <li><strong>Git-команды:</strong>
+              <code>git fetch</code> скачивает изменения в tracking-ветки <em>не трогая</em> рабочую ветку; <code>git pull</code> = <code>fetch + merge</code> (или <code>--rebase</code>).
+              <code>git merge --ff</code> сдвигает указатель (линейная история); <code>--no-ff</code> всегда создаёт merge-коммит.
+              <code>git rebase</code> переносит коммиты поверх свежей базы (<strong>никогда не делай rebase публичной ветки</strong>, в которой работают другие!).
+              <code>git cherry-pick &lt;sha&gt;</code> переносит один конкретный коммит (hotfix в release-ветку).</li>
+            <li><strong>Branching-стратегии:</strong>
+              <strong>Git Flow</strong> (<code>main/develop/feature/release/hotfix</code> — коробочные релизы по расписанию);
+              <strong>GitHub Flow</strong> (<code>main</code> + короткие PR-ветки);
+              <strong>Trunk-Based Development (TBD)</strong> (мелкие коммиты в <code>main</code> каждый день + Feature Toggles — стандарт Highload/CI/CD).</li>
+            <li><strong>CI vs Delivery vs Deployment:</strong>
+              <strong>CI (Continuous Integration):</strong> частые слияния в <code>main</code> + автосборка и тесты на каждый коммит.
+              <strong>Continuous Delivery:</strong> артефакт всегда готов к выкладке и проверен на staging, но релиз в прод — <strong>ручной кнопкой</strong>.
+              <strong>Continuous Deployment:</strong> каждый коммит, прошедший тесты и SLO-гейты, <strong>автоматически</strong> катится в прод без человека.</li>
+          </ul>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>Повторяемая сборка, проверяемый артефакт и выпуск</h3>
+          <p>CI связывает изменение с набором проверок и наблюдаемым результатом. Сборка должна оставлять идентификатор версии, зависимости и результаты тестов. Если тестируется один образ, а выкатывается заново собранный, даже одинаковая ветка не гарантирует совпадение содержимого. Для рабочих сред полезно продвигать одну и ту же сборку по неизменяемому идентификатору, включая ссылку на ревизию, логи проверок и разрешённые параметры окружения.</p>
+          <p>Continuous Delivery означает, что артефакт можно выпустить после принятого решения. Continuous Deployment автоматизирует этот переход при выполнении критериев. Наличие ручного шага не исправляет несовместимый SQL или некорректный rollout. Полезнее определить, какой факт подтверждает готовность: старая и новая версии читают схему, checkout работает под нагрузкой, ошибочный canary можно остановить. Секреты не должны попадать в образ и логи. Разрешения на выкладку отделяют от прав на чтение исходников.</p>
+          <p>В Git удобный размер изменений сокращает время поиска причины и ускоряет откат. Смешение миграции, переписывания тестов и изменения профиля трафика в одном шаге мешает сравнить эффект. Если миграция необратима, вернуть тег приложения недостаточно. Возможности отката следует проверить на копии репрезентативных данных заранее и указать, как восстанавливать проекции.</p>
+          <p>Для ProductsFlow в журнале CI сопоставьте ревизию, образ, схему базы и результаты проверки старого клиента. После ошибочного выпуска полезно знать, кто остановил прогресс, на какой стадии и что требовалось для возврата. Такой журнал превращает идею «у нас есть CI» в проверяемую часть эксплуатации.</p>
+        </div>
+
+        <!-- ==================== 4. ALGORITHMS & BIG-O ==================== -->
+        <h2 id="big-o">4. Алгоритмы, структуры данных и Big-O для Backend Live-Coding</h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 261" role="img" aria-labelledby="tc-svg-big-o-title" aria-describedby="tc-svg-big-o-desc">
+            <title id="tc-svg-big-o-title">Top-K для потока просмотров</title>
+            <desc id="tc-svg-big-o-desc">Счётчики по всем SKU → Кандидат сравнивается с минимумом → Лишние элементы уходят из кучи → Остаются K лучших кандидатов</desc>
+            <defs>
+              <marker id="tc-svg-big-o-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-big-o-arrow)">
+              <path d="M218 57v13"/>
+              <path d="M218 121v13"/>
+              <path d="M218 185v13"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="34" y="7" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="37">Счётчики по всем SKU</tspan></text>
+              <rect class="svg-box" x="34" y="71" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="101">Кандидат сравнивается с минимумом</tspan></text>
+              <rect class="svg-box" x="34" y="135" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="165">Лишние элементы уходят из кучи</tspan></text>
+              <rect class="svg-box-accent" x="34" y="199" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="229">Остаются K лучших кандидатов</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Top-K для потока просмотров.</strong> Куча ограничивает память списка лидеров. Счётчики по всем уникальным SKU остаются отдельной статьёй памяти.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="big-o-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>Рассчитайте учебный топ популярных SKU для Catalog. Отдельно ведите входные счётчики и структуру для лучших кандидатов.</p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Вход содержит количество просмотров для каждого SKU.</p>
+                <p><strong>Как проверить.</strong> На коротком наборе сверяйте счётчики вручную. Добавьте несколько товаров с равными оценками.</p>
+              </li>
+              <li>
+                <p>Кандидат сравнивается с минимумом в ограниченной куче.</p>
+                <p><strong>Как проверить.</strong> Выберите небольшой K и зафиксируйте первый кандидат выше минимума. Укажите правило разрешения равенства.</p>
+              </li>
+              <li>
+                <p>При добавлении лучшего кандидата слабейший удаляется из кучи.</p>
+                <p><strong>Как проверить.</strong> После каждого добавления проверьте, что размер не превышает K. Для K=0 проверьте отдельное поведение.</p>
+              </li>
+              <li>
+                <p>На выходе остаются K лучших товаров в нужном порядке.</p>
+                <p><strong>Как проверить.</strong> Сравните ID и оценки с полной сортировкой. Память для кучи и память для исходных счётчиков измеряйте отдельно.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="algorithms-backend-csharp.html#guided-practice">Практика по алгоритмам C#</a></p>
+          </div>
+        </details>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Структура (.NET)</th>
+                <th>Поиск</th>
+                <th>Вставка / Удаление</th>
+                <th>Где применять в бэкенде</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>List&lt;T&gt;</code> (динамический массив)</td>
+                <td>O(1) по индексу / O(N) поиск</td>
+                <td>O(1) amortized в конец / O(N) в середину</td>
+                <td>Последовательные батчи (передавай <code>capacity</code> против лишних реаллокаций 2&times;).</td>
+              </tr>
+              <tr>
+                <td><code>Dictionary&lt;K,V&gt;</code> / <code>HashSet&lt;T&gt;</code></td>
+                <td>O(1) avg / O(N) worst</td>
+                <td>O(1) avg</td>
+                <td>Индексация по ID, дедупликация, подсчёт частот, избегание N&times;M вложенных циклов.</td>
+              </tr>
+              <tr>
+                <td><code>SortedDictionary</code> / <code>SortedSet</code> (RB-Tree)</td>
+                <td>O(log N)</td>
+                <td>O(log N)</td>
+                <td>Range-запросы и поддержание отсортированного порядка на лету.</td>
+              </tr>
+              <tr>
+                <td><code>PriorityQueue&lt;T,P&gt;</code> (Binary Heap)</td>
+                <td>O(1) peek min</td>
+                <td>O(log N) enqueue / dequeue</td>
+                <td>Top-K элементов за <code>O(N log K)</code>, планировщик таймеров, слияние K отсортированных потоков.</td>
+              </tr>
+              <tr>
+                <td><code>Queue&lt;T&gt;</code> / <code>LinkedList&lt;T&gt;</code></td>
+                <td>O(1) голова / O(N) поиск</td>
+                <td>O(1) с узлом</td>
+                <td>BFS, Sliding Window, <strong>LRU Cache O(1)</strong> = <code>Dictionary&lt;K, LinkedListNode&gt;</code> + <code>LinkedList</code>.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="callout info">
+          <strong>Топ-6 паттернов для live-coding Middle++:</strong> (1) HashMap / Two-Sum / группировка за O(N);
+          (2) <strong>Sliding Window</strong> (rate limiter, подмассив/подстрока); (3) <strong>Two Pointers</strong>;
+          (4) <strong>LRU Cache O(1)</strong> (<code>Dictionary + LinkedList</code>); (5) <strong>Top-K через <code>PriorityQueue</code></strong>;
+          (6) <strong>Topological Sort (алгоритм Кана)</strong> для графа зависимостей задач.
+          Готовый код на C# 13: <a href="algorithms-backend-csharp.html">Глава 36</a> · <a href="livecoding-sql-csharp.html">Глава 35</a>.
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>Сложность, распределение ключей и реальная цена</h3>
+          <p>Асимптотика помогает сравнивать алгоритмы при росте входа, но не описывает размер объекта, локальность памяти и поведение на горячем ключе. Лимитированный top-K обычно требует хранить только K лучших кандидатов. Если счётчики собираются по каждому SKU, память для самих счётчиков всё равно пропорциональна числу различных товаров. Для постоянной выдачи выгодно пересчитывать снимок по расписанию, если бизнес допускает задержку и шум от изменений.</p>
+          <p>Амортизированная оценка объясняет, почему последовательность дешёвых добавлений может иногда включать дорогую операцию роста. В задействованной коллекции конкретная вставка иногда переносит элементы или перестраивает внутреннюю структуру. Для фонового задания это часто приемлемо. На маршруте с жёстким p99 отдельный выброс может иметь значение. Применяйте preallocation, границы объёма и потоковую обработку только после проверки профиля, в котором это влияет на наблюдаемый результат.</p>
+          <p>Задайте входы, которые различают подходы: пустой набор, одинаковые оценки, K больше числа кандидатов, очень большой список, поток с сильно повторяющимся SKU. Определите порядок разрешения равенства, иначе два корректных алгоритма могут выдавать отличающиеся списки. Затем сравните быстрый вариант с полной сортировкой как эталоном. Измеряйте время, память и корректность на равномерном и перекошенном распределении.</p>
+          <p>Для live coding полезно оговаривать момент, когда алгоритм перестаёт подходить. Оконный счётчик требователен к определению границы времени и обработке поздних событий. Потоковые приближённые методы могут уменьшить память ценой погрешности. До выбора алгоритма объясните, каким ошибочным результатом готов пожертвовать владелец продукта.</p>
+        </div>
+
+        <!-- ==================== 5. FULL PRODUCTSFLOW AUDIT ==================== -->
+        <h2 id="repo-audit">5. Полный технический аудит ProductsFlow (строго по коду)</h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 261" role="img" aria-labelledby="tc-svg-repo-audit-title" aria-describedby="tc-svg-repo-audit-desc">
+            <title id="tc-svg-repo-audit-title">Как превратить находку из аудита в доказательство</title>
+            <desc id="tc-svg-repo-audit-desc">Найти подозрительный путь в коде → Сформулировать проверяемый инвариант → Воспроизвести сбой на стенде → Зафиксировать метрику и версию</desc>
+            <defs>
+              <marker id="tc-svg-repo-audit-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-repo-audit-arrow)">
+              <path d="M218 57v13"/>
+              <path d="M218 121v13"/>
+              <path d="M218 185v13"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="34" y="7" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="37">Найти подозрительный путь в коде</tspan></text>
+              <rect class="svg-box" x="34" y="71" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="101">Сформулировать проверяемый инвариант</tspan></text>
+              <rect class="svg-box" x="34" y="135" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="165">Воспроизвести сбой на стенде</tspan></text>
+              <rect class="svg-box-accent" x="34" y="199" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="229">Зафиксировать метрику и версию</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Как превратить находку из аудита в доказательство.</strong> Код объясняет механизм, а стенд показывает результат при конкретной нагрузке. В отчёте укажите обе границы доказательства.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="repo-audit-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>Используйте повтор события Order как пример аудита: вывод из чтения кода подтвердите независимым наблюдением на стенде.</p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Аудит находит окно между сохранением эффекта и подтверждением события.</p>
+                <p><strong>Как проверить.</strong> Выпишите участников и отметьте в коде границы commit и ACK. Проверьте, что речь об одном типе сообщения.</p>
+              </li>
+              <li>
+                <p>Из окна следует проверяемый инвариант: повтор не создаёт дополнительный резерв.</p>
+                <p><strong>Как проверить.</strong> Задайте ключ операции, исходный остаток и ожидаемую запись, по которой можно проверить один эффект.</p>
+              </li>
+              <li>
+                <p>Стенд воспроизводит сбой и повтор в нужной точке.</p>
+                <p><strong>Как проверить.</strong> Прервите потребителя после commit и до ACK либо используйте соответствующую учебную модель. Сверьте повторную доставку с состоянием Inventory.</p>
+              </li>
+              <li>
+                <p>Отчёт связывает наблюдение с версией и условиями опыта.</p>
+                <p><strong>Как проверить.</strong> Сохраните ревизию, профиль теста, состояние до и после и длительность восстановления. Не записывайте секреты и персональные данные.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="storage-resilience.html#local-lab">Проверка повторной доставки</a></p>
+          </div>
+        </details>
+
+        <p>
+          Фактическая выжимка по кодовой базе, версиям пакетов, Топ-5 инженерным решениям, Failure Modes и реальным дефектам — чтобы называть
+          <strong>точные числа, файлы и компромиссы</strong> без выдумок.
+        </p>
+
+        <div class="tabs">
+          <div class="tab-list">
+            <button type="button" class="tab-btn active">1. Стек, версии и 6+1 сервисов</button>
+            <button type="button" class="tab-btn">2. Критические сценарии</button>
+            <button type="button" class="tab-btn">3. Гарантии надёжности</button>
+            <button type="button" class="tab-btn">4. Реальные баги и узкие места</button>
+          </div>
+
+          <div class="tab-panel active">
+            <div class="card">
+              <ul style="margin-bottom:0;">
+                <li><strong>Runtime / SDK:</strong> <code>.NET 10.0</code> (<code>global.json</code>: <code>10.0.403</code>, <code>Directory.Build.props</code>: <code>net10.0</code>, <code>Nullable=enable</code>, <code>CS1591</code> как ошибка).</li>
+                <li><strong>Ключевые библиотеки (<code>Directory.Packages.props</code>):</strong> <code>CSharpFunctionalExtensions 3.7.0</code>, <code>FluentValidation 12.1.1</code>, <code>Scrutor 7.0.0</code>, <code>EF Core 10.0.0</code>, <code>Npgsql 10.0.3</code>, <code>Dapper 2.1.100</code>, <code>MongoDB.Driver 3.14.1</code>, <code>MassTransit.RabbitMQ</code> / <code>MassTransit.EntityFrameworkCore 8.5.12</code>, <code>RabbitMQ.Client 7.2.2</code>, <code>Confluent.Kafka 2.16.0</code>, <code>Grpc.AspNetCore 2.85.0</code>, <code>OpenSearch.Client 2.3.0</code>, <code>StackExchange.Redis 3.4.35</code>, <code>AWSSDK.S3 4.1.2</code>, <code>OpenTelemetry 1.21.0</code>, <code>xUnit 2.9.3</code>, <code>Testcontainers 4.17.0</code> (PostgreSQL, MsSql, RabbitMq, Redis).</li>
+                <li><strong>Архитектура:</strong> 3-зонная Clean Architecture (<code>Core / Infrastructure / Hosts</code>), CQRS без MediatR (собственные <code>ICommandHandler</code>/<code>IQueryHandler</code> + Scrutor-декораторы), REPR Minimal API + gRPC h2c (<code>:8081</code>), Bulkhead-хосты (<code>API</code>, <code>OutboxWorker</code>, <code>ReadModelWorker</code>, <code>SagaWorker</code>, <code>KeycloakWorker</code>, <code>VoiceWorker</code>, <code>TelegramWorker</code>, <code>Migrator</code>).</li>
+                <li><strong>Сервисы (6 активных + 1 на паузе):</strong>
+                  <code>Storefront</code> (1 хост: Edge BFF Web OIDC PKCE + Redis AES-GCM / iOS Bearer без Redis);
+                  <code>Catalog</code> (6 хостов: Event Sourcing MS SQL 2022 → PG 18 read-шарды + Dapper + OpenSearch 2.18 + Redis 8.2 + MinIO S3 + RabbitMQ);
+                  <code>Order</code> (4 хоста: PG 18 + read-replica, 3-фазный Checkout v2, MassTransit Saga + Kafka Outbox/Reply);
+                  <code>Inventory</code> (5 хостов: PG 18 write + MassTransit EF Inbox/Outbox → Kafka → MongoDB 8.0 read-model);
+                  <code>Identity</code> (4 хоста: PG 18 + read-replica, <strong>без Redis</strong> — in-process кэш + PG <code>LISTEN/NOTIFY</code>, Keycloak 26 Admin API, RabbitMQ Leased Outbox);
+                  <code>Support</code> (5 .NET-хостов + Python FastAPI Whisper + React UI: PG 18, Redis WS Pub/Sub + Stream, MinIO S3, RabbitMQ, Telegram Webhook/Polling);
+                  <code>Payment</code> (<strong>на паузе</strong>: только 3 class-library + <code>MockPspAdapter</code>, без хостов и consumers).</li>
+                <li><strong>Observability &amp; Тесты:</strong> LGTM-стек — OTel Collector <code>0.118.0</code> → Tempo <code>2.7.1</code>, Loki <code>3.3.2</code>, Prometheus <code>3.1.0</code>, Grafana <code>11.5.0</code>. Тестов: <strong>491 проходящий unit/contract/architecture xUnit-тест</strong> в 16 проектах (0 warnings при <code>-warnaserror</code>) + <code>ProductsFlow.Infrastructure.IntegrationTests</code> с Testcontainers для PG/MSSQL/RabbitMQ/Redis (в <code>Jenkinsfile:70</code> интеграционные тесты пока исключены фильтром).</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="tab-panel">
+            <div class="card">
+              <ol style="margin-bottom:0;">
+                <li><strong>Checkout v2 &amp; Order Saga:</strong> <code>Storefront</code> (CSRF/AES-GCM или iOS JWT → Token Exchange V2 → gRPC <code>:8081</code>) → <code>CheckoutCommandHandler</code> (Фаза 1: idempotency + cart; Фаза 2: батч-котировки Catalog вне транзакции; Фаза 3: атомарный коммит <code>OrderDbContext</code> + <code>OrderSagaDbContext</code>) → <code>OrderSagaStateMachine</code> (<code>Reserve → Authorize → Allocate [Pivot] → Capture</code>).</li>
+                <li><strong>Резерв склада и MongoDB read-model:</strong> <code>InventoryOrderSagaConsumer</code> присоединяет <code>PostgresInventoryUnitOfWork</code> к физической транзакции MassTransit EF Inbox/Outbox; <code>InventoryReservationTtlSweepWorker</code> снимает просроченные резервы через <code>SKIP LOCKED</code>; Kafka → <code>MongoInventoryReadModelStore</code> (watermark-upsert).</li>
+                <li><strong>Запись товара и двухфазный Owner Barrier деактивации:</strong> <code>Identity</code> (<code>User.Deactivate()</code>) ставит <code>IsActive=false</code> → ждёт отзыв сессий в Keycloak (<code>KeycloakWorker</code>) <strong>и</strong> HMAC-подписанный <code>OwnerWriteBarrierCommitted</code> от <code>Catalog</code> → только потом публикует <code>user.deactivated.v1</code>.</li>
+                <li><strong>Голосовые тикеты Support:</strong> <code>Support.Host.Api</code> (10MB upload + rate limit 30/min) → MinIO S3 + Postgres <code>support.intakes</code> + Redis Stream → <code>VoiceWorker</code> (4-мин lease) → Python <code>Whisper</code> (<code>ffprobe</code> + <code>ffmpeg</code> + Whisper <code>small</code> CPU).</li>
+              </ol>
+            </div>
+          </div>
+
+          <div class="tab-panel">
+            <div class="card">
+              <ul style="margin-bottom:0;">
+                <li><strong>Идемпотентность:</strong> 7-дневный <code>Idempotency-Key</code> с HMAC-SHA256 отпечатком v2 в <code>Order</code>; MassTransit EF Inbox (<code>DuplicateDetectionWindow = 7d</code>) в <code>Order</code>/<code>Inventory</code>; <code>processed_identity_events</code> в <code>Catalog</code>; монотонные watermark-апсерты (SQL <code>WHERE version &lt; EXCLUDED</code>, Mongo <code>projection_version &lt; incoming</code> + код <code>11000</code>).</li>
+                <li><strong>Leased Outbox во всех сервисах:</strong> короткий захват <code>lease_id</code> (<code>SKIP LOCKED</code> в PG / <code>UPDLOCK, READPAST</code> в MS SQL) + публикация вне транзакции БД + батч-финализация (<code>jsonb_to_recordset</code> / <code>OPENJSON</code>) + partial flush в <code>finally</code>.</li>
+                <li><strong>Edge Resilience:</strong> Route Bulkhead-семафоры (<code>Catalog:256</code>, <code>Customer:128</code>, <code>Checkout:64</code>), двухуровневые таймауты (HTTP 300–1000ms / gRPC 220–750ms), 5% Retry Budget только для чтений, изоляция отказа Redis (Web 503 / Public fail-open / iOS zero-Redis).</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="tab-panel">
+            <div class="card">
+              <ol style="margin-bottom:0;">
+                <li><strong>Permanent <code>HalfOpen</code> Deadlock CB:</strong> в <code>ProductsFlowCircuitBreaker</code> + <code>ProductsFlowHttpResilienceHandler:81-84</code> отмена единственной <code>HalfOpen</code>-пробы по <code>CancellationToken</code> не сбрасывает <code>halfOpenProbeInFlight</code> → 100% отказов до рестарта; используется wall-clock <code>GetUtcNow()</code> вместо монотонного <code>GetTimestamp()</code>.</li>
+                <li><strong>Сломанный wiring хостов и Compose:</strong> в <code>Order.Host.Api</code> не зарегистрированы <code>OrderSagaDbContext</code>/MassTransit для checkout; <code>OrderSagaFinished</code> без консьюмера; <code>PostgresSagaOutboxPublisher</code> нигде не запущен; <code>CatalogReadModelWorker</code> слушает <code>inventory.*</code> в RabbitMQ вместо Kafka; в <code>Support</code> отвалился консьюмер <code>user.deleted.v1</code> + дубли пулов и повисший MassTransit outbox в <code>Host.Api</code>; в Compose <code>Identity__BaseAddress: https://identity-api:8443</code> при plaintext <code>:8080/:8081</code> и сломанный <code>SSL_CERT_FILE</code> на воркерах.</li>
+                <li><strong>Гонки и утечки данных:</strong> в <code>CheckoutCommandHandler.HandleStrictV2Async</code> проверка idempotency идёт <em>до</em> <code>FOR UPDATE</code> (409 на параллельном реплее); Single-Flight <code>Lazy&lt;Task&gt;</code> в Storefront прокидывает <code>CancellationToken</code> 1-го клиента; <code>StockEndpoints</code> путает <code>UpdatedAtUtc</code> с consumer lag (вечный 503 для тихих SKU); MongoDB <code>ReplaceOneAsync</code> затирает <code>ExpiresAtUtc</code>/<code>unavailable</code> при <code>Allocate</code>/<code>Release</code>; <code>Payment</code> режет <code>long</code> в SQL <code>int32</code>.</li>
+                <li><strong>Узкие места под нагрузкой:</strong> нет снапшотов ES (O(N) replay); мёртвые ретраи OpenSearch (<code>Content != null</code>); синхронный per-message Kafka <code>Commit()</code>; RabbitMQ <code>prefetch=1</code>; Whisper с глобальным <code>asyncio.Lock</code> + <code>subprocess.run</code> на каждый файл; <code>k6-summary-9.json</code>: <strong>97.85% отказов</strong> и max <strong>68.5s</strong>. <em>(Узкие места с N+1 в <code>CatalogQuoteGrpcService</code> и non-leased <code>PostgresOutboxFactory</code> уже устранены — см. <a href="tc-databases-sql.html">Тему 3</a> и <a href="tc-messaging-sagas.html">Тему 4</a>.)</em></li>
+              </ol>
+            </div>
+          </div>
+        </div>
+
+        <h3>Топ-5 инженерных решений в коде (файл → проблема → trade-offs)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Решение и точный файл</th>
+                <th>Какую проблему решает</th>
+                <th>Компромиссы (Trade-offs)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>1. 3-фазный Checkout v2 + общая физическая транзакция Outbox</strong><br /><code>Order/Application/Checkout/CheckoutCommandHandler.cs</code><br /><code>Order/Infrastructure/Checkout/MassTransitCheckoutTransaction.cs</code></td>
+                <td>Убирает сетевой вызов цен в <code>Catalog</code> из транзакции PostgreSQL (не держит пул и блокировки строк), атомарно фиксирует <code>Order</code> + <code>Cart</code> + <code>IdempotencyKeys</code> + <code>StartOrderSaga</code> в одной транзакции.</td>
+                <td>Возможен <code>409 CartVersionConflict</code> / <code>CheckoutTotalChanged</code> при конкурентном изменении корзины или цены; из-за проверки idempotency <em>до</em> <code>FOR UPDATE</code> в Strict V2 два параллельных одинаковых POST дают 409 второму вместо 200 Replay.</td>
+              </tr>
+              <tr>
+                <td><strong>2. Leased Outbox с <code>UPDLOCK, READPAST</code> / <code>SKIP LOCKED</code> и partial flush</strong><br /><code>Persistence.SqlServer/Outbox/SqlServerOutboxTransactionFactory.cs</code><br /><code>Persistence.Postgres/Outbox/PostgresOutboxFactory.cs</code><br /><code>Identity/Infrastructure/Outbox/IdentityLeasedOutbox.cs</code></td>
+                <td>Освобождает транзакцию БД <em>до</em> сетевой публикации в Kafka/RabbitMQ во всех сервисах, финализирует пакет одним SQL (<code>jsonb_to_recordset</code> / <code>OPENJSON</code>) и при SIGTERM/обрыве фиксирует подтверждённый префикс.</td>
+                <td>Доставка строго <em>at-least-once</em> (при истечении <code>lease_id</code> до <code>CompleteAsync</code> возможен дубль → обязателен Inbox); публикация внутри пакета пока последовательная (RTT-bound).</td>
+              </tr>
+              <tr>
+                <td><strong>3. MassTransit Saga с Pivot-точкой <code>AwaitingCapture</code> и <code>CompensationVersion</code></strong><br /><code>Order/Sagas/OrderSagaStateMachine.cs</code><br /><code>Order/Sagas/Timeouts/OrderSagaTimeoutDispatcher.cs</code></td>
+                <td>Переживает поздние ответы (<code>Reserved</code>/<code>Authorized</code>/<code>Allocated</code> в <code>Compensating</code>), не отменяет заказ после старта списания (<code>ReconcileCapture</code>), хранит таймеры в PG с <code>SKIP LOCKED</code> и fencing по <code>TimeoutId</code>.</td>
+                <td><code>Payment</code> на паузе (только <code>MockPspAdapter</code>), нет лимита итераций <code>TimedOut</code> в <code>AwaitingCapture</code>/<code>Compensating</code>, консьюмер <code>OrderSagaFinished</code> обратно в <code>orders</code> ещё не дописан.</td>
+              </tr>
+              <tr>
+                <td><strong>4. Изоляция каналов Storefront BFF + 5% Retry Budget + Route Bulkhead</strong><br /><code>Storefront/Infrastructure/Auth/BffChannelAuthenticator.cs</code><br /><code>Storefront/Infrastructure/Resilience/BffGrpcCallExecutor.cs</code><br /><code>Storefront/Infrastructure/Resilience/BffRetryBudget.cs</code></td>
+                <td>Сбой Redis отключает только Web-сессии (503 fail-closed), витрина деградирует fail-open, iOS Bearer вообще не зависит от Redis; ретраи только на чтения с 5% бюджетом.</td>
+                <td><code>BffRetryBudget</code> держит <code>Queue&lt;long&gt;</code> под одним <code>lock</code> (contention на 10k RPS); в Single-Flight кэша и Token Exchange прокидывается <code>CancellationToken</code> 1-го клиента.</td>
+              </tr>
+              <tr>
+                <td><strong>5. Event Sourcing в Catalog (MS SQL) + Polyglot проекции + Owner Barrier</strong><br /><code>Persistence.SqlServer/EventSourcing/SqlServerEventStore.cs</code><br /><code>Catalog/ReadModel.Postgres/CatalogReadModelShardRouter.cs</code><br /><code>Identity/Domain/Users/User.cs</code></td>
+                <td>Полный аудит версий карточек, строгий порядок блокировок (<code>dbo.products</code> → <code>dbo.event_streams</code>), чтение с реплик с контролем lag, двухфазный барьер деактивации с HMAC от Catalog.</td>
+                <td>Нет снапшотов (O(N) replay истории); <code>CatalogReadModelWorker</code> слушает <code>inventory.*.v1</code> / <code>order.completed.v1</code> в RabbitMQ вместо Kafka.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Сценарии отказов (Failure Modes — что сломается первым по факту)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Сбой</th>
+                <th>Что происходит в текущем коде</th>
+                <th>Реальная точка деградации</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Падает PostgreSQL</strong></td>
+                <td><code>/health/ready</code> падает у доменных API; write-операции возвращают 5xx; <code>Storefront</code> отдаёт закэшированную витрину (до 30s TTL) и деградирует детали корзины.</td>
+                <td>7 инстансов PG в Compose имеют <code>max_connections=100</code>, при этом <code>SupportInfrastructure</code> задаёт <code>MaxPoolSize=100</code> (а <code>Support.Host.Api</code> создаёт 2 пула) → мгновенное исчерпание соединений.</td>
+              </tr>
+              <tr>
+                <td><strong>Падает Redis</strong></td>
+                <td><strong>Web</strong> → <code>503</code> (fail-closed); <strong>публичный каталог</strong> → fail-open в gRPC; <strong>iOS</strong> → работает штатно (<code>/health/ready</code> = 200 <code>degraded</code>).</td>
+                <td>Пропадает распределённый lease в Catalog-кэше — локальный Single-Flight защищает только внутри 1 пода, нагрузка на PG/OpenSearch умножается на число реплик.</td>
+              </tr>
+              <tr>
+                <td><strong>Падает Kafka / RabbitMQ</strong></td>
+                <td>Доменные записи коммитятся в БД и копятся в <code>outbox_messages</code>; саги и проекции (MongoDB, OpenSearch, PG-карточки) отстают.</td>
+                <td>После перевода PG Outbox на <code>ILeasedOutbox</code> транзакции БД больше не висят на сети, а при обрыве фиксируется префикс. Главный риск — рост хвоста <code>outbox_messages</code> и дубли после истечения аренды (нужен Inbox и мониторинг backlog).</td>
+              </tr>
+              <tr>
+                <td><strong>Тормозит внешний сервис (Keycloak / Catalog / Whisper)</strong></td>
+                <td>Срабатывают таймауты (220–750ms gRPC, 5s Keycloak) и <code>ProductsFlowCircuitBreaker</code> (5 сбоев → Open 15s).</td>
+                <td><strong>Критичный баг в <code>ProductsFlowCircuitBreaker</code>:</strong> отмена <code>HalfOpen</code>-пробы по <code>CancellationToken</code> вешает CB навсегда до рестарта пода! У Whisper глобальный <code>asyncio.Lock</code> + <code>subprocess.run</code> → <code>503 worker_busy</code> со 2-го запроса.</td>
+              </tr>
+              <tr>
+                <td><strong>Рост RPS &times;10</strong></td>
+                <td>Срабатывают Rate Limiter (<code>600 req/min/IP</code> = 10 RPS) и Bulkhead-семафоры (<code>Catalog:256</code>, <code>Checkout:64</code>).</td>
+                <td><code>k6-summary-9.json</code>: <strong>97.85% отказов</strong>, max <strong>68.5s</strong>. После устранения N+1 в Catalog и PG Outbox следующими узкими местами остаются: отсутствие снапшотов ES, <code>prefetch=1</code> RabbitMQ, per-message Kafka <code>Commit()</code> и единый <code>lock</code> в <code>BffRetryBudget</code>.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Что бы я улучшил (честный план по техдолгу P0–P3)</h3>
+        <div class="grid-2">
+          <div class="card">
+            <span class="pill pill-red">P0 · Надёжность и контракты</span>
+            <h3>1. Починить <code>HalfOpen</code> deadlock CB, Single-Flight CT и wiring</h3>
+            <p>
+              Добавить <code>try/finally</code> сброс <code>halfOpenProbeInFlight</code> + монотонный <code>TimeProvider.GetTimestamp()</code>;
+              отвязать <code>Lazy&lt;Task&gt;</code> в Single-Flight через <code>.WaitAsync(callerToken)</code>;
+              дорегистрировать <code>OrderSagaDbContext</code>/MassTransit в <code>Order.Host.Api</code>, починить <code>Identity__BaseAddress</code> в Compose и перевести <code>CatalogReadModelWorker</code> на Kafka-бридж.
+            </p>
+          </div>
+          <div class="card">
+            <span class="pill pill-green">P1 · Выполнено в коде (готовый кейс!)</span>
+            <h3>2. Унифицировать <code>ILeasedOutbox</code> и убрать N+1 в котировках</h3>
+            <p>
+              <strong>Уже исправлено:</strong> <code>PostgresOutboxFactory</code> переведён на <code>ILeasedOutbox</code> (<code>jsonb_to_recordset</code>) во всех PG-воркерах, а <code>CatalogQuoteGrpcService.GetCheckoutQuotesBatch</code> переписан на 1 транзакцию и 2 батч-запроса (491/491 тестов, 0 warnings).
+              <strong>Осталось в P1:</strong> в <code>CheckoutCommandHandler.HandleStrictV2Async</code> перенести проверку idempotency <em>после</em> <code>GetLockedForUserAsync</code>.
+            </p>
+          </div>
+          <div class="card">
+            <span class="pill pill-blue">P2 · Масштабирование ES и воркеров</span>
+            <h3>3. Снапшоты Event Store, батч-коммиты Kafka и пул Whisper</h3>
+            <p>
+              Добавить снапшоты каждые 50–100 событий в <code>SqlServerEventStore</code>/<code>PostgresEventStore</code> (убрать O(N) replay);
+              поднять <code>prefetch</code> в RabbitMQ (16–32) и перейти на батчевый commit offset в Kafka; в <code>Support.Whisper</code> держать прогретую модель в памяти воркера.
+            </p>
+          </div>
+          <div class="card">
+            <span class="pill pill-purple">P3 · Production Readiness &amp; CI</span>
+            <h3>4. Реальный CI-гейт интеграции и k6 с write-сценариями</h3>
+            <p>
+              Убрать исключение <code>FullyQualifiedName!~IntegrationTests</code> из <code>Jenkinsfile</code>, добавить Testcontainers для Kafka/MongoDB/OpenSearch/MinIO,
+              вынести Rate Limiter в Redis (Sliding Window) и прогнать k6 с пулом IP и реальными JWT для <code>cart_write</code> и <code>checkout</code>.
+            </p>
+          </div>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>Как отделить вывод из кода от выводов из прогона</h3>
+          <p>Репозиторий показывает зарегистрированные зависимости, границы вызовов и настройки по умолчанию. Он позволяет доказать, что в определённой ветке есть проверка владельца или транзакция. Этого недостаточно для оценки задержки в продакшене. Для результата замерьте вход, данные, среду и интервал, через который путь считается завершённым. В аудите стоит подписывать, откуда известен факт: из исходника, теста, отчёта стенда или отчёта компании.</p>
+          <p>Для приоритизации запишите сценарий отказа с наблюдаемой ценой. Повтор платёжной операции опаснее дополнительного SQL-запроса, пока последний не превращается в причину массового отказа checkout. Оценка включает частоту попадания в ветку и степень воздействия. Затем подберите наименьшую воспроизводимую проверку. Для идемпотентности это две доставки одного ключа с остановкой между фиксацией и подтверждением. Для N+1 — сопоставление числа обращений при одном и том же наборе.</p>
+          <p>Закрывайте замечание только наблюдаемой проверкой. Результат «тест зелёный» полезно сопровождать тем инвариантом, который проверялся. Старый отчёт можно использовать как гипотезу, если профиль нагрузки и версия совпадают. Во всех остальных случаях он остаётся историческим срезом. Это позволяет пользоваться примерами аудита даже после развития проекта.</p>
+        </div>
+
+        <!-- ==================== 6. Q&A (1 CARD: tc-10) ==================== -->
+        <h2 id="qa-ops">6. Q&amp;A для тренировки по Теме 6 (1 карточка)</h2>
+        <div class="qa-stats-bar"><div id="qaStatsText">Загрузка...</div></div>
+
+        <details class="qa-card" data-qa-id="tc-10" data-cat="arch" data-lvl="staff">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-blue">Bulkhead &amp; Architecture</span><span class="pill pill-amber">Staff</span></div>
+              <div class="qa-q-title">1. Зачем в ProductsFlow разделять сервисы на 4–6 отдельных хостов (API, OutboxWorker, ReadModelWorker, Migrator) и какие реальные баги породила эта декомпозиция?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями (Суть → Механика → Ограничения)</span>
+              <p><strong>Суть:</strong> Bulkhead-изоляция по процессам защищает синхронный HTTP/gRPC API от голодания CPU/ThreadPool/GC из-за тяжёлых фоновых воркеров и позволяет независимо масштабировать чтение, запись и обработку очередей.</p>
+              <p><strong>Механика:</strong> У <code>API</code>-хостов включён <code>Server GC</code> и строгий HPA по RPS/латентности; у <code>Migrator</code> — Workstation GC и запуск как K8s PreSync Job; у <code>OutboxWorker</code>/<code>SagaWorker</code>/<code>VoiceWorker</code> — независимые пулы подключений к БД и брокерам, падение Whisper или OpenSearch не роняет приём HTTP-трафика.</p>
+              <p><strong>Ограничения (реальная цена из аудита):</strong> Взрывной рост сложности DI-композиции и конфигурации! В ProductsFlow это привело к трём конкретным дефектам: (1) в <code>Order.Host.Api</code> забыли зарегистрировать <code>OrderSagaDbContext</code>/MassTransit нужные для <code>MassTransitCheckoutTransactionFactory</code>; (2) в <code>Support</code> после распила на <code>Host.TicketWorker</code>/<code>VoiceWorker</code> отвалился консьюмер GDPR <code>user.deleted.v1</code> и повис MassTransit outbox из <code>Host.Api</code>; (3) в <code>docker-compose</code> разъехались URL (<code>https://identity-api:8443</code> вместо <code>http://:8080</code>). Без E2E smoke-тестов реальной многохостовой сборки такие разрывы не ловятся юнит-тестами.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Реальный код в ProductsFlow</span>
+              <code>Order/Host.Api/Inject.cs:74</code>, <code>Support/Host.Api/Program.cs:17-21</code>, <code>Support/Infrastructure/SupportInfrastructure.cs:144,220</code>, <code>docker-compose.services.yml:183,342,588</code>.
+            </div>
+            <div class="qa-box-trap">
+              <span class="qa-label qa-label-trap">Follow-up L2 от ИИ: «Когда бы ты НЕ стал дробить один сервис на 5 хостов?»</span>
+              На ранней стадии продукта или в небольшой команде (2–5 инженеров), где нет жёсткой нагрузки &gt;1–2k RPS и нет зрелого CI/CD с автоматическими contract/E2E-тестами на сборку хостов. Модульный монолит или 1 API + 1 общий Worker дешевле в поддержке на порядок, а выносить отдельный хост стоит только когда профилировщик доказал contention (например, тяжёлая CPU-транскрипция Whisper или массовая переиндексация OpenSearch).
+            </div>
+            <div class="qa-box-red">
+              <span class="qa-label qa-label-red">Red Flag</span>
+              Хвалить 20+ микросервисных хостов как «идеальный best practice для любого проекта» без признания операционной цены и рисков рассогласования DI/конфигов.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <div class="callout tip">
+          <strong>Углублённые главы:</strong>
+          <a href="testing-practice.html">Глава 30 (Тестирование)</a> ·
+          <a href="cicd-k8s-gitops.html">Глава 29 (K8s/CI/CD)</a> ·
+          <a href="algorithms-backend-csharp.html">Глава 36 (Алгоритмы)</a> ·
+          <a href="interview-livecoding.html">Глава 34 (Code Review &amp; Инциденты)</a>.
+        </div>
+
+        <div class="chapter-footer"></div>
+      </div>
+    </main>
+  </div>
+  <script src="assets/app.js"></script>
+</body>
+</html>

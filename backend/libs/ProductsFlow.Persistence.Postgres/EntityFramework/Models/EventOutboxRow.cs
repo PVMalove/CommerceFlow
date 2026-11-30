@@ -94,4 +94,13 @@ internal sealed class EventOutboxRow
         get;
         set;
     }
+
+    /// <summary>
+    /// Идентификатор активной аренды пакета публикации либо null.
+    /// </summary>
+    public Guid? LeaseId
+    {
+        get;
+        set;
+    }
 }

@@ -1,0 +1,851 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Тема 5: Redis, Resilience, Сети/gRPC, Security и k6 — TechCertify.pro</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="tc-resilience-security">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">TC-5 · Redis, Resilience, Security</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Трек TechCertify.pro · Тема 5 из 6 · Кэш, Отказоустойчивость, Сети и Zero-Trust</div>
+          <h1>Redis, Resilience, gRPC/ASP.NET Core, Security и k6-инциденты</h1>
+          <p class="hero-lead">
+            Всё о периметре и защите под нагрузкой: однопоточный <strong>Redis 8.2</strong> (Eviction, RDB/AOF, Stampede и Single-Flight),
+            <strong>Circuit Breaker + Retry Budget 5% + Bulkhead</strong>, <strong>gRPC HTTP/2 в Kubernetes (L4 vs L7)</strong>,
+            <strong>Middleware vs 5 MVC Filters</strong>, <strong>Zero-Trust BFF (OIDC PKCE + AES-GCM + RFC 8693 Token Exchange)</strong>,
+            <code>Identity LISTEN/NOTIFY</code> и разбор нагрузочного инцидента <code>k6-summary-9.json</code> (97.85% отказов, 68.5s).
+          </p>
+          <div class="hero-actions">
+            <a class="btn" href="techcertify-interview.html#topics-grid">Все темы теории</a>
+            <a class="btn" href="tc-messaging-sagas.html">← Тема 4: Outbox, Kafka, Saga</a>
+            <a class="btn btn-primary" href="tc-ops-testing-project.html">Тема 6: Тесты, K8s, Big-O, Аудит →</a>
+            <a class="btn" href="techcertify-interview.html">Хаб TechCertify.pro</a>
+          </div>
+          <div class="toc">
+            <a href="#redis-cache">1. Redis 8.2, Кэш и Single-Flight</a>
+            <a href="#resilience">2. Resilience: Retry Storm, CB, Bulkhead</a>
+            <a href="#net-aspnet">3. gRPC, REST, Middleware vs Фильтры, L4/L7</a>
+            <a href="#security-bff">4. Zero-Trust BFF, OIDC/PKCE, Token Exchange</a>
+            <a href="#observability-k6">5. Observability, Формулы и k6-инцидент</a>
+            <a href="#qa-resilience">6. Q&amp;A по теме (8 карточек)</a>
+          </div>
+        </section>
+
+        <!-- ==================== 1. REDIS & CACHE ==================== -->
+        <h2 id="redis-cache">1. Redis 8.2, Политики Eviction, Cache Stampede и Single-Flight</h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 201" role="img" aria-labelledby="tc-svg-redis-cache-title" aria-describedby="tc-svg-redis-cache-desc">
+            <title id="tc-svg-redis-cache-title">Истечение горячего ключа</title>
+            <desc id="tc-svg-redis-cache-desc">Одновременный промах. Первая ветка: Без координации → Много чтений БД. Вторая ветка: Захват lease → Обновляет один владелец.</desc>
+            <defs>
+              <marker id="tc-svg-redis-cache-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-redis-cache-arrow)">
+              <path d="M218 53v12H108V79"/>
+              <path d="M218 53v12H328V79"/>
+              <path d="M108 128v16"/>
+              <path d="M328 128v16"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="108" y="5" width="220" height="48" rx="8"/>
+              <text><tspan x="218" y="34">Одновременный промах</tspan></text>
+              <rect class="svg-box" x="10" y="80" width="196" height="48" rx="8"/>
+              <text><tspan x="108" y="109">Без координации</tspan></text>
+              <rect class="svg-box-accent" x="10" y="145" width="196" height="48" rx="8"/>
+              <text><tspan x="108" y="174">Много чтений БД</tspan></text>
+              <rect class="svg-box" x="230" y="80" width="196" height="48" rx="8"/>
+              <text><tspan x="328" y="109">Захват lease</tspan></text>
+              <rect class="svg-box-accent" x="230" y="145" width="196" height="48" rx="8"/>
+              <text><tspan x="328" y="165">Обновляет один</tspan><tspan x="328" y="183">владелец</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Истечение горячего ключа.</strong> Ожидающие получают новый результат или допустимый старый снимок. Границу свежести цены при checkout задаёт домен.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="redis-cache-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>Подготовьте одну популярную карточку Catalog, прогрейте её и одновременно прочитайте сразу после истечения TTL.</p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Несколько запросов одновременно видят промах по одному ключу.</p>
+                <p><strong>Как проверить.</strong> Синхронизируйте начало запросов после TTL. Убедитесь, что все используют один ProductId и ранее прогретое значение.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Без координации</strong></p>
+            <ol class="tc-svg-steps" start="2">
+              <li>
+                <p>Без координации каждому запросу нужна свежая карточка.</p>
+                <p><strong>Как проверить.</strong> На контрольной ветке посчитайте вызовы обновления по этому ключу, сохраняя тот же поток клиентов.</p>
+              </li>
+              <li>
+                <p>Одинаковые обновления создают всплеск чтений в PostgreSQL.</p>
+                <p><strong>Как проверить.</strong> Снимите число чтений БД и p95/p99 на узком интервале вокруг истечения, отдельно от фоновых запросов.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>С координацией обновления</strong></p>
+            <ol class="tc-svg-steps" start="2">
+              <li>
+                <p>На второй ветке один исполнитель получает право обновления.</p>
+                <p><strong>Как проверить.</strong> Зафиксируйте ID владельца. Если тестируете несколько экземпляров, проверяйте координацию между ними отдельно от single-flight внутри процесса.</p>
+              </li>
+              <li>
+                <p>Владелец заполняет ключ, остальные ждут или получают допустимую версию.</p>
+                <p><strong>Как проверить.</strong> Сравните число чтений, задержку и максимальный возраст карточки. Повторите опыт при остановке владельца и проверьте восстановление.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="storage-resilience.html#local-lab">Локальный эксперимент с Redis и PostgreSQL</a></p>
+          </div>
+        </details>
+
+        <div class="card">
+          <ul>
+            <li><strong>Однопоточный Event Loop:</strong> Redis выполняет команды последовательно в одном основном потоке → любая <code>O(N)</code>-команда вроде <code>KEYS *</code> замораживает весь инстанс для всех клиентов (в проде используй итеративный <code>SCAN</code>).</li>
+            <li><strong>Eviction (обязательно разделять инстансы!):</strong> для кэша ставят <code>allkeys-lru</code> / <code>allkeys-lfu</code>; для Web-сессий — строго <strong><code>noeviction</code></strong> (иначе при нехватке RAM Redis начнёт выкидывать активных пользователей).</li>
+            <li><strong>Persistence:</strong> <strong>RDB</strong> (снапшот через <code>fork()</code> + Copy-on-Write — риск удвоения RAM при активной записи) vs <strong>AOF</strong> (<code>appendfsync everysec</code> — потеря до 1 секунды данных при краше).</li>
+            <li><strong><code>StackExchange.Redis</code>:</strong> <code>ConnectionMultiplexer</code> обязан быть <strong>Singleton</strong> (мультиплексирует команды поверх одного/нескольких постоянных TCP) + <code>AbortOnConnectFail = false</code>, чтобы падение Redis не роняло старт пода и не ломало iOS/fail-open контур.</li>
+            <li><strong>Аномалии кэша:</strong>
+              <ul>
+                <li><strong>Cache Stampede (Thundering Herd):</strong> протух горячий ключ → сотни запросов одновременно пробивают БД → лечится <strong>Single-Flight</strong> + <strong>distributed lease</strong> (как в <code>Catalog</code> через Redis fencing token) + <strong>TTL jitter</strong> (&plusmn;20%) + stale-while-revalidate.</li>
+                <li><strong>Cache Penetration:</strong> запросы несуществующих ID → всегда cache miss → лечится <strong>negative caching</strong> (кэш <code>null</code> на короткий TTL) или <strong>Bloom Filter</strong>.</li>
+              </ul>
+            </li>
+            <li><strong>Изоляция каналов в <code>Storefront BFF</code> при отказе Redis:</strong>
+              Web-сессии (AES-256-GCM) → <strong>fail-closed (503)</strong>;
+              публичная витрина (<code>RedisBffPublicCache</code>) → <strong>fail-open</strong> напрямую в gRPC + Single-Flight;
+              iOS Bearer JWT → <strong>zero-Redis</strong> (<code>/health/ready</code> возвращает 200 <code>degraded</code>).</li>
+          </ul>
+          <div class="code-block" style="margin-bottom:0;">
+            <div class="code-header"><span>csharp — Правильный Single-Flight: отвязываем общий Task от CancellationToken первого клиента</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>// ПРОБЛЕМА: если передать callerCt прямо в Lazy&lt;Task&gt;, отмена 1-го клиента уронит ВСЕ 49 ожидающих!
+// ФИКС: общий запрос живёт со своим upstream-таймаутом, а каждый клиент ждёт через WaitAsync(callerCt):
+private readonly ConcurrentDictionary&lt;string, Lazy&lt;Task&lt;ProductDto&gt;&gt;&gt; _inFlight = new();
+
+public async Task&lt;ProductDto&gt; GetOrLoadAsync(string key, Func&lt;CancellationToken, Task&lt;ProductDto&gt;&gt; loader, CancellationToken callerCt)
+{
+    var lazy = _inFlight.GetOrAdd(key, _ =&gt; new Lazy&lt;Task&lt;ProductDto&gt;&gt;(() =&gt; ExecuteSharedAsync(key, loader)));
+    return await lazy.Value.WaitAsync(callerCt); // отмена callerCt отпустит ТОЛЬКО этого клиента!
+}
+
+private async Task&lt;ProductDto&gt; ExecuteSharedAsync(string key, Func&lt;CancellationToken, Task&lt;ProductDto&gt;&gt; loader)
+{
+    using var upstreamCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+    try { return await loader(upstreamCts.Token); }
+    finally { _inFlight.TryRemove(key, out _); }
+}</code></pre>
+          </div>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>Горячий ключ и обновление с ограниченной свежестью</h3>
+          <p>Если популярная карточка исчезает из кэша, одновременные чтения начинают обращаться в PostgreSQL за тем же товаром. Такой всплеск возникает даже при одном истёкшем ключе. Разброс TTL полезен, когда много разных ключей заполнялось в один момент. Для одного горячего ключа нужен общий механизм обновления. Single-flight в приложении объединяет запросы до границы процесса. В нескольких экземплярах такой пересчёт могут начать несколько владельцев, если координация не учитывает распределённую границу.</p>
+          <p>Выберите модель ожидания. Для описания товара иногда допустима предыдущая версия с верхним пределом возраста. Обновление в фоне сохраняет доступность и уменьшает число одинаковых чтений базы. Для итоговой цены и резерва требуется отдельное подтверждение домена. Сохранённый промах тоже имеет смысл ограничивать. Транспортную ошибку базы нельзя превращать в длительную отметку «товар отсутствует».</p>
+          <p>Если право обновления выдаётся на срок, старый владелец может завершиться позже нового. Проверяйте, что устаревший результат не заменит свежую версию. Ожидающие должны иметь понятный дедлайн и знать, можно ли им использовать сохранённый результат. Отмена одного HTTP-запроса не обязана останавливать пересчёт, если другие пользователи ещё ждут ту же работу. Но общая операция всё равно требует своего предела времени и освобождения ресурсов.</p>
+          <p>В стенде Catalog прогрейте ключ и после одного момента истечения создайте одинаковый поток клиентов. Сравните запросы к PostgreSQL, p99, количество инициаторов пересчёта и возраст возвращённой карточки. Повторите опыт с падением обновляющего экземпляра. Улучшение p99 приемлемо только вместе с соблюдением согласованной свежести и корректной ценой при покупке.</p>
+          <p class="muted"><a href="redis-deep-dive.html#company-case">Кейс Facebook и эксперимент с горячим ключом</a></p>
+        </div>
+
+        <!-- ==================== 2. RESILIENCE ==================== -->
+        <h2 id="resilience">2. Resilience: Retry Storm, Retry Budget 5%, Circuit Breaker и Bulkhead</h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 161" role="img" aria-labelledby="tc-svg-resilience-title" aria-describedby="tc-svg-resilience-desc">
+            <title id="tc-svg-resilience-title">Как вложенные повторы усиливают запрос</title>
+            <desc id="tc-svg-resilience-desc">Верхний ряд: 3 попытки на шлюзе → 3 попытки в сервисе → До 9 вызовов. Нижний ряд: Один слой повторяет → Проверяет дедлайн → Ограниченный повтор.</desc>
+            <defs>
+              <marker id="tc-svg-resilience-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-resilience-arrow)">
+              <path d="M135 39.5h17"/>
+              <path d="M283 39.5h17"/>
+              <path d="M135 118.5h17"/>
+              <path d="M283 118.5h17"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="5" y="6" width="130" height="67" rx="8"/>
+              <text><tspan x="70" y="35.5">3 попытки на</tspan><tspan x="70" y="53.5">шлюзе</tspan></text>
+              <rect class="svg-box" x="153" y="6" width="130" height="67" rx="8"/>
+              <text><tspan x="218" y="35.5">3 попытки в</tspan><tspan x="218" y="53.5">сервисе</tspan></text>
+              <rect class="svg-box-accent" x="301" y="6" width="130" height="67" rx="8"/>
+              <text><tspan x="366" y="44.5">До 9 вызовов</tspan></text>
+              <rect class="svg-box" x="5" y="85" width="130" height="67" rx="8"/>
+              <text><tspan x="70" y="114.5">Один слой</tspan><tspan x="70" y="132.5">повторяет</tspan></text>
+              <rect class="svg-box" x="153" y="85" width="130" height="67" rx="8"/>
+              <text><tspan x="218" y="114.5">Проверяет</tspan><tspan x="218" y="132.5">дедлайн</tspan></text>
+              <rect class="svg-box-accent" x="301" y="85" width="130" height="67" rx="8"/>
+              <text><tspan x="366" y="114.5">Ограниченный</tspan><tspan x="366" y="132.5">повтор</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Как вложенные повторы усиливают запрос.</strong> Девять вызовов — верхняя граница из двух вложенных слоёв по три попытки, включая исходные. Задавайте бюджет для всего пути.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="resilience-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>В учебном checkout замедлите зависимость Catalog. Сравните вложенные повторы и один слой с общим бюджетом.</p>
+            <p class="tc-svg-branch"><strong>Повторы на двух уровнях</strong></p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Шлюз допускает до трёх попыток одного пользовательского запроса.</p>
+                <p><strong>Как проверить.</strong> Соберите попытки по одному входному ID. Считайте исходную попытку вместе с ретраями.</p>
+              </li>
+              <li>
+                <p>Внутренний сервис также допускает до трёх вызовов зависимости за одну попытку шлюза.</p>
+                <p><strong>Как проверить.</strong> На стенде с управляемыми отказами посчитайте внутренние вызовы на каждый вход шлюза.</p>
+              </li>
+              <li>
+                <p>Для двух вложенных слоёв теоретическая верхняя граница равна девяти вызовам.</p>
+                <p><strong>Как проверить.</strong> Сравните фактическое число с пределом. Дедлайн, успешный ответ и ограничения могут закончить цепочку раньше.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Один слой повторов</strong></p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Во второй модели автоматический повтор выполняет только один выбранный слой.</p>
+                <p><strong>Как проверить.</strong> По трассам проверьте, что остальные участники передают ошибку или результат без собственного повтора.</p>
+              </li>
+              <li>
+                <p>Слой проверяет остаток дедлайна и допустимость следующей попытки.</p>
+                <p><strong>Как проверить.</strong> Замедлите зависимость до почти исчерпанного срока. Проверьте, что новая попытка больше не запускается.</p>
+              </li>
+              <li>
+                <p>Ограниченный повтор снижает число обращений при тех же входных запросах.</p>
+                <p><strong>Как проверить.</strong> Сравните вызовы на исходный checkout, долю завершённых заказов и время восстановления. Для записи дополнительно сверяйте ключ идемпотентности.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="highload-p0-p4.html#guided-practice">Учебная модель усиления нагрузки</a></p>
+          </div>
+        </details>
+
+        <div class="card">
+          <ul>
+            <li><strong>Retry Storm (лавина повторов):</strong> слепые ретраи при деградации апстрима умножают нагрузку в 3–4&times; и не дают сервису подняться. Правило: ретраить <strong>только идемпотентные чтения</strong> (мутации <code>POST</code> без гарантированного <code>Idempotency-Key</code> на BFF никогда не авто-ретраим!).</li>
+            <li><strong>4 слоя защиты вместе:</strong>
+              <ol>
+                <li><strong>Exponential Backoff + Full Jitter:</strong> случайная пауза <code>[0, min(cap, base &times; 2^attempt)]</code> размазывает синхронные волны повторов.</li>
+                <li><strong>Retry Budget (5% в <code>BffRetryBudget</code>):</strong> глобальный лимит доли повторов (&le; 5% от базовых запросов за скользящие 10с) — когда апстрим реально лёг, ретраи автоматически схлопываются. <em>(На 10k RPS важно заменить <code>Queue&lt;long&gt;</code> под одним <code>lock</code> на фиксированный кольцевой буфер бакетов с <code>Interlocked</code>!)</em></li>
+                <li><strong>Circuit Breaker (<code>Closed → Open → HalfOpen</code>):</strong> fail-fast при серии ошибок (5 сбоев → Open 15s → 1 проба в HalfOpen). <strong>Реальный баг из аудита <code>ProductsFlowCircuitBreaker</code>:</strong> отмена единственной <code>HalfOpen</code>-пробы по <code>CancellationToken</code> клиента без <code>finally { ReleaseProbe(); }</code> вешает CB навсегда до рестарта; а <code>GetUtcNow()</code> уязвим к скачку NTP — нужен монотонный <code>TimeProvider.GetTimestamp()</code>!</li>
+                <li><strong>Bulkhead (<code>BffConcurrencyLimiter</code>):</strong> изолированные лимиты параллелизма по группам маршрутов (<code>Catalog:256</code>, <code>Customer:128</code>, <code>Checkout:64</code>) через неблокирующий <code>SemaphoreSlim.Wait(0)</code> → мгновенный <code>503</code> вместо зависания очередей.</li>
+              </ol>
+            </li>
+          </ul>
+          <div class="code-block" style="margin-bottom:0;">
+            <div class="code-header"><span>csharp — Безопасная HalfOpen-проба Circuit Breaker с finally + монотонные тики TimeProvider</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>// Защита от Permanent HalfOpen Deadlock при OperationCanceledException:
+if (!circuitBreaker.TryAcquire(out var isHalfOpenProbe))
+    return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+var outcomeRecorded = false;
+try
+{
+    var response = await nextAsync(callerCt);
+    circuitBreaker.RecordSuccess();
+    outcomeRecorded = true;
+    return response;
+}
+catch (OperationCanceledException) when (callerCt.IsCancellationRequested)
+{
+    throw; // отмена клиента НЕ считается сбоем апстрима!
+}
+catch
+{
+    circuitBreaker.RecordFailure();
+    outcomeRecorded = true;
+    throw;
+}
+finally
+{
+    // КРИТИЧНО: освободить слот HalfOpen-пробы при отмене/незафиксированном исходе!
+    if (isHalfOpenProbe &amp;&amp; !outcomeRecorded)
+        circuitBreaker.ReleaseHalfOpenProbe();
+}</code></pre>
+          </div>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>Повторы, ёмкость и изоляция критичного пути</h3>
+          <p>Повтор скрывает короткую временную ошибку, если у следующей попытки есть шанс завершиться и она укладывается в оставшийся дедлайн. При насыщенной зависимости он способен ухудшить ситуацию. Три вложенных слоя, которые делают по три попытки, могут породить до двадцати семи нижележащих вызовов. Договоритесь, какой слой знает больше остальных о причине отказа, остатке времени и безопасности эффекта. Для команды изменения состояния привязка к одному бизнес-ключу обязательна там, где разрешён повтор.</p>
+          <p>Circuit breaker останавливает часть обращений к зависимости после наблюдаемого сбоя. При проверке восстановления нужно ограничить пробные вызовы и ясно определить успешное состояние. Раздельные лимиты для маршрутов уменьшают вероятность, что необязательная работа заняла ресурсы покупки. Замедление рекомендаций удобно пережить ответом без рекомендательного блока. Ошибка обязательного резерва требует явного исхода или устойчивого статуса ожидания.</p>
+          <p>Пулы ограничивают ёмкость одновременно выполняемой работы. Если один запрос держит соединение дольше, одинаковое число новых запросов даёт разные требования к пулам. Полезно измерять вход, число операций в полёте и время ожидания слота. Большая очередь иногда лишь откладывает отказ до момента, когда клиент всё равно истратил бюджет. Укажите форму контролируемого отказа и защитите уже принятые команды.</p>
+          <p>Сравнение ProductsFlow проводите на двух одинаковых профилях трафика, меняя одно правило повторов или изоляции. Наблюдайте отношение downstream вызовов к исходным операциям, число успешных заказов и время восстановления. Низкая доля ошибок одного сервиса не считается победой, если запросы продолжают копиться у следующего участника. Для готовности важны исходы всего пути и устойчивое дренирование.</p>
+        </div>
+
+        <!-- ==================== 3. NETWORKING, GRPC, ASP.NET CORE, L4/L7 ==================== -->
+        <h2 id="net-aspnet">3. Сети, gRPC (HTTP/2), REST API, Middleware vs Фильтры и L4 vs L7</h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 261" role="img" aria-labelledby="tc-svg-net-aspnet-title" aria-describedby="tc-svg-net-aspnet-desc">
+            <title id="tc-svg-net-aspnet-title">Дедлайн checkout по пути запроса</title>
+            <desc id="tc-svg-net-aspnet-desc">Клиент задаёт срок → Шлюз тратит часть бюджета → Order передаёт остаток в gRPC → Inventory останавливает ожидание по сроку</desc>
+            <defs>
+              <marker id="tc-svg-net-aspnet-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-net-aspnet-arrow)">
+              <path d="M218 57v13"/>
+              <path d="M218 121v13"/>
+              <path d="M218 185v13"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="34" y="7" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="37">Клиент задаёт срок</tspan></text>
+              <rect class="svg-box" x="34" y="71" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="101">Шлюз тратит часть бюджета</tspan></text>
+              <rect class="svg-box" x="34" y="135" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="165">Order передаёт остаток в gRPC</tspan></text>
+              <rect class="svg-box-accent" x="34" y="199" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="229">Inventory останавливает ожидание по сроку</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Дедлайн checkout по пути запроса.</strong> Сбой ожидания и результат уже подтверждённой записи проверяются отдельно. Источник истины — сохранённое состояние заказа и резерва.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="net-aspnet-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>На контролируемом checkout проследите бюджет от клиента до вызова Inventory через Order. Сначала проверьте, что в выбранной конфигурации границы действительно участвуют в одном запросе.</p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Клиент или входной маршрут назначает общий срок checkout.</p>
+                <p><strong>Как проверить.</strong> Зафиксируйте исходный дедлайн вместе с ID запроса. Проводите два опыта с разными бюджетами.</p>
+              </li>
+              <li>
+                <p>Шлюз расходует часть времени до передачи работы Order.</p>
+                <p><strong>Как проверить.</strong> Сопоставьте входные spans и остаток времени после шлюза. Остаток должен уменьшиться на фактические задержки.</p>
+              </li>
+              <li>
+                <p>Order передаёт оставшийся бюджет в сетевой вызов Inventory.</p>
+                <p><strong>Как проверить.</strong> В тестовом клиенте проверьте время истечения вызова. Оно не должно превышать исходный дедлайн.</p>
+              </li>
+              <li>
+                <p>Inventory прекращает ожидание операции, если она поддерживает отмену.</p>
+                <p><strong>Как проверить.</strong> Удержите тестовую зависимость до срока и подтвердите распространение отмены. Если эффект уже зафиксирован, сверяйте запись и повтор, а не только сетевой статус.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="networking-protocols-grpc.html#guided-practice">Практика переноса дедлайна gRPC</a></p>
+          </div>
+        </details>
+
+
+        <details class="reveal-box" open id="grpc-http-rest">
+          <summary><span class="pill pill-green">Must</span> 3.1. TCP/TLS 1.3, gRPC HTTP/2 в Kubernetes, REST (ETag, ProblemDetails, CORS) и Real-time</summary>
+          <div class="reveal-body">
+            <ul>
+              <li><strong>TCP &amp; TLS 1.3:</strong> TCP 3-way handshake (<code>SYN → SYN-ACK → ACK</code> = 1 RTT) + TLS 1.3 (1 RTT, на 1 RTT быстрее TLS 1.2; 0-RTT опасен replay-атаками на неидемпотентные POST). Закрытые сокеты висят в <code>TIME_WAIT</code> (~60с) → HTTP Keep-Alive и <code>IHttpClientFactory</code> критичны.</li>
+              <li><strong>gRPC (HTTP/2) vs REST (HTTP/1.1):</strong> бинарный Protobuf (эволюция через номера полей и <code>reserved</code>), мультиплексирование потоков в 1 TCP-соединении, сжатие заголовков HPACK, нативные Deadlines.
+                <strong>Подвох в Kubernetes:</strong> стандартный <code>Service ClusterIP</code> балансирует на <strong>L4 (TCP)</strong> — долгоживущий HTTP/2 канал клиента навсегда прилипает к одному поду даже после масштабирования HPA! Лечится <strong>L7-балансировкой</strong> (Envoy / Linkerd / Istio) или client-side load balancing через <code>Headless Service</code> (DNS).
+                <strong>Подвох HTTP/2:</strong> HTTP HOL blocking устранён, но <strong>TCP-level HOL blocking остаётся</strong> (потеря 1 TCP-пакета тормозит все потоки в соединении — полностью решает только HTTP/3 поверх QUIC/UDP).</li>
+              <li><strong>REST API &amp; HTTP-коды:</strong>
+                <code>400</code> синтаксис · <code>401</code> нет auth · <code>403</code> нет прав/CSRF · <code>409</code> конфликт версий/идемпотентности · <code>412</code> Precondition Failed · <code>422</code> валидация · <code>429</code> rate limit · <code>502</code> bad upstream · <code>503</code> CB open/bulkhead/Redis down · <code>504</code> deadline.
+                <strong>Оптимистичная конкурентность в HTTP:</strong> <code>ETag: "v5"</code> + <code>If-None-Match</code> (<code>304 Not Modified</code> на чтение) / <code>If-Match</code> (<code>412 Precondition Failed</code> на запись).
+                <strong>Ошибки:</strong> стандарт <strong>RFC 9457 <code>ProblemDetails</code></strong> (<code>type</code>, <code>title</code>, <code>status</code>, <code>detail</code>, <code>traceId</code>) без утечки stack trace.
+                <strong>CORS:</strong> защита браузера (не firewall!); для не-простых запросов браузер шлёт preflight <code>OPTIONS</code>; при <code>Allow-Credentials: true</code> запрещён <code>Allow-Origin: *</code>.</li>
+              <li><strong>Real-time выбор:</strong>
+                <strong>WebSockets</strong> — full-duplex поверх 1 TCP (доска операторов <code>Support /ws</code> через Redis Pub/Sub);
+                <strong>SSE (Server-Sent Events)</strong> — односторонний поток сервер → клиент по HTTP со встроенным auto-reconnect;
+                <strong>Long Polling</strong> — запасной вариант;
+                <strong>Webhooks</strong> — сервер → сервер по HTTP POST (проверка подписи HMAC, очередь приёма, идемпотентность — как Telegram Webhook в <code>Support</code>).</li>
+            </ul>
+          </div>
+        </details>
+
+        <details class="reveal-box" open id="middleware-filters-lb">
+          <summary><span class="pill pill-green">Must</span> 3.2. ASP.NET Core 10: Middleware (Use vs Run) vs 5 MVC Фильтров, Kestrel vs HTTP.sys и L4/L7 Load Balancer</summary>
+          <div class="reveal-body">
+            <ul>
+              <li><strong>Middleware («матрёшка» на уровне всего HTTP-запроса):</strong> <code>app.Use(async (ctx, next) =&gt; ...)</code> вызывает следующий шаг; <code>app.Run(async ctx =&gt; ...)</code> — терминальный (short-circuit). <strong>Ловушка:</strong> Middleware создаётся как <strong>Singleton</strong> — Scoped-зависимости передавай в <code>InvokeAsync(HttpContext, IMyScoped)</code> или реализуй <code>IMiddleware</code>!</li>
+              <li><strong>Порядок 5 типов фильтров MVC (внутри MVC-роута):</strong>
+                <code>1. Authorization</code> (401/403 до всего) → <code>2. Resource</code> (до/после Model Binding, удобно для кэша) → <code>3. Action</code> (вокруг контроллера) → <code>4. Exception</code> (исключения action) → <code>5. Result</code> (вокруг сериализации ответа).
+                <em>В Minimal API (как в ProductsFlow) вместо MVC-фильтров работают <code>IEndpointFilter</code> и Middleware!</em></li>
+              <li><strong>Kestrel vs HTTP.sys:</strong> Kestrel — кроссплатформенный, быстрый user-mode сервер (Linux/Docker/K8s); HTTP.sys — только Windows kernel-mode (port sharing + kernel Windows Auth).</li>
+              <li><strong>Load Balancer (L4 vs L7) и алгоритмы:</strong>
+                <strong>L4 (TCP/UDP — kube-proxy, NLB):</strong> максимальная скорость, не расшифровывает TLS, но <em>sticky на TCP</em> (ломает gRPC HTTP/2).
+                <strong>L7 (HTTP/gRPC — NGINX Ingress, Envoy, ALB):</strong> видит URL/headers/cookies, TLS termination, rate limiting и балансировка отдельных HTTP/2-потоков.
+                <strong>Алгоритмы:</strong> <code>Round Robin</code>, <code>Weighted RR</code>, <code>Least Connections</code> (лучше при разной длительности запросов), <code>Consistent Hashing</code> (держит локальный кэш пода тёплым), <code>Sticky Sessions</code> (антипаттерн для stateless API).</li>
+            </ul>
+            <div class="code-block" style="margin-bottom:0;">
+              <div class="code-header"><span>csharp — Правильный Middleware со Scoped-сервисом без Captive Dependency</span><button type="button" class="copy-btn">Копировать</button></div>
+              <pre><code>// Middleware — Singleton! Scoped-зависимость инжектится в InvokeAsync, а НЕ в конструктор:
+public sealed class RequestTimingMiddleware(RequestDelegate next, ILogger&lt;RequestTimingMiddleware&gt; logger)
+{
+    public async Task InvokeAsync(HttpContext context, ICurrentTenant scopedTenant)
+    {
+        var start = TimeProvider.System.GetTimestamp();
+        await next(context);
+        var elapsed = TimeProvider.System.GetElapsedTime(start);
+        logger.LogInformation("Tenant {Tenant} {Path} took {Ms}ms",
+            scopedTenant.Id, context.Request.Path, elapsed.TotalMilliseconds);
+    }
+}</code></pre>
+            </div>
+          </div>
+        </details>
+
+        <div class="tc-topic-theory">
+          <h3>Где провести границу между транспортом и действием</h3>
+          <p>Дедлайн клиента покрывает шлюз, приложение, сеть и зависимости. Каждый этап получает только оставшееся время. Иначе последовательные таймауты на каждом уровне могут превысить обещанный срок ответа. Для gRPC бюджет удобно передавать вниз по цепочке. При коротком дедлайне отделите время получения соединения и ожидание в очереди от полезной работы. Если проблема возникает только после выкладки, сравните холодный и тёплый сценарии.</p>
+          <p>Middleware оборачивает обработку на уровне HTTP-пайплайна. Сквозная корреляция, обработка исключений и маршрутизация уместны там, где должны действовать на несколько видов конечных точек. Фильтр привязан к точке, где уже известны параметры конкретного обработчика и особенности выбранного стека. Перед переносом проверьте порядок: кто имеет доступ к контексту, когда результат ещё можно изменить и что будет при коротком замыкании. Один и тот же обработчик ошибок на двух уровнях может задвоить логирование.</p>
+          <p>L4 направляет соединение по транспортным параметрам, L7 может применять правила на уровне запроса. При долгоживущем HTTP/2-соединении трафик может распределяться иначе, чем кажется по числу TCP-соединений, поскольку по одному соединению идёт несколько потоков. Измеряйте распределение запросов и перегруженные экземпляры. Проверяйте, что добавление балансировщика сохраняет дедлайн и ожидаемую семантику отмены.</p>
+          <p>В checkout задержите одну зависимость и сравните клиентский ответ со статусом заказа. Отдельно прервите соединение после commit. Если команда сохраняется, повтор должен найти прежнюю попытку. В отчёте свяжите трассу запроса и бизнес-идентификатор, чтобы увидеть оба измерения. Перевод ошибки в удобный клиентский формат не должен скрывать, на какой границе она возникла.</p>
+        </div>
+
+        <!-- ==================== 4. ZERO-TRUST SECURITY ==================== -->
+        <h2 id="security-bff">4. Zero-Trust Security: BFF, OIDC PKCE, RFC 8693 Token Exchange и Отзыв JWT</h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 261" role="img" aria-labelledby="tc-svg-security-bff-title" aria-describedby="tc-svg-security-bff-desc">
+            <title id="tc-svg-security-bff-title">Путь авторизации чтения заказа</title>
+            <desc id="tc-svg-security-bff-desc">Вход через Storefront → Проверка подписи и срока → Проверка аудитории и разрешения → Проверка владельца заказа</desc>
+            <defs>
+              <marker id="tc-svg-security-bff-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-security-bff-arrow)">
+              <path d="M218 57v13"/>
+              <path d="M218 121v13"/>
+              <path d="M218 185v13"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="34" y="7" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="37">Вход через Storefront</tspan></text>
+              <rect class="svg-box" x="34" y="71" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="101">Проверка подписи и срока</tspan></text>
+              <rect class="svg-box" x="34" y="135" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="165">Проверка аудитории и разрешения</tspan></text>
+              <rect class="svg-box-accent" x="34" y="199" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="229">Проверка владельца заказа</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Путь авторизации чтения заказа.</strong> Валидный токен покрывает только часть проверки. Доступ к конкретному заказу подтверждается на границе ресурса.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="security-bff-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>Используйте тестовые учётные записи A и B и заказ владельца A. Токены в отчёт и логи не включайте.</p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Запрос чтения заказа входит через Storefront и использует сессию или bearer-токен, в зависимости от клиента.</p>
+                <p><strong>Как проверить.</strong> Подтвердите тестовым запросом, какой входной поток запущен, и зафиксируйте только ID попытки.</p>
+              </li>
+              <li>
+                <p>Первая проверка убеждается, что токен можно принять по подписи и времени.</p>
+                <p><strong>Как проверить.</strong> Сравните валидный и истёкший тестовый токен. Проверка истечения должна завершиться до выдачи заказа.</p>
+              </li>
+              <li>
+                <p>Затем проверяются аудитория и нужные полномочия.</p>
+                <p><strong>Как проверить.</strong> Подайте тестовые токены с неправильной аудиторией и без разрешения. В обоих случаях данные заказа не должны возвращаться.</p>
+              </li>
+              <li>
+                <p>На границе ресурса проверяется право читать конкретный заказ.</p>
+                <p><strong>Как проверить.</strong> Сравните владельца A и пользователя B с валидными полномочиями. A получает заказ, B не получает приватные данные.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="storefront-auth.html#guided-practice">Учебная модель авторизации Storefront</a></p>
+          </div>
+        </details>
+
+        <div class="card">
+          <ul>
+            <li><strong>Почему Web SPA не хранит JWT в <code>localStorage</code>:</strong> любой XSS крадёт токен. Стандарт — <strong>BFF (<code>Storefront</code>)</strong> + <strong>OIDC Auth Code + PKCE (S256)</strong>: браузер получает только одноразовый <code>code</code>; токены хранятся на сервере в Redis (шифрование <strong>AES-256-GCM</strong>, TTL 12h), а браузеру выдаётся <code>__Host-pf_session</code> (<code>HttpOnly; Secure; SameSite</code>) + защита от CSRF (проверка <code>Origin</code> + <code>X-CSRF-Token</code>).</li>
+            <li><strong>iOS-канал:</strong> stateless Bearer JWT (<code>aud=productsflow-bff</code>, <code>azp=productsflow-ios</code>) без Redis.</li>
+            <li><strong>RFC 8693 Token Exchange V2:</strong> BFF не прокидывает широкий «супер-токен» во все микросервисы (иначе взлом одного сервиса откроет доступ ко всем) — он обменивает токен в Keycloak на узкий JWT с одной <code>aud</code> (<code>order-api</code>, <code>catalog-api</code>), кэшируя по <code>SHA-256</code>.</li>
+            <li><strong>Жёсткая проверка JWT (<code>JwksAccessTokenVerifier</code>):</strong> строго <code>RS256</code> (RSA &ge; 2048), запрет <code>alg: none</code> и подмены <code>RS256 → HS256</code>, <code>ClockSkew = Zero</code>, проверка одной <code>aud</code> и <code>azp</code>. При неизвестном <code>kid</code> — coalesced-обновление JWKS через <code>SemaphoreSlim(1,1)</code> + <code>UnknownKeyRefreshInterval</code> (защита от DDoS по случайным <code>kid</code>!).</li>
+            <li><strong>Мгновенный отзыв доступа при живом stateless JWT (<code>Identity</code>):</strong> двухфазный барьер деактивации — <code>User.Deactivate()</code> ставит <code>IsActive = false</code>, запускает отзыв сессий в <code>KeycloakWorker</code> <strong>и</strong> шлёт барьер в <code>Catalog</code> (обновляет <code>owner_read_model</code> и возвращает HMAC-подписанный <code>OwnerWriteBarrierCommitted</code>). Кэш профилей в <code>Identity</code> — in-process <code>ConcurrentDictionary</code> (до 10k, TTL 30s) + кросс-под инвалидация через PostgreSQL <code>LISTEN/NOTIFY</code> (помни: <strong>несовместим с PgBouncer transaction pooling!</strong>).</li>
+          </ul>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>Проверки полномочий по операциям</h3>
+          <p>Браузерный BFF может держать токены на сервере и связывать их с cookie. Браузер способен автоматически отправлять cookie, поэтому для изменения корзины и оформления нужна отдельная проверка происхождения действия. У мобильного клиента другая граница хранения и предъявления полномочий. Authorization Code с PKCE связывает обмен кода с начавшим вход клиентом. Оба способа требуют устойчивой политики жизненного цикла: выход, истечение и обновление должны приводить к объяснимому поведению.</p>
+          <p>Подпись токена доказывает его происхождение при корректной политике верификации. Доступ определяется также издателем, аудиторией, временем, разрешениями и принадлежностью ресурса. Пользователь с действительным токеном не получает право на чужой заказ лишь потому, что он может вызвать тот же endpoint. Проверяйте принадлежность до выдачи приватного результата. Для делегирования внутреннему сервису передавайте ровно тот контекст и полномочия, которые нужны операции.</p>
+          <p>Отзыв ранее выданных полномочий имеет задержку, если участники проверяют токен локально или используют кэшированные данные. Укажите, каким событиям и подтверждениям доверяет система и как долго прежняя версия может оставаться видимой. При ротации ключей смотрите ошибки по причинам: истёкшая сессия, неподходящая аудитория, отсутствующее разрешение и недоступность провайдера — разные случаи.</p>
+          <p>На стенде заведите две учётные записи и ресурсы обеих. Проверьте запрос своего заказа, запрос чужого, истёкшую сессию и токен с неподходящей аудиторией. Разделите метрики бизнес-отказов и ошибок авторизации. Для воспроизводимости достаточно указать вид полномочий и условие опыта. Токены, персональные данные и секреты в документацию или трассы попадать не должны.</p>
+        </div>
+
+        <!-- ==================== 5. OBSERVABILITY & K6 INCIDENT ==================== -->
+        <h2 id="observability-k6">5. Observability, Формулы расчёта и Инцидент <code>k6-summary-9.json</code></h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 261" role="img" aria-labelledby="tc-svg-observability-k6-title" aria-describedby="tc-svg-observability-k6-desc">
+            <title id="tc-svg-observability-k6-title">Три границы одного нагрузочного прогона</title>
+            <desc id="tc-svg-observability-k6-desc">k6 планирует запуск итераций → Шлюз считает фактические HTTP-запросы → Order подтверждает завершённые заказы → После пика проверяется дренирование</desc>
+            <defs>
+              <marker id="tc-svg-observability-k6-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-observability-k6-arrow)">
+              <path d="M218 57v13"/>
+              <path d="M218 121v13"/>
+              <path d="M218 185v13"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="34" y="7" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="37">k6 планирует запуск итераций</tspan></text>
+              <rect class="svg-box" x="34" y="71" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="101">Шлюз считает фактические HTTP-запросы</tspan></text>
+              <rect class="svg-box" x="34" y="135" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="165">Order подтверждает завершённые заказы</tspan></text>
+              <rect class="svg-box-accent" x="34" y="199" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="229">После пика проверяется дренирование</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Три границы одного нагрузочного прогона.</strong> Итерации, HTTP RPS и завершённые покупки измеряют разные величины. Для оценки теста нужны все три.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="observability-k6-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>Используйте сценарий корзины и checkout с валидными тестовыми JWT. В одном прогоне различайте план нагрузки, входящий HTTP и сохранённый результат.</p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>k6 планирует запуск итераций по открытой модели.</p>
+                <p><strong>Как проверить.</strong> Сверьте заданный темп и фактически запущенные итерации, dropped_iterations и занятость генератора на каждой ступени.</p>
+              </li>
+              <li>
+                <p>Шлюз получает несколько HTTP-запросов на одну итерацию.</p>
+                <p><strong>Как проверить.</strong> Сопоставьте http_reqs и счётчик входа на шлюзе за один интервал. Разбейте запросы по корзине, checkout и опросу статуса.</p>
+              </li>
+              <li>
+                <p>Order подтверждает завершённые заказы согласно выбранному конечному статусу.</p>
+                <p><strong>Как проверить.</strong> Сверьте успешные в терминальном бизнес-состоянии заказы с уникальными попытками. Ответ HTTP о приёме команды учитывайте отдельно.</p>
+              </li>
+              <li>
+                <p>После остановки входа фоновые операции продолжают дренироваться.</p>
+                <p><strong>Как проверить.</strong> Подождите до согласованной глубины и возраста Outbox, затем проверьте задержку проекции и число зависших заказов. Запишите время восстановления.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="k6-load-testing.html#checkout-smoke">Локальная проверка checkout</a></p>
+          </div>
+        </details>
+
+        <div class="card">
+          <ul>
+            <li><strong>Формулы для System Design:</strong>
+              <strong>Закон Литтла:</strong> <code>Concurrency = RPS &times; Latency(sec)</code> (1 000 RPS &times; 5ms = всего 5 активных коннектов БД!).
+              <strong>Tail Latency (fan-out):</strong> <code>1 - 0.99^10 = 9.56%</code> запросов словит P99 хотя бы на 1 из 10 подзапросов!</li>
+            <li><strong>Метрики:</strong> <strong>RED</strong> (Rate, Errors, Duration P95/P99 — никогда не суди по среднему!) для сервисов и <strong>USE</strong> (Utilization, Saturation, Errors) для ресурсов. Сквозная трассировка: W3C <code>traceparent</code> через HTTP, gRPC и Outbox (LGTM: OTel Collector → Tempo / Loki / Prometheus / Grafana).</li>
+            <li><strong>Критичный порядок Middleware:</strong> <code>UseForwardedHeaders()</code> (обязательно с <code>KnownIPNetworks</code>/<code>KnownProxies</code>, иначе подделка <code>X-Forwarded-For</code>!) должен стоять <strong>СТРОГО ДО <code>UseRateLimiter()</code></strong>, иначе все клиенты за Ingress/NGINX поделят один IP-лимит и положат весь прод!</li>
+            <li><strong>Кейс <code>reports/k6-summary-9.json</code> (100 VUs):</strong> <strong>97.85% ошибок</strong> (141,264 из 144,372) и max latency <strong>68.5s</strong> при медиане <strong>2.5ms</strong>. Причины: (1) один IP генератора мгновенно выбил лимит <code>600 req/min/IP</code> (10 RPS) → мгновенные <code>429</code> с заголовком <code>X-Request-Id</code> от приложения (отсюда медиана 2.5ms); (2) в хвосте 68.5s — исчерпание очередей/пулов; (3) для <code>cart_write</code> и <code>checkout</code> было <strong>0 запросов</strong> (не передали <code>BEARER_TOKEN</code>).</li>
+          </ul>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>Как прочитать прогон без ложного вывода о пропускной способности</h3>
+          <p>У нагрузки есть входной темп, реальная скорость запросов и число завершённых бизнес-операций. В открытом профиле k6 задаёт темп запуска итераций, а свободные VU определяют, можно ли выдержать этот темп. Когда их не хватает, часть итераций не запускается. Если одна итерация читает корзину, создаёт заказ и опрашивает статус, её HTTP RPS зависит от количества запросов внутри сценария. Поэтому сравнивайте график генератора со счётчиком входа на шлюзе и отделяйте попытки checkout от подтверждённых заказов.</p>
+          <p>Две группы тестов должны отвечать разным целям. Синтетический пик массовых чтений показывает границу выдачи и кэша. Сквозной сценарий оплаты проверяет состояние корзины, резерв, запись и восстановление. Пул тестовых пользователей и валидные JWT помогают попасть в настоящий путь. Ответы 401 и 403 способны дать высокий RPS коротких отказов, который почти ничего не говорит о покупке. Проверьте, что шлюз видит ожидаемое распределение входа.</p>
+          <p>Перцентили измеряйте по операциям, не усредняя значения разных маршрутов или экземпляров. Для p99 проверьте число наблюдений, профиль нагрузки и общую размерность. При росте хвоста задержки сопоставьте фактические запросы, очередь, CPU генератора и зависимости. После остановки входа дождитесь восстановления проекций и обработки ранее подтверждённых команд. До этого итог о восстановлении преждевременный.</p>
+          <p>При цели от пяти до двадцати тысяч запросов в секунду опишите контрольную ступень и критерии остановки для конкретных маршрутов. Если генератор не подал профиль, это результат о стенде. Если вход достигнут, бизнес-результат сверяется по фактическому статусу заказа и задержке обработки. Сохраняйте конфигурацию, набор данных и условия каждого этапа, чтобы следующие прогоны сопоставлялись с исходным уровнем.</p>
+          <p class="muted"><a href="https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/arrival-rate-vu-allocation/">Grafana. Выделение VU в открытой модели</a> · <a href="k6-load-testing.html#guided-practice">Локальный практикум k6</a></p>
+        </div>
+
+        <!-- ==================== 6. Q&A CARDS (8) ==================== -->
+        <div class="tc-topic-theory">
+          <h3>Как задать критерий успешного checkout</h3>
+          <p>Для SLO сначала определите валидную попытку. Пользователь с заполненной корзиной и действующей сессией отправил команду, после чего система должна дать понятный результат в заданное время. Отказ из-за проданного остатка отличается от сбоя платформы. Принятая команда может оставаться в обработке, поэтому важно договориться о моменте окончательного успеха. Если отчёт строится только по кодам HTTP, этот разрыв легко пропустить.</p>
+          <p>У каждого пика есть длинная часть после прекращения входа. Очереди команд догоняют поток, кэш прогревается, проекции обновляют запоздавшие остатки. В журнале эксперимента запишите момент прекращения входа и отдельно время возврата бизнес-метрик. Сохраните фактический RPS, число завершённых заказов, задержку проекции и возраст старейшего события. Сбой генератора следует отдельно сопоставить с доступностью виртуальных пользователей и ресурсами хоста.</p>
+          <p>Для сигнала дежурному задайте минимальный объём наблюдений и интервалы. Короткое окно заметит резкий спад, длинное покажет устойчивый расход бюджета. При низкой нагрузке подтвердите наличие телеметрии и достаточное число валидных попыток. Такой критерий отвечает на вопрос о доступности покупки и помогает отличить исчезновение ошибки от окончания восстановления.</p>
+        </div>
+
+        <h2 id="qa-resilience">6. Q&amp;A для тренировки по Теме 5 (8 карточек)</h2>
+        <div class="qa-stats-bar">
+          <div id="qaStatsText">Загрузка...</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn" id="qaExpandAll">Раскрыть все</button>
+            <button type="button" class="btn" id="qaCollapseAll">Скрыть все</button>
+          </div>
+        </div>
+
+        <!-- tc-1 -->
+        <details class="qa-card" data-qa-id="tc-1" data-cat="dotnet" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-purple">Circuit Breaker</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">1. В <code>ProductsFlowCircuitBreaker</code> используется <code>HalfOpen</code> с одним пробным запросом. Что произойдёт, если клиент отменит этот запрос по <code>CancellationToken</code>?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями (Суть → Механика → Ограничения)</span>
+              <p><strong>Суть:</strong> Цепь навсегда застрянет в <code>HalfOpen</code> с флагом <code>halfOpenProbeInFlight = true</code>, отклоняя 100% дальнейших запросов с 503 до рестарта процесса.</p>
+              <p><strong>Механика:</strong> <code>TryAcquire()</code> переводит <code>Open → HalfOpen</code> и взводит <code>halfOpenProbeInFlight = true</code>. В <code>ProductsFlowHttpResilienceHandler.SendAsync</code> блок <code>catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)</code> делает <code>throw</code> без вызова <code>RecordSuccess()</code> или <code>RecordFailure()</code>. Все следующие вызовы видят <code>halfOpenProbeInFlight == true</code> и немедленно возвращают <code>false</code>.</p>
+              <p><strong>Ограничения и фикс:</strong> Нужен явный <code>finally</code> (или <code>IDisposable</code>-токен пробы) с вызовом <code>ReleaseProbe()</code> при выходе без результата, плюс замена <code>clock.GetUtcNow()</code> на монотонные тики <code>clock.GetTimestamp()</code> для защиты от скачка NTP.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Реальный код в ProductsFlow</span>
+              <code>backend/libs/ProductsFlow.Kernel.Platform/Resilience/ProductsFlowCircuitBreaker.cs:99-112</code> и <code>ProductsFlowHttpResilienceHandler.cs:81-84</code>.
+            </div>
+            <div class="qa-box-trap">
+              <span class="qa-label qa-label-trap">Follow-up L2 от ИИ: «А нужно ли считать отмену клиента (<code>OperationCanceledException</code>) сбоем апстрима для Circuit Breaker?»</span>
+              Нет! Клиент может закрыть вкладку через 100ms — это не означает, что апстрим болен. Если засчитывать клиентские отмены как failure, при всплеске медленных клиентов CB ложно разомкнётся. Но флаг <code>halfOpenProbeInFlight</code> обязан быть освобождён, чтобы следующий запрос мог сделать пробу.
+            </div>
+            <div class="qa-box-red">
+              <span class="qa-label qa-label-red">Red Flag</span>
+              Ответить «просто вернётся обратно в Open через 15 секунд» — в текущем коде таймер <code>openUntilUtc</code> проверяется только в состоянии <code>Open</code>, а не в <code>HalfOpen</code>!
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <!-- tc-5 -->
+        <details class="qa-card" data-qa-id="tc-5" data-cat="dotnet" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-purple">Single-Flight &amp; Budget</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">2. В <code>Storefront</code> для защиты от cache stampede используется Single-Flight на <code>ConcurrentDictionary&lt;string, Lazy&lt;Task&gt;&gt;</code>. Какая скрытая проблема есть при отмене первого запроса?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями (Суть → Механика → Ограничения)</span>
+              <p><strong>Суть:</strong> Если первый запрос передаёт свой <code>HttpContext.RequestAborted</code> (или route timeout 300ms) напрямую в фабрику <code>Lazy&lt;Task&gt;</code>, его отмена роняет с <code>OperationCanceledException</code> <strong>все</strong> остальные запросы, склеившиеся по этому ключу.</p>
+              <p><strong>Механика:</strong> 50 пользователей одновременно запросили горячую карточку. Запрос #1 создал <code>Lazy</code> и передал свой <code>ct1</code> в gRPC-вызов. Через 50ms клиент #1 закрыл браузер → <code>ct1</code> отменился → общий <code>Task</code> завершился как <code>Canceled</code> → все 49 остальных запросов тоже получили ошибку вместо ответа.</p>
+              <p><strong>Ограничения и фикс:</strong> Саму фоновую загрузку запускать с независимым <code>CancellationTokenSource</code> (с жёстким upstream-таймаутом, не привязанным к конкретному клиенту), а каждого ожидающего подписывать через <code>sharedTask.WaitAsync(callerCancellationToken)</code> — тогда отмена клиента #1 отпустит только его, а остальные 49 получат результат.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Реальный код в ProductsFlow</span>
+              <code>Storefront/Infrastructure/Caching/RedisBffPublicCache.cs:41,53</code> и <code>Storefront/Infrastructure/Auth/KeycloakBffTokenExchangeClient.cs:62,67</code>.
+            </div>
+            <div class="qa-box-trap">
+              <span class="qa-label qa-label-trap">Follow-up L2 от ИИ: «А что с памятью и CPU в <code>BffRetryBudget</code> под 10 000 RPS?»</span>
+              <code>BffRetryBudget</code> хранит таймстемп каждого запроса за 10-секундное окно в <code>Queue&lt;long&gt;</code> под одним глобальным <code>lock (sync)</code> (до 100 000 элементов на под!). На 10k RPS это создаст lock contention и рост буфера. Лучше заменить на кольцевой буфер фиксированного размера (10–20 бакетов по 0.5–1с с <code>Interlocked.Increment</code>).
+            </div>
+            <div class="qa-box-red">
+              <span class="qa-label qa-label-red">Red Flag</span>
+              Сказать «Single-Flight полностью решает stampede в кластере» — in-process Single-Flight работает только внутри одного пода; между подами нужен distributed lease (как в <code>Catalog</code> через Redis fencing token) или probabilistic early expiration.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <!-- tc-8 -->
+        <details class="qa-card" data-qa-id="tc-8" data-cat="troubleshoot" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-red">Identity &amp; LISTEN/NOTIFY</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">3. Как в <code>Identity</code> работает кэш профилей с инвалидацией через PostgreSQL <code>LISTEN/NOTIFY</code>, и какие у этого подхода ограничения в продакшене?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями (Суть → Механика → Ограничения)</span>
+              <p><strong>Суть:</strong> <code>Identity</code> не использует Redis — профили кэшируются in-process в <code>ConcurrentDictionary</code> (до 10 000 записей, TTL 30s, Single-Flight), а кросс-под инвалидация идёт через PostgreSQL <code>LISTEN/NOTIFY</code> после коммита.</p>
+              <p><strong>Механика:</strong> При изменении профиля публикуется <code>pg_notify('identity_profile_cache_invalidation', userId)</code> через bounded channel 1024 (<code>DropOldest</code>, fail-open). Каждый под <code>identity-api</code> держит постоянное соединение <code>LISTEN</code> и удаляет ключ из локального словаря.</p>
+              <p><strong>Ограничения:</strong> (1) <code>LISTEN/NOTIFY</code> <strong>несовместим с PgBouncer в режиме transaction pooling</strong> — нужен прямой коннект к PostgreSQL от каждого пода; (2) <code>NOTIFY</code> не персистентен (при обрыве сети события теряются → остаётся окно до 30s TTL); (3) в коде есть гонка <code>Invalidate</code> во время in-flight <code>FetchAndCacheAsync</code> + отсутствие <code>pg_notify</code> при завершении реактивации в <code>KeycloakWorker</code>; (4) при переполнении 10 000 записей без LRU новые пользователи просто перестают кэшироваться.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Реальный код в ProductsFlow</span>
+              <code>Identity/Infrastructure/Caching/CachedIdentityProfileReader.cs:16-108</code>, <code>PostgresIdentityProfileInvalidationListener.cs:15-84</code>, <code>IdentityReactivationCompletion.cs:24-30</code>.
+            </div>
+            <div class="qa-box-trap">
+              <span class="qa-label qa-label-trap">Follow-up L2 от ИИ: «Как в <code>Identity</code> гарантируется, что деактивированный пользователь не сможет редактировать товары в <code>Catalog</code>, пока его JWT ещё жив?»</span>
+              Реализован двухфазный барьер деактивации: <code>User.Deactivate()</code> мгновенно ставит <code>IsActive = false</code> и шлёт запрос барьера в <code>Catalog</code> + задачу отзыва в <code>KeycloakWorker</code> (отключает аккаунт, делает <code>POST /logout</code> и удаляет offline-сессии). <code>Catalog</code> обновляет свой <code>owner_read_model</code> в локальной БД и шлёт обратно HMAC-подписанный <code>OwnerWriteBarrierCommitted</code>. Только после <em>обоих</em> подтверждений публикуется <code>user.deactivated.v1</code>.
+            </div>
+            <div class="qa-box-red">
+              <span class="qa-label qa-label-red">Red Flag</span>
+              Сказать «мы просто удалили JWT из базы и пользователь сразу разлогинен» — stateless JWT валиден до <code>exp</code>, пока нет отзыва/барьера или короткого TTL + проверки состояния.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <!-- tc-9 -->
+        <details class="qa-card" data-qa-id="tc-9" data-cat="troubleshoot" data-lvl="middle">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-red">k6 &amp; Rate Limiting</span><span class="pill pill-cyan">Middle+</span></div>
+              <div class="qa-q-title">4. В нагрузочном тесте <code>k6-summary-9.json</code> 97.85% запросов провалились, а max latency ушла в 68.5s при медиане 2.5ms. Как ты будешь диагностировать такой инцидент?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями (Суть → Механика → Ограничения)</span>
+              <p><strong>Суть:</strong> Разрыв между медианой 2.5ms и max 68.5s при 97.85% ошибок указывает на сочетание мгновенных отказов периметра (429/503) и редких зависших запросов без корректного сброса или с исчерпанием очередей/пулов.</p>
+              <p><strong>Механика (порядок диагностики):</strong> (1) Смотрим распределение HTTP-кодов и заголовок <code>X-Request-Id</code>: в отчёте заголовок пришёл на 64,698 ответах → режет само приложение, а не NGINX; (2) проверяем Rate Limiter — дефолтный <code>600 req/min/IP</code> (10 RPS) с одного IP k6-генератора объясняет 97% мгновенных <code>429</code> (отсюда медиана 2.5ms!); (3) смотрим трейсы в Tempo/Grafana для хвоста 68.5s (<code>http_req_receiving</code> до 68.3s) — ищем threadpool starvation, timeout-дыры, очереди коннектов в <code>SocketsHttpHandler</code> / Npgsql или GC-паузы через <code>dotnet-counters</code>.</p>
+              <p><strong>Ограничения:</strong> Всегда проверять, какие именно роуты реально попали в прогон: в <code>k6-summary-9.json</code> для <code>cart_write</code> и <code>checkout</code> было <strong>0 запросов</strong> (не передали <code>BEARER_TOKEN</code>) — нельзя делать вывод о готовности checkout по read-only прогону.</p>
+            </div>
+            <div class="qa-box-pf">
+              <span class="qa-label qa-label-pf">Реальный артефакт в ProductsFlow</span>
+              <code>reports/k6-summary-9.json:8-105</code> и <code>ProductsFlow.Observability/Hardening/ProductsFlowWebHardeningOptions.cs:24-60</code>.
+            </div>
+            <div class="qa-box-trap">
+              <span class="qa-label qa-label-trap">Follow-up L2 от ИИ: «Почему <code>ForwardedHeaders</code> обязан стоять в pipeline ASP.NET Core СТРОГО ДО <code>UseRateLimiter()</code>?»</span>
+              Если <code>UseRateLimiter()</code> стоит раньше, <code>HttpContext.Connection.RemoteIpAddress</code> для всех пользователей будет равен IP-адресу Ingress/NGINX — один активный клиент или 10 пользователей за общим прокси исчерпают лимит 600 req/min и заблокируют <strong>весь продакшен</strong> (глобальный DoS самим себе). При этом <code>KnownIPNetworks</code>/<code>KnownProxies</code> обязательны, иначе любой клиент подделает заголовок <code>X-Forwarded-For</code> и обойдёт лимит.
+            </div>
+            <div class="qa-box-red">
+              <span class="qa-label qa-label-red">Red Flag</span>
+              Сказать «увеличим число реплик API и проблема уйдёт» без проверки кодов ответа (429 vs 503 vs 504) и без понимания, что in-memory Rate Limiter и single-IP тест искажают метрики.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <!-- tc-16 -->
+        <details class="qa-card" data-qa-id="tc-16" data-cat="arch" data-lvl="middle">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-blue">Redis Internals</span><span class="pill pill-cyan">Middle+</span></div>
+              <div class="qa-q-title">5. Как устроен Redis под капотом (Event Loop, Eviction, RDB/AOF), и что такое Cache Stampede / Penetration?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями (Суть → Теория → Практика и ограничения)</span>
+              <p><strong>Суть:</strong> Redis выполняет команды в одном основном потоке (Event Loop), поэтому любая <code>O(N)</code>-команда вроде <code>KEYS *</code> замораживает весь инстанс; для кэша и сессий критически важно разделять политики eviction и защищаться от одновременного протухания горячих ключей (Cache Stampede).</p>
+              <p><strong>Теория:</strong>
+                <strong>Eviction:</strong> для кэша — <code>allkeys-lru</code>/<code>allkeys-lfu</code>, для сессий — <code>noeviction</code> (разносить инстансы!).
+                <strong>Persistence:</strong> RDB (снапшот через <code>fork()</code> + COW — риск удвоения RAM при активной записи) vs AOF (<code>everysec</code> — потеря до 1с).
+                <strong>Stampede:</strong> Single-Flight, distributed lease, TTL jitter и stale-while-revalidate.
+                <strong>Penetration:</strong> negative caching (<code>null</code> на короткий TTL) или Bloom Filter.</p>
+              <p><strong>Практика (ProductsFlow):</strong> В <code>Storefront</code> на одном Redis живут и Web-сессии (AES-256-GCM, fail-closed 503), и публичный кэш (TTL 30s + 20% jitter, fail-open + Single-Flight). Честный долг из аудита: в <code>docker-compose.infra.yml</code> у Redis не задан <code>maxmemory</code> и нет разделения на два инстанса — в проде это обязательно разводить.</p>
+            </div>
+            <div class="qa-box-trap">
+              <span class="qa-label qa-label-trap">Follow-up L2 от ИИ: «Почему в .NET <code>ConnectionMultiplexer</code> обязан быть Singleton и что делает <code>AbortOnConnectFail=false</code>?»</span>
+              <code>ConnectionMultiplexer</code> мультиплексирует все команды через постоянные TCP-соединения и сам управляет реконнектом — создавать его на запрос значит убить сокеты и latency. <code>AbortOnConnectFail=false</code> не даёт приложению упасть на старте, если Redis временно недоступен, позволяя iOS/fail-open контуру продолжать работать.
+            </div>
+            <div class="qa-box-red">
+              <span class="qa-label qa-label-red">Red Flag</span>
+              Сказать «Redis быстрый, потому что многопоточный» или не знать, что <code>KEYS *</code> в проде блокирует всех клиентов (нужен <code>SCAN</code>).
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <!-- tc-20 -->
+        <details class="qa-card" data-qa-id="tc-20" data-cat="troubleshoot" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-red">Zero-Trust BFF &amp; OIDC</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">6. Зачем Web SPA нужен BFF с HttpOnly-кукой + OIDC PKCE вместо хранения JWT в <code>localStorage</code>, и как работает Token Exchange (RFC 8693)?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями (Суть → Теория → Практика и ограничения)</span>
+              <p><strong>Суть:</strong> Хранение токенов в <code>localStorage</code> уязвимо к любой XSS-атаке (JS крадёт токен), поэтому для браузера токены держат на сервере BFF за <code>HttpOnly; Secure; SameSite</code> кукой с защитой от CSRF, а внутри кластера токен обменивают на узко-скоупленный JWT через Token Exchange.</p>
+              <p><strong>Теория:</strong>
+                <strong>OIDC Auth Code + PKCE (S256):</strong> браузер получает только одноразовый <code>code</code>; обмен <code>code → tokens</code> идёт по back-channel с <code>code_verifier</code>.
+                <strong>Cookie vs Bearer:</strong> кука <code>__Host-</code> + <code>HttpOnly</code> недоступна JS (против XSS), но браузер шлёт её автоматически → защита от CSRF (<code>SameSite</code> + <code>Origin</code> + <code>X-CSRF-Token</code>).
+                <strong>RFC 8693 Token Exchange:</strong> BFF не прокидывает «супер-токен» во все микросервисы, а меняет его на узкий JWT с единственной <code>aud</code> (например, <code>order-api</code>).</p>
+              <p><strong>Практика (ProductsFlow):</strong> В <code>Storefront</code> Web-сессия шифруется <strong>AES-256-GCM</strong> и хранится в Redis (<code>__Host-pf_session</code>, TTL 12h), а iOS работает по Bearer JWT (<code>aud=productsflow-bff</code>, <code>azp=productsflow-ios</code>) без Redis. <code>JwksAccessTokenVerifier</code> требует строго <code>RS256</code>, RSA &ge; 2048, <code>ClockSkew=Zero</code> и одну аудиторию. <strong>Компромисс:</strong> Token Exchange добавляет поход в Keycloak (30–80ms) → кэшируем обмененный токен по <code>SHA-256</code> с ограничением размера кэша (LRU).</p>
+            </div>
+            <div class="qa-box-trap">
+              <span class="qa-label qa-label-trap">Follow-up L2 от ИИ: «Почему запрещают <code>alg: none</code> и проверяют <code>aud</code>/<code>azp</code>, и что будет при ротации ключей Keycloak?»</span>
+              Атака <code>alg: none</code> или подмена <code>RS256 → HS256</code> позволяет злоумышленнику подписать поддельный JWT публичным ключом. Проверка <code>aud</code> не даёт использовать токен от одного сервиса в другом (Confused Deputy). При ротации ключей (новый <code>kid</code>) валидатор делает coalesced-обновление JWKS через <code>SemaphoreSlim(1,1)</code> с <code>UnknownKeyRefreshInterval</code>, чтобы неизвестный <code>kid</code> от злоумышленника не устроил DDoS на Keycloak JWKS endpoint!
+            </div>
+            <div class="qa-box-red">
+              <span class="qa-label qa-label-red">Red Flag</span>
+              Сказать «мы храним access token в <code>localStorage</code>, потому что там нет CSRF» (забывая про XSS) или прокидывать один и тот же токен со всеми правами через всю цепочку микросервисов.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <!-- tc-21 -->
+        <details class="qa-card" data-qa-id="tc-21" data-cat="arch" data-lvl="middle">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-blue">gRPC &amp; K8s L4/L7</span><span class="pill pill-cyan">Middle+</span></div>
+              <div class="qa-q-title">7. Чем gRPC (HTTP/2) быстрее REST (HTTP/1.1) и какой главный подводный камень у gRPC в Kubernetes?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями (Суть → Теория → Практика и ограничения)</span>
+              <p><strong>Суть:</strong> gRPC выигрывает за счёт бинарной сериализации Protobuf, мультиплексирования потоков в одном TCP-соединении (HTTP/2) и сквозных Deadlines, но в Kubernetes ломает стандартную L4-балансировку <code>ClusterIP</code>.</p>
+              <p><strong>Теория:</strong> В отличие от JSON поверх HTTP/1.1 (HTTP HOL blocking), HTTP/2 шлёт десятки параллельных фреймов в одном TCP-канале и сжимает заголовки (HPACK). <strong>Ловушка в K8s:</strong> <code>kube-proxy</code> (<code>ClusterIP</code>) балансирует на <strong>L4 (по TCP-соединению)</strong> — долгоживущий HTTP/2 канал клиента навсегда прилипнет к одному поду даже после HPA до 10 реплик! Решение: L7-балансировка (Envoy / Linkerd / Istio) или client-side load balancing через <code>Headless Service</code> (DNS).</p>
+              <p><strong>Практика (ProductsFlow):</strong> Межсервисные вызовы <code>Storefront → Catalog/Order/Identity</code> идут по gRPC h2c (<code>:8081</code>) с жёсткими deadlines (220–750ms) и белым списком <code>google.rpc.Status</code> (неизвестные статусы → <code>502</code>). Честный долг: на gRPC-клиенте <code>Order → Catalog</code> (<code>GrpcCheckoutQuoteProvider</code>) пока не навешены Circuit Breaker и retry.</p>
+            </div>
+            <div class="qa-box-trap">
+              <span class="qa-label qa-label-trap">Follow-up L2 от ИИ: «Устраняет ли HTTP/2 проблему Head-of-Line Blocking полностью?»</span>
+              Нет! HTTP/2 устраняет HOL blocking на уровне HTTP, но <strong>TCP-level HOL blocking остаётся</strong>: потеря одного TCP-пакета останавливает доставку всех мультиплексированных HTTP/2-потоков в этом соединении до ретрансмита. Полностью это решает только HTTP/3 поверх QUIC (UDP).
+            </div>
+            <div class="qa-box-red">
+              <span class="qa-label qa-label-red">Red Flag</span>
+              Сказать «в Kubernetes просто ставим обычный <code>Service ClusterIP</code> перед gRPC-подами и HPA всё ровно распределит».
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <!-- tc-22 -->
+        <details class="qa-card" data-qa-id="tc-22" data-cat="dotnet" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-purple">Resilience Layers</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">8. Что такое Retry Storm и как совместно работают Circuit Breaker, Exponential Backoff + Jitter, Retry Budget и Bulkhead?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями (Суть → Теория → Практика и ограничения)</span>
+              <p><strong>Суть:</strong> Слепые ретраи при деградации апстрима умножают трафик в 3–4 раза (Retry Storm) и не дают сервису подняться; защита строится из 4 слоёв: ретраи только на идемпотентные чтения с Jitter, Retry Budget, Circuit Breaker и Bulkhead.</p>
+              <p><strong>Теория:</strong>
+                <strong>Exponential Backoff + Full Jitter:</strong> пауза в <code>[0, min(cap, base &times; 2^attempt)]</code> размазывает пик повторов.
+                <strong>Retry Budget:</strong> глобальный лимит доли повторов (&le; 5% за 10с) схлопывает ретраи при падении апстрима.
+                <strong>Circuit Breaker:</strong> fail-fast при серии сбоев.
+                <strong>Bulkhead:</strong> отдельные лимиты параллелизма по группам маршрутов, чтобы тормозящий поиск не съел потоки у checkout.</p>
+              <p><strong>Практика (ProductsFlow):</strong> В <code>Storefront</code> реализованы Route Bulkhead (<code>Catalog:256</code>, <code>Customer:128</code>, <code>Checkout:64</code> через <code>SemaphoreSlim.Wait(0)</code>), 5% <code>BffRetryBudget</code> только для чтений и per-upstream <code>ProductsFlowCircuitBreaker</code>. <strong>Ограничения в коде:</strong> (1) ретраи отключены при <code>Content != null</code> (OpenSearch <code>POST _search</code> не ретраится); (2) в <code>BffGrpcCallExecutor</code> нет jitter перед повтором; (3) в CB нужно чинить <code>HalfOpen</code> deadlock на отмене <code>CancellationToken</code>.</p>
+            </div>
+            <div class="qa-box-trap">
+              <span class="qa-label qa-label-trap">Follow-up L2 от ИИ: «Можно ли автоматически ретраить <code>POST /orders/checkout</code> при <code>504 Gateway Timeout</code>?»</span>
+              Только если у запроса есть <strong>гарантированный <code>Idempotency-Key</code></strong> и клиент/шлюз уверен, что сервер дедуплицирует повтор. В общем случае на уровне BFF/HTTP-клиента мутации (<code>POST</code>) автоматически <strong>не ретраят</strong>, отдавая решение клиенту с тем же <code>Idempotency-Key</code> (именно так сделано в <code>Storefront</code>).
+            </div>
+            <div class="qa-box-red">
+              <span class="qa-label qa-label-red">Red Flag</span>
+              Сказать «поставим 5 ретраев по 1 секунде на все запросы, и надёжность вырастет» — это гарантированный рецепт устроить Retry Storm и положить каскадом весь кластер.
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <div class="callout tip">
+          <strong>Углублённые главы:</strong>
+          <a href="redis-deep-dive.html">Глава 12 (Redis)</a> ·
+          <a href="networking-protocols-grpc.html">Глава 23 (gRPC/HTTP)</a> ·
+          <a href="api-design-contracts.html">Глава 24 (API Design)</a> ·
+          <a href="security-auth-cryptography.html">Глава 25 (Security)</a> ·
+          <a href="storefront-auth.html">Глава 26 (Storefront BFF)</a> ·
+          <a href="highload-p0-p4.html">Глава 27 (Highload)</a> ·
+          <a href="k6-load-testing.html">Глава 44 (k6)</a>.
+        </div>
+
+        <div class="chapter-footer"></div>
+      </div>
+    </main>
+  </div>
+  <script src="assets/app.js"></script>
+</body>
+</html>

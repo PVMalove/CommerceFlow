@@ -17,6 +17,7 @@ namespace ProductsFlow.Catalog.Api.Grpc;
 [Authorize]
 public sealed class CatalogQuoteGrpcService(
     IQueryHandler<GetCheckoutQuoteQuery, CheckoutQuoteView> handler,
+    IQueryHandler<GetCheckoutQuotesBatchQuery, IReadOnlyList<CheckoutQuoteView>> batchHandler,
     CatalogActorAccessor actors) : CatalogQuoteService.CatalogQuoteServiceBase
 {
     /// <inheritdoc />
@@ -62,7 +63,7 @@ public sealed class CatalogQuoteGrpcService(
 
         var actor = actors.Required(context.GetHttpContext());
         var seenProducts = new HashSet<Guid>(request.Items.Count);
-        var reply = new GetCheckoutQuotesBatchReply();
+        var items = new List<CheckoutQuoteBatchItem>(request.Items.Count);
 
         foreach (var item in request.Items)
         {
@@ -73,16 +74,21 @@ public sealed class CatalogQuoteGrpcService(
                 throw new RpcException(new Status(StatusCode.InvalidArgument, "invalid_product_id"));
             }
 
-            var result = await handler.Handle(
-                new GetCheckoutQuoteQuery(productId, item.Quantity, actor),
-                context.CancellationToken);
+            items.Add(new CheckoutQuoteBatchItem(productId, item.Quantity));
+        }
 
-            if (result.IsFailure)
-            {
-                throw ToRpcException(result.Error);
-            }
+        var result = await batchHandler.Handle(
+            new GetCheckoutQuotesBatchQuery(items, actor),
+            context.CancellationToken);
 
-            var quote = result.Value;
+        if (result.IsFailure)
+        {
+            throw ToRpcException(result.Error);
+        }
+
+        var reply = new GetCheckoutQuotesBatchReply();
+        foreach (var quote in result.Value)
+        {
             reply.Quotes.Add(new GetCheckoutQuoteReply
             {
                 ProductId = quote.ProductId.ToString("D"),

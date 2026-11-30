@@ -1,0 +1,806 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Тема 2: Асинхронность, Параллелизм и Многопоточность — TechCertify.pro</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="tc-async-concurrency">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">TC-2 · Async &amp; Многопоточность</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Трек TechCertify.pro · Тема 2 из 6</div>
+          <h1>Асинхронность, Параллелизм и Многопоточность в .NET 10</h1>
+          <p class="hero-lead">
+            Разбираем тему от простых аналогий до внутренностей CLR и процессора: <strong>Синхронность vs Concurrency vs Parallelism</strong>,
+            <code>IAsyncStateMachine</code> + <code>ThreadPool</code> + <code>epoll/IOCP</code>, <strong>ThreadPool Starvation</strong> и <strong>AB–BA Deadlock</strong>,
+            <strong>Race Condition (<code>count++</code>)</strong> и кэши L1 (<code>volatile</code>, <code>Lock</code>, <code>Interlocked</code>, <code>SemaphoreSlim</code>, <code>AsyncLocal</code>),
+            <code>Parallel.ForEachAsync</code> и <strong>Bounded <code>Channel&lt;T&gt;</code></strong>.
+          </p>
+          <div class="hero-actions">
+            <a class="btn" href="techcertify-interview.html#topics-grid">Все темы теории</a>
+            <a class="btn" href="tc-dotnet-clr.html">← Тема 1: C#, CLR, GC</a>
+            <a class="btn btn-primary" href="tc-databases-sql.html">Тема 3: БД, SQL, N+1 →</a>
+            <button type="button" class="btn" onclick="window.print()">Печать / PDF</button>
+          </div>
+          <div class="toc">
+            <a href="#s1-compare">1. Sync vs Async vs Parallel (Схема 1)</a>
+            <a href="#s2-statemachine">2. async/await под капотом (Схема 2)</a>
+            <a href="#s3-starvation">3. Starvation &amp; Deadlock (Схема 3)</a>
+            <a href="#s4-memory">4. Race Condition, L1, Примитивы (Схема 4)</a>
+            <a href="#s5-channels">5. WhenAll vs ForEachAsync vs Channels (Схема 5)</a>
+            <a href="#s6-blitz">6. 6 блиц-подвохов + Q&amp;A</a>
+          </div>
+        </section>
+
+        <!-- ===== 1 ===== -->
+        <h2 id="s1-compare">1. Асинхронность vs Конкурентность vs Параллелизм</h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 201" role="img" aria-labelledby="tc-svg-s1-compare-title" aria-describedby="tc-svg-s1-compare-desc">
+            <title id="tc-svg-s1-compare-title">Выбор по узкому месту</title>
+            <desc id="tc-svg-s1-compare-desc">Где тратится время?. Первая ветка: Ожидание I/O → Async и лимит I/O. Вторая ветка: Вычисления CPU → Параллелизм по ядрам.</desc>
+            <defs>
+              <marker id="tc-svg-s1-compare-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-s1-compare-arrow)">
+              <path d="M218 53v12H108V79"/>
+              <path d="M218 53v12H328V79"/>
+              <path d="M108 128v16"/>
+              <path d="M328 128v16"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="108" y="5" width="220" height="48" rx="8"/>
+              <text><tspan x="218" y="34">Где тратится время?</tspan></text>
+              <rect class="svg-box" x="10" y="80" width="196" height="48" rx="8"/>
+              <text><tspan x="108" y="109">Ожидание I/O</tspan></text>
+              <rect class="svg-box-accent" x="10" y="145" width="196" height="48" rx="8"/>
+              <text><tspan x="108" y="174">Async и лимит I/O</tspan></text>
+              <rect class="svg-box" x="230" y="80" width="196" height="48" rx="8"/>
+              <text><tspan x="328" y="109">Вычисления CPU</tspan></text>
+              <rect class="svg-box-accent" x="230" y="145" width="196" height="48" rx="8"/>
+              <text><tspan x="328" y="174">Параллелизм по ядрам</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Выбор по узкому месту.</strong> Сначала измерьте время работы и ожидания. Ограничитель защищает пул или зависимость даже при асинхронном выполнении.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="s1-compare-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>Возьмите checkout, в котором одни задержки приходятся на чтение котировок Catalog, другие — на вычисления в процессе Order.</p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Операцию раскладывают на время ожидания и время вычисления.</p>
+                <p><strong>Как проверить.</strong> Сопоставьте span чтения Catalog с CPU-профилем процесса. Зафиксируйте, где выросла задержка одного и того же маршрута.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Ожидание I/O</strong></p>
+            <ol class="tc-svg-steps" start="2">
+              <li>
+                <p>В первой ветке Order ждёт сетевой ответ Catalog.</p>
+                <p><strong>Как проверить.</strong> Замедлите тестовую зависимость при постоянном входе. Длительность сетевого span должна вырасти.</p>
+              </li>
+              <li>
+                <p>Async освобождает поток на время ожидания, лимит сдерживает вызовы в полёте.</p>
+                <p><strong>Как проверить.</strong> Одновременно проверьте длину очереди ThreadPool и число активных вызовов Catalog. Они отражают разные ресурсы.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Работа на CPU</strong></p>
+            <ol class="tc-svg-steps" start="2">
+              <li>
+                <p>Во второй ветке процесс тратит время на локальные вычисления.</p>
+                <p><strong>Как проверить.</strong> Снимите CPU-профиль с теми же входными данными. Ожидаемый признак — устойчивое присутствие вычислительного участка в горячих стеках.</p>
+              </li>
+              <li>
+                <p>Параллельное выполнение сравнивают с числом доступных ядер.</p>
+                <p><strong>Как проверить.</strong> Сравните два уровня параллелизма при одинаковой CPU-квоте. Запишите пропускную способность и p99, чтобы заметить насыщение.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="dotnet-runtime-async.html#guided-practice">Учебная модель ThreadPool</a></p>
+          </div>
+        </details>
+
+        <div class="grid-3">
+          <div class="card">
+            <span class="pill pill-amber">Синхронно</span>
+            <h4>1 официант стоит у кухни</h4>
+            <p class="muted" style="margin-bottom:0;">Принял заказ A и <strong>просто стоит и ждёт</strong>, пока повар дожарит стейк. Столы B и C ждут в очереди.</p>
+          </div>
+          <div class="card">
+            <span class="pill pill-blue">Асинхронность (Concurrency)</span>
+            <h4>1 официант на 10 столов</h4>
+            <p class="muted" style="margin-bottom:0;">Передал заказ A на кухню и <strong>сразу пошёл</strong> к B и C. Когда кухня позвонит в колокольчик (<code>epoll/IOCP</code>) — отнесёт блюдо A.</p>
+          </div>
+          <div class="card">
+            <span class="pill pill-green">Параллелизм (Parallelism)</span>
+            <h4>4 повара режут 4 салата</h4>
+            <p class="muted" style="margin-bottom:0;">4 ядра CPU одновременно считают тяжёлую математику в одну и ту же физическую наносекунду.</p>
+          </div>
+        </div>
+
+        <div class="diagram-card">
+          <div class="diagram-title">
+            <span>Схема 1 — Как тратится время CPU и потоков: Синхронно vs Асинхронно (I/O) vs Параллельно (CPU)</span>
+            <span class="pill pill-blue">SVG · Схема</span>
+          </div>
+          <svg class="diagram-svg" viewBox="0 0 920 335" role="img" aria-label="Сравнение синхронного, асинхронного и параллельного выполнения">
+            <text x="16" y="24" font-size="12.5" font-weight="800" fill="currentColor">1. Синхронно (1 поток) — поток простаивает во время I/O:</text>
+            <rect class="svg-box-accent" x="16" y="34" width="95" height="44" />
+            <text x="63" y="60" text-anchor="middle" font-size="11.5" font-weight="700">A: CPU</text>
+            <rect class="svg-box-red" x="115" y="34" width="210" height="44" />
+            <text x="220" y="54" text-anchor="middle" font-size="11.5" font-weight="700">Поток СПИТ (ждёт БД A)</text>
+            <text class="svg-muted" x="220" y="70" text-anchor="middle" font-size="10">бесполезный простой</text>
+            <rect class="svg-box-accent" x="329" y="34" width="85" height="44" />
+            <text x="371" y="60" text-anchor="middle" font-size="11.5" font-weight="700">A: ответ</text>
+            <rect class="svg-box-purple" x="424" y="34" width="95" height="44" />
+            <text x="471" y="60" text-anchor="middle" font-size="11.5" font-weight="700">B: CPU</text>
+            <rect class="svg-box-red" x="523" y="34" width="210" height="44" />
+            <text x="628" y="54" text-anchor="middle" font-size="11.5" font-weight="700">Поток СПИТ (ждёт БД B)</text>
+            <text class="svg-muted" x="628" y="70" text-anchor="middle" font-size="10">время = 2x</text>
+            <rect class="svg-box-purple" x="737" y="34" width="85" height="44" />
+            <text x="779" y="60" text-anchor="middle" font-size="11.5" font-weight="700">B: ответ</text>
+
+            <text x="16" y="112" font-size="12.5" font-weight="800" fill="currentColor">2. Асинхронность / Concurrency (async/await) — поток освобождается на I/O:</text>
+            <rect class="svg-box-accent" x="16" y="122" width="90" height="38" /><text x="61" y="145" text-anchor="middle" font-size="11.5" font-weight="700">A: старт</text>
+            <rect class="svg-box-purple" x="112" y="122" width="90" height="38" /><text x="157" y="145" text-anchor="middle" font-size="11.5" font-weight="700">B: старт</text>
+            <rect class="svg-box-cyan" x="208" y="122" width="90" height="38" /><text x="253" y="145" text-anchor="middle" font-size="11.5" font-weight="700">C: старт</text>
+            <rect class="svg-box" x="304" y="122" width="175" height="38" /><text class="svg-muted" x="391" y="145" text-anchor="middle" font-size="11">Поток СВОБОДЕН (в пуле)</text>
+            <rect class="svg-box-accent" x="485" y="122" width="85" height="38" /><text x="527" y="145" text-anchor="middle" font-size="11.5" font-weight="700">A: ответ</text>
+            <rect class="svg-box-purple" x="576" y="122" width="85" height="38" /><text x="618" y="145" text-anchor="middle" font-size="11.5" font-weight="700">B: ответ</text>
+            <rect class="svg-box-cyan" x="667" y="122" width="85" height="38" /><text x="709" y="145" text-anchor="middle" font-size="11.5" font-weight="700">C: ответ</text>
+            <rect class="svg-box-green" x="112" y="168" width="367" height="30" /><text x="295" y="187" text-anchor="middle" font-size="11" font-weight="700">ОС (epoll / IOCP) ждёт ответы БД для A, B, C без потоков .NET</text>
+
+            <text x="16" y="226" font-size="12.5" font-weight="800" fill="currentColor">3. Параллелизм (Parallel.For / много ядер CPU) — реальные одновременные вычисления:</text>
+            <text class="svg-muted" x="16" y="256" font-size="11" font-weight="700">Core 1</text>
+            <rect class="svg-box-green" x="72" y="236" width="340" height="28" /><text x="242" y="254" text-anchor="middle" font-size="11" font-weight="700">Сжатие / Шифрование блока 1 (100% CPU)</text>
+            <text class="svg-muted" x="16" y="290" font-size="11" font-weight="700">Core 2</text>
+            <rect class="svg-box-green" x="72" y="270" width="340" height="28" /><text x="242" y="288" text-anchor="middle" font-size="11" font-weight="700">Сжатие / Шифрование блока 2 (в ту же наносекунду!)</text>
+            <text class="svg-muted" x="16" y="324" font-size="11" font-weight="700">Core 3</text>
+            <rect class="svg-box-green" x="72" y="304" width="340" height="28" /><text x="242" y="322" text-anchor="middle" font-size="11" font-weight="700">Сжатие / Шифрование блока 3 (ускорение в N раз)</text>
+
+            <rect class="svg-box-amber" x="445" y="236" width="455" height="96" />
+            <text x="672" y="260" text-anchor="middle" font-size="12" font-weight="800">Золотое правило выбора</text>
+            <text class="svg-muted" x="462" y="282" font-size="11">• I/O-bound (БД, HTTP, gRPC, Redis, файлы) → async/await</text>
+            <text class="svg-muted" x="462" y="301" font-size="11">• CPU-bound (архивация, ML, крипто) → Parallel.For / Task.Run</text>
+            <text class="svg-muted" x="462" y="320" font-size="11">• async/await НЕ ускоряет 1 запрос — он увеличивает RPS сервера!</text>
+          </svg>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>Что именно ограничивает скорость обработки</h3>
+          <p>Разделите три вопроса. Асинхронный ввод-вывод позволяет не удерживать поток на ожидании. Конкурентность означает, что несколько операций имеют пересекающиеся времена жизни. Параллелизм означает одновременное выполнение на нескольких вычислительных ресурсах. Конкурентные задачи могут ждать одну зависимость и почти не тратить CPU. Несколько параллельных вычислений, напротив, упираются в число доступных ядер. Выбирайте модель по месту работы, а не по надписи Async в имени метода.</p>
+          <p>Пример с checkout состоит из нескольких стадий. Валидация и построение запроса требуют CPU. Сеть, БД и шлюз возвращают результаты позже. Независимые чтения можно начать одновременно, если им хватает общего бюджета. При появлении зависимости одно чтение должно дождаться другого. Ошибка проектирования выглядит как параллельность по умолчанию: сотни запросов открывают много конкурирующих I/O, хотя следующий этап всё равно ограничен размером пула или скоростью одного горячего ключа.</p>
+          <p>Пусть на сервис поступает двести запросов в секунду, а среднее время в системе около половины секунды. В устойчивом режиме ожидается порядка ста запросов в полёте. Это число не сообщает, сколько потоков нужно. Часть работы находится в сети, часть в очереди, часть выполняет код. Если время ожидания вырастет при прежнем входе, работы в полёте станет больше и могут закончиться другие ресурсы, например память или соединения. Для растущей очереди измеряйте накопление отдельно.</p>
+          <p>Инженерная проверка включает одинаковый набор запросов при разных вариантах исполнения. Снимите затраты CPU, размер очереди, вход и полезный выход. Если асинхронный вариант уменьшает число занятых потоков, но ограничивает система хранения, задержка клиента может остаться прежней. Если вычислительный этап распараллелить, покажите, за счёт чего уменьшается время и как меняется влияние на соседние операции. Полезно также проверить отмену длинной работы, чтобы клиент, ушедший со страницы, не занимал ресурс до естественного завершения.</p>
+          <p>На собеседовании сформулируйте минимум одно наблюдение, которое опровергнет выбранный подход. Для CPU это отсутствие выигрыша при прежнем объёме работы и той же квоте. Для I/O это рост ожидания зависимости вслед за увеличением параллельных обращений. Такой ответ связывает понятия с измеряемыми последствиями.</p>
+        </div>
+
+        <!-- ===== 2 ===== -->
+        <h2 id="s2-statemachine">2. Как <code>async/await</code> работает под капотом (<code>IAsyncStateMachine</code> + <code>ThreadPool</code>)</h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 201" role="img" aria-labelledby="tc-svg-s2-statemachine-title" aria-describedby="tc-svg-s2-statemachine-desc">
+            <title id="tc-svg-s2-statemachine-title">Две ветки одного await</title>
+            <desc id="tc-svg-s2-statemachine-desc">Проверка awaitable. Первая ветка: Уже завершён → Продолжение сразу. Вторая ветка: Ещё ожидает → Продолжение позже.</desc>
+            <defs>
+              <marker id="tc-svg-s2-statemachine-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-s2-statemachine-arrow)">
+              <path d="M218 53v12H108V79"/>
+              <path d="M218 53v12H328V79"/>
+              <path d="M108 128v16"/>
+              <path d="M328 128v16"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="108" y="5" width="220" height="48" rx="8"/>
+              <text><tspan x="218" y="34">Проверка awaitable</tspan></text>
+              <rect class="svg-box" x="10" y="80" width="196" height="48" rx="8"/>
+              <text><tspan x="108" y="109">Уже завершён</tspan></text>
+              <rect class="svg-box-accent" x="10" y="145" width="196" height="48" rx="8"/>
+              <text><tspan x="108" y="174">Продолжение сразу</tspan></text>
+              <rect class="svg-box" x="230" y="80" width="196" height="48" rx="8"/>
+              <text><tspan x="328" y="109">Ещё ожидает</tspan></text>
+              <rect class="svg-box-accent" x="230" y="145" width="196" height="48" rx="8"/>
+              <text><tspan x="328" y="174">Продолжение позже</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Две ветки одного await.</strong> Сам по себе await не означает смену потока. Незавершённая операция сохраняет состояние метода, чтобы продолжить после готовности результата.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="s2-statemachine-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>Сравните мгновенный и задержанный ответы получателя котировок Catalog в учебном тесте Order.</p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Код до await запускает операцию получения котировки.</p>
+                <p><strong>Как проверить.</strong> Отметьте последовательность операций непосредственно перед вызовом и продолжением. Для корреляции используйте ID тестовой попытки.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Задача уже завершена</strong></p>
+            <ol class="tc-svg-steps" start="2">
+              <li>
+                <p>В первой ветке тестовая зависимость возвращает уже завершённую задачу.</p>
+                <p><strong>Как проверить.</strong> Подайте заранее завершённый результат и отметьте состояние задачи в точке ожидания.</p>
+              </li>
+              <li>
+                <p>Продолжение выполняется сразу с готовым значением.</p>
+                <p><strong>Как проверить.</strong> Проверьте, что маркер после await появился без дополнительного разрешения от тестовой зависимости. Не привязывайте вывод к номеру потока.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Задача ещё ожидает</strong></p>
+            <ol class="tc-svg-steps" start="2">
+              <li>
+                <p>Во второй ветке зависимость удерживает незавершённую задачу.</p>
+                <p><strong>Как проверить.</strong> До освобождения управляемого барьера убедитесь, что отметки после await ещё нет.</p>
+              </li>
+              <li>
+                <p>После завершения внешней операции срабатывает продолжение.</p>
+                <p><strong>Как проверить.</strong> Снимите последовательность отметок после освобождения барьера. Ожидаемый порядок — готовность котировки, затем обработка результата.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="dotnet-runtime-async.html#guided-practice">Практика async/await</a></p>
+          </div>
+        </details>
+
+        <div class="diagram-card">
+          <div class="diagram-title">
+            <span>Схема 2 — Пошаговая жизнь одного HTTP-запроса через async/await (0 занятых потоков во время ожидания БД)</span>
+            <span class="pill pill-purple">SVG · Под капотом CLR</span>
+          </div>
+          <svg class="diagram-svg" viewBox="0 0 920 330" role="img" aria-label="Жизненный цикл async/await в CLR и ThreadPool">
+            <defs>
+              <marker id="as-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--accent)" />
+              </marker>
+              <marker id="as-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--green)" />
+              </marker>
+            </defs>
+            <rect class="svg-box-accent" x="16" y="24" width="185" height="82" />
+            <text x="108" y="48" text-anchor="middle" font-size="12" font-weight="800">1. Thread T1</text>
+            <text class="svg-muted" x="108" y="67" text-anchor="middle" font-size="10.5">Выполняет код ДО await</text>
+            <text class="svg-muted" x="108" y="84" text-anchor="middle" font-size="10.5">Вызывает db.QueryAsync()</text>
+
+            <rect class="svg-box-purple" x="242" y="24" width="215" height="82" />
+            <text x="349" y="48" text-anchor="middle" font-size="12" font-weight="800">2. await (IsCompleted=false)</text>
+            <text class="svg-muted" x="349" y="67" text-anchor="middle" font-size="10.5">StateMachine сохраняет state=0</text>
+            <text class="svg-muted" x="349" y="84" text-anchor="middle" font-size="10.5">и локальные переменные в Heap</text>
+
+            <rect class="svg-box-green" x="498" y="24" width="195" height="82" />
+            <text x="595" y="48" text-anchor="middle" font-size="12" font-weight="800">3. T1 → в ThreadPool!</text>
+            <text class="svg-muted" x="595" y="67" text-anchor="middle" font-size="10.5">Поток свободен и берёт</text>
+            <text class="svg-muted" x="595" y="84" text-anchor="middle" font-size="10.5">другие HTTP-запросы</text>
+
+            <rect class="svg-box-amber" x="242" y="162" width="215" height="90" />
+            <text x="349" y="186" text-anchor="middle" font-size="12" font-weight="800">4. БД + Ядро ОС (epoll/IOCP)</text>
+            <text class="svg-muted" x="349" y="206" text-anchor="middle" font-size="10.5">Запрос идёт по TCP в PostgreSQL</text>
+            <text x="349" y="226" text-anchor="middle" font-size="11" font-weight="700" fill="currentColor">Занято потоков .NET: 0!</text>
+
+            <rect class="svg-box-cyan" x="498" y="162" width="195" height="90" />
+            <text x="595" y="186" text-anchor="middle" font-size="12" font-weight="800">5. Ответ пришёл</text>
+            <text class="svg-muted" x="595" y="206" text-anchor="middle" font-size="10.5">Драйвер завершает Task</text>
+            <text class="svg-muted" x="595" y="224" text-anchor="middle" font-size="10.5">Continuation → очередь пула</text>
+
+            <rect class="svg-box-accent" x="728" y="162" width="176" height="90" />
+            <text x="816" y="186" text-anchor="middle" font-size="12" font-weight="800">6. Thread T4 (любой!)</text>
+            <text class="svg-muted" x="816" y="206" text-anchor="middle" font-size="10.5">Переносит ExecutionContext</text>
+            <text class="svg-muted" x="816" y="224" text-anchor="middle" font-size="10.5">MoveNext() → case 0 → 200</text>
+
+            <rect class="svg-box" x="16" y="274" width="888" height="40" />
+            <text class="svg-muted" x="460" y="299" text-anchor="middle" font-size="11">В ASP.NET Core нет SynchronizationContext — T4 может быть ДРУГИМ потоком, но ExecutionContext (AsyncLocal / TraceId) переносится автоматически!</text>
+
+            <path class="svg-line-accent" d="M 201 65 L 240 65" marker-end="url(#as-arr)" />
+            <path class="svg-line-green" d="M 457 65 L 496 65" marker-end="url(#as-green)" />
+            <path class="svg-line-accent" d="M 349 106 L 349 160" marker-end="url(#as-arr)" />
+            <path class="svg-line-accent" d="M 457 207 L 496 207" marker-end="url(#as-arr)" />
+            <path class="svg-line-accent" d="M 693 207 L 726 207" marker-end="url(#as-arr)" />
+          </svg>
+        </div>
+
+        <div class="card">
+          <ul>
+            <li><strong><code>ConfigureAwait(false)</code>:</strong> в ASP.NET Core <code>SynchronizationContext == null</code>, поэтому в контроллерах не обязательно, а в общих библиотеках (NuGet / <code>ProductsFlow.Kernel.*</code>) защищает от дедлоков у UI-потребителей.</li>
+            <li><strong><code>ValueTask&lt;T&gt;</code>:</strong> экономит аллокацию <code>Task</code> на синхронном пути (кэш-хит), но <strong>нельзя <code>await</code> дважды</strong> и нельзя класть в <code>WhenAll</code> без <code>.AsTask()</code>.</li>
+            <li><strong><code>async void</code>:</strong> запрещён в бэкенде — необработанное исключение нельзя поймать <code>try/catch</code>, оно роняет весь процесс!</li>
+          </ul>
+          <div class="code-block" style="margin-bottom:0;">
+            <div class="code-header"><span>csharp — ValueTask на горячем пути (0 аллокаций при кэш-хите)</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>public ValueTask&lt;Product?&gt; GetCachedAsync(Guid id, CancellationToken ct)
+{
+    if (_memoryCache.TryGetValue(id, out Product? cached))
+        return ValueTask.FromResult(cached); // синхронно, БЕЗ аллокации Task!
+
+    return new ValueTask&lt;Product?&gt;(LoadFromDbAsync(id, ct));
+}</code></pre>
+          </div>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>От первого await до продолжения на сервере</h3>
+          <p>Асинхронный метод начинает выполняться синхронно на вызывающем потоке. Если awaitable уже завершён, продолжение может выполниться сразу. Если результата пока нет, машина состояний сохраняет номер шага и нужные локальные значения. Она регистрирует продолжение и возвращает управление вызывающему коду. Завершение внешней операции позже делает продолжение готовым. Соответствие системного механизма, потока и последующего исполнителя зависит от платформы и используемого API.</p>
+          <p>В серверном приложении полезно не смешивать SynchronizationContext и ExecutionContext. Первый задаёт, куда возвращать продолжение, когда принимается решение о захвате такого контекста. Второй переносит данные исполнения, к которым относятся значения AsyncLocal. Отключение возврата через ConfigureAwait(false) не означает, что весь контекст исполнения исчезнет. Проверяйте фактический путь: доступ к контексту запроса из задачи, пережившей исходную область, остаётся плохим контрактом независимо от возвращения на тот же поток.</p>
+          <p>CancellationToken выражает кооперативную отмену. Запрашивающая сторона сигнализирует, а операция решает, как быстро остановиться и что гарантировать после сигнала. При отмене чтения проверьте, освобождается ли соединение. При команде checkout отличайте отмену ожидания от прекращения транзакции. Если сделан commit до обрыва ответа, следующий запрос с тем же ключом должен восстановить результат. Внешний дедлайн стоит передавать вниз по цепочке, чтобы зависимость не продолжала работу дольше доступного остатка времени.</p>
+          <p>Машина состояний может хранить ссылки на локальные объекты между незавершёнными ожиданиями. Если там находится большой буфер или отложенный результат запроса, он остаётся живым до завершения. Для диагностики сопоставьте длительности operations in flight, рабочую память и устройство трассы. Неоднозначное «всё асинхронно» мало говорит о стоимости: важно, когда освобождается поток, когда освобождается память и какая часть работы всё равно выполняется на CPU.</p>
+          <p>Возьмите один сценарий с мгновенной зависимостью и другой с гарантированно незавершённой. Сравните последовательность событий перед await, при завершении внешнего вызова и после продолжения. Добавьте контролируемую отмену во втором сценарии. Наблюдаемый выход должен как минимум показать удержание или освобождение ресурса и статус завершения команды. Такой тест демонстрирует механизм даже без привязки к случайному номеру потока.</p>
+        </div>
+
+        <!-- ===== 3 ===== -->
+        <h2 id="s3-starvation">3. ThreadPool Starvation (<code>.Result</code> / <code>.Wait()</code>) и AB–BA Deadlock</h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 201" role="img" aria-labelledby="tc-svg-s3-starvation-title" aria-describedby="tc-svg-s3-starvation-desc">
+            <title id="tc-svg-s3-starvation-title">Две причины растущего p99</title>
+            <desc id="tc-svg-s3-starvation-desc">Запросы замедлились. Первая ветка: Очередь ThreadPool → Проверить стеки. Вторая ветка: Зависимость тормозит → Проверить spans.</desc>
+            <defs>
+              <marker id="tc-svg-s3-starvation-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-s3-starvation-arrow)">
+              <path d="M218 53v12H108V79"/>
+              <path d="M218 53v12H328V79"/>
+              <path d="M108 128v16"/>
+              <path d="M328 128v16"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="108" y="5" width="220" height="48" rx="8"/>
+              <text><tspan x="218" y="34">Запросы замедлились</tspan></text>
+              <rect class="svg-box" x="10" y="80" width="196" height="48" rx="8"/>
+              <text><tspan x="108" y="109">Очередь ThreadPool</tspan></text>
+              <rect class="svg-box-accent" x="10" y="145" width="196" height="48" rx="8"/>
+              <text><tspan x="108" y="174">Проверить стеки</tspan></text>
+              <rect class="svg-box" x="230" y="80" width="196" height="48" rx="8"/>
+              <text><tspan x="328" y="109">Зависимость тормозит</tspan></text>
+              <rect class="svg-box-accent" x="230" y="145" width="196" height="48" rx="8"/>
+              <text><tspan x="328" y="174">Проверить spans</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Две причины растущего p99.</strong> Сопоставьте очередь, число потоков и ожидание зависимости. Эти признаки помогают выбрать следующий замер и могут встречаться одновременно.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="s3-starvation-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>Разберите два возможных источника роста p99 checkout на одном нагрузочном профиле.</p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Запросы checkout замедлились.</p>
+                <p><strong>Как проверить.</strong> Выберите один интервал и сравните p99 вместе с фактическим входом, числом успешных заказов и размером выборки.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Очередь ThreadPool</strong></p>
+            <ol class="tc-svg-steps" start="2">
+              <li>
+                <p>В первой ветке готовая работа копится в очереди ThreadPool.</p>
+                <p><strong>Как проверить.</strong> Сопоставьте длину очереди, число потоков и CPU. Снимайте данные для того же процесса, что обслуживает медленные запросы.</p>
+              </li>
+              <li>
+                <p>Стеки помогают установить, почему потоки недоступны.</p>
+                <p><strong>Как проверить.</strong> Ищите блокирующее ожидание Task или ресурса на занятом потоке. Проверьте, уменьшается ли очередь после устранения наблюдаемой причины на стенде.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Замедление зависимости</strong></p>
+            <ol class="tc-svg-steps" start="2">
+              <li>
+                <p>Во второй ветке время ушло в ожидание Catalog или БД.</p>
+                <p><strong>Как проверить.</strong> Сравните длительность клиентского запроса и span конкретной зависимости. Оба могут расти даже при небольшой очереди ThreadPool.</p>
+              </li>
+              <li>
+                <p>Трасса указывает, какой кусок задержки проверять дальше.</p>
+                <p><strong>Как проверить.</strong> Если вырос SQL span, отдельно проверьте время получения соединения, блокировки и выполнение SQL. Повторите измерение на прежнем входе.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="profiling-diagnostics.html#guided-practice">Практика по диагностике задержек</a></p>
+          </div>
+        </details>
+
+        <div class="diagram-card">
+          <div class="diagram-title">
+            <span>Схема 3 — Две главные катастрофы: ThreadPool Starvation (слева) и AB–BA Deadlock (справа)</span>
+            <span class="pill pill-red">SVG · Инциденты</span>
+          </div>
+          <svg class="diagram-svg" viewBox="0 0 920 325" role="img" aria-label="Схема ThreadPool Starvation и AB-BA Deadlock">
+            <defs>
+              <marker id="dl-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--red)" />
+              </marker>
+              <marker id="dl-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--accent)" />
+              </marker>
+            </defs>
+            <rect class="svg-box" x="14" y="14" width="440" height="296" />
+            <text x="234" y="38" text-anchor="middle" font-size="13" font-weight="800" fill="currentColor">A. ThreadPool Starvation из-за .Result / .Wait()</text>
+            <rect class="svg-box-red" x="32" y="54" width="180" height="36" /><text x="122" y="76" text-anchor="middle" font-size="11" font-weight="700">T1: спит на dbTask.Result</text>
+            <rect class="svg-box-red" x="32" y="98" width="180" height="36" /><text x="122" y="120" text-anchor="middle" font-size="11" font-weight="700">T2: спит на dbTask.Result</text>
+            <rect class="svg-box-red" x="32" y="142" width="180" height="36" /><text x="122" y="164" text-anchor="middle" font-size="11" font-weight="700">T3: спит на dbTask.Result</text>
+            <rect class="svg-box-red" x="32" y="186" width="180" height="36" /><text x="122" y="208" text-anchor="middle" font-size="11" font-weight="700">T4: спит на dbTask.Result</text>
+            <rect class="svg-box-amber" x="248" y="64" width="188" height="148" />
+            <text x="342" y="88" text-anchor="middle" font-size="11.5" font-weight="800">ThreadPool Queue</text>
+            <text class="svg-muted" x="342" y="110" text-anchor="middle" font-size="10.5">• Continuation от БД #1</text>
+            <text class="svg-muted" x="342" y="128" text-anchor="middle" font-size="10.5">• Continuation от БД #2</text>
+            <text class="svg-muted" x="342" y="146" text-anchor="middle" font-size="10.5">• Новый HTTP запрос #500</text>
+            <text x="342" y="176" text-anchor="middle" font-size="11" font-weight="700" fill="currentColor">Некому забрать!</text>
+            <text class="svg-muted" x="342" y="196" text-anchor="middle" font-size="10">Hill-climbing: +1–2 потока/сек</text>
+            <rect class="svg-box-red" x="32" y="236" width="404" height="58" />
+            <text x="234" y="259" text-anchor="middle" font-size="11.5" font-weight="800">Симптом в проде: CPU 5%, но 504 Timeout!</text>
+            <text class="svg-muted" x="234" y="279" text-anchor="middle" font-size="10.5">Лечение: только async all the way (никогда .Result / .Wait / Thread.Sleep)</text>
+
+            <rect class="svg-box" x="470" y="14" width="436" height="296" />
+            <text x="688" y="38" text-anchor="middle" font-size="13" font-weight="800" fill="currentColor">B. Взаимная блокировка (AB–BA Deadlock)</text>
+            <rect class="svg-box-accent" x="492" y="66" width="140" height="52" /><text x="562" y="88" text-anchor="middle" font-size="12" font-weight="800">Thread 1</text><text class="svg-muted" x="562" y="106" text-anchor="middle" font-size="10">взял A, ждёт B</text>
+            <rect class="svg-box-purple" x="744" y="66" width="140" height="52" /><text x="814" y="88" text-anchor="middle" font-size="12" font-weight="800">Thread 2</text><text class="svg-muted" x="814" y="106" text-anchor="middle" font-size="10">взял B, ждёт A</text>
+            <rect class="svg-box-amber" x="492" y="168" width="140" height="48" /><text x="562" y="197" text-anchor="middle" font-size="12" font-weight="800">Lock A</text>
+            <rect class="svg-box-amber" x="744" y="168" width="140" height="48" /><text x="814" y="197" text-anchor="middle" font-size="12" font-weight="800">Lock B</text>
+            <path class="svg-line-accent" d="M 562 118 L 562 166" marker-end="url(#dl-blue)" />
+            <path class="svg-line-accent" d="M 814 118 L 814 166" marker-end="url(#dl-blue)" />
+            <path d="M 632 104 L 742 178" stroke="var(--red)" stroke-width="2" stroke-dasharray="5 3" fill="none" marker-end="url(#dl-red)" />
+            <path d="M 744 104 L 634 178" stroke="var(--red)" stroke-width="2" stroke-dasharray="5 3" fill="none" marker-end="url(#dl-red)" />
+            <rect class="svg-box-green" x="492" y="236" width="392" height="58" />
+            <text x="688" y="258" text-anchor="middle" font-size="11.5" font-weight="800">3 правила, чтобы Deadlock стал невозможен:</text>
+            <text class="svg-muted" x="688" y="279" text-anchor="middle" font-size="10.5">1) Единый порядок захвата (A → B)  2) Таймаут TryEnter  3) Без I/O под локом</text>
+          </svg>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>Как отличить голодание пула, дедлок и медленную БД</h3>
+          <p>При starvation ожидающие элементы могли бы выполняться, но временно не получают достаточно рабочих потоков. Заблокированные потоки могут ждать Task, продолжение которой само ожидает место в очереди. Пул пытается приспособиться, однако рост числа потоков занимает время и не повышает мощность базы. В диагностике интересны рост очереди, увеличение числа потоков, слабое продвижение полезных запросов и стеки с блокирующими ожиданиями. Низкий средний CPU помогает проверить гипотезу, но сам по себе её не доказывает.</p>
+          <p>При дедлоке возникает цикл ожиданий. Поток или операция удерживает ресурс A и ждёт B, другой участник удерживает B и ждёт A. Увеличение пула не разрушит цикл. Для проверки составьте порядок захвата и определите, где есть гарантированный выход. Дедлок в PostgreSQL и дедлок .NET диагностируются разными средствами. В первом случае видны транзакции и блокировки БД, во втором нужны стеки, состояние задач и захваченные примитивы. Общий симптом «запрос висит» не устанавливает причину.</p>
+          <p>Медленная зависимость может выпускать ответы постепенно. Асинхронные ожидания при этом освобождают потоки, но число операций в полёте растёт. Если почти всё время тратится внутри вызова БД, отдельно ищите блокировки, план запроса и конкуренцию за пул. Если в трассе длительный промежуток виден перед началом доступной работы, проверьте очередь в приложении. На контейнере добавьте данные об ограничении CPU и отличайте ожидание планировщика от ожидания ответа.</p>
+          <p>Для checkout сравните три ограниченных опыта. В первом замените блокирующее ожидание на кооперативное и сравните очередь и число потоков. Во втором задайте фиксированный порядок захвата и воспроизведите конфликт двух операций. В третьем замедлите внешний вызов, сохранив режим ожидания, и посмотрите время в зависимостях. Снимки должны покрывать одинаковый вход и достаточный интервал перед изменением.</p>
+          <p>После исправления полезно смотреть не только на снижение p99. Проверьте число успешных заказов, рост памяти, окно восстановления и долю отмен. Иногда прежние таймауты уходят за счёт более поздних отказов, а число завершённых операций не растёт. Хорошее исправление демонстрирует, что ожидаемый ресурс освободился и проблема не переместилась на соседнюю границу.</p>
+          <p class="muted"><a href="https://learn.microsoft.com/en-us/dotnet/core/diagnostics/debug-threadpool-starvation">Microsoft. Диагностика ThreadPool starvation</a> · <a href="profiling-diagnostics.html#advanced-theory">Профилирование в ProductsFlow</a></p>
+        </div>
+
+        <!-- ===== 4 ===== -->
+        <h2 id="s4-memory">4. CPU Memory Model: Race Condition, L1 Visibility, Примитивы и <code>AsyncLocal</code></h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 261" role="img" aria-labelledby="tc-svg-s4-memory-title" aria-describedby="tc-svg-s4-memory-desc">
+            <title id="tc-svg-s4-memory-title">ABA при повторном использовании слота</title>
+            <desc id="tc-svg-s4-memory-desc">Поток читает A, поколение 7 → Другой поток меняет A на B → Слот вернулся к A, поколение 8 → CAS по значению и поколению отклонён</desc>
+            <defs>
+              <marker id="tc-svg-s4-memory-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-s4-memory-arrow)">
+              <path d="M218 57v13"/>
+              <path d="M218 121v13"/>
+              <path d="M218 185v13"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="34" y="7" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="37">Поток читает A, поколение 7</tspan></text>
+              <rect class="svg-box" x="34" y="71" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="101">Другой поток меняет A на B</tspan></text>
+              <rect class="svg-box" x="34" y="135" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="165">Слот вернулся к A, поколение 8</tspan></text>
+              <rect class="svg-box-accent" x="34" y="199" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="229">CAS по значению и поколению отклонён</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>ABA при повторном использовании слота.</strong> Старое значение A вернулось, но владение слотом изменилось. Версия должна входить в атомарное сравнение.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="s4-memory-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>Используйте учебную модель переиспользуемого буфера воркера ProductsFlow. Сценарий иллюстрирует примитив, а рабочий резерв Inventory проверяется в БД.</p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Воркер A читает ссылку A и поколение 7.</p>
+                <p><strong>Как проверить.</strong> Зафиксируйте их в первом участнике и удержите его до продолжения теста.</p>
+              </li>
+              <li>
+                <p>Второй участник временно меняет содержимое слота на B.</p>
+                <p><strong>Как проверить.</strong> Посмотрите значения после управляемого перехода. Первый участник ещё не должен выполнять CAS.</p>
+              </li>
+              <li>
+                <p>Слот получает A снова, но уже с поколением 8.</p>
+                <p><strong>Как проверить.</strong> Проверьте равенство ссылки исходному значению и различие поколений.</p>
+              </li>
+              <li>
+                <p>CAS с ожидаемыми A и 7 отклоняется.</p>
+                <p><strong>Как проверить.</strong> Сравните контроль по одной ссылке и совместную проверку. Во втором варианте устаревшая операция не меняет слот.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="concurrency-multithreading-dotnet.html#guided-practice">Учебная модель ABA</a></p>
+          </div>
+        </details>
+
+        <div class="diagram-card">
+          <div class="diagram-title">
+            <span>Схема 4 — Почему count++ теряет обновления (Race Condition) и зачем нужен Memory Barrier (Visibility)</span>
+            <span class="pill pill-amber">SVG · CPU &amp; Память</span>
+          </div>
+          <svg class="diagram-svg" viewBox="0 0 920 290" role="img" aria-label="Race condition при count++ и проблема видимости L1 кэшей CPU">
+            <rect class="svg-box" x="14" y="14" width="440" height="262" />
+            <text x="234" y="38" text-anchor="middle" font-size="12.5" font-weight="800" fill="currentColor">1. Почему count++ НЕ атомарен (Lost Update)</text>
+            <rect class="svg-box-accent" x="148" y="50" width="172" height="32" /><text x="234" y="70" text-anchor="middle" font-size="11.5" font-weight="800">RAM: count = 5</text>
+            <rect class="svg-box-purple" x="30" y="98" width="188" height="96" />
+            <text x="124" y="118" text-anchor="middle" font-size="11.5" font-weight="800">Thread 1 (Core 1)</text>
+            <text class="svg-muted" x="124" y="138" text-anchor="middle" font-size="10.5">1) READ count → 5</text>
+            <text class="svg-muted" x="124" y="156" text-anchor="middle" font-size="10.5">2) ADD: 5 + 1 = 6</text>
+            <text class="svg-muted" x="124" y="174" text-anchor="middle" font-size="10.5">3) WRITE count = 6</text>
+            <rect class="svg-box-cyan" x="250" y="98" width="188" height="96" />
+            <text x="344" y="118" text-anchor="middle" font-size="11.5" font-weight="800">Thread 2 (Core 2)</text>
+            <text class="svg-muted" x="344" y="138" text-anchor="middle" font-size="10.5">1) READ count → 5 (!)</text>
+            <text class="svg-muted" x="344" y="156" text-anchor="middle" font-size="10.5">2) ADD: 5 + 1 = 6</text>
+            <text class="svg-muted" x="344" y="174" text-anchor="middle" font-size="10.5">3) WRITE count = 6</text>
+            <rect class="svg-box-red" x="30" y="208" width="408" height="52" />
+            <text x="234" y="230" text-anchor="middle" font-size="11.5" font-weight="800">Итог в RAM: 6 вместо 7! (1 инкремент потерян)</text>
+            <text class="svg-muted" x="234" y="249" text-anchor="middle" font-size="10.5">Фикс: Interlocked.Increment(ref count) — 1 CPU-инструкция LOCK XADD</text>
+
+            <rect class="svg-box" x="470" y="14" width="436" height="262" />
+            <text x="688" y="38" text-anchor="middle" font-size="12.5" font-weight="800" fill="currentColor">2. Проблема Visibility (кэши L1 и оптимизации JIT)</text>
+            <rect class="svg-box-purple" x="492" y="58" width="175" height="72" />
+            <text x="579" y="80" text-anchor="middle" font-size="11.5" font-weight="800">Core 1 (Писатель)</text>
+            <text class="svg-muted" x="579" y="100" text-anchor="middle" font-size="10.5">L1 Cache: _stop = true</text>
+            <text class="svg-muted" x="579" y="117" text-anchor="middle" font-size="10">записал флаг остановки</text>
+            <rect class="svg-box-red" x="708" y="58" width="176" height="72" />
+            <text x="796" y="80" text-anchor="middle" font-size="11.5" font-weight="800">Core 2 (Читатель)</text>
+            <text class="svg-muted" x="796" y="100" text-anchor="middle" font-size="10.5">Регистр: _stop = false</text>
+            <text class="svg-muted" x="796" y="117" text-anchor="middle" font-size="10">while (!_stop) висит вечно!</text>
+            <rect class="svg-box-green" x="492" y="148" width="392" height="112" />
+            <text x="688" y="172" text-anchor="middle" font-size="11.5" font-weight="800">Как обеспечить Visibility (Memory Barrier):</text>
+            <text class="svg-muted" x="510" y="196" font-size="10.5">• volatile bool _stop — запрещает JIT кэшировать в регистре</text>
+            <text class="svg-muted" x="510" y="216" font-size="10.5">• Volatile.Read / Volatile.Write — явный барьер чтения/записи</text>
+            <text class="svg-muted" x="510" y="236" font-size="10.5">• lock / Interlocked / SemaphoreSlim — включают полный Full Fence!</text>
+            <text class="svg-muted" x="510" y="253" font-size="10">Важно: volatile НЕ делает count++ атомарным (только видимость!)</text>
+          </svg>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Примитив .NET 10</th><th><code>await</code> внутри?</th><th>Когда выбирать</th><th>Пример в ProductsFlow</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><strong><code>Interlocked</code></strong></td><td>Нет</td><td>Счётчики, флаги, lock-free CAS-циклы (наносекунды).</td><td><code>Interlocked.Exchange</code> в <code>Dispose()</code></td></tr>
+              <tr><td><strong><code>System.Threading.Lock</code></strong> (C# 13)</td><td><strong>Нет!</strong></td><td>Короткая синхронная секция в памяти, быстрее <code>Monitor</code>.</td><td><code>ProductsFlowCircuitBreaker</code>, <code>BffRetryBudget</code></td></tr>
+              <tr><td><strong><code>SemaphoreSlim</code></strong></td><td><strong>Да!</strong> (<code>WaitAsync</code>)</td><td>Асинхронная блокировка (1,1) или Bulkhead-лимит N.</td><td><code>BffConcurrencyLimiter</code>, <code>JwksAccessTokenVerifier</code></td></tr>
+              <tr><td><strong><code>ReaderWriterLockSlim</code></strong></td><td>Нет</td><td>95%+ чтений, редкие записи.</td><td>Чаще проще <code>Frozen</code> + <code>Volatile</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="card">
+          <ul>
+            <li><strong>Foreground vs Background:</strong> <code>new Thread()</code> по умолчанию Foreground (держит процесс живым); потоки <strong>ThreadPool</strong> (<code>Task.Run</code>) всегда Background. <code>TaskCreationOptions.LongRunning</code> выделяет поток вне пула.</li>
+            <li><strong><code>AsyncLocal&lt;T&gt;</code> vs <code>ThreadLocal&lt;T&gt;</code>:</strong> <code>ThreadLocal</code> ломается после <code>await</code>; <code>AsyncLocal</code> течёт в <code>ExecutionContext</code> через смену потоков.</li>
+          </ul>
+          <div class="code-block" style="margin-bottom:0;">
+            <div class="code-header"><span>csharp — AsyncLocal, SemaphoreSlim и lock-free CAS на Interlocked</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>static readonly AsyncLocal&lt;string?&gt; TraceId = new();
+TraceId.Value = "req-42";
+await Task.Delay(10);
+Console.WriteLine(TraceId.Value); // "req-42" даже на другом потоке!
+
+private readonly SemaphoreSlim _gate = new(1, 1);
+await _gate.WaitAsync(ct);
+try { await RefreshJwksAsync(ct); }
+finally { _gate.Release(); }
+
+static void UpdateMax(ref long currentMax, long candidate)
+{
+    long snapshot;
+    do { snapshot = Volatile.Read(ref currentMax); if (candidate &lt;= snapshot) return; }
+    while (Interlocked.CompareExchange(ref currentMax, candidate, snapshot) != snapshot);
+}</code></pre>
+          </div>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>Атомарность, видимость и общий инвариант</h3>
+          <p>Операция count++ состоит из чтения, изменения значения и записи. Два потока могут прочитать одно число и записать одинаковый результат, потеряв одно увеличение. Атомарный примитив склеивает эту последовательность для одной переменной. Он не делает автоматически атомарными согласованные изменения счётчика, очереди и статуса. Если правило связывает несколько объектов, сначала сформулируйте инвариант и определите его границу. Возможно, короткая критическая секция позволит проверить и обновить их вместе яснее, чем несколько независимых операций.</p>
+          <p>Видимость — вопрос о том, когда другой исполнитель получает обновление в разрешённом порядке. Для безопасной публикации состояния важно построить отношение между записывающей и читающей сторонами. От одного volatile ожидать полной защиты многошагового алгоритма нельзя. При выборе блокировки важен доступ всех читателей и писателей по одному контракту. Для конкурентной коллекции внутренняя потокобезопасность операций тоже не защищает произвольную последовательность из нескольких вызовов, выполненных раздельно.</p>
+          <p>CAS позволяет изменить значение, если оно равно ожидаемому. Сценарий ABA возникает, когда значение успело стать другим и снова вернулось, хотя семантика владения изменилась. Например, слот переиспользован для следующего задания. Добавление поколения помогает различить случаи, если сравнение включает нужные данные атомарно. Цена решения проявляется при конкуренции: попытки повторяются, а расход CPU и хвост задержки могут вырасти. В плане проверки полезно заранее вызвать именно переход A, затем B и снова A.</p>
+          <p>При обращении к горячему товару в Inventory внутрипроцессная блокировка защищает только работу одного процесса. Две реплики всё равно могут увидеть один остаток. Между ними правило действует через транзакцию и атомарное условие. В тесте отделяйте ошибку гонки в локальной структуре от нарушения бизнес-инварианта при записи. Счётчик должен совпасть с эталоном, а остаток нельзя подтвердить больше одного раза.</p>
+          <p>Практический контрпример строится барьером. Остановите две операции после чтения, затем разрешите им продолжить. Сравните счётчик под общей блокировкой, с атомарным изменением и с составным состоянием, которому одной атомарной операции недостаточно. Это даёт воспроизводимый сбой и объясняет, почему выбранный примитив работает именно в нужной области.</p>
+        </div>
+
+        <!-- ===== 5 ===== -->
+        <h2 id="s5-channels">5. <code>Task.WhenAll</code> vs <code>Parallel.ForEachAsync</code> vs <code>Bounded Channel&lt;T&gt;</code></h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 201" role="img" aria-labelledby="tc-svg-s5-channels-title" aria-describedby="tc-svg-s5-channels-desc">
+            <title id="tc-svg-s5-channels-title">Полная очередь и цена потери</title>
+            <desc id="tc-svg-s5-channels-desc">Канал заполнен. Первая ветка: Критичная команда → Дождаться или отказать. Вторая ветка: Некритичная метрика → Допустим сброс.</desc>
+            <defs>
+              <marker id="tc-svg-s5-channels-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-s5-channels-arrow)">
+              <path d="M218 53v12H108V79"/>
+              <path d="M218 53v12H328V79"/>
+              <path d="M108 128v16"/>
+              <path d="M328 128v16"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="108" y="5" width="220" height="48" rx="8"/>
+              <text><tspan x="218" y="34">Канал заполнен</tspan></text>
+              <rect class="svg-box" x="10" y="80" width="196" height="48" rx="8"/>
+              <text><tspan x="108" y="109">Критичная команда</tspan></text>
+              <rect class="svg-box-accent" x="10" y="145" width="196" height="48" rx="8"/>
+              <text><tspan x="108" y="165">Дождаться или</tspan><tspan x="108" y="183">отказать</tspan></text>
+              <rect class="svg-box" x="230" y="80" width="196" height="48" rx="8"/>
+              <text><tspan x="328" y="109">Некритичная метрика</tspan></text>
+              <rect class="svg-box-accent" x="230" y="145" width="196" height="48" rx="8"/>
+              <text><tspan x="328" y="174">Допустим сброс</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Полная очередь и цена потери.</strong> Приём команды должен быть наблюдаемым. Для очереди телеметрии допустимое отбрасывание стоит учитывать отдельным счётчиком.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="s5-channels-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>Сравните модель ограниченного канала для критичных команд Order и телеметрии. Проверяйте долговечность команд отдельно от локального буфера.</p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Производитель заполняет bounded channel раньше потребителя.</p>
+                <p><strong>Как проверить.</strong> Задержите потребителя, отправьте больше элементов, чем вмещает канал, и зафиксируйте момент заполнения.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Критичная команда</strong></p>
+            <ol class="tc-svg-steps" start="2">
+              <li>
+                <p>Критичная команда требует наблюдаемого результата приёма.</p>
+                <p><strong>Как проверить.</strong> В учебном сценарии отправьте команду с уникальным ключом. Сохраните факт приёма либо явный отказ до приёма.</p>
+              </li>
+              <li>
+                <p>Ожидание ограничено дедлайном либо запись возвращает отказ.</p>
+                <p><strong>Как проверить.</strong> Попробуйте записать элемент при полном канале и удерживаемом потребителе. Проверьте время ожидания и возможность безопасно повторить команду.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Необязательная телеметрия</strong></p>
+            <ol class="tc-svg-steps" start="2">
+              <li>
+                <p>Для необязательной телеметрии допустима выбранная политика сброса.</p>
+                <p><strong>Как проверить.</strong> Повторите опыт на отдельном потоке метрик и заранее укажите, какой элемент может быть отброшен.</p>
+              </li>
+              <li>
+                <p>Сброс виден по состоянию очереди и счётчику потерь.</p>
+                <p><strong>Как проверить.</strong> Сверьте число произведённых, обработанных, оставшихся и отброшенных элементов. Потери телеметрии не должны считаться потерянными командами Order.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="linux-os-internals.html#guided-practice">Практика обратного давления</a></p>
+          </div>
+        </details>
+
+        <div class="diagram-card">
+          <div class="diagram-title">
+            <span>Схема 5 — Producer-Consumer на Bounded Channel&lt;T&gt; (Backpressure вместо OOM)</span>
+            <span class="pill pill-green">SVG · Поток данных</span>
+          </div>
+          <svg class="diagram-svg" viewBox="0 0 920 190" role="img" aria-label="Схема Bounded Channel Producer-Consumer с Backpressure">
+            <defs>
+              <marker id="ch-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--green)" />
+              </marker>
+            </defs>
+            <rect class="svg-box-accent" x="16" y="34" width="180" height="92" />
+            <text x="106" y="62" text-anchor="middle" font-size="12" font-weight="800">Producers (1..N)</text>
+            <text class="svg-muted" x="106" y="84" text-anchor="middle" font-size="10.5">HTTP / Events</text>
+            <text class="svg-muted" x="106" y="104" text-anchor="middle" font-size="10.5">Writer.WriteAsync(item)</text>
+
+            <rect class="svg-box-amber" x="256" y="20" width="388" height="120" />
+            <text x="450" y="45" text-anchor="middle" font-size="12.5" font-weight="800">Bounded Channel&lt;T&gt; (Capacity = 1024)</text>
+            <rect class="svg-box" x="278" y="58" width="52" height="32" /><text x="304" y="79" text-anchor="middle" font-size="10.5">#1</text>
+            <rect class="svg-box" x="336" y="58" width="52" height="32" /><text x="362" y="79" text-anchor="middle" font-size="10.5">#2</text>
+            <rect class="svg-box" x="394" y="58" width="52" height="32" /><text x="420" y="79" text-anchor="middle" font-size="10.5">#3</text>
+            <rect class="svg-box" x="452" y="58" width="52" height="32" /><text x="478" y="79" text-anchor="middle" font-size="10.5">...</text>
+            <rect class="svg-box" x="510" y="58" width="112" height="32" /><text class="svg-muted" x="566" y="79" text-anchor="middle" font-size="10">слоты буфера</text>
+            <text class="svg-muted" x="450" y="114" text-anchor="middle" font-size="10.5">FullMode: Wait (тормозит продюсера) | DropOldest | DropNewest | DropWrite</text>
+            <text class="svg-muted" x="450" y="131" text-anchor="middle" font-size="10">Unbounded Channel без лимита → риск OOM (Exit 137) при всплеске!</text>
+
+            <rect class="svg-box-green" x="704" y="34" width="198" height="92" />
+            <text x="803" y="62" text-anchor="middle" font-size="12" font-weight="800">Consumers (1..K)</text>
+            <text class="svg-muted" x="803" y="84" text-anchor="middle" font-size="10.5">await foreach</text>
+            <text class="svg-muted" x="803" y="104" text-anchor="middle" font-size="10.5">Reader.ReadAllAsync(ct)</text>
+            <path class="svg-line-green" d="M 196 80 L 254 80" marker-end="url(#ch-arr)" />
+            <path class="svg-line-green" d="M 644 80 L 702 80" marker-end="url(#ch-arr)" />
+            <text class="svg-muted" x="460" y="172" text-anchor="middle" font-size="10.5">Отличие от ConcurrentQueue: асинхронное ожидание без polling, backpressure, сигнал Complete() (но нет IEnumerable и TryPeek).</text>
+          </svg>
+        </div>
+
+        <div class="code-block">
+          <div class="code-header"><span>csharp — Parallel.ForEachAsync (лимит параллелизма) + Bounded Channel</span><button type="button" class="copy-btn">Копировать</button></div>
+          <pre><code>// Ограничиваем параллелизм вместо опасного Task.WhenAll на 500 элементов:
+await Parallel.ForEachAsync(productIds,
+    new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = ct },
+    async (id, token) =&gt; await SyncProductAsync(id, token));
+
+var channel = Channel.CreateBounded&lt;string&gt;(new BoundedChannelOptions(1024)
+{
+    FullMode = BoundedChannelFullMode.Wait,
+    SingleReader = true,
+    AllowSynchronousContinuations = false
+});
+await channel.Writer.WriteAsync("event", ct);
+channel.Writer.TryComplete();
+await foreach (var item in channel.Reader.ReadAllAsync(ct)) await HandleAsync(item, ct);</code></pre>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>Обратное давление и цена незавершённой работы</h3>
+          <p>Task.WhenAll полезен для группы операций, когда граница набора уже известна. Если создать тысячи задач на каждый вход, затем ждать все, память, сокеты и пул могут закончиться задолго до полезного результата. Ограниченный параллелизм позволяет сопоставить работу с ёмкостью зависимости. Bounded Channel добавляет границу между скоростью производителя и потребителя. Вместимость задаёт запас на всплеск, а политика заполнения определяет, ждать, замедлять вход или отказываться от части работы.</p>
+          <p>Разные данные выдерживают разную политику. Телеметрия с резервной агрегацией может разрешить пропуск отдельных наблюдений. Принятая команда оплатить заказ требует устойчивого учёта и воспроизводимого результата. Канал в процессе не переживёт рестарт. Для долговечных команд используются сохранённое состояние или брокер с понятными правилами. Локальный канал остаётся полезным для координации внутри воркера, пока понятно, как он восстанавливает работу после остановки.</p>
+          <p>Поведение после пика тоже входит в дизайн. Если в очереди двенадцать тысяч элементов, обработка подтверждает пятьсот в секунду, а вход продолжается со скоростью двести в секунду, грубое время дренирования около сорока секунд. Если подтверждённая скорость сравнялась со входом, очередь перестаёт уменьшаться. Важны глубина, возраст старейшего элемента, время обработки и распределение по ключам. Медленный потребитель может блокировать только одну часть системы, а общий показатель оставаться стабильным.</p>
+          <p>Для команды под нагрузкой полезно отдельно измерять, когда она была принята и когда применена. После остановки входа продолжайте наблюдать, пока не завершится ранее принятая работа. Для очереди, которая теряет элементы по политике, публикуйте счётчик отказов. Для блокирующей политики измеряйте время ожидания записи в канал. При отмене и закрытии проверьте, имеет ли оставшийся элемент владельца и возможен ли безопасный повтор.</p>
+          <p>В ProductsFlow выпишите путь от HTTP до фонового эффекта и отметьте каждую очередь. Допустимый объём локального буфера оценивайте по цене одного элемента, длительности всплеска и доступной памяти. Проверьте, что увеличение параллелизма действительно повышает подтверждённый выход. Если первым исчерпывается пул БД, добавление исполнителей только удлиняет очередь и усложняет восстановление. Сформулируйте отказ так, чтобы клиент мог отличить не принятую работу от принятой операции с отложенным результатом.</p>
+          <h3>Справедливость очередей при горячем ключе</h3>
+          <p>В очереди из одинакового числа элементов работа может стоить по-разному. Один SKU вызывает долгие ожидания условного обновления, тогда как остальные обрабатываются быстро. Если горячий ключ занимает все слоты, средняя скорость по складу скрывает задержку редких запросов. Разделение по ключу или приоритету полезно, когда понятно требование к порядку. Один и тот же заказ может нуждаться в последовательном применении, а независимые заказы можно выпускать одновременно.</p>
+          <p>Глобальный лимит легко настроить, но он не гарантирует справедливость между категориями и участниками. Дробление лимитов добавляет эксплуатационную сложность. Нагрузочный опыт должен сравнивать равномерный поток и поток с тем же общим темпом, где большинство операций относятся к одному товару. Оцените число успешных команд, возраст самых старых и долю запросов других SKU, обслуженных в срок. Покажите, как изменились метрики времени и бизнес-эффект, а затем выберите самый простой лимит, который выполнил требование.</p>
+        </div>
+
+        <!-- ===== 6 ===== -->
+        <div class="tc-topic-theory">
+          <h3>Как проверить штатную остановку потребителя</h3>
+          <p>При остановке воркера нельзя определить судьбу команды по пустоте локального канала. Часть элементов уже передана исполнителям, часть ждёт отправки, а часть могла успешно записать эффект, не сообщив результат. Выберите границу, с которой прекращается новый вход, и срок, на котором можно безопасно оставить оставшуюся работу хранилищу или брокеру.</p>
+          <p>В тесте остановите воркер между извлечением команды и локальным подтверждением, затем запустите новый экземпляр. Проверьте один бизнес-эффект и доступность дальнейших команд. Наблюдайте число операций в полёте и время остановки. Такой сценарий проверяет сохранение результата в те моменты, когда обычный тест успешной обработки уже ничего не видит.</p>
+        </div>
+
+        <h2 id="s6-blitz">6. Блиц-вопросы и самопроверка</h2>
+        <div class="card">
+          <ol style="margin-bottom:0;">
+            <li><strong>«Создаёт ли <code>async</code> новый поток?»</strong> — <em>Нет!</em> State machine; до первого незавершённого <code>await</code> всё идёт на текущем потоке.</li>
+            <li><strong>«В ASP.NET Core нет <code>SynchronizationContext</code> — значит <code>.Result</code> безопасен?»</strong> — <em>Нет!</em> Убьёт сервер через <strong>ThreadPool Starvation</strong> при CPU 5%.</li>
+            <li><strong>«Сделает ли <code>volatile</code> инкремент <code>_count++</code> потокобезопасным?»</strong> — <em>Нет!</em> Только видимость, не атомарность → <code>Interlocked.Increment</code>.</li>
+            <li><strong>«Можно ли <code>await</code> внутри <code>lock</code>?»</strong> — <em>Нет</em> (ошибка компиляции; продолжение может прийти на другой поток) → <code>SemaphoreSlim.WaitAsync</code>.</li>
+            <li><strong>«Почему <code>ThreadLocal</code> ломается с <code>async</code>?»</strong> — После <code>await</code> поток меняется → нужен <code>AsyncLocal&lt;T&gt;</code>.</li>
+            <li><strong>«Вызывается ли фабрика <code>ConcurrentDictionary.GetOrAdd</code> ровно 1 раз?»</strong> — <em>Нет!</em> Выполняется вне лока → оборачивай в <code>Lazy&lt;T&gt;</code>.</li>
+          </ol>
+        </div>
+
+        <div class="qa-stats-bar"><div id="qaStatsText">Загрузка...</div></div>
+        <details class="qa-card" data-qa-id="tc-18" data-cat="dotnet" data-lvl="middle">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-purple">Async &amp; ThreadPool</span><span class="pill pill-cyan">Middle+</span></div>
+              <div class="qa-q-title">1. Как работает <code>async/await</code> под капотом и как диагностировать ThreadPool Starvation?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями</span>
+              <p><strong>Суть:</strong> State machine освобождает поток на I/O; блокировки <code>.Result/.Wait()</code> ведут к Starvation, т.к. hill-climbing добавляет всего 1–2 потока в секунду.</p>
+              <p><strong>Диагностика:</strong> в <code>dotnet-counters</code> резко растёт <code>ThreadPool Queue Length</code>, <code>Thread Count</code> медленно ползёт вверх, а CPU остаётся низким.</p>
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <div class="callout tip">
+          <strong>Углублённые главы:</strong> <a href="dotnet-runtime-async.html">Глава 03 (CLR, GC, Async)</a> · <a href="concurrency-multithreading-dotnet.html">Глава 04 (Lock-Free)</a> · <a href="linux-os-internals.html">Глава 08 (Kestrel, Channels)</a>.
+        </div>
+
+        <div class="chapter-footer"></div>
+      </div>
+    </main>
+  </div>
+  <script src="assets/app.js"></script>
+</body>
+</html>

@@ -51,10 +51,13 @@ public sealed class OutboxPublisher(
             return 0;
         }
 
+        var updated = new List<OutboxMessage>(rows.Count);
         foreach (var row in rows)
         {
-            await transaction.SaveAsync(await PublishAsync(row, cancellationToken), cancellationToken);
+            updated.Add(await PublishAsync(row, cancellationToken));
         }
+
+        await transaction.SaveBatchAsync(updated, cancellationToken);
 
         var completeStart = Stopwatch.GetTimestamp();
         await transaction.CommitAsync(cancellationToken);

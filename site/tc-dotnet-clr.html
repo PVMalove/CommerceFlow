@@ -1,0 +1,681 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Тема 1: C#, CLR, Память, GC, Коллекции и DI — TechCertify.pro</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="tc-dotnet-clr">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">TC-1 · C#, CLR, GC и DI</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Трек TechCertify.pro · Тема 1 из 6 · Фундамент C# 13 / .NET 10</div>
+          <h1>C#, CLR, Память, GC, Коллекции, LINQ, SOLID и DI</h1>
+          <p class="hero-lead">
+            Только чистая выжимка по языку C# и рантайму .NET 10: управление ресурсами, 3 фазы и 3 поколения GC в контейнерах,
+            жизненный цикл Value-типов, <code>Equals/==</code>, делегаты, <code>override/new</code>, исключения, <code>Dictionary</code>/<code>yield</code>/LINQ,
+            DI/<code>AddHttpClient</code>/<code>IOptions</code> и профильные Q&amp;A.
+          </p>
+          <div class="hero-actions">
+            <a class="btn" href="techcertify-interview.html#topics-grid">Все темы теории</a>
+            <a class="btn" href="techcertify-interview.html">← Хаб TechCertify</a>
+            <a class="btn btn-primary" href="tc-async-concurrency.html">Тема 2: Async &amp; Многопоточность →</a>
+            <button type="button" class="btn" onclick="window.print()">Печать / PDF</button>
+          </div>
+          <div class="toc">
+            <a href="#resources">1. Ресурсы и IDisposable</a>
+            <a href="#gc">2. GC и OOMKill Exit 137</a>
+            <a href="#valuetypes">3. Value-типы, Boxing, Span</a>
+            <a href="#equals-delegates">4. Equals, Делегаты, override/new, Exceptions</a>
+            <a href="#collections-linq">5. Коллекции, yield, LINQ</a>
+            <a href="#di-solid">6. DI, HttpClient, IOptions, SOLID</a>
+            <a href="#qa-dotnet">7. Q&amp;A по теме</a>
+          </div>
+        </section>
+
+        <h2 id="resources">1. Managed vs Unmanaged ресурсы, IDisposable, IAsyncDisposable и SafeHandle</h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 201" role="img" aria-labelledby="tc-svg-resources-title" aria-describedby="tc-svg-resources-desc">
+            <title id="tc-svg-resources-title">Кто освобождает ресурс</title>
+            <desc id="tc-svg-resources-desc">Получен ресурс. Первая ветка: Создал контейнер → Закрытие scope. Вторая ветка: Открыл обработчик → Dispose / DisposeAsync.</desc>
+            <defs>
+              <marker id="tc-svg-resources-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-resources-arrow)">
+              <path d="M218 53v12H108V79"/>
+              <path d="M218 53v12H328V79"/>
+              <path d="M108 128v16"/>
+              <path d="M328 128v16"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="108" y="5" width="220" height="48" rx="8"/>
+              <text><tspan x="218" y="34">Получен ресурс</tspan></text>
+              <rect class="svg-box" x="10" y="80" width="196" height="48" rx="8"/>
+              <text><tspan x="108" y="109">Создал контейнер</tspan></text>
+              <rect class="svg-box-accent" x="10" y="145" width="196" height="48" rx="8"/>
+              <text><tspan x="108" y="174">Закрытие scope</tspan></text>
+              <rect class="svg-box" x="230" y="80" width="196" height="48" rx="8"/>
+              <text><tspan x="328" y="109">Открыл обработчик</tspan></text>
+              <rect class="svg-box-accent" x="230" y="145" width="196" height="48" rx="8"/>
+              <text><tspan x="328" y="165">Dispose /</tspan><tspan x="328" y="183">DisposeAsync</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Кто освобождает ресурс.</strong> Зависимость из DI принадлежит контейнеру. Поток, открытый внутри операции, закрывается при выходе из её области, включая исключение.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="resources-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>Разберите запрос Catalog и инфраструктурный поток, открытый обработчиком. Сопоставьте два разных владельца.</p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Ресурс получен: Catalog использует DbContext из области запроса или сам открывает поток для экспорта.</p>
+                <p><strong>Как проверить.</strong> Поставьте брейкпоинт на получение зависимости и открытие потока. Зафиксируйте, кто создал каждый объект.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Ресурс из DI</strong></p>
+            <ol class="tc-svg-steps" start="2">
+              <li>
+                <p>Контейнер выдаёт DbContext на запрос.</p>
+                <p><strong>Как проверить.</strong> Сравните идентификатор экземпляра в двух местах одного scope и в соседнем запросе. Внутри одной области он совпадает, между областями отличается.</p>
+              </li>
+              <li>
+                <p>После запроса контейнер закрывает scope.</p>
+                <p><strong>Как проверить.</strong> Проверьте завершение scope в трассе или отладчике после ответа и после отмены чтения. Зависимый объект не должен использоваться позже.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Ресурс создан обработчиком</strong></p>
+            <ol class="tc-svg-steps" start="2">
+              <li>
+                <p>Поток экспорта открывает сам обработчик.</p>
+                <p><strong>Как проверить.</strong> На тестовых данных прервите чтение в середине и проследите выход из участка владения потоком.</p>
+              </li>
+              <li>
+                <p>При выходе из операции срабатывает Dispose или DisposeAsync.</p>
+                <p><strong>Как проверить.</strong> После ошибки попробуйте повторно открыть файл на стенде в режиме, исключающем одновременное владение. Первый поток должен быть закрыт.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="csharp-fundamentals.html#guided-practice">Практика по C#</a></p>
+          </div>
+        </details>
+
+        <div class="card">
+          <ul>
+            <li><strong>Managed ресурсы:</strong> память в управляемой куче CLR — освобождает Garbage Collector.</li>
+            <li><strong>Unmanaged ресурсы:</strong> файловые дескрипторы, сокеты, коннекты БД, нативная память — требуют явного освобождения через <code>IDisposable</code> / <code>using</code> или <code>IAsyncDisposable</code> / <code>await using</code>.</li>
+            <li><strong>Почему <code>SafeHandle</code> лучше финализатора:</strong> объект с финализатором (<code>~MyClass()</code>) переживает первую сборку (уходит в <code>Finalization Queue → f-reachable</code> и промоутится в Gen1/Gen2). <code>SafeHandle</code> изолирует хендл ОС, защищает от асинхронных прерываний (CER) и рециклинга хендлов. В <code>Dispose()</code> всегда зови <code>GC.SuppressFinalize(this)</code>.</li>
+            <li><strong><code>DisposeAsync()</code> → <code>ValueTask</code>:</strong> позволяет асинхронно сбросить буферы (<code>FlushAsync</code>) без блокировки ThreadPool и без аллокации <code>Task</code> при синхронном закрытии.</li>
+          </ul>
+          <div class="code-block" style="margin-bottom:0;">
+            <div class="code-header"><span>csharp — Правильный IDisposable + IAsyncDisposable</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>public sealed class BufferedFileWriter : IAsyncDisposable, IDisposable
+{
+    private readonly FileStream _stream; // внутри SafeFileHandle — свой финализатор не нужен
+    private bool _disposed;
+
+    public BufferedFileWriter(string path) =&gt;
+        _stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 4096, useAsync: true);
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        await _stream.FlushAsync();
+        await _stream.DisposeAsync();
+        GC.SuppressFinalize(this);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _stream.Dispose();
+        GC.SuppressFinalize(this);
+    }
+}</code></pre>
+          </div>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>Владение ресурсом на границе запроса</h3>
+          <p>У объекта с Dispose обычно есть ресурс, жизненный цикл которого нельзя выразить только достижимостью ссылки. Сетевой поток, файловый дескриптор и соединение с БД влияют на доступную ёмкость уже сейчас. Ожидание следующей сборки мусора делает освобождение непредсказуемым. Поэтому сначала определите владельца. Если зависимость создал контейнер и передал через конструктор, закрывает её контейнер в конце области жизни. Если обработчик сам открыл поток на время операции, срок закрытия следует из этой операции, включая выход по исключению и отмене.</p>
+          <p>using и await using выражают гарантированное завершение области через finally. Асинхронное освобождение полезно, когда завершение может ожидать I/O. Наличие DisposeAsync само по себе не говорит, что объект безопасно передать фоновому заданию. Если работа продолжится за границей HTTP-запроса, передайте ей входные данные и выделите её собственную область. Обратная ситуация тоже важна: если API вернул поток или отложенное перечисление, фактическое чтение может происходить уже после выхода из метода, поэтому срок жизни ресурса должен покрывать перечисление целиком.</p>
+          <p>В Catalog и Order проверяйте три места отказа: операция отменена до получения соединения, отменена во время чтения и прервана после локального commit. В первых двух случаях наблюдайте возврат ресурсов в пул. В последнем случае повтор с тем же бизнес-ключом должен найти исход операции. Таймаут меняет ожидание клиента, а состояние записи нужно сверять отдельно.</p>
+          <p>Для собственного обёрнутого дескриптора SafeHandle полезен как страховка при аварийном завершении жизни объекта. Основной сценарий всё равно должен закрывать ресурс детерминированно. В ревью попросите автора показать не только место открытия, но и владельца, порядок закрытия зависимостей и тест, который обнаружит утечку после исключения.</p>
+        </div>
+
+        <h2 id="gc">2. Garbage Collector (Mark → Sweep → Compact), LOH, DATAS и OOMKill Exit 137</h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 201" role="img" aria-labelledby="tc-svg-gc-title" aria-describedby="tc-svg-gc-desc">
+            <title id="tc-svg-gc-title">Почему объект остаётся в памяти</title>
+            <desc id="tc-svg-gc-desc">GC обходит корни. Первая ветка: Есть путь от корня → Объект жив. Вторая ветка: Пути больше нет → Место переиспользуется.</desc>
+            <defs>
+              <marker id="tc-svg-gc-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-gc-arrow)">
+              <path d="M218 53v12H108V79"/>
+              <path d="M218 53v12H328V79"/>
+              <path d="M108 128v16"/>
+              <path d="M328 128v16"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="108" y="5" width="220" height="48" rx="8"/>
+              <text><tspan x="218" y="34">GC обходит корни</tspan></text>
+              <rect class="svg-box" x="10" y="80" width="196" height="48" rx="8"/>
+              <text><tspan x="108" y="109">Есть путь от корня</tspan></text>
+              <rect class="svg-box-accent" x="10" y="145" width="196" height="48" rx="8"/>
+              <text><tspan x="108" y="174">Объект жив</tspan></text>
+              <rect class="svg-box" x="230" y="80" width="196" height="48" rx="8"/>
+              <text><tspan x="328" y="109">Пути больше нет</tspan></text>
+              <rect class="svg-box-accent" x="230" y="145" width="196" height="48" rx="8"/>
+              <text><tspan x="328" y="165">Место</tspan><tspan x="328" y="183">переиспользуется</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Почему объект остаётся в памяти.</strong> Подписка долгоживущего издателя может оставить путь к обработчику и его данным. Проверяйте этот путь по снимку кучи.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="gc-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>Используйте учебный пример с подпиской на события Catalog и диагностику управляемой кучи.</p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>GC начинает обход от корней, например от долгоживущего издателя.</p>
+                <p><strong>Как проверить.</strong> Возьмите управляемый дамп после серии операций и найдите экземпляры нужного обработчика. Сравнивайте снимки при одинаковой нагрузке.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Объект достижим</strong></p>
+            <ol class="tc-svg-steps" start="2">
+              <li>
+                <p>Издатель продолжает ссылаться на подписчика, поэтому существует путь от корня.</p>
+                <p><strong>Как проверить.</strong> В анализаторе дампа найдите путь к одному обработчику. Признак гипотезы — ссылка через делегат или событие издателя.</p>
+              </li>
+              <li>
+                <p>Подписчик остаётся жив вместе с данными, которые он удерживает.</p>
+                <p><strong>Как проверить.</strong> Снимите второй дамп после завершения серии запросов. Сравните число оставшихся экземпляров и удерживаемый граф.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Объект недостижим</strong></p>
+            <ol class="tc-svg-steps" start="2">
+              <li>
+                <p>Подписка закончилась, и у объекта больше нет достижимого пути.</p>
+                <p><strong>Как проверить.</strong> В учебной модели отпишитесь от события, освободите остальные ссылки и снова проверьте корни. Независимые ссылки тоже могут удерживать обработчик.</p>
+              </li>
+              <li>
+                <p>После сборки занятое место может быть переиспользовано.</p>
+                <p><strong>Как проверить.</strong> Сравните живой набор на одинаковых границах сборки. Уменьшение памяти процесса сразу после этого шага не требуется.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="profiling-diagnostics.html#advanced-theory">Диагностика памяти и задержки</a></p>
+          </div>
+        </details>
+
+        <div class="card">
+          <ul>
+            <li><strong>3 фазы GC:</strong> (1) <strong>Mark</strong> — обход от GC Roots (стеки, статики, регистры, handles); (2) <strong>Sweep</strong> — очистка мёртвых объектов; (3) <strong>Compact</strong> — сдвиг живых объектов в SOH против фрагментации.</li>
+            <li><strong>3 поколения:</strong> Gen0 (молодые DTO, собирается за доли мс), Gen1 (буфер), Gen2 (долгоживущие кэши/синглтоны — дорогой Full/BG GC). Больше поколений усложняет Write Barriers (<code>Card Table</code>) без выигрыша.</li>
+            <li><strong>LOH (&ge; 85 000 байт):</strong> крупные массивы сразу идут в LOH и по умолчанию <em>не компактируются</em> → фрагментация → используй <code>ArrayPool&lt;byte&gt;.Shared</code> и <code>Span&lt;T&gt;</code>.</li>
+            <li><strong>Контейнеры Kubernetes:</strong> <code>DOTNET_gcServer=1</code> (куча на ядро), <code>DOTNET_GCDynamicAdaptationMode=1</code> (DATAS сжимает кучи при спаде), <code>DOTNET_GCHeapHardLimitPercent=0x4B</code> (<strong>75% в HEX!</strong> 25% остаётся под нативку: JIT, стеки, TLS/Npgsql, иначе <strong>Exit 137 OOMKill</strong>).</li>
+            <li><strong><code>WeakReference&lt;T&gt;</code>:</strong> слабая ссылка для мягкого кэша, не мешающая сборке GC. <code>GC.Collect()</code> в проде — антипаттерн.</li>
+          </ul>
+          <div class="code-block" style="margin-bottom:0;">
+            <div class="code-header"><span>csharp — WeakReference и ArrayPool против LOH</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>var weak = new WeakReference&lt;byte[]&gt;(new byte[200_000]);
+if (weak.TryGetTarget(out var cached)) Console.WriteLine(cached.Length);
+
+var buf = ArrayPool&lt;byte&gt;.Shared.Rent(100_000);
+try { /* работаем с buf.AsSpan(0, len) */ }
+finally { ArrayPool&lt;byte&gt;.Shared.Return(buf, clearArray: true); }</code></pre>
+          </div>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>Как по графикам различить аллокации и удержание памяти</h3>
+          <p>Частая аллокация и утечка дают разные картины. Если поток быстро создаёт короткоживущие объекты, GC регулярно освобождает память, а живой набор после полной сборки стабилен. При удержании объектов живой набор растёт, даже если пропускная способность запроса не изменилась. Объект остаётся достижимым через подписку на событие, статическую коллекцию, незавершённую задачу, буфер или кэш. Утечка диагностируется по пути от корня до объекта, а не по предположению о типе коллекции.</p>
+          <p>Большой буфер может жить значительно дольше операции, если ссылку держит очередь или замыкание. Пул массивов уменьшает повторные выделения, но требует чёткого владения: вернуть массив ровно один раз, не хранить ссылку после возврата и очищать чувствительные данные там, где это нужно. Даже если массивы переиспользуются, количество незавершённых запросов способно вырасти и занять память. Поэтому измеряйте размер объектов, число операций в полёте и время владения одновременно.</p>
+          <p>Память процесса включает управляемую кучу, стеки, сетевые и другие нативные буферы. В контейнере нагрузка может упереться в общий лимит, хотя счётчик managed heap выглядит нормально. Сначала сопоставьте рабочий набор процесса, состояние контейнера, частоту сборок, размер кучи после сборки и темп аллокаций. Если рост начинается после одного сценария, снимите срез до и после одинакового окна, выделив самый тяжёлый класс объектов и его владельца.</p>
+          <p>Для ProductsFlow хорошая гипотеза выглядит конкретно: при загрузке больших карточек буфер остаётся в памяти, пока ждёт downstream. Её можно проверить нагрузкой двух размеров при одинаковом числе запросов и сравнением профилей после завершения. Так решение о пуле, потоковой передаче или лимите тела опирается на механизм.</p>
+        </div>
+
+        <h2 id="valuetypes">3. Жизненный цикл Value-типов, Boxing, <code>record struct</code> и <code>Span&lt;T&gt;</code></h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 201" role="img" aria-labelledby="tc-svg-valuetypes-title" aria-describedby="tc-svg-valuetypes-desc">
+            <title id="tc-svg-valuetypes-title">Цена в корзине и цена в заказе</title>
+            <desc id="tc-svg-valuetypes-desc">Вход: число + валюта. Первая ветка: Значение допустимо → Money в заказе. Вторая ветка: Валюта недопустима → Ошибка валидации.</desc>
+            <defs>
+              <marker id="tc-svg-valuetypes-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-valuetypes-arrow)">
+              <path d="M218 53v12H108V79"/>
+              <path d="M218 53v12H328V79"/>
+              <path d="M108 128v16"/>
+              <path d="M328 128v16"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="108" y="5" width="220" height="48" rx="8"/>
+              <text><tspan x="218" y="34">Вход: число + валюта</tspan></text>
+              <rect class="svg-box" x="10" y="80" width="196" height="48" rx="8"/>
+              <text><tspan x="108" y="109">Значение допустимо</tspan></text>
+              <rect class="svg-box-accent" x="10" y="145" width="196" height="48" rx="8"/>
+              <text><tspan x="108" y="174">Money в заказе</tspan></text>
+              <rect class="svg-box" x="230" y="80" width="196" height="48" rx="8"/>
+              <text><tspan x="328" y="109">Валюта недопустима</tspan></text>
+              <rect class="svg-box-accent" x="230" y="145" width="196" height="48" rx="8"/>
+              <text><tspan x="328" y="174">Ошибка валидации</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Цена в корзине и цена в заказе.</strong> Цена, сохранённая при оформлении, переживает изменение карточки каталога. Входные данные проверяются до записи снимка заказа.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="valuetypes-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>Сравните ввод цены в Catalog с ценой, зафиксированной в строке заказа.</p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Catalog передаёт сумму и валюту как связанные данные строки корзины.</p>
+                <p><strong>Как проверить.</strong> Подготовьте два тестовых набора с одинаковой суммой и разными валютами. Проверяйте фактические входные поля, а не форматированную строку.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Допустимая цена</strong></p>
+            <ol class="tc-svg-steps" start="2">
+              <li>
+                <p>Сумма и валюта проходят правила преобразования checkout.</p>
+                <p><strong>Как проверить.</strong> На примере допустимой пары сверьте единицу, валюту и результат округления. Для граничной суммы используйте согласованные правила домена.</p>
+              </li>
+              <li>
+                <p>Order хранит принятую цену в заказе.</p>
+                <p><strong>Как проверить.</strong> Оформите тестовый заказ, поменяйте цену карточки и снова прочитайте историю. Принятая цена заказа сохраняется.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Ошибка валидации</strong></p>
+            <ol class="tc-svg-steps" start="2">
+              <li>
+                <p>Во второй ветке валюта или формат значения недопустимы.</p>
+                <p><strong>Как проверить.</strong> В отдельном тесте измените только одно поле и зафиксируйте, где проверка останавливает запись.</p>
+              </li>
+              <li>
+                <p>Некорректная цена отклоняется до фиксации заказа.</p>
+                <p><strong>Как проверить.</strong> Проверьте результат валидации и отсутствие новой записи Order для тестовой попытки.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="csharp-fundamentals.html#guided-practice">Учебная модель типов значений</a></p>
+          </div>
+        </details>
+
+        <div class="card">
+          <ul>
+            <li><strong>Миф:</strong> «Value types всегда на стеке». <strong>Факт:</strong> на стеке — только локальная переменная синхронного метода (очищается сдвигом SP при выходе, 0 работы GC). <strong>В куче:</strong> (1) поле класса; (2) элемент массива <code>int[]</code>; (3) <strong>Boxing</strong> (приведение к <code>object</code>/интерфейсу); (4) захват лямбдой (<strong>closure</strong>); (5) локальная переменная в <code>async</code> или <code>yield</code> state machine.</li>
+            <li><strong><code>readonly record struct</code>:</strong> value type со структурным <code>Equals</code> без рефлексии и без защитных копий при передаче по <code>in</code> (используем для <code>Money</code>, <code>ProductId</code> в ProductsFlow).</li>
+            <li><strong><code>Span&lt;T&gt;</code> vs <code>Memory&lt;T&gt;</code>:</strong> <code>Span</code> — <code>ref struct</code> (только стек, нельзя хранить в полях класса и пересекать <code>await</code>); для <code>async</code> используй <code>Memory&lt;T&gt;</code>.</li>
+          </ul>
+          <div class="code-block" style="margin-bottom:0;">
+            <div class="code-header"><span>csharp — Стек vs Куча и Generic Constraint против Boxing</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>void Demo()
+{
+    int onStack = 42;                 // Стек
+    int captured = 10;                // Куча (closure-класс для лямбды)
+    Func&lt;int&gt; fn = () =&gt; captured + 1;
+    object boxed = onStack;           // Boxing → 24 байта в куче (x64)
+}
+
+static bool AreEqual&lt;T&gt;(T a, T b) where T : struct, IEquatable&lt;T&gt; =&gt; a.Equals(b); // БЕЗ boxing!</code></pre>
+          </div>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>Цена как пример проверки границы типа</h3>
+          <p>Цена каталога выглядит числом до тех пор, пока две валюты не окажутся в одной формуле. Доменный тип может зафиксировать валюту, точность и допустимые операции, а транспортный DTO — явно подписать единицу. Полезный инвариант действует при импорте, вычислении и чтении истории. Когда заказ уже создан, он должен сохранить принятую цену. Каталог может поменять свою цену позже, и изменение карточки не меняет содержание предыдущего заказа.</p>
+          <p>Неизменяемая структура подходит для небольшого значения с семантикой копии. Если значение содержит много полей и часто передаётся по цепочке вызовов, проверьте стоимость копирования. При переходе к object или интерфейсу возможен boxing, но фактический код зависит от пути вызова и оптимизации. В обобщённом коде особенно полезно измерять конкретный тип. Большая ссылочная модель выбирается, когда важны идентичность, жизненный цикл или общий доступ, а не потому, что одно слово о размещении в памяти подходит всем случаям.</p>
+          <p>Отдельная ловушка — default. Структура может возникнуть в массиве или как значение по умолчанию, не проходя выбранный конструктор. Спроектируйте его допустимым или обнаруживаемым. С сериализацией и ORM проверьте, какие методы реально вызываются. Совпадение типов в C# недостаточно для доверия данным на внешней границе.</p>
+          <p>Проверка полезна в двух слоях: бизнес-правила по валютам и округлению, затем профиль аллокаций при реальной сериализации и логировании. Идея оптимизации должна отвечать наблюдаемому пути. Если общий бюджет времени уходит в запрос к БД, замена одного типа на структуру может усложнить код без заметного результата для клиента.</p>
+        </div>
+
+        <h2 id="equals-delegates">4. <code>Equals</code> vs <code>==</code>, Делегаты, <code>override</code> vs <code>new</code> и Exceptions</h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 161" role="img" aria-labelledby="tc-svg-equals-delegates-title" aria-describedby="tc-svg-equals-delegates-desc">
+            <title id="tc-svg-equals-delegates-title">Что происходит с изменяемым ключом</title>
+            <desc id="tc-svg-equals-delegates-desc">Верхний ряд: Вставка по хешу H₁ → Ключ не изменился → Повторный поиск по H₁. Нижний ряд: Вставка по хешу H₁ → Смена ключа → Поиск по хешу H₂.</desc>
+            <defs>
+              <marker id="tc-svg-equals-delegates-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-equals-delegates-arrow)">
+              <path d="M135 39.5h17"/>
+              <path d="M283 39.5h17"/>
+              <path d="M135 118.5h17"/>
+              <path d="M283 118.5h17"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="5" y="6" width="130" height="67" rx="8"/>
+              <text><tspan x="70" y="35.5">Вставка по</tspan><tspan x="70" y="53.5">хешу H₁</tspan></text>
+              <rect class="svg-box" x="153" y="6" width="130" height="67" rx="8"/>
+              <text><tspan x="218" y="35.5">Ключ не</tspan><tspan x="218" y="53.5">изменился</tspan></text>
+              <rect class="svg-box-accent" x="301" y="6" width="130" height="67" rx="8"/>
+              <text><tspan x="366" y="35.5">Повторный</tspan><tspan x="366" y="53.5">поиск по H₁</tspan></text>
+              <rect class="svg-box" x="5" y="85" width="130" height="67" rx="8"/>
+              <text><tspan x="70" y="114.5">Вставка по</tspan><tspan x="70" y="132.5">хешу H₁</tspan></text>
+              <rect class="svg-box" x="153" y="85" width="130" height="67" rx="8"/>
+              <text><tspan x="218" y="123.5">Смена ключа</tspan></text>
+              <rect class="svg-box-accent" x="301" y="85" width="130" height="67" rx="8"/>
+              <text><tspan x="366" y="114.5">Поиск по хешу</tspan><tspan x="366" y="132.5">H₂</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Что происходит с изменяемым ключом.</strong> Если часть ключа, участвующая в хешировании, меняется после вставки, словарь может искать не в той области. Для ключа выбирайте неизменяемую идентичность.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="equals-delegates-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>На данных Catalog сравните поиск по неизменяемому ProductId с учебным изменяемым ключом, который включает цену.</p>
+            <p class="tc-svg-branch"><strong>Неизменяемый ключ</strong></p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Снимок товара кладут в словарь по ProductId.</p>
+                <p><strong>Как проверить.</strong> В тестовом наборе запишите ID, значение хеша и число элементов сразу после вставки.</p>
+              </li>
+              <li>
+                <p>Цена товара меняется, а идентичность ключа остаётся прежней.</p>
+                <p><strong>Как проверить.</strong> Проверьте, что сравнение ID и его хеш сохраняются при смене поля значения.</p>
+              </li>
+              <li>
+                <p>Повторный поиск по тому же ProductId находит нужный снимок.</p>
+                <p><strong>Как проверить.</strong> Выполните TryGetValue и сверяйте найденный ID и значение. Затем проверьте сохранение нового снимка под тем же ключом.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Ключ с изменяемым полем</strong></p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>В учебном варианте исходный ключ включает изменяемое поле.</p>
+                <p><strong>Как проверить.</strong> До изменения сначала подтвердите, что поиск с тем же ключом возвращает запись.</p>
+              </li>
+              <li>
+                <p>После вставки меняется поле, участвующее в хеше или равенстве.</p>
+                <p><strong>Как проверить.</strong> Сравните хеш и равенство до и после изменения. Выберите тестовые значения с разными хешами.</p>
+              </li>
+              <li>
+                <p>Словарь может искать запись уже по другой позиции.</p>
+                <p><strong>Как проверить.</strong> Сопоставьте результат TryGetValue с перечислением словаря. Запись может быть видна при переборе и недоступна по изменённому ключу.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="csharp-linq-collections-generics.html#guided-practice">Практика по коллекциям</a></p>
+          </div>
+        </details>
+
+        <div class="card">
+          <ul>
+            <li><strong><code>==</code> vs <code>Equals()</code>:</strong> <code>==</code> — статический оператор (разрешается по типу переменной на компиляции!), <code>Equals()</code> — виртуальный метод (полиморфизм в runtime). Для <code>struct</code> стандартный <code>ValueType.Equals</code> использует рефлексию + boxing → всегда реализуй <code>IEquatable&lt;T&gt;</code> / <code>record struct</code>. Контракт: если <code>a.Equals(b)</code>, то <code>a.GetHashCode() == b.GetHashCode()</code> обязательно.</li>
+            <li><strong>Делегаты и <code>event</code>:</strong> <code>Action</code>/<code>Func</code>/<code>Predicate</code> наследуют <code>MulticastDelegate</code>. Ловушки Multicast: возвращается результат <em>последнего</em> подписчика; исключение в 1-м прерывает остальных (надо <code>GetInvocationList()</code>). <code>event</code> закрывает прямой вызов и <code>= null</code> снаружи.</li>
+            <li><strong><code>override</code> vs <code>new</code>:</strong> <code>override</code> меняет VMT (полиморфизм); <code>new</code> скрывает метод (выбор зависит от типа переменной).</li>
+            <li><strong><code>throw;</code> vs <code>throw ex;</code>:</strong> <code>throw;</code> сохраняет оригинальный <code>StackTrace</code>, <code>throw ex;</code> <strong>затирает стек</strong>. Фильтры <code>catch (...) when (...)</code> не раскручивают стек. Для бизнес-ошибок используй <strong>Result Pattern</strong>.</li>
+          </ul>
+          <div class="code-block" style="margin-bottom:0;">
+            <div class="code-header"><span>csharp — == vs Equals, override vs new, throw vs throw ex</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>object s1 = new string("hi".ToCharArray()), s2 = new string("hi".ToCharArray());
+// s1 == s2       -&gt; False (object.operator== по ссылкам)
+// s1.Equals(s2)  -&gt; True  (виртуальный string.Equals по значению)
+
+class Base { public virtual string A() =&gt; "Base.A"; public virtual string B() =&gt; "Base.B"; }
+class Derived : Base { public override string A() =&gt; "Derived.A"; public new string B() =&gt; "Derived.B"; }
+Base x = new Derived(); // x.A() -&gt; "Derived.A" | x.B() -&gt; "Base.B"
+
+try { Work(); }
+catch (NpgsqlException ex) when (ex.SqlState == "40001") { throw; /* НЕ throw ex! */ }</code></pre>
+          </div>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>Равенство, подписки и источник ошибки</h3>
+          <p>Равенство имеет бизнес-смысл. Две записи могут описывать тот же товар по ID, два снимка товара — разные версии, а одинаковые цены в разных валютах — разные значения. Если ключ используется в Dictionary или HashSet, равные значения обязаны давать одинаковый хеш. Изменение поля, участвующего в хеше, после вставки делает поиск ненадёжным. Поэтому сначала определяйте идентичность, затем сравнение и только после этого назначайте тип ключа.</p>
+          <p>Делегат может хранить ссылку на объект-цель. Когда долгоживущий издатель сохраняет обработчик, подписчик продолжает жить, даже если его собственный запрос закончен. Для подписки полезно определить место отписки и владельца. Если обработчик захватывает большой контекст, один небольшой объект-делегат способен удержать граф данных. Профиль памяти покажет путь от publisher к подписчику, а тест освобождения проверит, что жизненный цикл совпадает с ожиданием.</p>
+          <p>При исключении важно сохранить место исходного сбоя. Повторное выбрасывание в catch и создание нового исключения с исходным как внутренним служат разным целям. На границе сервиса полезно добавить контекст операции, не уничтожая диагностическую причинность. Ожидаемый отказ домена, например недостаточный остаток, стоит отображать управляемым результатом. Неожиданную ошибку драйвера важно логировать один раз на понятной границе.</p>
+          <p>На собеседовании раскройте эти темы через один пример. Каталог ищет карточку по неизменяемому ключу, обработчик получает уведомление, а ошибка сохранения передаётся в единый обработчик. Покажите, какую функцию проверяет тест: поиск после вставки, снятие подписки или сохранение первопричины.</p>
+        </div>
+
+        <h2 id="collections-linq">5. Коллекции, <code>Dictionary</code>, <code>yield</code> и LINQ под капотом</h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 261" role="img" aria-labelledby="tc-svg-collections-linq-title" aria-describedby="tc-svg-collections-linq-desc">
+            <title id="tc-svg-collections-linq-title">Граница между SQL и памятью</title>
+            <desc id="tc-svg-collections-linq-desc">IQueryable: строим выражение → Провайдер переводит запрос в SQL → Материализация возвращает строки → Остальные операции идут в процессе</desc>
+            <defs>
+              <marker id="tc-svg-collections-linq-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-collections-linq-arrow)">
+              <path d="M218 57v13"/>
+              <path d="M218 121v13"/>
+              <path d="M218 185v13"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="34" y="7" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="37">IQueryable: строим выражение</tspan></text>
+              <rect class="svg-box" x="34" y="71" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="101">Провайдер переводит запрос в SQL</tspan></text>
+              <rect class="svg-box" x="34" y="135" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="165">Материализация возвращает строки</tspan></text>
+              <rect class="svg-box-accent" x="34" y="199" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="229">Остальные операции идут в процессе</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Граница между SQL и памятью.</strong> После перехода к LINQ to Objects поздний фильтр уже не сократит передачу строк из БД.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="collections-linq-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>Проследите выдачу небольшого списка Catalog с фильтром категории и ограничением страницы.</p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Фильтр и проекция добавляются к IQueryable, пока запрос строится.</p>
+                <p><strong>Как проверить.</strong> До перечисления наблюдайте диагностические события EF Core. Команда чтения не должна быть отправлена на этой стадии.</p>
+              </li>
+              <li>
+                <p>Провайдер превращает выражение в SQL, когда выполняется запрос.</p>
+                <p><strong>Как проверить.</strong> Посмотрите ToQueryString для переведённого чтения или журнал SQL тестового окружения. Проверьте предикат категории и ограничение числа строк.</p>
+              </li>
+              <li>
+                <p>Материализация получает данные, выбранные SQL.</p>
+                <p><strong>Как проверить.</strong> Посчитайте размер полученного списка и число реально выполненных команд. Сверьте результат с размером страницы.</p>
+              </li>
+              <li>
+                <p>Операция после материализации идёт в памяти процесса.</p>
+                <p><strong>Как проверить.</strong> Сравните один и тот же фильтр до и после ToListAsync. Сопоставьте число строк из БД и итоговый ответ, избегая сравнения разных условий.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="databases-sql.html#advanced-theory">Планы запросов PostgreSQL</a></p>
+          </div>
+        </details>
+
+        <div class="card">
+          <ul>
+            <li><strong><code>List&lt;T&gt;</code>:</strong> массив с ростом <strong>&times;2</strong> (передавай <code>capacity</code>!). <strong><code>LinkedList&lt;T&gt;</code>:</strong> плохая cache locality, нужен только для O(1) удаления по узлу (LRU Cache).</li>
+            <li><strong><code>Dictionary&lt;K,V&gt;</code>:</strong> <code>int[] buckets</code> + <code>Entry[] entries</code> (цепочки коллизий), O(1) avg. Мутация поля ключа после вставки «теряет» элемент! Для read-only — <code>FrozenDictionary</code>.</li>
+            <li><strong><code>ConcurrentDictionary&lt;K,V&gt;</code>:</strong> lock-free чтение (<code>Volatile.Read</code>), stripe locking на запись. <strong>Ловушка:</strong> фабрика в <code>GetOrAdd(k, factory)</code> вызывается <strong>вне лока</strong> → для Single-Flight оборачивай в <code>Lazy&lt;Task&gt;</code>.</li>
+            <li><strong><code>IEnumerable</code> vs <code>IQueryable</code> &amp; <code>yield</code>:</strong> оба ленивые; <code>IEnumerable</code> крутит <code>Func&lt;&gt;</code> в памяти, <code>IQueryable</code> строит <code>Expression</code> для SQL. <code>yield return</code> компилируется в state machine без промежуточного списка.</li>
+            <li><strong>LINQ под капотом:</strong> <code>Where/Select</code> — O(1) создание итератора; <code>Count()</code> — O(1) для <code>ICollection</code>, иначе O(N); <code>OrderBy</code> буферизует всё O(N log N); <code>Distinct/GroupBy</code> — хэш-таблица; <code>Single</code> проверяет 2-й элемент.</li>
+          </ul>
+          <div class="code-block" style="margin-bottom:0;">
+            <div class="code-header"><span>csharp — yield return и защита ConcurrentDictionary.GetOrAdd через Lazy</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>static IEnumerable&lt;int&gt; StreamIds(int n) { for (int i = 0; i &lt; n; i++) yield return i; }
+
+private readonly ConcurrentDictionary&lt;string, Lazy&lt;Task&lt;string&gt;&gt;&gt; _cache = new();
+public Task&lt;string&gt; GetOnceAsync(string key, Func&lt;Task&lt;string&gt;&gt; factory) =&gt;
+    _cache.GetOrAdd(key, _ =&gt; new Lazy&lt;Task&lt;string&gt;&gt;(factory, LazyThreadSafetyMode.ExecutionAndPublication)).Value;</code></pre>
+          </div>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>Цена перечисления и места выполнения запроса</h3>
+          <p>IEnumerable выражает возможность пройти источник. Оно не обещает, что два перебора одинаковы по результату или стоимости. Итератор может читать файл, вычислять сложный предикат или обращаться к БД через обёртку. Когда действие сначала считает размер, а затем строит ответ, источник может быть пройден дважды. Для небольшого набора один раз материализовать данные иногда разумно. Для большого потока выгоднее агрегировать на стороне источника и обрабатывать порциями.</p>
+          <p>В IQueryable выражение описывает запрос для провайдера. Пока выражение переводится, фильтр может выполняться в базе. После перехода к LINQ to Objects последующие операции выполняются в процессе. Перемещение границы раньше, чем нужно, способно загрузить лишние строки. Проверьте сгенерированный SQL, число обращений и объём данных. Оптимизация в C# и SQL требует разных наблюдений.</p>
+          <p>Коллекции выбирают по видам работы. Список хорошо подходит для последовательной обработки и доступа по индексу. Словарь нужен для частого поиска по ключу, но его стоимость зависит от хеша, размера и распределения. Расширение структуры меняет объем выделенной памяти и может дать выброс задержки. Предвыделение полезно, когда размер известен и поток это оправдывает. Оно имеет цену для множества небольших запросов.</p>
+          <p>Для Catalog возьмите реальную выборку карточек. Сверьте число SQL-команд, объём результата и скачок памяти в варианте с двумя переборами, с одной материализацией и с проекцией в SQL. Во всех случаях сравните один набор полей и одинаковый выход. Иначе ускорение легко получить, незаметно перенеся часть работы клиенту.</p>
+        </div>
+
+        <h2 id="di-solid">6. ASP.NET Core DI, <code>AddHttpClient</code>, <code>IOptions</code> и SOLID</h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 161" role="img" aria-labelledby="tc-svg-di-solid-title" aria-describedby="tc-svg-di-solid-desc">
+            <title id="tc-svg-di-solid-title">Время жизни фоновой операции</title>
+            <desc id="tc-svg-di-solid-desc">Верхний ряд: Воркер запускает работу → Берёт DbContext запроса → Scope уже закрыт. Нижний ряд: Воркер запускает работу → Создаёт свой scope → Закрывает scope.</desc>
+            <defs>
+              <marker id="tc-svg-di-solid-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-di-solid-arrow)">
+              <path d="M135 39.5h17"/>
+              <path d="M283 39.5h17"/>
+              <path d="M135 118.5h17"/>
+              <path d="M283 118.5h17"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="5" y="6" width="130" height="67" rx="8"/>
+              <text><tspan x="70" y="26.5">Воркер</tspan><tspan x="70" y="44.5">запускает</tspan><tspan x="70" y="62.5">работу</tspan></text>
+              <rect class="svg-box" x="153" y="6" width="130" height="67" rx="8"/>
+              <text><tspan x="218" y="26.5">Берёт</tspan><tspan x="218" y="44.5">DbContext</tspan><tspan x="218" y="62.5">запроса</tspan></text>
+              <rect class="svg-box-accent" x="301" y="6" width="130" height="67" rx="8"/>
+              <text><tspan x="366" y="35.5">Scope уже</tspan><tspan x="366" y="53.5">закрыт</tspan></text>
+              <rect class="svg-box" x="5" y="85" width="130" height="67" rx="8"/>
+              <text><tspan x="70" y="105.5">Воркер</tspan><tspan x="70" y="123.5">запускает</tspan><tspan x="70" y="141.5">работу</tspan></text>
+              <rect class="svg-box" x="153" y="85" width="130" height="67" rx="8"/>
+              <text><tspan x="218" y="114.5">Создаёт свой</tspan><tspan x="218" y="132.5">scope</tspan></text>
+              <rect class="svg-box-accent" x="301" y="85" width="130" height="67" rx="8"/>
+              <text><tspan x="366" y="114.5">Закрывает</tspan><tspan x="366" y="132.5">scope</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Время жизни фоновой операции.</strong> Модель с собственной областью не связывает срок жизни DbContext с запросом, который уже завершён.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="di-solid-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>Разберите время жизни DbContext, когда фоновой задаче Order передаётся работа после HTTP-запроса. Верхний ряд демонстрирует ошибочную модель.</p>
+            <p class="tc-svg-branch"><strong>Scope запроса</strong></p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Запрос заканчивается, а работа воркера может начаться позже.</p>
+                <p><strong>Как проверить.</strong> На учебном стенде запишите порядок завершения запроса и старта обработки по одному идентификатору операции.</p>
+              </li>
+              <li>
+                <p>Ошибочный вариант сохраняет DbContext, полученный из HTTP scope.</p>
+                <p><strong>Как проверить.</strong> В отладчике сравните идентификаторы экземпляров: в этой модели оба пути используют одну зависимость.</p>
+              </li>
+              <li>
+                <p>Когда scope запроса закрыт, прежний DbContext использовать нельзя.</p>
+                <p><strong>Как проверить.</strong> В учебном тесте запустите отложенное действие только после Dispose области. Ожидайте ошибку использования освобождённого ресурса.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Собственный scope воркера</strong></p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Во втором варианте операция получает устойчивые входные данные, например ID заказа.</p>
+                <p><strong>Как проверить.</strong> Проверьте, какие поля пересекают границу. Записи о команде достаточно для новой попытки без захвата объектов запроса.</p>
+              </li>
+              <li>
+                <p>Воркер создаёт собственный scope и заново получает DbContext.</p>
+                <p><strong>Как проверить.</strong> Сравните идентификаторы экземпляров HTTP-запроса и воркера. У воркера должна быть своя область.</p>
+              </li>
+              <li>
+                <p>После результата воркер закрывает свою область.</p>
+                <p><strong>Как проверить.</strong> Проверьте освобождение в успешной ветке и при исключении. Если команда допускает повтор, отдельно сверяйте уникальность эффекта.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="aspnet-di-middleware.html#guided-practice">Практика по отмене и областям DI</a></p>
+          </div>
+        </details>
+
+        <div class="card">
+          <ul>
+            <li><strong>DI Lifetimes &amp; Captive Dependency:</strong> <code>Singleton</code> / <code>Scoped</code> / <code>Transient</code>. Инжект <code>Scoped</code> (например, <code>DbContext</code>) в <code>Singleton</code> → гонки и утечки (ловится <code>ValidateScopes = true</code> + <code>ValidateOnBuild = true</code>). В <code>BackgroundService</code> создаём <code>CreateAsyncScope()</code> на каждую итерацию.</li>
+            <li><strong><code>IHttpClientFactory</code> / <code>AddHttpClient&lt;T&gt;</code>:</strong> спасает от Socket Exhaustion (<code>new HttpClient()</code>) и DNS Staleness (ротация handler каждые 2 мин), но <strong>Typed Client регистрируется как Transient</strong> — нельзя хранить в нём singleton-состояние (как было в <code>OpenSearchProductSearch</code> с <code>indexReady</code>!).</li>
+            <li><strong><code>IOptions</code> vs <code>IOptionsSnapshot</code> vs <code>IOptionsMonitor</code>:</strong> <code>IOptions</code> (Singleton, 1 раз на старте) · <code>IOptionsSnapshot</code> (Scoped, перечитывается на запрос — нельзя в Singleton!) · <code>IOptionsMonitor</code> (Singleton, всегда свежий <code>CurrentValue</code> + <code>OnChange</code> — для воркеров). Всегда добавляй <code>.ValidateDataAnnotations().ValidateOnStart()</code>.</li>
+            <li><strong>SOLID без воды:</strong> <strong>SRP</strong> (1 актор изменения), <strong>OCP</strong> (Scrutor-декораторы в ProductsFlow), <strong>LSP</strong> (не бросай <code>NotSupportedException</code> в наследнике), <strong>ISP</strong> (узкие интерфейсы <code>IReader</code>/<code>IWriter</code>), <strong>DIP ≠ DI</strong> (Core владеет интерфейсом, Infrastructure реализует).</li>
+          </ul>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>Жизненный цикл зависимости как часть контракта</h3>
+          <p>Singleton обычно живёт столько же, сколько приложение. Scoped объект ограничен областью, например HTTP-запросом. Transient создаётся при разрешении зависимости. Ошибка возникает, когда долгоживущий объект удерживает зависимость более короткой области. Воркер может сохранить уже завершённый DbContext, а кэш — удержать данные одного пользователя для другого запроса. Важно знать кто создаёт экземпляр и кто распоряжается его состоянием, а не только строку регистрации.</p>
+          <p>Фоновая операция может начинаться независимо от HTTP. Для каждого задания воркер создаёт подходящую область, извлекает зависимости, выполняет локальный эффект и освобождает ресурсы. Отдельно решите, как сохраняется порученная работа, если процесс перезапустится. Область DI решает время жизни объектов, в то время как устойчивость задания определяется хранилищем и правилами подтверждения.</p>
+          <p>Настройки тоже имеют жизненный цикл. Если значения перечитываются, один запрос должен понимать, может ли конфигурация измениться посередине. Для некоторых лимитов достаточно применить новое значение к следующей операции. Изменение правил оплаты или адреса зависимости может требовать контролируемого перехода. Проверяйте валидацию при запуске и реакцию на недопустимую конфигурацию во время работы.</p>
+          <p>SOLID помогает сформулировать, какая граница должна оставаться стабильной при изменениях. Интерфейс уместен для измеримых обязательств, например каждый провайдер расчёта доставки учитывает валюту и поясняет отказ. Интерфейс, который просто повторяет все методы конкретного класса, может добавить связность через детали. Для ProductsFlow проверьте замену адаптера с прежним бизнес-результатом и отдельный тест, который замечает состояние, ошибочно пережившее запрос.</p>
+        </div>
+
+        <h2 id="qa-dotnet">7. Q&amp;A для тренировки по Теме 1</h2>
+        <div class="qa-stats-bar"><div id="qaStatsText">Загрузка...</div></div>
+
+        <details class="qa-card" data-qa-id="tc-17" data-cat="dotnet" data-lvl="senior">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-purple">CLR &amp; GC</span><span class="pill pill-purple">Senior</span></div>
+              <div class="qa-q-title">1. Как работает GC в .NET (поколения, LOH, Server GC, DATAS) и почему контейнер падает с Exit Code 137?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями</span>
+              <p><strong>Суть:</strong> Поколенческий GC (Gen0/1/2 + LOH &ge; 85KB); в K8s Server GC без запаса под нативную память пробивает cgroup limit и процесс убивается ядром Linux (<strong>Exit 137 = SIGKILL</strong>).</p>
+              <p><strong>Механика &amp; Практика:</strong> Задаём <code>DOTNET_gcServer=1</code>, <code>DOTNET_GCDynamicAdaptationMode=1</code> (DATAS), <code>DOTNET_GCHeapHardLimitPercent=0x4B</code> (75% в HEX, 25% под JIT/стеки/TLS/Npgsql). Диагностика утечки: <code>dotnet-counters</code> (рост <code>GC Heap</code> вместе с <code>Working Set</code> = managed leak → 2 <code>dotnet-gcdump</code>; плоский <code>GC Heap</code> при росте <code>Working Set</code> = native leak).</p>
+            </div>
+            <div class="qa-box-trap"><span class="qa-label qa-label-trap">Follow-up: «Почему 0x4B, а не 75?»</span>CLR парсит <code>GCHeapHardLimitPercent</code> в <strong>HEX</strong>: <code>75</code> прочитается как <code>0x75 = 117%</code>!</div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="tc-19" data-cat="dotnet" data-lvl="middle">
+          <summary class="qa-head">
+            <div>
+              <div class="qa-meta"><span class="pill pill-purple">ASP.NET Core DI</span><span class="pill pill-cyan">Middle+</span></div>
+              <div class="qa-q-title">2. Captive Dependency в DI и ловушки <code>AddHttpClient&lt;T&gt;</code>?</div>
+            </div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями</span>
+              <p><strong>Суть:</strong> Инжект <code>Scoped</code> в <code>Singleton</code> ломает потокобезопасность и течёт (ловится <code>ValidateScopes/ValidateOnBuild</code>). <code>AddHttpClient&lt;T&gt;</code> регистрирует Typed Client как <strong>Transient</strong> — хранить в нём singleton-состояние (как <code>indexReady</code> в <code>OpenSearchProductSearch</code>) или инжектить его в Singleton (ломает DNS-ротацию handler'ов!) — баг.</p>
+            </div>
+            <div class="qa-box-red"><span class="qa-label qa-label-red">Red Flag</span>Советовать оборачивать <code>new HttpClient()</code> в <code>using</code> на каждый запрос (Socket Exhaustion / <code>TIME_WAIT</code>).</div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <div class="callout tip">
+          <strong>Углублённые главы справочника по этой теме:</strong>
+          <a href="csharp-fundamentals.html">Глава 02 (C#)</a> · <a href="csharp-linq-collections-generics.html">Глава 05 (Коллекции/LINQ)</a> · <a href="aspnet-di-middleware.html">Глава 06 (ASP.NET DI)</a> · <a href="profiling-diagnostics.html">Глава 07 (Профилирование)</a>.
+        </div>
+
+        <div class="chapter-footer"></div>
+      </div>
+    </main>
+  </div>
+  <script src="assets/app.js"></script>
+</body>
+</html>

@@ -72,6 +72,8 @@ public static class Inject
             .AddTransient<IQueryHandler<GetProductAuditQuery, IReadOnlyList<ProductAuditEntry>>,
                 GetProductAuditQueryHandler>();
         services.AddTransient<IQueryHandler<GetCheckoutQuoteQuery, CheckoutQuoteView>, GetCheckoutQuoteQueryHandler>();
+        services.AddTransient<IQueryHandler<GetCheckoutQuotesBatchQuery, IReadOnlyList<CheckoutQuoteView>>,
+            GetCheckoutQuotesBatchQueryHandler>();
 
         // Open-generic конвейер Scrutor: порядок Decorate идёт изнутри наружу →
         // итоговый порядок выполнения: Logging → Metrics → Validation → Handler.

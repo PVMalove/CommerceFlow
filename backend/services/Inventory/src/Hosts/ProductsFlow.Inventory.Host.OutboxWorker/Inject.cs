@@ -169,6 +169,9 @@ public sealed class InventoryOutboxWorkerService(
     InventoryOutboxMetrics? metrics = null) : BackgroundService
 {
     private static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan PartialFlushTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan PerMessageLeaseBudget = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan BaseLeaseMargin = TimeSpan.FromSeconds(30);
 
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -205,6 +208,11 @@ public sealed class InventoryOutboxWorkerService(
     internal async Task<int> ProcessBatchAsync(CancellationToken cancellationToken = default)
     {
         var options = optionsMonitor.CurrentValue;
+        if (outboxTransactions is ILeasedOutbox leases)
+        {
+            return await ProcessLeasedBatchAsync(leases, options, cancellationToken);
+        }
+
         var txStopwatch = Stopwatch.StartNew();
         await using var transaction = await outboxTransactions.BeginAsync(cancellationToken);
         var now = clock.GetUtcNow();
@@ -217,7 +225,7 @@ public sealed class InventoryOutboxWorkerService(
         metrics?.RecordBatchSize(messages.Count);
 
         var publishedCount = 0;
-        var modifiedCount = 0;
+        var updated = new List<OutboxMessage>(messages.Count);
         try
         {
             foreach (var message in messages)
@@ -227,31 +235,29 @@ public sealed class InventoryOutboxWorkerService(
                 if (delivered)
                 {
                     publishedCount++;
-                    modifiedCount++;
-                    await transaction.SaveAsync(message with { PublishedAt = confirmedAt }, cancellationToken);
+                    updated.Add(message with { PublishedAt = confirmedAt });
                     var lagMs = (confirmedAt - message.OccurredAt).TotalMilliseconds;
                     metrics?.RecordMessage(message.EventType, "published", lagMs);
                 }
                 else
                 {
-                    modifiedCount++;
                     var attempts = message.Attempts + 1;
                     var delay = ComputeBackoff(attempts);
-                    await transaction.SaveAsync(
+                    updated.Add(
                         message with
                         {
                             Attempts = attempts,
                             NextAttemptAt = confirmedAt.Add(delay)
-                        },
-                        cancellationToken);
+                        });
                     metrics?.RecordMessage(message.EventType, "rescheduled");
                 }
             }
         }
-        catch (Exception) when (modifiedCount > 0)
+        catch (Exception) when (updated.Count > 0)
         {
             // Частичная фиксация уже подтверждённых Kafka сообщений до проброса ошибки:
             // исключает повторную публикацию успешно доставленного префикса пакета.
+            await transaction.SaveBatchAsync(updated, CancellationToken.None);
             await transaction.CommitAsync(CancellationToken.None);
             txStopwatch.Stop();
             metrics?.RecordTransactionDuration(txStopwatch.Elapsed.TotalMilliseconds);
@@ -259,9 +265,99 @@ public sealed class InventoryOutboxWorkerService(
             throw;
         }
 
+        await transaction.SaveBatchAsync(updated, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         txStopwatch.Stop();
         metrics?.RecordTransactionDuration(txStopwatch.Elapsed.TotalMilliseconds);
+        InventoryOutboxWorkerLog.BatchCompleted(logger, publishedCount, messages.Count - publishedCount);
+        return publishedCount;
+    }
+
+    private async Task<int> ProcessLeasedBatchAsync(
+        ILeasedOutbox leases,
+        InventoryOutboxWorkerOptions options,
+        CancellationToken cancellationToken)
+    {
+        var leaseId = Guid.NewGuid();
+        var now = clock.GetUtcNow();
+        var leaseUntil = now + (PerMessageLeaseBudget * options.BatchSize) + BaseLeaseMargin;
+
+        var claimStopwatch = Stopwatch.StartNew();
+        var messages = await leases.ClaimAsync(options.BatchSize, now, leaseId, leaseUntil, cancellationToken);
+        claimStopwatch.Stop();
+        if (messages.Count == 0)
+        {
+            return 0;
+        }
+
+        metrics?.RecordBatchSize(messages.Count);
+
+        var publishedCount = 0;
+        var completed = new List<OutboxMessage>(messages.Count);
+        var interrupted = false;
+        try
+        {
+            foreach (var message in messages)
+            {
+                var delivered = await transport.PublishAsync(message, cancellationToken);
+                var confirmedAt = clock.GetUtcNow();
+                if (delivered)
+                {
+                    publishedCount++;
+                    completed.Add(message with { PublishedAt = confirmedAt, NextAttemptAt = null });
+                    var lagMs = (confirmedAt - message.OccurredAt).TotalMilliseconds;
+                    metrics?.RecordMessage(message.EventType, "published", lagMs);
+                }
+                else
+                {
+                    var attempts = message.Attempts + 1;
+                    var delay = ComputeBackoff(attempts);
+                    completed.Add(
+                        message with
+                        {
+                            Attempts = attempts,
+                            NextAttemptAt = confirmedAt.Add(delay)
+                        });
+                    metrics?.RecordMessage(message.EventType, "rescheduled");
+                }
+            }
+        }
+        catch
+        {
+            interrupted = true;
+            throw;
+        }
+        finally
+        {
+            if (completed.Count > 0)
+            {
+                var completeStopwatch = Stopwatch.StartNew();
+                if (interrupted)
+                {
+                    using var flushTimeout = new CancellationTokenSource(PartialFlushTimeout);
+                    try
+                    {
+                        await leases.CompleteAsync(leaseId, completed, flushTimeout.Token);
+                        completeStopwatch.Stop();
+                        metrics?.RecordTransactionDuration(
+                            claimStopwatch.Elapsed.TotalMilliseconds + completeStopwatch.Elapsed.TotalMilliseconds);
+                        metrics?.RecordMessage("batch", "partial_flush_error");
+                    }
+                    catch
+                    {
+                        // Не маскируем исходную причину прерывания публикации; подтверждённые события дедуплицируются консьюмерами.
+                    }
+                }
+                else
+                {
+                    await leases.CompleteAsync(leaseId, completed, cancellationToken);
+                    completeStopwatch.Stop();
+                    metrics?.RecordTransactionDuration(
+                        claimStopwatch.Elapsed.TotalMilliseconds + completeStopwatch.Elapsed.TotalMilliseconds);
+                }
+            }
+        }
+
         InventoryOutboxWorkerLog.BatchCompleted(logger, publishedCount, messages.Count - publishedCount);
         return publishedCount;
     }

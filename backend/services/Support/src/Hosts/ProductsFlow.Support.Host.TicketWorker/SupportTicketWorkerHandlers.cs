@@ -49,7 +49,7 @@ public sealed class SupportTicketRabbitMqOptions
 /// </summary>
 /// <param name="options">Параметры PostgreSQL Support.</param>
 public sealed class SupportPostgresOutboxTransactionFactory(
-    IOptions<SupportPostgresOptions> options) : IOutboxTransactionFactory, IDisposable
+    IOptions<SupportPostgresOptions> options) : IOutboxTransactionFactory, ILeasedOutbox, IDisposable
 {
     private readonly Lazy<NpgsqlDataSource> dataSource = new(
         () => NpgsqlDataSource.Create(options.Value.BuildEffectiveConnectionString()),
@@ -58,6 +58,22 @@ public sealed class SupportPostgresOutboxTransactionFactory(
     /// <inheritdoc />
     public Task<IOutboxTransaction> BeginAsync(CancellationToken cancellationToken) =>
         new PostgresOutboxFactory(this.dataSource.Value).BeginAsync(cancellationToken);
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<OutboxMessage>> ClaimAsync(
+        int limit,
+        DateTimeOffset now,
+        Guid leaseId,
+        DateTimeOffset leaseUntil,
+        CancellationToken cancellationToken) =>
+        new PostgresOutboxFactory(this.dataSource.Value).ClaimAsync(limit, now, leaseId, leaseUntil, cancellationToken);
+
+    /// <inheritdoc />
+    public Task CompleteAsync(
+        Guid leaseId,
+        IReadOnlyList<OutboxMessage> messages,
+        CancellationToken cancellationToken) =>
+        new PostgresOutboxFactory(this.dataSource.Value).CompleteAsync(leaseId, messages, cancellationToken);
 
     /// <inheritdoc />
     public void Dispose()

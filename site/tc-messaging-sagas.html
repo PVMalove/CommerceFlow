@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Тема 4: Outbox/Inbox, Kafka, RabbitMQ и Saga — TechCertify.pro</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="tc-messaging-sagas">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">TC-4 · Outbox, Kafka, Saga</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Трек TechCertify.pro · Тема 4 из 6 · Распределённые транзакции и Брокеры</div>
+          <h1>Dual-Write, Leased Outbox/Inbox, Kafka, RabbitMQ и Saga</h1>
+          <p class="hero-lead">
+            Как гарантировать доставку без потери денег и дублей: Dual-Write vs Effectively-Once,
+            <strong>наш рефакторинг <code>PostgresOutboxFactory : ILeasedOutbox</code> с <code>jsonb_to_recordset</code></strong>,
+            сравнение Apache Kafka и RabbitMQ 4.1, проекция <code>Inventory → MongoDB</code> и оркестрация <strong>MassTransit Saga</strong>
+            с Pivot-шагом <code>AwaitingCapture</code> и <code>CompensationVersion</code>.
+          </p>
+          <div class="hero-actions">
+            <a class="btn" href="techcertify-interview.html#topics-grid">Все темы теории</a>
+            <a class="btn" href="tc-databases-sql.html">← Тема 3: БД, SQL, N+1</a>
+            <a class="btn btn-primary" href="tc-resilience-security.html">Тема 5: Redis, Resilience, Security →</a>
+            <a class="btn" href="saga-visualizer.html">Визуализатор Saga</a>
+          </div>
+          <div class="toc">
+            <a href="#dual-write">1. Dual-Write, Outbox и Inbox</a>
+            <a href="#leased-refactoring">2. Наш рефакторинг Leased Outbox (SQL + C#)</a>
+            <a href="#kafka-rabbit">3. Kafka vs RabbitMQ (и AMQP Exchanges)</a>
+            <a href="#saga">4. MassTransit Saga: Pivot &amp; CompensationVersion</a>
+            <a href="#qa-msg">5. Q&amp;A по теме (5 карточек)</a>
+          </div>
+        </section>
+
+        <h2 id="dual-write">1. Почему Dual-Write сломан и как работает Effectively-Once</h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 261" role="img" aria-labelledby="tc-svg-dual-write-title" aria-describedby="tc-svg-dual-write-desc">
+            <title id="tc-svg-dual-write-title">Где остаётся окно повторной доставки</title>
+            <desc id="tc-svg-dual-write-desc">Commit: заказ и запись Outbox → Брокер принял событие → Падение до отметки издателя → Повтор доставки: Inbox проверяет ключ</desc>
+            <defs>
+              <marker id="tc-svg-dual-write-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-dual-write-arrow)">
+              <path d="M218 57v13"/>
+              <path d="M218 121v13"/>
+              <path d="M218 185v13"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="34" y="7" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="37">Commit: заказ и запись Outbox</tspan></text>
+              <rect class="svg-box" x="34" y="71" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="101">Брокер принял событие</tspan></text>
+              <rect class="svg-box" x="34" y="135" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="165">Падение до отметки издателя</tspan></text>
+              <rect class="svg-box-accent" x="34" y="199" width="368" height="50" rx="8"/>
+              <text><tspan x="218" y="229">Повтор доставки: Inbox проверяет ключ</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Где остаётся окно повторной доставки.</strong> Ожидаемый результат — один локальный бизнес-эффект после повтора. Внешняя платёжная операция имеет отдельную границу идемпотентности.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="dual-write-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>На локальном стенде смоделируйте повтор публикации события Order и единственный применённый эффект получателя.</p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Order фиксирует бизнес-запись и намерение отправить событие в одной транзакции.</p>
+                <p><strong>Как проверить.</strong> Найдите заказ и соответствующую строку Outbox по идентификатору. В контрольной ветке откат должен убрать обе записи.</p>
+              </li>
+              <li>
+                <p>Брокер принимает сообщение.</p>
+                <p><strong>Как проверить.</strong> Зафиксируйте подтверждение и идентификатор события. Подтверждение публикации и состояние эффекта у получателя проверяйте отдельно.</p>
+              </li>
+              <li>
+                <p>Издатель останавливается до отметки публикации.</p>
+                <p><strong>Как проверить.</strong> На стенде прервите его в этой точке или смоделируйте окно учебной моделью. Убедитесь, что работа осталась пригодной для подбора.</p>
+              </li>
+              <li>
+                <p>Перезапуск приводит к повтору с тем же ключом, Inbox удерживает один эффект.</p>
+                <p><strong>Как проверить.</strong> После повторной доставки сверяйте число обработок и число применённых резервов. Доставка может повториться, локальный резерв должен остаться один.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="storage-resilience.html#local-lab">Стенд Outbox, Inbox и PostgreSQL</a></p>
+          </div>
+        </details>
+
+        <div class="card">
+          <ul>
+            <li><strong>Dual-Write (антипаттерн):</strong> запись в БД + отправка в Kafka/RabbitMQ без общей транзакции → падение между ними либо теряет событие, либо шлёт «фантом» при откате БД.</li>
+            <li><strong>Формула надёжности:</strong> <strong>At-Least-Once (Transactional Outbox) + Идемпотентный консьюмер (Inbox PK / Watermark) = Effectively-Once</strong>.</li>
+            <li><strong>Важно про Kafka:</strong> <code>EnableIdempotence = true</code> защищает <em>только</em> от дубля при сетевом ретрае одного продюсера в пределах сессии, а не от Dual-Write!</li>
+            <li><strong>Polling Outbox vs CDC (Debezium):</strong> Polling (<code>SKIP LOCKED</code>) проще в эксплуатации; CDC даёт &lt;50ms задержку без лишних чтений БД, но требует Kafka Connect и мониторинга replication slot (зависший слот забьёт диск WAL-файлами!).</li>
+          </ul>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>Окна падения издателя и получателя</h3>
+          <p>У приложения, меняющего состояние Order и публикующего уведомление, две отдельные системы хранения. После commit транзакции падение может оставить заказ без сообщения. Если отправить намерение раньше, получатель может применить эффект, хотя запись заказа откатилась. Локальная запись в Outbox закрывает этот разрыв: бизнес-состояние и намерение публиковать фиксируются вместе. Воркер видит только зафиксированную строку и доставляет сообщение отдельно. Так падающий процесс не уничтожает намерение после успешной записи.</p>
+          <p>Остаётся другое окно. Брокер принял событие, но издатель упал до отметки о публикации. Следующий запуск повторит отправку. Поэтому получателю нужен устойчивый ключ бизнес-эффекта. Пример — идентификатор резерва или сочетание заказа и номера попытки. Внутри транзакции получателя отмечается ключ, меняется доступный остаток и сохраняется наблюдаемый результат. Если две транзакции начинают одновременно, уникальность должна быть обеспечена общей БД. Если первая транзакция откатилась, вторая может выполнить действие. Если первая зафиксировалась, вторая должна распознать уже выполненный эффект.</p>
+          <p>На стороне транспорта сообщение подтверждают после локального commit, когда срок ожидания и исключения это допускают. Потеря подтверждения даёт ещё одну доставку, но не должна давать второй резерв. Потеря подтверждения на внешнем платёжном API сложнее: локальная транзакция не может включить чужой сервис. Для такого эффекта обязательны контракт идемпотентности, устойчивый идентификатор операции и возможность сверить результат с источником.</p>
+          <p>Жизненный цикл ключа важен. Слишком короткое хранение Inbox открывает окно для позднего повтора. Слишком долгое увеличивает таблицу и индексы. Согласуйте, откуда могут вернуться сообщения: обычный redelivery, отложенные повторы, восстановление из архива и запуск старых данных после ошибки. Договорённость о сроке позволяет выбирать очистку. Для пакета удаления измерьте время, мёртвые версии и влияние на обработку, а не только уменьшение числа видимых строк.</p>
+          <p>В тесте намеренно остановите приложение в четырёх точках: до локального commit, после commit, после подтверждения брокера и после записи результата потребителя. На каждой точке зафиксируйте, какая сторона знает о событии и кто восстановит действие. Успешным считается наблюдаемый бизнес-результат: один заказ, один резерв, устойчивый статус и возможность восстановить обработку после запуска. Сравните длительность восстановления с пределом, который обещает пользовательский поток.</p>
+        </div>
+
+        <h2 id="leased-refactoring">2. Наш рефакторинг: <code>PostgresOutboxFactory : ILeasedOutbox</code> (До / После)</h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 161" role="img" aria-labelledby="tc-svg-leased-refactoring-title" aria-describedby="tc-svg-leased-refactoring-desc">
+            <title id="tc-svg-leased-refactoring-title">Два владельца одной записи Outbox</title>
+            <desc id="tc-svg-leased-refactoring-desc">Верхний ряд: Воркер A получил lease → Пауза дольше аренды → Поздняя отметка отклонена. Нижний ряд: Аренда A истекла → Воркер B получил lease → B завершил отправку.</desc>
+            <defs>
+              <marker id="tc-svg-leased-refactoring-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-leased-refactoring-arrow)">
+              <path d="M135 39.5h17"/>
+              <path d="M283 39.5h17"/>
+              <path d="M135 118.5h17"/>
+              <path d="M283 118.5h17"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="5" y="6" width="130" height="67" rx="8"/>
+              <text><tspan x="70" y="35.5">Воркер A</tspan><tspan x="70" y="53.5">получил lease</tspan></text>
+              <rect class="svg-box" x="153" y="6" width="130" height="67" rx="8"/>
+              <text><tspan x="218" y="35.5">Пауза дольше</tspan><tspan x="218" y="53.5">аренды</tspan></text>
+              <rect class="svg-box-accent" x="301" y="6" width="130" height="67" rx="8"/>
+              <text><tspan x="366" y="26.5">Поздняя</tspan><tspan x="366" y="44.5">отметка</tspan><tspan x="366" y="62.5">отклонена</tspan></text>
+              <rect class="svg-box" x="5" y="85" width="130" height="67" rx="8"/>
+              <text><tspan x="70" y="114.5">Аренда A</tspan><tspan x="70" y="132.5">истекла</tspan></text>
+              <rect class="svg-box" x="153" y="85" width="130" height="67" rx="8"/>
+              <text><tspan x="218" y="114.5">Воркер B</tspan><tspan x="218" y="132.5">получил lease</tspan></text>
+              <rect class="svg-box-accent" x="301" y="85" width="130" height="67" rx="8"/>
+              <text><tspan x="366" y="114.5">B завершил</tspan><tspan x="366" y="132.5">отправку</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Два владельца одной записи Outbox.</strong> Условие завершения сверяет владельца аренды. Повтор публикации по-прежнему возможен и проверяется у получателя.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="leased-refactoring-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>Смоделируйте две попытки публикации одной строки Outbox и сопоставьте lease владельца со статусом записи.</p>
+            <p class="tc-svg-branch"><strong>Воркер A и старая аренда</strong></p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Воркер A забирает строку и получает аренду.</p>
+                <p><strong>Как проверить.</strong> Зафиксируйте id строки, идентификатор lease и срок. Убедитесь, что транзакция захвата завершилась до ожидания брокера.</p>
+              </li>
+              <li>
+                <p>Отправка A занимает дольше аренды.</p>
+                <p><strong>Как проверить.</strong> В контролируемом опыте удерживайте A до истечения срока. Сверьте время по той же границе, которую использует выборка аренды.</p>
+              </li>
+              <li>
+                <p>Попытка завершения от A становится устаревшей.</p>
+                <p><strong>Как проверить.</strong> Дайте A вернуться после захвата B. Обновление по прежнему lease должно затронуть 0 строк.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Воркер B и новая аренда</strong></p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Аренда A истекает, строка снова доступна для подбора.</p>
+                <p><strong>Как проверить.</strong> Подтвердите состояние строки после срока и до захвата B. Проверьте, что неистёкшая аренда ещё защищает строку.</p>
+              </li>
+              <li>
+                <p>Воркер B получает новый идентификатор аренды.</p>
+                <p><strong>Как проверить.</strong> Сравните идентификаторы для той же строки. Они должны различаться.</p>
+              </li>
+              <li>
+                <p>B завершает работу в своей аренде.</p>
+                <p><strong>Как проверить.</strong> Сверьте сохранённый статус и число локальных эффектов у потребителя при возможном повторе публикации.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="storage-resilience.html#outbox-inbox">Границы транзакций Outbox и Inbox</a></p>
+          </div>
+        </details>
+
+        <div class="card">
+          <span class="pill pill-green">Write N+1 + Lease · Долгая tx + 50 UPDATE → 2 коротких SQL (CTE + jsonb_to_recordset)</span>
+          <h3>Как мы убрали удержание транзакции БД и 50 UPDATE в <code>Order</code>, <code>Inventory</code> и <code>Support</code></h3>
+          <p>
+            <strong>Проблема:</strong> старый транзакционный Outbox держал открытую PG-транзакцию на всё время сетевых публикаций в Kafka/RabbitMQ
+            (морозил горизонт <code>xmin</code> и ломал <code>autovacuum</code> → table bloat), а <code>SaveAsync</code> на каждую строку создавал новый EF <code>DbContext</code> и делал отдельный <code>UPDATE</code>.
+          </p>
+          <ol>
+            <li>Добавили колонку <code>lease_id uuid</code> + частичный индекс <code>ix_outbox_messages_due</code> во все 4 PG-сервиса (<code>Order</code> <code>003_outbox_lease.sql</code>, <code>Inventory</code> <code>004_outbox_lease.sql</code>, EF-миграции + snapshots для <code>Support</code> и <code>Catalog</code>).</li>
+            <li>Реализовали <code>ILeasedOutbox</code> в <code>PostgresOutboxFactory</code>: короткий CTE (<code>SKIP LOCKED</code>) ставит <code>lease_id</code> и сразу отпускает коннект БД; финализация всего пакета идёт <strong>одним SQL</strong> через <code>jsonb_to_recordset</code> с fencing <code>WHERE message.lease_id = @lease</code>.</li>
+            <li>В <code>OrderOutboxWorker</code>, <code>InventoryOutboxWorkerService</code> и <code>SupportTicketOutboxRelayService</code> добавили <code>finally</code> partial flush подтверждённого префикса при обрыве брокера в середине пакета.</li>
+            <li>На fallback-пути в <code>PostgresOutboxTransaction</code> заменили EF <code>AttachAsync</code> на прямой <code>NpgsqlCommand</code> + батчевый <code>SaveBatchAsync</code>.</li>
+          </ol>
+          <div class="code-block" style="margin-bottom:0;">
+            <div class="code-header"><span>backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxFactory.cs</span><button type="button" class="copy-btn">Копировать</button></div>
+            <pre><code>-- 1) Короткий захват (транзакция закрывается ДО отправки в Kafka/RabbitMQ):
+WITH pending AS (
+    SELECT id FROM outbox_messages
+    WHERE published_at IS NULL AND COALESCE(next_attempt_at, occurred_at) &lt;= @now
+    ORDER BY COALESCE(next_attempt_at, occurred_at), id
+    LIMIT @limit FOR UPDATE SKIP LOCKED
+), claimed AS (
+    UPDATE outbox_messages AS message
+    SET lease_id = @lease, next_attempt_at = @until
+    FROM pending WHERE message.id = pending.id
+    RETURNING message.id, message.aggregate_type, message.aggregate_id, message.event_type,
+              message.payload, message.occurred_at, message.attempts, message.trace_context
+)
+SELECT * FROM claimed ORDER BY id;
+
+-- 2) Финализация всех 50 сообщений ОДНИМ SQL (fencing по lease_id):
+UPDATE outbox_messages AS message
+SET published_at = outcome.published_at, attempts = outcome.attempts,
+    next_attempt_at = outcome.next_attempt_at, lease_id = NULL
+FROM jsonb_to_recordset(@outcomes) AS outcome(
+    id bigint, published_at timestamptz, attempts integer, next_attempt_at timestamptz)
+WHERE message.id = outcome.id AND message.lease_id = @lease AND message.published_at IS NULL;</code></pre>
+          </div>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>Что меняется при аренде работы</h3>
+          <p>Если воркер держит транзакцию открытой, пока ждёт брокер, время сетевого ожидания становится временем владения соединением и блокировкой строк. При медленном подтверждении это увеличивает число незавершённых транзакций и мешает другим воркерам. Lease разбивает процесс: короткая транзакция выбирает работу и сохраняет владельца либо срок аренды. Затем отправка выполняется вне транзакции, а завершение состояния фиксируется отдельным коротким действием. На диаграмме важно показать каждую границу commit отдельно.</p>
+          <p>Аренда не устраняет окно между отправкой и завершением. Если первый исполнитель завис, срок может закончиться и второй заберёт строку. Первый позже вернётся с успешным ответом брокера. Без проверки владельца или поколения он способен подтвердить устаревшую аренду. Поэтому условие завершения должно включать текущую аренду и проверять, сколько строк изменилось. Повторная публикация остаётся допустимой частью модели. Сторона потребителя защищает эффект независимо от того, насколько аккуратно настроена аренда.</p>
+          <p>Выбор срока связан с длительностью отправки, а не только со средним временем выполнения. Короткая аренда ускоряет восстановление после падения и увеличивает число повторов при редком долгом подтверждении. Длинная уменьшает вероятность перекрытия работы, но создаёт длительное ожидание после сбоя. Измеряйте распределение подтверждений и долю истёкших аренд. Укажите, как увеличивается срок, если обработка легально занимает больше времени, и как заканчивает работу воркер, потерявший право её завершить.</p>
+          <p>Пакет выбирайте по ограничению ресурса. Если записи удерживаются в памяти до получения подтверждения, крупная партия повышает рабочий набор. Если допускается частичный результат, отметьте подтверждённые строки и оставьте остальные для повторного подбора. Запрос, который изменяет много строк за один round trip, всё равно имеет цену на БД. Сравнивайте количество поездок к базе, длительность транзакций и итоговый темп событий, а не только оператор бенчмарка.</p>
+          <p>Контрольный опыт для ProductsFlow включает старого воркера, истечение аренды и нового владельца, который успевает завершить работу. Пока первый воркер ждёт сеть, измерьте доступность пула. После его возвращения проверьте отказ устаревшего завершения и сохранность подтверждения. Отдельно оцените скорость дренирования и autovacuum на повторяющихся обновлениях статуса.</p>
+          <h3>Наблюдение за очисткой и хранилищем очереди</h3>
+          <p>В PostgreSQL каждое рабочее изменение статуса может оставить прежнюю версию строки. Обслуживание зависит от интенсивности новых версий, доступного I/O и того, может ли ещё какой-то снимок увидеть старую строку. Частая смена аренды создаёт свой поток обновлений. Поэтому устойчивость Outbox следует оценивать одновременно по своевременности доставки и состоянию таблицы. Очередь из небольшого числа старых сообщений способна потребовать отдельного разбора, даже если средний темп публикации высокий.</p>
+          <p>При диагностике держите рядом четыре ряда: вход событий, подтверждённый выход, возраст старейшего события и состояние таблицы. Если поступает двести событий в секунду, а обработка подтверждает пятьсот, запас для дренирования составляет около трёхсот событий в секунду. Длинная транзакция может задержать очистку при нормальной скорости доставки, поэтому добавьте возраст снимков и метрики I/O. Подгонять параметры по единственному значению n_dead_tup неверно, поскольку это оценка.</p>
+          <p>Отдельно проверьте влияние пакетного удаления завершённых строк на соседний поток. Записывайте длительность транзакций и скорость публикации при одинаковом входе. Высокий темп удаления полезен только пока хватает ресурса для актуальных событий. Успешная очистка часто возвращает место для переиспользования внутри файла, а не уменьшает размер файла сразу.</p>
+          <p class="muted"><a href="storage-resilience.html#local-lab">Локальная практика PostgreSQL и Outbox</a></p>
+        </div>
+
+        <h2 id="kafka-rabbit">3. Apache Kafka vs RabbitMQ 4.1 (и AMQP Exchanges)</h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 161" role="img" aria-labelledby="tc-svg-kafka-rabbit-title" aria-describedby="tc-svg-kafka-rabbit-desc">
+            <title id="tc-svg-kafka-rabbit-title">Как подтверждается прогресс</title>
+            <desc id="tc-svg-kafka-rabbit-desc">Верхний ряд: Kafka: offset 10–12 → Готовы 10 и 12 → Граница ждёт 11. Нижний ряд: RabbitMQ: доставка → Запись в БД → ACK после commit.</desc>
+            <defs>
+              <marker id="tc-svg-kafka-rabbit-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-kafka-rabbit-arrow)">
+              <path d="M135 39.5h17"/>
+              <path d="M283 39.5h17"/>
+              <path d="M135 118.5h17"/>
+              <path d="M283 118.5h17"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="5" y="6" width="130" height="67" rx="8"/>
+              <text><tspan x="70" y="35.5">Kafka: offset</tspan><tspan x="70" y="53.5">10–12</tspan></text>
+              <rect class="svg-box" x="153" y="6" width="130" height="67" rx="8"/>
+              <text><tspan x="218" y="44.5">Готовы 10 и 12</tspan></text>
+              <rect class="svg-box-accent" x="301" y="6" width="130" height="67" rx="8"/>
+              <text><tspan x="366" y="35.5">Граница ждёт</tspan><tspan x="366" y="53.5">11</tspan></text>
+              <rect class="svg-box" x="5" y="85" width="130" height="67" rx="8"/>
+              <text><tspan x="70" y="114.5">RabbitMQ:</tspan><tspan x="70" y="132.5">доставка</tspan></text>
+              <rect class="svg-box" x="153" y="85" width="130" height="67" rx="8"/>
+              <text><tspan x="218" y="123.5">Запись в БД</tspan></text>
+              <rect class="svg-box-accent" x="301" y="85" width="130" height="67" rx="8"/>
+              <text><tspan x="366" y="114.5">ACK после</tspan><tspan x="366" y="132.5">commit</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Как подтверждается прогресс.</strong> В Kafka фиксируется следующий offset после непрерывно завершённого диапазона. В RabbitMQ схема показывает ручное подтверждение отдельной доставки.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="kafka-rabbit-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>Проследите поток событий Order. Kafka и RabbitMQ здесь сравниваются как разные модели подтверждения, со своими контрольными точками.</p>
+            <p class="tc-svg-branch"><strong>Kafka</strong></p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Потребитель Kafka читает offset 10–12 одной партиции.</p>
+                <p><strong>Как проверить.</strong> В тесте запишите идентификатор партиции, смещения и начало обработки трёх записей.</p>
+              </li>
+              <li>
+                <p>Обработчики заканчивают 10 и 12, пока 11 задержан.</p>
+                <p><strong>Как проверить.</strong> Удержите обработчик 11 управляемым барьером и проверьте сохранённые эффекты более ранних завершений.</p>
+              </li>
+              <li>
+                <p>Позиция группы не должна перескочить незавершённый 11.</p>
+                <p><strong>Как проверить.</strong> При фиксированном 10 ожидайте, что следующая позиция не выше 11. После фиксации 11 и 12 можно сохранить 13.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>RabbitMQ</strong></p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>В RabbitMQ сообщение доставлено потребителю.</p>
+                <p><strong>Как проверить.</strong> Зафиксируйте ID события и отсутствие ACK перед устойчивым эффектом.</p>
+              </li>
+              <li>
+                <p>Потребитель сохраняет запись Inbox и бизнес-результат.</p>
+                <p><strong>Как проверить.</strong> Сверьте ключ события и сохранённый локальный результат в одной транзакции.</p>
+              </li>
+              <li>
+                <p>ACK отправляется после commit.</p>
+                <p><strong>Как проверить.</strong> Остановите потребителя в этом промежутке и дождитесь повтора. Пусть доставка повторится, а бизнес-эффект останется единственным.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="kafka-deep-dive.html#guided-practice">Практика чтения offset</a></p>
+          </div>
+        </details>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Критерий</th><th>Apache Kafka</th><th>RabbitMQ 4.1 (AMQP)</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>Модель</strong></td><td>Распределённый append-only commit log (zero-copy, replay истории).</td><td>Smart broker: Exchanges (<code>Direct/Fanout/Topic/Headers</code>) → Queues, удаление после ACK.</td></tr>
+              <tr><td><strong>Порядок</strong></td><td>Строго <strong>внутри 1 партиции</strong> по ключу (<code>OrderId</code>/<code>ProductId</code>). Консьюмеров в группе &le; партиций.</td><td>В рамках 1 очереди при <code>prefetch=1</code> (нарушается при redelivery/нескольких консьюмерах).</td></tr>
+              <tr><td><strong>Надёжность</strong></td><td><code>acks=all</code>, <code>min.insync.replicas &ge; 2</code>, <code>EnableIdempotence=true</code>, <code>EnableAutoCommit=false</code>.</td><td>Quorum Queues (Raft), <strong>Publisher Confirms</strong> + <code>mandatory=true</code>, ручной ACK, TTL retry → DLQ.</td></tr>
+              <tr><td><strong>Poison Pill</strong></td><td>Вешает партицию → ограниченный retry → перекладка в DLT (<code>*.dlq.v1</code>) + commit offset.</td><td>NACK/reject → Dead Letter Exchange (DLX) без остановки очереди.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>Подтверждение сообщения и подтверждение эффекта</h3>
+          <p>Выбор брокера связан с моделью потребления. Kafka хранит упорядоченный журнал по партиции. Потребитель может повторно прочитать диапазон, а позиция группы определяет границу прогресса. RabbitMQ маршрутизирует публикации по обменникам и очередям и управляет подтверждением отдельных доставок. В обоих случаях прикладной эффект живёт на собственной границе. Сообщение может быть принято инфраструктурой и всё ещё не применено в базе получателя.</p>
+          <p>Порядок в Kafka ограничен партицией. Если события заказа должны обрабатываться по порядку, нужен устойчивый ключ маршрутизации и проверка версии при применении. При параллельной обработке полезно фиксировать позицию только для непрерывно завершённого диапазона. Иначе самая быстрая запись с более высоким offset может скрыть предыдущую незавершённую работу после перезапуска. Чтение только подтверждённых транзакций брокера решает определённую часть задачи, а изменение внешней БД следует защитить отдельно.</p>
+          <p>В RabbitMQ publisher confirm говорит о принятии публикации по гарантиям выбранного типа очереди, а отсутствие маршрута нужно обработать отдельно, когда включён соответствующий режим отправки. ACK потребителя связывайте с локальным эффектом. Большой prefetch может быстро забрать работу у медленных соседей, но оставляет больше неподтверждённых сообщений в одном процессе. При перегрузке измеряйте не только длину очереди, но и возраст старейшего сообщения, время обработки и распределение по потребителям.</p>
+          <p>Неверный формат события, просроченный бизнес-статус и транспортный таймаут представляют разные классы ошибок. Перед повтором выясните, изменятся ли условия. Событие с неверной схемой следует изолировать для диагностики с понятным способом безопасного возврата. Таймаут временной зависимости допускает ограниченный повтор. Для защиты сервиса здоровые ключи не должны простаивать всё время разбора одного проблемного события.</p>
+          <p>Практика на двух брокерах должна отвечать одной и той же бизнес-цели. Сначала сохраните событие о резерве, затем прервите обработчика до подтверждения и проверьте один результат после доставки снова. Во втором опыте измените маршрут так, чтобы потребитель не получил событие, и проверьте сигнал у издателя. Наблюдайте позицию или подтверждение, запись Inbox и состояние Inventory. Тогда выбор брокера можно объяснить требованиями к истории, маршрутизации и операциям восстановления, а не общим словом «надёжность».</p>
+        </div>
+
+        <h2 id="saga">4. MassTransit Saga: Pivot <code>AwaitingCapture</code> и <code>CompensationVersion</code></h2>
+        <figure class="diagram-card tc-svg-figure">
+          <svg class="diagram-svg tc-svg" viewBox="0 0 436 201" role="img" aria-labelledby="tc-svg-saga-title" aria-describedby="tc-svg-saga-desc">
+            <title id="tc-svg-saga-title">Потерянный ответ при списании</title>
+            <desc id="tc-svg-saga-desc">Таймаут оплаты. Первая ветка: Провайдер подтвердил → Сохранить результат. Вторая ветка: Исход неизвестен → Сверить ту же попытку.</desc>
+            <defs>
+              <marker id="tc-svg-saga-arrow" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+                <path d="M0 0L7 3.5L0 7Z" class="tc-svg-arrowhead"/>
+              </marker>
+            </defs>
+            <g class="tc-svg-edges" marker-end="url(#tc-svg-saga-arrow)">
+              <path d="M218 53v12H108V79"/>
+              <path d="M218 53v12H328V79"/>
+              <path d="M108 128v16"/>
+              <path d="M328 128v16"/>
+            </g>
+            <g text-anchor="middle">
+              <rect class="svg-box" x="108" y="5" width="220" height="48" rx="8"/>
+              <text><tspan x="218" y="34">Таймаут оплаты</tspan></text>
+              <rect class="svg-box" x="10" y="80" width="196" height="48" rx="8"/>
+              <text><tspan x="108" y="109">Провайдер подтвердил</tspan></text>
+              <rect class="svg-box-accent" x="10" y="145" width="196" height="48" rx="8"/>
+              <text><tspan x="108" y="174">Сохранить результат</tspan></text>
+              <rect class="svg-box" x="230" y="80" width="196" height="48" rx="8"/>
+              <text><tspan x="328" y="109">Исход неизвестен</tspan></text>
+              <rect class="svg-box-accent" x="230" y="145" width="196" height="48" rx="8"/>
+              <text><tspan x="328" y="174">Сверить ту же попытку</tspan></text>
+            </g>
+          </svg>
+          <figcaption><strong>Потерянный ответ при списании.</strong> Новый идентификатор может означать новое списание. При неизвестном исходе проверяйте статус по той же попытке и контракту провайдера.</figcaption>
+        </figure>
+        <details class="reveal-box tc-svg-walkthrough" id="saga-walkthrough">
+          <summary>Разобрать по шагам в ProductsFlow</summary>
+          <div class="reveal-body">
+            <p>Разберите потерю ответа при оплате в визуализаторе Order, затем сопоставьте статусы и повтор на локальном стенде, если там подключён тестовый провайдер.</p>
+            <ol class="tc-svg-steps">
+              <li>
+                <p>Order перестаёт ждать ответ на исходную попытку оплаты.</p>
+                <p><strong>Как проверить.</strong> Зафиксируйте идентификатор попытки и состояние заказа в момент таймаута.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Исход подтверждён</strong></p>
+            <ol class="tc-svg-steps" start="2">
+              <li>
+                <p>В первой ветке провайдер подтверждает исход асинхронным ответом или запросом статуса.</p>
+                <p><strong>Как проверить.</strong> Проверьте соответствие ID платежа и попытки. Отдельно подайте поздний подтверждённый ответ старой попытки.</p>
+              </li>
+              <li>
+                <p>Order сохраняет подтверждённый исход допустимым переходом.</p>
+                <p><strong>Как проверить.</strong> Сверьте историю переходов и текущее состояние. Повтор ответа не должен создавать новое списание.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-branch"><strong>Исход ещё выясняется</strong></p>
+            <ol class="tc-svg-steps" start="2">
+              <li>
+                <p>Во второй ветке исход пока неизвестен.</p>
+                <p><strong>Как проверить.</strong> Проверьте, что отсутствие ответа не переводит попытку в подтверждённый успех или доказанный отказ без сверки.</p>
+              </li>
+              <li>
+                <p>Сверка или допустимый повтор использует ту же попытку.</p>
+                <p><strong>Как проверить.</strong> Наблюдайте ключ операции и конечное состояние заказа. При известном результате ожидайте ровно одно применение соответствующего платёжного результата.</p>
+              </li>
+            </ol>
+            <p class="tc-svg-reference"><a href="saga-visualizer.html#sagaVisRoot">Визуализатор саги checkout</a></p>
+          </div>
+        </details>
+
+        <div class="card">
+          <ul>
+            <li><strong>Флоу <code>OrderSagaStateMachine</code>:</strong> <code>AwaitingReservation → AwaitingAuthorization → AwaitingAllocation → AwaitingCapture [PIVOT] → Completed</code>.</li>
+            <li><strong>Почему <code>AwaitingCapture</code> — Pivot (точка невозврата):</strong> после отправки списания в PSP автоматическая отмена <strong>запрещена</strong> (деньги могли уже списаться!). При таймауте сага шлёт <code>ReconcileCapture</code> и сверяет статус с PSP.</li>
+            <li><strong>Поздние ответы:</strong> если <code>OrderInventoryReserved</code>/<code>Allocated</code> пришёл, когда сага уже в <code>Compensating</code>/<code>Cancelled</code>, инкрементируется <code>CompensationVersion</code> и шлётся новый <code>ReleaseInventory</code> — старый ответ <code>Released</code> не закроет новую компенсацию преждевременно.</li>
+            <li><strong>Персистентные таймеры:</strong> <code>OrderSagaTimeoutWorker</code> читает <code>DeadlineUtc &lt;= now</code> через <code>FOR UPDATE SKIP LOCKED</code> и ограждает устаревшие сообщения по <code>TimeoutId</code>.</li>
+          </ul>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>Поздний ответ, состояние заказа и компенсация</h3>
+          <p>Сага координирует несколько владельцев локальных данных. Order хранит правила жизненного цикла, Inventory применяет резерв, а платёжная сторона подтверждает операции в своём контуре. Общая транзакция здесь отсутствует. Переход следует определять текущим состоянием, входным событием и версией попытки. Идентификатор заказа помогает найти экземпляр саги. Версия или иной признак текущей работы помогает отличить актуальный ответ от отложенного результата предыдущей попытки.</p>
+          <p>Таймаут входит в набор событий. Представьте, что склад отправил подтверждение одновременно с истечением дедлайна. Два порядка доставки должны вести к объяснимому результату. Если уже выбран путь отмены, поздний ответ не открывает завершённый заказ сам по себе. Он может дать повод сверить сохранённый резерв и инициировать одно освобождение. Состояние процесса должно содержать достаточно информации после перезапуска: что подтверждено, какую команду разрешено повторить и какого ответа ожидает процесс.</p>
+          <p>Платёж создаёт неизвестный исход при обрыве связи. Статус таймаута у клиента не доказывает отказ. Если провайдер выполнил списание, повтор с новым ключом может стать новой операцией. Повтор с исходным ключом или отдельный запрос статуса помогает восстановить результат, если так определён внешний контракт. Для покупателя полезен устойчивый промежуточный статус и понятный способ повторного открытия заказа. Для поддержки необходимы идентификатор платежа, возраст неопределённого результата и журнал попыток.</p>
+          <p>Компенсация — отдельное действие с собственным исходом и идемпотентностью. Отменить резерв и вернуть деньги — разные операции с разными владельцами. Завершение одной не подтверждает вторую. Укажите допустимые переходы и способ работы с исключениями. У повторной компенсации должен быть идентификатор, по которому видно, выполнен ли соответствующий эффект. До выбора точки невозврата уточните, какие операции можно безопасно повторять и какие последствия сохраняются после подтверждения.</p>
+          <p>Для самопроверки нарисуйте таблицу переходов и проверьте четыре трассы: успех, отказ резерва, потеря ответа после списания и позднее подтверждение после таймаута. Затем перезапустите обработчика между каждой парой действий. На всех ветках сравните доступный остаток, число платежей и конечное состояние. Если наблюдается только транспортный статус, добавьте проверку внешнего журнала или устойчивой проекции результата. Эта проверка показывает, что восстановление связано с бизнес-эффектом, а не только с повторной доставкой.</p>
+          <p class="muted"><a href="saga-visualizer.html">Визуализатор саги</a></p>
+        </div>
+
+        <div class="tc-topic-theory">
+          <h3>Как выбрать заказ для восстановления</h3>
+          <p>В журнале процесса полезно видеть текущую попытку, ожидаемый тип ответа, время последнего допустимого перехода и следующую операцию. Этого достаточно, чтобы решить, повторить ли команду, сверить ли внешнюю операцию или передать случай на ручной разбор. Повтор публикации и восстановление саги имеют разные ключи наблюдения: первой работе нужен идентификатор сообщения, второй — заказ и версия бизнес-попытки.</p>
+          <p>Пусть Inventory уже вернул резерв, но Order ещё не перешёл к следующему действию. Повтор того же подтверждения должен продвинуть только допустимую попытку. Если заказ уже отменён, позднее подтверждение помогает проверить оставшийся резерв и определить компенсацию. В журнале сохраняйте исход и причину перехода. При большом числе заказов отследите распределение возраста в ожидании по этапам и отдельно найдите те, которые в ожидании дольше прикладного дедлайна.</p>
+          <p>Восстановление считается завершённым, когда заказ, склад и платёж согласуются по устойчивым данным. График входящих сообщений может вернуться к норме раньше этого момента. На стенде выделите один заказ с заранее известным исходом и сравните состояние всех участников после каждого рестарта. Затем повторите опыт с накопившейся очередью. Так проверка отличает индивидуальную корректность от пропускной способности восстановления.</p>
+        </div>
+
+        <h2 id="qa-msg">5. Q&amp;A для тренировки по Теме 4 (5 карточек)</h2>
+        <div class="qa-stats-bar"><div id="qaStatsText">Загрузка...</div></div>
+
+        <details class="qa-card" data-qa-id="tc-3" data-cat="messaging" data-lvl="senior">
+          <summary class="qa-head">
+            <div><div class="qa-meta"><span class="pill pill-amber">Leased Outbox</span><span class="pill pill-purple">Senior</span></div>
+            <div class="qa-q-title">1. Чем Leased Outbox лучше классического Transactional Outbox при деградации брокера?</div></div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями</span>
+              <p><strong>Суть:</strong> Освобождает соединение и транзакцию PG <em>до</em> сетевого I/O (не морозит <code>xmin</code> / <code>autovacuum</code>), финализирует пакет одним SQL (<code>jsonb_to_recordset</code> с <code>WHERE lease_id = @lease</code>) и фиксирует подтверждённый префикс при обрыве. Цена — строго <em>at-least-once</em> (нужен Inbox).</p>
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="tc-4" data-cat="arch" data-lvl="staff">
+          <summary class="qa-head">
+            <div><div class="qa-meta"><span class="pill pill-blue">Saga Pivot</span><span class="pill pill-amber">Staff</span></div>
+            <div class="qa-q-title">2. Что происходит при таймауте в <code>AwaitingCapture</code> и при позднем <code>Reserved</code>?</div></div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями</span>
+              <p><strong>Суть:</strong> Автоотмена запрещена → шлём <code>ReconcileCapture</code>. Поздний <code>Reserved</code> в <code>Compensating/Cancelled</code> увеличивает <code>CompensationVersion</code> и повторно шлёт <code>ReleaseInventory</code>. Ограничение: нужен лимит попыток reconciliation с переводом в <code>NeedsManualIntervention</code>.</p>
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="tc-7" data-cat="messaging" data-lvl="middle">
+          <summary class="qa-head">
+            <div><div class="qa-meta"><span class="pill pill-amber">Kafka → Mongo</span><span class="pill pill-cyan">Middle+</span></div>
+            <div class="qa-q-title">3. Как проекция <code>Inventory → MongoDB</code> защищена от дублей и какие реальные баги в ней найдены?</div></div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями</span>
+              <p><strong>Суть:</strong> <code>ReplaceOneAsync(_id == id &amp;&amp; projection_version &lt; incoming, IsUpsert = true)</code> + обработка кода <code>11000</code> как safe skip. Реальные баги из аудита: (1) полный <code>ReplaceOneAsync</code> затирает <code>ExpiresAtUtc/unavailable</code> при <code>Allocate/Release</code> (нужен <code>$set</code>); (2) <code>StockEndpoints</code> сравнивает <code>now - UpdatedAtUtc</code> вместо consumer lag → вечный 503 для тихих SKU.</p>
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="tc-14" data-cat="messaging" data-lvl="middle">
+          <summary class="qa-head">
+            <div><div class="qa-meta"><span class="pill pill-amber">Kafka vs RabbitMQ</span><span class="pill pill-cyan">Middle+</span></div>
+            <div class="qa-q-title">4. Зачем в проекте и Kafka, и RabbitMQ? Что делают 4 лишних консьюмера при 6 партициях?</div></div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями</span>
+              <p><strong>Суть:</strong> RabbitMQ — команды/маршрутизация/retry-лестницы; Kafka — высокопропускной лог событий с replay. 4 лишних консьюмера простаивают (idle standby). Честный trade-off: два брокера породили разрыв интеграции (<code>CatalogReadModelWorker</code> слушал RabbitMQ, а <code>Inventory</code> слал в Kafka).</p>
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <details class="qa-card" data-qa-id="tc-15" data-cat="messaging" data-lvl="middle">
+          <summary class="qa-head">
+            <div><div class="qa-meta"><span class="pill pill-amber">Dual-Write</span><span class="pill pill-cyan">Middle+</span></div>
+            <div class="qa-q-title">5. Почему нельзя делать Dual-Write и почему <code>EnableIdempotence</code> в Kafka не даёт межсервисный Exactly-Once?</div></div>
+            <svg class="qa-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </summary>
+          <div class="qa-body">
+            <div class="qa-section">
+              <span class="qa-label qa-label-ans">Ответ слоями</span>
+              <p><strong>Суть:</strong> БД и брокер не имеют общей транзакции → нужен Outbox + Inbox/Watermark. <code>EnableIdempotence</code> защищает только от сетевого ретрая одного продюсера, а не от падения процесса между коммитом БД и публикацией.</p>
+            </div>
+            <div class="qa-actions"><button type="button" class="btn master-btn">Отметить «Знаю уверенно»</button></div>
+          </div>
+        </details>
+
+        <div class="callout tip">
+          <strong>Углублённые главы:</strong> <a href="messaging-sagas.html">Глава 18 (Outbox/Saga)</a> · <a href="kafka-deep-dive.html">Глава 19 (Kafka)</a> · <a href="rabbitmq-deep-dive.html">Глава 20 (RabbitMQ)</a> · <a href="masstransit-deep-dive.html">Глава 21 (MassTransit)</a>.
+        </div>
+
+        <div class="chapter-footer"></div>
+      </div>
+    </main>
+  </div>
+  <script src="assets/app.js"></script>
+</body>
+</html>

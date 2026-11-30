@@ -84,6 +84,36 @@ public sealed class OrderStep5HostsTests
     }
 
     /// <summary>
+    /// Проверяет leased-путь <see cref="OrderOutboxWorker.ProcessBatchAsync"/>:
+    /// захват и пакетная фиксация через <see cref="ILeasedOutbox"/> без удержания транзакции БД и с partial flush при сбое.
+    /// </summary>
+    /// <returns>Задача проверки leased outbox.</returns>
+    [Fact]
+    public async Task OutboxWorkerUsesLeasedBatchAndFlushesCompletedPrefixOnMidBatchErrorAsync()
+    {
+        var clock = new FixedTimeProvider(FixedUtcNow);
+        var m1 = new OutboxMessage(10, "Order", Guid.NewGuid(), "order.completed.v1", new Dictionary<string, object?>(), FixedUtcNow);
+        var m2 = new OutboxMessage(11, "Order", Guid.NewGuid(), "order.completed.v1", new Dictionary<string, object?>(), FixedUtcNow);
+
+        var leased = new RecordingLeasedOutboxFactory([m1, m2]);
+        var worker = new OrderOutboxWorker(
+            leased,
+            new ThrowingOnSecondTransport(),
+            new StaticOptionsMonitor<OrderOutboxWorkerOptions>(new OrderOutboxWorkerOptions { BatchSize = 10 }),
+            clock,
+            NullLogger<OrderOutboxWorker>.Instance);
+
+        await Assert.ThrowsAsync<IOException>(() => worker.ProcessBatchAsync(CancellationToken.None));
+
+        Assert.Equal(0, leased.BeginCalls);
+        Assert.Equal(1, leased.ClaimCalls);
+        Assert.Equal(1, leased.CompleteCalls);
+        var flushed = Assert.Single(leased.CompletedMessages);
+        Assert.Equal(10, flushed.Id);
+        Assert.Equal(FixedUtcNow, flushed.PublishedAt);
+    }
+
+    /// <summary>
     /// Проверяет сквозную обработку 4 ответов саги из Kafka (<c>inventory.reserved.v1</c> → <c>payment.authorized.v1</c>
     /// → <c>inventory.allocated.v1</c> → <c>payment.captured.v1</c>) через <see cref="OrderKafkaSagaReplyWorker"/>,
     /// ручной <c>StoreOffset</c>/<c>Commit</c>, генерацию Kafka-ready <see cref="OrderCompleted"/> и изоляцию битого JSON в DLQ.
@@ -489,6 +519,43 @@ public sealed class OrderStep5HostsTests
 
             public Task EnqueueVoidAsync(Guid orderId, Guid authorizationId,
                 CancellationToken cancellationToken = default) => Task.CompletedTask;
+        }
+    }
+
+    private sealed class RecordingLeasedOutboxFactory(IReadOnlyList<OutboxMessage> pending) : IOutboxTransactionFactory, ILeasedOutbox
+    {
+        public int BeginCalls { get; private set; }
+        public int ClaimCalls { get; private set; }
+        public int CompleteCalls { get; private set; }
+        public List<OutboxMessage> CompletedMessages { get; } = [];
+
+        public Task<IOutboxTransaction> BeginAsync(CancellationToken cancellationToken)
+        {
+            BeginCalls++;
+            throw new InvalidOperationException("Leased outbox must not open long DB transaction.");
+        }
+
+        public Task<IReadOnlyList<OutboxMessage>> ClaimAsync(int limit, DateTimeOffset now, Guid leaseId, DateTimeOffset leaseUntil, CancellationToken cancellationToken)
+        {
+            ClaimCalls++;
+            return Task.FromResult(pending);
+        }
+
+        public Task CompleteAsync(Guid leaseId, IReadOnlyList<OutboxMessage> messages, CancellationToken cancellationToken)
+        {
+            CompleteCalls++;
+            CompletedMessages.AddRange(messages);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class ThrowingOnSecondTransport : IOutboxTransport
+    {
+        private int calls;
+        public Task<bool> PublishAsync(OutboxMessage message, CancellationToken cancellationToken)
+        {
+            if (++calls == 2) throw new IOException("broker disconnect");
+            return Task.FromResult(true);
         }
     }
 }

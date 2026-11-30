@@ -56,10 +56,19 @@
     { id: "interview-simulator", num: "39", href: "interview-simulator.html", group: "interview", title: "Симулятор 45-мин собеседования" },
     { id: "glossary", num: "40", href: "glossary.html", group: "interview", title: "Инженерный глоссарий A–Z (85)" },
     { id: "study-plan-14days", num: "41", href: "study-plan-14days.html", group: "interview", title: "План подготовки за 14 дней" },
-    { id: "techcertify-interview", num: "46", href: "techcertify-interview.html", group: "interview", title: "TechCertify.pro: Темы и Кейсы" }
+
+    // Group 6: TechCertify.pro Track (7 focused pages: Hub + 6 Topics)
+    { id: "techcertify-interview", num: "T0", href: "techcertify-interview.html", group: "techcertify", title: "TechCertify.pro: Хаб и Кейсы" },
+    { id: "tc-dotnet-clr", num: "T1", href: "tc-dotnet-clr.html", group: "techcertify", title: "C#, CLR, GC, Коллекции и DI" },
+    { id: "tc-async-concurrency", num: "T2", href: "tc-async-concurrency.html", group: "techcertify", title: "Async, Параллелизм + 5 SVG" },
+    { id: "tc-databases-sql", num: "T3", href: "tc-databases-sql.html", group: "techcertify", title: "БД, SQL, N+1, EF Core, Mongo" },
+    { id: "tc-messaging-sagas", num: "T4", href: "tc-messaging-sagas.html", group: "techcertify", title: "Outbox/Inbox, Kafka, Rabbit, Saga" },
+    { id: "tc-resilience-security", num: "T5", href: "tc-resilience-security.html", group: "techcertify", title: "Redis, Resilience, gRPC, Security" },
+    { id: "tc-ops-testing-project", num: "T6", href: "tc-ops-testing-project.html", group: "techcertify", title: "Тесты, K8s, Big-O и Аудит" }
   ];
 
   const NAV_GROUPS = [
+    { key: "techcertify", label: "Трек TechCertify.pro" },
     { key: "dotnet", label: "C# и .NET 10" },
     { key: "storage", label: "БД и Хранилища" },
     { key: "arch", label: "Архитектура & Messaging" },
@@ -123,8 +132,13 @@
     { title: "39. Интерактивный симулятор 45-минутного собеседования", href: "interview-simulator.html", desc: "Таймер, генератор случайного билета (Middle+/Senior/Staff), самооценка" },
     { title: "40. Инженерный глоссарий A–Z (85 терминов Senior/Staff)", href: "glossary.html", desc: "Мгновенный поиск по CLR, MVCC, Raft, Fencing Token, Zero-Copy, PKCE" },
     { title: "41. Интерактивный план подготовки к собеседованию за 14 дней", href: "study-plan-14days.html", desc: "Пошаговый спринт по всем главам с трекером прогресса" },
-    { title: "46. TechCertify.pro: Карта тем, 4 боевых кейса и адаптивный тренажёр", href: "techcertify-interview.html", desc: "app.techcertify.pro, адаптивное ИИ-интервью, 6 модулей, ответы слоями, Failure Modes, HalfOpen CB, Checkout v2" },
-    { title: "TechCertify.pro: 10 адаптивных цепочек Q&A по коду ProductsFlow", href: "techcertify-interview.html#adaptive-drills", desc: "Follow-up вопросы по Circuit Breaker, Idempotency race, Leased Outbox, Saga Pivot, Single-Flight, LISTEN/NOTIFY, k6" }
+    { title: "T0. TechCertify.pro: Хаб подготовки, 90с питч, 4 кейса и карта 6 тем", href: "techcertify-interview.html", desc: "app.techcertify.pro, тактика ответов слоями, карта от лёгкого к сложному, 3-дневный спринт, 4 боевых кейса, чеклист за 15 мин" },
+    { title: "T1. C#, CLR, GC, Value-типы, Делегаты, Коллекции, DI и SOLID", href: "tc-dotnet-clr.html", desc: "SafeHandle, IDisposable, GC Mark Sweep Compact, LOH 85KB, 0x4B, Exit 137, WeakReference, struct record boxing Span, Equals ==, Multicast delegate, override vs new, throw vs throw ex, yield, Dictionary, Captive Dependency, AddHttpClient, IOptionsMonitor" },
+    { title: "T2. Асинхронность, Параллелизм и Многопоточность — 5 SVG-схем и 6 подвохов", href: "tc-async-concurrency.html", desc: "Sync vs Concurrency vs Parallelism, IAsyncStateMachine, epoll IOCP, ThreadPool Starvation, AB-BA Deadlock, Race Condition count++, CPU L1 Visibility, volatile, Interlocked, C# 13 Lock, SemaphoreSlim, AsyncLocal, Bounded Channel Backpressure" },
+    { title: "T3. БД, SQL, Индексы, N+1 (Catalog Batch), EF Core 10 и MongoDB", href: "tc-databases-sql.html", desc: "PostgreSQL MVCC, Write Skew, FOR UPDATE SKIP LOCKED, B-Tree Partial Covering Keyset, CTE Window Functions, N+1 проблема, GetCheckoutQuotesBatchQueryHandler WHERE id IN, Connection Pool PgBouncer, CAP PACELC, EF Core AsSplitQuery EntityState TPH TPT TPC Savepoints, MongoDB ObjectId" },
+    { title: "T4. Dual-Write, Leased Outbox/Inbox, Kafka, RabbitMQ и MassTransit Saga", href: "tc-messaging-sagas.html", desc: "Effectively-Once, PostgresOutboxFactory ILeasedOutbox jsonb_to_recordset partial flush, Kafka vs RabbitMQ AMQP Exchanges Quorum Confirms Poison Pill, Inventory MongoDB watermark 11000, OrderSagaStateMachine Pivot AwaitingCapture CompensationVersion" },
+    { title: "T5. Redis, Resilience, gRPC/ASP.NET Core, Zero-Trust Security и k6", href: "tc-resilience-security.html", desc: "Redis Event Loop Eviction RDB AOF Stampede, Single-Flight WaitAsync, Retry Storm 5% Retry Budget Circuit Breaker HalfOpen deadlock Bulkhead, gRPC HTTP/2 K8s L4 vs L7, Middleware vs 5 MVC Filters, BFF OIDC PKCE AES-GCM RFC 8693 Token Exchange, LISTEN/NOTIFY, k6-summary-9 97.85% 68.5s" },
+    { title: "T6. Тестирование, K8s/Ops, Git/CI, Big-O и Полный аудит ProductsFlow", href: "tc-ops-testing-project.html", desc: "Test Doubles Dummy Stub Spy Fake Mock WebApplicationFactory Testcontainers, K8s liveness readiness startupProbe preStop sleep 5 Expand Contract Rolling Blue-Green Canary, Git fetch pull rebase TBD CI CD, Big-O LRU PriorityQueue, аудит 491 тестов Топ-5 решений Failure Modes P0-P3" }
   ];
 
   const ICONS = {

@@ -85,6 +85,38 @@ public sealed class InventoryStep5HostsTests
     }
 
     /// <summary>
+    /// Проверяет, что <see cref="InventoryOutboxWorkerService"/> использует <see cref="ILeasedOutbox"/>
+    /// (короткий claim + пакетный complete без удержания транзакции БД на сетевом I/O).
+    /// </summary>
+    /// <returns>Задача проверки leased outbox Inventory.</returns>
+    [Fact]
+    public async Task OutboxWorkerUsesLeasedBatchWithoutHoldingDbTransactionAsync()
+    {
+        var msgOk = new OutboxMessage(1, "Inventory", Guid.NewGuid(), "inventory.adjusted.v1",
+            new Dictionary<string, object?> { ["delta"] = 5 }, FixedUtcNow, null, 0, null, null);
+        var msgFail = new OutboxMessage(2, "Inventory", Guid.NewGuid(), "inventory.adjusted.v1",
+            new Dictionary<string, object?> { ["delta"] = 3 }, FixedUtcNow, null, 1, null, null);
+
+        var leased = new FakeLeasedOutboxFactory([msgOk, msgFail]);
+        var worker = new InventoryOutboxWorkerService(
+            leased,
+            new SelectiveOutboxTransport(id => id == 1),
+            new StaticOptionsMonitor<InventoryOutboxWorkerOptions>(new InventoryOutboxWorkerOptions { BatchSize = 10 }),
+            new FixedTimeProvider(FixedUtcNow),
+            NullLogger<InventoryOutboxWorkerService>.Instance);
+
+        var published = await worker.ProcessBatchAsync();
+
+        Assert.Equal(1, published);
+        Assert.Equal(0, leased.BeginCalls);
+        Assert.Equal(1, leased.ClaimCalls);
+        Assert.Equal(1, leased.CompleteCalls);
+        Assert.Equal(2, leased.Completed.Count);
+        Assert.Equal(FixedUtcNow, leased.Completed[0].PublishedAt);
+        Assert.Equal(2, leased.Completed[1].Attempts);
+    }
+
+    /// <summary>
     /// Проверяет <see cref="InventoryReadModelWorkerService.ConsumeOneAsync"/>:
     /// валидные события <c>inventory.adjusted.v1</c> и <c>inventory.reserved.v1</c> обновляют проектор и фиксируют offset,
     /// а poison-pill уходит в DLQ с фиксацией offset.
@@ -422,5 +454,16 @@ public sealed class InventoryStep5HostsTests
                 Task.FromResult<IReadOnlyList<Reservation>>([owner.Reservation]);
             public Task SaveAsync(Reservation reservation, CancellationToken cancellationToken = default) { owner.Reservation = reservation; return Task.CompletedTask; }
         }
+    }
+
+    private sealed class FakeLeasedOutboxFactory(IReadOnlyList<OutboxMessage> pending) : IOutboxTransactionFactory, ILeasedOutbox
+    {
+        public int BeginCalls { get; private set; }
+        public int ClaimCalls { get; private set; }
+        public int CompleteCalls { get; private set; }
+        public List<OutboxMessage> Completed { get; } = [];
+        public Task<IOutboxTransaction> BeginAsync(CancellationToken cancellationToken) { BeginCalls++; throw new InvalidOperationException(); }
+        public Task<IReadOnlyList<OutboxMessage>> ClaimAsync(int limit, DateTimeOffset now, Guid leaseId, DateTimeOffset leaseUntil, CancellationToken cancellationToken) { ClaimCalls++; return Task.FromResult(pending); }
+        public Task CompleteAsync(Guid leaseId, IReadOnlyList<OutboxMessage> messages, CancellationToken cancellationToken) { CompleteCalls++; Completed.AddRange(messages); return Task.CompletedTask; }
     }
 }

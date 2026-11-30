@@ -24,6 +24,7 @@ internal sealed class EventOutboxRowConfiguration : IEntityTypeConfiguration<Eve
         builder.Property(row => row.Attempts).HasColumnName("attempts");
         builder.Property(row => row.NextAttemptAt).HasColumnName("next_attempt_at");
         builder.Property(row => row.TraceContext).HasColumnName("trace_context");
+        builder.Property(row => row.LeaseId).HasColumnName("lease_id");
         builder.Property(row => row.Id).ValueGeneratedOnAdd();
         builder.Property(row => row.Payload).HasColumnType("jsonb");
     }

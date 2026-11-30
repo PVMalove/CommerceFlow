@@ -50,6 +50,35 @@ public sealed class SqlServerProductRepository(
     }
 
     /// <inheritdoc />
+    public async Task<IReadOnlyDictionary<Guid, ProductState>> GetSnapshotsBatchAsync(
+        IReadOnlyCollection<ProductId> productIds, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(productIds);
+        if (productIds.Count == 0)
+        {
+            return new Dictionary<Guid, ProductState>();
+        }
+
+        var ids = productIds.Where(id => !id.IsEmpty).Select(id => id.Value).Distinct().ToArray();
+        if (ids.Length == 0)
+        {
+            return new Dictionary<Guid, ProductState>();
+        }
+
+        var rows = await context.Products.AsNoTracking()
+            .Where(item => ids.Contains(item.Id))
+            .ToListAsync(cancellationToken);
+
+        var snapshots = new Dictionary<Guid, ProductState>(rows.Count);
+        foreach (var row in rows)
+        {
+            snapshots[row.Id] = SqlServerProductProjection.ToState(row);
+        }
+
+        return snapshots;
+    }
+
+    /// <inheritdoc />
     public async Task<Product?> GetByIdAsync(
         ProductId productId,
         bool forUpdate = false,
