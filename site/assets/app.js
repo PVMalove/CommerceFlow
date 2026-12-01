@@ -1,5 +1,6 @@
 (function () {
   const GITHUB_BLOB_BASE = "https://github.com/PVMalove/CommerceFlow/blob/main/";
+  const siteAssets = new URL(".", document.currentScript.src);
 
   const CHAPTERS = [
     // Group 1: C# & .NET 10 (8)
@@ -44,7 +45,9 @@
     { id: "cicd-k8s-gitops", num: "29", href: "cicd-k8s-gitops.html", group: "systems", title: "Docker, K8s, Helm, ArgoCD, CI/CD" },
     { id: "testing-practice", num: "30", href: "testing-practice.html", group: "systems", title: "Тестирование, Guardrails и Квиз" },
 
-    // Group 5: Interview Preparation (11)
+    // Group 5: Interview Preparation (13)
+    { id: "interview-leasing", num: "46", href: "interview-leasing.html", group: "interview", title: "Мой опыт и лизинговый кейс" },
+    { id: "interview-theory", num: "47", href: "interview-theory.html", group: "interview", title: "Теория по крючкам и SVG-схемы" },
     { id: "interview-qa", num: "31", href: "interview-qa.html", group: "interview", title: "Банк вопросов (48 Q&A)" },
     { id: "interview-system-design", num: "32", href: "interview-system-design.html", group: "interview", title: "System Design и Pitch проекта" },
     { id: "sd-calculator", num: "33", href: "sd-calculator.html", group: "interview", title: "Калькулятор System Design" },
@@ -77,6 +80,12 @@
   ];
 
   const SEARCH_INDEX = [
+    { title: "Технологии из питча: теория и SVG-схемы", href: "interview-theory.html", desc: "Лизинг, .NET Framework, REST API, gRPC, DDD, SOLID, CQRS, Event Sourcing, SQL Server, PostgreSQL, Kafka, Redis, observability и CI/CD" },
+    { title: "Гарантии доставки: Kafka, RabbitMQ и MassTransit", href: "interview-theory.html#brokers", desc: "Партиции, consumer groups, offsets, ACK, retry, DLQ и Transactional Outbox/Inbox" },
+    { title: "Observability и поставка: OpenTelemetry, Prometheus, Grafana, Jenkins", href: "interview-theory.html#telemetry", desc: "Метрики, логи, трейсы, xUnit, Testcontainers, k6, Kubernetes, GitOps и CI/CD" },
+    { title: "Мой опыт: лизинговая ERP на C#/.NET", href: "interview-leasing.html#experience", desc: "Рассказ о себе, миграция VB6, WebSocket, MS SQL Server, gRPC, RabbitMQ и производственная аналитика" },
+    { title: "ProductsFlow в лизинге: оформление сделки", href: "interview-leasing.html#leasing-case", desc: "System Design, заявка, резерв техники, график, аванс, идемпотентность, Outbox/Inbox и Saga" },
+    { title: "Стек ProductsFlow в лизинговом сценарии", href: "interview-leasing.html#leasing-stack", desc: "Версионирование REST API, EF Core, Dapper, SQL Server, PostgreSQL, Kafka, RabbitMQ, Keycloak, Redis, OpenTelemetry, CI/CD и Kubernetes" },
     { title: "Кейсы компаний и пошаговая практика", href: "deeper-theory.html#practice-directory", desc: "43 учебных сценария, кейсы компаний с первоисточниками, команды Python и задания для самопроверки" },
     { title: "Углублённая теория ProductsFlow", href: "deeper-theory.html", desc: ".NET, базы данных, репликация, DDD, брокеры, Highload, тестирование и System Design" },
     { title: "Отобранные статьи Habr для ProductsFlow", href: "deeper-theory.html#reading", desc: "Async, PostgreSQL, кэш, Kafka, Outbox, OAuth, Kubernetes, k6, SLO" },
@@ -132,7 +141,7 @@
     { title: "39. Интерактивный симулятор 45-минутного собеседования", href: "interview-simulator.html", desc: "Таймер, генератор случайного билета (Middle+/Senior/Staff), самооценка" },
     { title: "40. Инженерный глоссарий A–Z (85 терминов Senior/Staff)", href: "glossary.html", desc: "Мгновенный поиск по CLR, MVCC, Raft, Fencing Token, Zero-Copy, PKCE" },
     { title: "41. Интерактивный план подготовки к собеседованию за 14 дней", href: "study-plan-14days.html", desc: "Пошаговый спринт по всем главам с трекером прогресса" },
-    { title: "T0. TechCertify.pro: Хаб подготовки, 90с питч, 4 кейса и карта 6 тем", href: "techcertify-interview.html", desc: "app.techcertify.pro, тактика ответов слоями, карта от лёгкого к сложному, 3-дневный спринт, 4 боевых кейса, чеклист за 15 мин" },
+    { title: "T0. TechCertify.pro: управляемый питч и карта крючков", href: "techcertify-interview.html#hooks-map", desc: "Лизинговая ERP как основной питч, ProductsFlow как запасной. DDD, CQRS, Kafka, SQL Server, Redis и observability" },
     { title: "T1. C#, CLR, GC, Value-типы, Делегаты, Коллекции, DI и SOLID", href: "tc-dotnet-clr.html", desc: "SafeHandle, IDisposable, GC Mark Sweep Compact, LOH 85KB, 0x4B, Exit 137, WeakReference, struct record boxing Span, Equals ==, Multicast delegate, override vs new, throw vs throw ex, yield, Dictionary, Captive Dependency, AddHttpClient, IOptionsMonitor" },
     { title: "T2. Асинхронность, Параллелизм и Многопоточность — 5 SVG-схем и 6 подвохов", href: "tc-async-concurrency.html", desc: "Sync vs Concurrency vs Parallelism, IAsyncStateMachine, epoll IOCP, ThreadPool Starvation, AB-BA Deadlock, Race Condition count++, CPU L1 Visibility, volatile, Interlocked, C# 13 Lock, SemaphoreSlim, AsyncLocal, Bounded Channel Backpressure" },
     { title: "T3. БД, SQL, Индексы, N+1 (Catalog Batch), EF Core 10 и MongoDB", href: "tc-databases-sql.html", desc: "PostgreSQL MVCC, Write Skew, FOR UPDATE SKIP LOCKED, B-Tree Partial Covering Keyset, CTE Window Functions, N+1 проблема, GetCheckoutQuotesBatchQueryHandler WHERE id IN, Connection Pool PgBouncer, CAP PACELC, EF Core AsSplitQuery EntityState TPH TPT TPC Savepoints, MongoDB ObjectId" },
@@ -1700,6 +1709,56 @@
     render();
   }
 
+  function renderInterviewExamples() {
+    const hero = document.querySelector('main .hero');
+    const page = document.body.dataset.page;
+    if (!hero || page === "404") return;
+
+    const chapter = CHAPTERS.find(({ id }) => id === page);
+    const caseByTopic = {
+      storage: "case-batch",
+      arch: "case-confirmation",
+      systems: "case-resilience",
+    };
+    const caseByPage = {
+      "tc-databases-sql": "case-batch",
+      "tc-messaging-sagas": "case-confirmation",
+      "tc-resilience-security": "case-resilience",
+      "tc-ops-testing-project": "case-resilience",
+      "storefront-auth": "case-interface",
+      "redis-deep-dive": "case-interface",
+      "interview-system-design": "case-confirmation",
+    };
+    const example = caseByPage[page] || caseByTopic[chapter?.group];
+    const links = document.createElement("nav");
+    links.className = "hero-actions";
+    links.setAttribute("aria-label", "Варианты примеров для интервью");
+    for (const [slug, label] of [["leasing", "Лизинг"], ["productsflow", "ProductsFlow"]]) {
+      const link = document.createElement("a");
+      link.className = "btn";
+      link.href = `techcertify-interview.html#${example ? `${example}-${slug}` : `${slug}-pitch-full`}`;
+      link.textContent = `Примеры для интервью: ${label}`;
+      links.append(link);
+    }
+    hero.append(links);
+  }
+
+  function loadChapterTheory() {
+    if (document.body.dataset.page === "404") return;
+
+    const stylesheet = new URL("interview-theory.css", siteAssets).href;
+    if (![...document.styleSheets].some(({ href }) => href === stylesheet)) {
+      const link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = stylesheet;
+      document.head.append(link);
+    }
+
+    const script = document.createElement("script");
+    script.src = new URL("chapter-theory.js", siteAssets).href;
+    document.head.append(script);
+  }
+
   function syncChapterMeta() {
     const currentId = document.body.dataset.page || "index";
     const idx = CHAPTERS.findIndex((c) => c.id === currentId);
@@ -1724,6 +1783,8 @@
     ensureSkipLink();
     renderSidebar();
     syncChapterMeta();
+    renderInterviewExamples();
+    loadChapterTheory();
     initTopbar();
     initCommandPalette();
     linkifyCodeHeaders();

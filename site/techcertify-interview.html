@@ -46,9 +46,9 @@
           </div>
           <div class="toc">
             <a href="#topics-grid">1. 6 тематических страниц (Трек T1–T6)</a>
-            <a href="#tactics">2. Тактика, Питч 90с и Крючки ИИ</a>
+            <a href="#tactics">2. Первый питч 75–90 секунд и уточняющие вопросы</a>
             <a href="#roadmap-levels">3. Карта от лёгкого к сложному + 3-дневный спринт</a>
-            <a href="#real-cases">4. Elevator Pitch и 4 боевых кейса (+ N+1)</a>
+            <a href="#real-cases">4. ProductsFlow и лизинг: питч и кейсы (+ N+1)</a>
             <a href="#topics-map">5. Трекер прогресса (6 модулей)</a>
             <a href="#pre-flight">6. Чеклист за 15 мин и фразы границ</a>
           </div>
@@ -67,6 +67,7 @@
               <li><a href="tc-dotnet-clr.html#collections-linq">Коллекции и LINQ</a></li>
               <li><a href="tc-dotnet-clr.html#di-solid">DI и SOLID</a></li>
             </ul>
+            <p><a href="interview-leasing.html#leasing-api">C#/.NET и контракты в лизинге</a></p>
           </article>
           <article class="card">
             <h3><a href="tc-async-concurrency.html">Асинхронность и многопоточность</a></h3>
@@ -77,6 +78,7 @@
               <li><a href="tc-async-concurrency.html#s4-memory">Модель памяти</a></li>
               <li><a href="tc-async-concurrency.html#s5-channels">Channels</a></li>
             </ul>
+            <p><a href="interview-leasing.html#leasing-protection">Асинхронность и concurrency в лизинге</a></p>
           </article>
           <article class="card">
             <h3><a href="tc-databases-sql.html">Базы данных и SQL</a></h3>
@@ -87,6 +89,7 @@
               <li><a href="tc-databases-sql.html#pools">Пулы, реплики и шарды</a></li>
               <li><a href="tc-databases-sql.html#efcore">EF Core и MongoDB</a></li>
             </ul>
+            <p><a href="interview-leasing.html#leasing-data">Хранилища и запросы в лизинге</a></p>
           </article>
           <article class="card">
             <h3><a href="tc-messaging-sagas.html">Outbox, брокеры и саги</a></h3>
@@ -96,6 +99,7 @@
               <li><a href="tc-messaging-sagas.html#kafka-rabbit">Kafka и RabbitMQ</a></li>
               <li><a href="tc-messaging-sagas.html#saga">Восстановление саги</a></li>
             </ul>
+            <p><a href="interview-leasing.html#leasing-messaging">Kafka и оркестрация в лизинге</a></p>
           </article>
           <article class="card">
             <h3><a href="tc-resilience-security.html">Устойчивость, сети и безопасность</a></h3>
@@ -106,6 +110,7 @@
               <li><a href="tc-resilience-security.html#security-bff">JWT и Storefront</a></li>
               <li><a href="tc-resilience-security.html#observability-k6">k6 и метрики</a></li>
             </ul>
+            <p><a href="interview-leasing.html#leasing-protection">Устойчивость и безопасность в лизинге</a></p>
           </article>
           <article class="card">
             <h3><a href="tc-ops-testing-project.html">Тестирование и эксплуатация</a></h3>
@@ -116,6 +121,7 @@
               <li><a href="tc-ops-testing-project.html#big-o">Алгоритмы</a></li>
               <li><a href="tc-ops-testing-project.html#repo-audit">Аудит ProductsFlow</a></li>
             </ul>
+            <p><a href="interview-leasing.html#leasing-delivery">Тесты и CI/CD в лизинге</a></p>
           </article>
         </div>
 
@@ -163,61 +169,90 @@
           </div>
         </div>
 
-        <h3 id="hooks-map">Управляемый питч (75–90 сек) и Карта крючков для ИИ</h3>
-        <div class="theory-box">
-          <h4>Скрипт первого ответа «Расскажите о самом сложном проекте» (75–90 сек)</h4>
-          <p>
-            «Последний крупный проект, который я проектировал и развивал, — высоконагруженная e-commerce платформа на <strong>.NET 10</strong>
-            из 6 микросервисов (BFF <code>Storefront</code>, <code>Catalog</code>, <code>Order</code>, <code>Inventory</code>, <code>Identity</code>, <code>Support</code>).
-          </p>
-          <p>
-            <strong>Внешний периметр</strong> — BFF с двумя изолированными каналами: Web через OIDC PKCE + зашифрованные сессии в <strong>Redis</strong>
-            и iOS через stateless Bearer JWT. Внутри сервисы общаются синхронно по <strong>gRPC (HTTP/2)</strong> с обменом токенов (Keycloak Token Exchange V2),
-            а асинхронно — через <strong>Transactional Outbox/Inbox</strong> поверх <strong>Kafka</strong> и <strong>RabbitMQ</strong>.
-          </p>
-          <p style="margin-bottom:0;">
-            Из самых сложных инженерных задач, которыми я занимался лично:
-            <strong>(1)</strong> перевёл оформление заказа на <strong>3-фазный Checkout</strong> — вынес сетевые запросы цен из транзакции <strong>PostgreSQL</strong>
-            (устранив N+1 в батч-котировках со 100 транзакций до 1), добавил <code>Idempotency-Key</code> + <code>FOR UPDATE</code> и оркестрацию <strong>Saga</strong> (MassTransit) с точкой невозврата перед списанием;
-            <strong>(2)</strong> перевёл все PostgreSQL Outbox-воркеры на <strong>Leased Outbox</strong> (<code>SKIP LOCKED</code> + <code>jsonb_to_recordset</code>), чтобы тормозящий брокер не держал транзакции БД и не раздувал <code>autovacuum</code>;
-            <strong>(3)</strong> на периметре изолировал отказ <strong>Redis</strong> (fail-closed для Web, fail-open + Single-Flight для витрины, ноль зависимости для iOS),
-            добавил Bulkhead, 5% Retry Budget и разбирал деградацию под нагрузкой в <strong>k6</strong>.»
-          </p>
+        <h3 id="hooks-map">Управляемый питч (75–90 сек) и карта крючков для ИИ</h3>
+        <p>На этом собеседовании начни с лизинговой ERP. Если попросят рассказать о собственном проекте, переходи к ProductsFlow. В обоих питчах одинаковый порядок: архитектура, периметр, затем три инженерные задачи.</p>
+        <p><a href="interview-theory.html">Теория, SVG-схемы и ответы по всем технологиям из питча</a></p>
+
+        <div class="grid-2">
+          <article class="card" id="leasing-pitch-full">
+            <h4>Лизинговая ERP · основной питч</h4>
+            <blockquote>
+              <p>«<strong>Архитектура.</strong> Я работал над лизинговой ERP. В ней есть кабинет менеджера, сервисы доступа, каталог техники, оформление сделок, резервы и поддержка. В стеке были <strong>.NET Framework</strong> и <strong>.NET Core</strong>, сервисы на <strong>ASP.NET Core Web API</strong>. Доменные границы объясню через <strong>DDD</strong>, <strong>Clean Architecture</strong> и <strong>SOLID</strong>, а разделение команд и чтения через <strong>CQRS</strong>.</p>
+              <p><strong>Периметр и транспорт.</strong> Кабинет работает через <strong>BFF</strong> и версионированные <strong>REST API</strong>. Между сервисами используются <strong>gRPC</strong> и <strong>service discovery</strong>. <strong>Rate limiting</strong> ограничивает входящие запросы, а <strong>circuit breaker</strong> защищает от деградации поставщика. <strong>Redis</strong> используется для сессий и кэша. Команды идут через <strong>RabbitMQ и MassTransit</strong>, события для проекций через <strong>Kafka</strong>.</p>
+              <p><strong>Три инженерные задачи.</strong> Первая — хранение истории каталога через <strong>Event Sourcing</strong> на <strong>MS SQL Server (T-SQL)</strong> и оптимизация чтения через <strong>EF Core</strong> и <strong>Dapper</strong>. Вторая — подтверждение сделки и защита от дублей: <strong>PostgreSQL</strong>, <strong>Transactional Outbox/Inbox</strong> и <strong>Saga</strong> для резерва и сверки аванса. Третья — <strong>observability</strong> через <strong>OpenTelemetry</strong>, <strong>Prometheus</strong> и <strong>Grafana</strong>, интеграционные проверки на <strong>xUnit</strong> и <strong>CI/CD</strong> в <strong>Jenkins</strong>».</p>
+            </blockquote>
+          </article>
+
+          <article class="card" id="productsflow-pitch-full">
+            <h4>ProductsFlow · запасной питч</h4>
+            <blockquote>
+              <p>«<strong>Архитектура.</strong> ProductsFlow — мой проект на <strong>C#</strong> и <strong>.NET 10</strong>. В нём есть витрина, сервисы доступа, каталог, оформление заказов, резервы и поддержка. Сервисы построены на <strong>ASP.NET Core Web API</strong> с <strong>DDD</strong>, <strong>Clean Architecture</strong> и <strong>SOLID</strong>. Команды и чтение разделены по <strong>CQRS</strong>.</p>
+              <p><strong>Периметр и транспорт.</strong> Веб и iOS работают через <strong>Storefront BFF</strong> и версионированные <strong>REST API</strong>. Внутри используются <strong>gRPC</strong>, <strong>Keycloak Token Exchange</strong> и <strong>service discovery</strong> Kubernetes. <strong>Redis</strong> обслуживает сессии и кэш, <strong>rate limiting</strong> и <strong>circuit breaker</strong> ограничивают нагрузку. Команды идут через <strong>RabbitMQ и MassTransit</strong>, события через <strong>Kafka</strong>.</p>
+              <p><strong>Три инженерные задачи.</strong> Первая — <strong>Event Sourcing</strong> каталога в <strong>MS SQL Server (T-SQL)</strong> и пакетное чтение без <strong>N+1</strong>. Вторая — трёхфазный checkout: запрос цен вне транзакции, затем запись заказа и <strong>Transactional Outbox</strong> в <strong>PostgreSQL</strong> и запуск <strong>Saga</strong> резервирования и оплаты. Третья — <strong>observability</strong> через <strong>OpenTelemetry</strong>, <strong>Prometheus</strong> и <strong>Grafana</strong>, проверки на <strong>xUnit</strong> и <strong>k6</strong>, сборка и <strong>CI/CD</strong> в <strong>Jenkins</strong>».</p>
+            </blockquote>
+          </article>
         </div>
 
         <div class="table-wrap">
           <table>
+            <caption>Уточнения по вакансии C#/.NET</caption>
             <thead>
               <tr>
-                <th>Крючок, который ты назвал</th>
-                <th>Куда ИИ копнёт по ТЕОРИИ</th>
-                <th>Куда ИИ копнёт по ПРАКТИКЕ / отказу узла</th>
+                <th scope="col">Что могут спросить</th>
+                <th scope="col">Пример из лизинговой ERP</th>
+                <th scope="col">Запасной пример из ProductsFlow</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td><strong>PostgreSQL + Checkout v2 + N+1</strong> (<a href="tc-databases-sql.html">T3</a>)</td>
-                <td>MVCC (<code>xmin/xmax</code>), RC vs RR vs Serializable, Write Skew, B-Tree/Partial индексы, пулы БД.</td>
-                <td>Два одинаковых POST с одним <code>Idempotency-Key</code> одновременно; падение Catalog; дедлоки на 5 SKU; батч-котировки <code>WHERE id IN</code>.</td>
+                <th scope="row"><strong>DDD</strong>, <strong>CQRS</strong>, <strong>Event Sourcing</strong>, <strong>Clean Architecture</strong> и <strong>SOLID</strong></th>
+                <td>Разведи жизненные циклы сделки, карточки техники и резерва. Покажи, почему только сервис резерва может закрепить технику, а доска договоров читает отдельную проекцию.</td>
+                <td>Разведи <code>Catalog</code>, <code>Order</code> и <code>Inventory</code>. Разбери события каталога как источник истины и объясни, зачем выделена модель чтения. <a href="ddd-cqrs-es.html">DDD, CQRS и Event Sourcing</a></td>
               </tr>
               <tr>
-                <td><strong>Leased Outbox + Kafka + RabbitMQ + Saga</strong> (<a href="tc-messaging-sagas.html">T4</a>)</td>
-                <td>Dual-Write, At-Least-Once vs Effectively-Once, партиции Kafka, Publisher Confirms, Pivot-шаг Saga.</td>
-                <td>Упал брокер на час (bloat PG); воркер умер после ACK до <code>CompleteAsync</code>; таймаут в <code>AwaitingCapture</code>.</td>
+                <th scope="row">«Как вы меняли API и сохраняли совместимость?»</th>
+                <td>Возьми один REST- или gRPC-контракт. Назови потребителя, что изменилось в полях и как проверялся старый сценарий. Конкретную схему версионирования обсуждай на примере, который сможешь восстановить.</td>
+                <td>Покажи различия между версиями checkout. Объясни, зачем новой версии понадобились ожидаемая версия корзины и отпечаток команды. <a href="api-design-contracts.html">Контракты API</a></td>
               </tr>
               <tr>
-                <td><strong>Redis + Single-Flight + BFF + Circuit Breaker</strong> (<a href="tc-resilience-security.html">T5</a>)</td>
-                <td>Event Loop Redis, Eviction, Cache Stampede, Retry Storm, 3 состояния Circuit Breaker.</td>
-                <td>Упал Redis (Web/Public/iOS); отмена 1-го клиента в Single-Flight; отмена единственной <code>HalfOpen</code>-пробы CB.</td>
+                <th scope="row">«Как нашли причину медленного запроса?»</th>
+                <td>Подготовь конкретный запрос к MS SQL Server. Что было видно в плане, какой индекс или форму запроса проверял, где использовал EF Core или Dapper.</td>
+                <td>Разбери N+1 при расчёте корзины. Сравни число SQL-команд для маленькой и большой корзины и проверь, какие измерения доступны на стенде. <a href="#case-batch">Два примера N+1</a></td>
               </tr>
               <tr>
-                <td><strong>.NET 10 + Async + k6 + OIDC/JWT</strong> (<a href="tc-dotnet-clr.html">T1</a>, <a href="tc-async-concurrency.html">T2</a>, <a href="tc-resilience-security.html">T5</a>)</td>
-                <td>Server GC + DATAS + <code>0x4B</code>, <code>IAsyncStateMachine</code>, ThreadPool starvation, DI Scopes, OIDC PKCE.</td>
-                <td>OOMKill Exit 137 в K8s; 97.85% ошибок и 68.5s tail latency в k6; мгновенный отзыв при живом JWT.</td>
+                <th scope="row">«Как обрабатывали сбой сообщения? Работали с Kafka?»</th>
+                <td>«В лизинге работал с RabbitMQ и MassTransit». На одном обработчике объясни, какие ошибки повторял, когда сообщение попадало в DLQ и какой эффект мог повториться при повторной доставке.</td>
+                <td>Перейди к проекции остатков. Подготовь ключ партиции, распределение по consumer group и случай, когда проекция обновилась, а offset ещё не зафиксирован. <a href="tc-messaging-sagas.html">Kafka, RabbitMQ и гарантии доставки</a></td>
+              </tr>
+              <tr>
+                <th scope="row">«А производительность, тесты и эксплуатация?»</th>
+                <td>Держи в резерве один пример своего участия. Подойдут проверка совместимости после переноса VB6, диагностика SQL-запроса или трассировка вызова между сервисами.</td>
+                <td>Покажи проверку параллельного checkout или разбор задержки на стенде. Укажи, где проходил эксперимент и что измерялось. <a href="#case-resilience">Два разбора деградации</a></td>
+              </tr>
+              <tr>
+                <th scope="row"><strong>Redis</strong>, <strong>service discovery</strong>, <strong>circuit breaker</strong> и <strong>rate limiting</strong></th>
+                <td>Покажи путь заявки от кабинета до поставщика. Где кэшируется чтение, как сервис находит каталог и что происходит, когда ответ поставщика выходит за deadline.</td>
+                <td>Пройди от <strong>Storefront BFF</strong> до <code>Catalog</code>. Объясни, зачем разные лимиты на вход и на обращения к зависимости. <a href="tc-resilience-security.html">Устойчивость</a></td>
+              </tr>
+              <tr>
+                <th scope="row">«Как проектировали безопасность и поставку?»</th>
+                <td>Если вопрос о работе, выбери конкретный контракт, проверку доступа или этап CI/CD, в котором участвовал. Назови границу своих обязанностей.</td>
+                <td>Для лизингового design разверни два примера: Keycloak выдаёт токены, а приложение проверяет права на сделку; CI запускает тесты в Jenkins, а ArgoCD применяет манифесты в Kubernetes. <a href="interview-leasing.html#leasing-protection">Безопасность</a> · <a href="interview-leasing.html#leasing-delivery">CI/CD</a></td>
               </tr>
             </tbody>
           </table>
         </div>
+
+        <details class="reveal-box">
+          <summary>Почему Kafka и RabbitMQ используются вместе?</summary>
+          <p>«В этой схеме RabbitMQ доставляет команды конкретному участнику саги, например запросить резерв. Kafka хранит события о том, что произошло, чтобы доска и аналитика читали их своими consumer groups. Ключом события служит DealId, поэтому порядок проверяем в пределах партиции. Если проекция записалась, а offset не подтвердился, сообщение придёт снова. Версия сделки позволяет обработчику безопасно пропустить повтор».</p>
+        </details>
+        <details class="reveal-box">
+          <summary>Какой компромисс в кэше, Circuit Breaker и профилировании?</summary>
+          <p>«Redis ускоряет чтение карточки, но подтверждение сделки перепроверяет версию в источнике данных. При деградации поставщика ограничиваем параллелизм и ждём восстановления через Circuit Breaker. Если таймаут произошёл после команды резерва, сначала сверяем её результат по идентификатору. На стенде сравниваю p95 одного сценария с трассировкой БД и поставщика, а затем с CPU, GC и очередью ThreadPool, чтобы выбрать узкое место для проверки».</p>
+        </details>
+
+        <p>Стаж, банковский домен, безопасность и production-деплой оставь для прямых вопросов. Стаж назови по фактическим датам. Если спросят про банки, назови знакомый контур лизинга и поясни, с какими договорами или расчётами работал. Про безопасность и релизы приведи одну задачу, за которую отвечал лично.</p>
 
         <!-- ==================== SECTION 3: 4-LEVEL ROADMAP ==================== -->
         <h2 id="roadmap-levels">3. Карта подготовки от лёгкого к сложному (4 уровня)</h2>
@@ -272,94 +307,94 @@
           <ul style="margin-top:8px;margin-bottom:0;">
             <li><strong>День 1 (T1 + T2 + T3):</strong> 90с питч вслух + <a href="tc-dotnet-clr.html">Тема 1 (CLR/GC/DI)</a> + <a href="tc-async-concurrency.html">Тема 2 (Async и многопоточность)</a> + <a href="tc-databases-sql.html">Тема 3 (БД/SQL/N+1)</a>.</li>
             <li><strong>День 2 (T4 + T5 + T6):</strong> <a href="tc-messaging-sagas.html">Тема 4 (Outbox/Kafka/Saga)</a> + <a href="tc-resilience-security.html">Тема 5 (Redis/Resilience/Security/k6)</a> + <a href="tc-ops-testing-project.html">Тема 6 (Ops/Тесты/Аудит)</a>.</li>
-            <li><strong>День 3 (Голосовая репетиция):</strong> 4 боевых кейса ниже + устный прогон 5 отказов узлов + <a href="interview-simulator.html">Симулятор 45 мин</a> + <a href="interview-cheatsheet.html">Шпаргалка 30 мин</a>.</li>
+            <li><strong>День 3 (Голосовая репетиция):</strong> <a href="#real-cases">4 кейса в двух вариантах</a> + устный прогон 5 отказов узлов + <a href="interview-simulator.html">Симулятор 45 мин</a> + <a href="interview-cheatsheet.html">Шпаргалка 30 мин</a>.</li>
           </ul>
         </div>
 
-        <!-- ==================== SECTION 4: ELEVATOR PITCH & 4 REAL CASES ==================== -->
-        <h2 id="real-cases">4. Elevator Pitch (30с) и 4 боевых кейса ProductsFlow (+ N+1 скрипт)</h2>
-
-        <div class="theory-box">
-          <h4>Короткий Elevator Pitch (30 секунд)</h4>
-          <p style="margin-bottom:0;">
-            «<strong>ProductsFlow</strong> — микросервисная e-commerce платформа на <strong>.NET 10 LTS</strong> (6 активных сервисов —
-            <code>Storefront</code>, <code>Catalog</code>, <code>Order</code>, <code>Inventory</code>, <code>Identity</code>, <code>Support</code> — плюс
-            <code>Payment</code> на паузе, 95 проектов с 0 предупреждений и 491 unit-тест). Внешний трафик Web и iOS изолирован на периметре <code>Storefront BFF</code>;
-            внутри — <strong>gRPC h2c</strong> с Keycloak Token Exchange V2 и асинхронный обмен через <strong>Leased Outbox/Inbox</strong> поверх RabbitMQ и Kafka.
-            Архитектура — 3-зонная Clean Architecture с Bulkhead-хостами и Polyglot Persistence (PostgreSQL 18, MS SQL 2022 ES, MongoDB, OpenSearch, Redis 8.2, MinIO S3).»
-          </p>
+        <h2 id="real-cases">4. Elevator Pitch (30 секунд) и четыре кейса в двух вариантах</h2>
+        <div class="grid-2" aria-label="Два варианта самопрезентации">
+          <article class="card" id="leasing-pitch">
+            <h3>Лизинговая ERP · основной</h3>
+            <p>«Работал над лизинговой ERP на <strong>.NET Core</strong> и <strong>.NET Framework</strong>. В кабинете менеджера <strong>ASP.NET Core Web API</strong> оформляет сделки, между сервисами работает <strong>gRPC</strong>. Могу разобрать три задачи: историю каталога в <strong>MS SQL Server</strong>, подтверждение сделки через <strong>PostgreSQL</strong>, <strong>Outbox</strong> и <strong>Kafka</strong>, а также диагностику через <strong>OpenTelemetry</strong> и <strong>Grafana</strong>».</p>
+          </article>
+          <article class="card" id="productsflow-pitch">
+            <h3>ProductsFlow · запасной</h3>
+            <p>«ProductsFlow — мой проект на <strong>.NET 10</strong>. Витрина через <strong>ASP.NET Core Web API</strong> оформляет заказы, между сервисами работает <strong>gRPC</strong>. Могу разобрать три задачи: историю каталога в <strong>MS SQL Server</strong>, оформление заказа через <strong>PostgreSQL</strong>, <strong>Outbox</strong> и <strong>Kafka</strong>, а также диагностику через <strong>OpenTelemetry</strong> и <strong>Grafana</strong>».</p>
+          </article>
         </div>
+        <p>В колонке «Лизинг» ниже — тренировочные ответы по System Design. Для обсуждения своего вклада есть
+          <a href="interview-leasing.html#work-stories">вопросы по работе над ERP</a>.</p>
 
-        <div class="tabs">
-          <div class="tab-list">
-            <button type="button" class="tab-btn active">Кейс 1: 3-фазный Checkout v2</button>
-            <button type="button" class="tab-btn">Кейс 2: Leased Outbox &amp; N+1</button>
-            <button type="button" class="tab-btn">Кейс 3: BFF Redis &amp; Single-Flight</button>
-            <button type="button" class="tab-btn">Кейс 4: k6 97.85% Fail &amp; CB Bug</button>
+        <section class="topic" id="case-confirmation">
+          <div class="topic-head"><h3>Подтверждение заявки</h3></div>
+          <div class="grid-2">
+            <article class="card" id="case-confirmation-productsflow">
+              <h4>ProductsFlow</h4>
+              <p>Покупатель оформляет корзину, но может повторить запрос после обрыва соединения. <code>CheckoutCommandHandler</code> читает снимок корзины, запрашивает цену у Catalog вне транзакции и в короткой транзакции сверяет корзину, сохраняет заказ и команду запуска саги.</p>
+              <p>В повторном запросе сверяется ключ идемпотентности и отпечаток. Сага координирует резерв, авторизацию и списание. <a href="interview-system-design.html#sd-checkout">Разбор checkout</a>.</p>
+            </article>
+            <article class="card" id="case-confirmation-leasing">
+              <h4>Лизинг</h4>
+              <p><strong>Ситуация.</strong> Менеджер подтвердил заявку, ответ потерялся, и он нажал «Подтвердить» ещё раз. За это время другой сотрудник мог изменить комплектацию или условия.</p>
+              <p><strong>Ответ.</strong> «Я бы сначала проверил ключ идемпотентности и версию заявки. Запросил бы у поставщика цену и доступность вне транзакции. Затем в короткой транзакции перепроверил бы версию, записал сделку с согласованными условиями и положил команду резервирования в <strong>Outbox</strong>. Повтор той же команды вернёт ту же сделку. Смена условий потребует нового подтверждения».</p>
+              <p><strong>Если копнут глубже.</strong> Цена и доступность на момент расчёта дают снимок. Право на технику появляется после атомарной записи резерва в системе, которая им владеет. Подтверждение аванса при истёкшем резерве отправляем на сверку.</p>
+              <p><a href="interview-leasing.html#leasing-case">Шаги сделки и границы сервисов</a></p>
+            </article>
           </div>
+        </section>
 
-          <div class="tab-panel active">
-            <div class="card">
-              <span class="pill pill-blue">Order · CheckoutCommandHandler.cs + MassTransitCheckoutTransaction.cs</span>
-              <h3>Вынос сетевых котировок из транзакции БД и защита от двойного списания</h3>
-              <ul style="margin-bottom:0;">
-                <li><strong>Симптом:</strong> При запросе цен в <code>Catalog</code> внутри транзакции PostgreSQL блокировка корзины и коннект пула держались на всё время сетевого RTT (20–300ms).</li>
-                <li><strong>Причина:</strong> Попытка сделать «read cart → gRPC Catalog → insert order + outbox» внутри одного <code>BeginTransactionAsync</code>.</li>
-                <li><strong>Что сделано:</strong> <strong>3-фазный Checkout v2</strong>: Фаза 1 — чтение корзины и проверка <code>Idempotency-Key</code> (HMAC-SHA256, 7d replay); Фаза 2 — батч-котировки Catalog <em>вне</em> транзакции; Фаза 3 — короткая общая физическая транзакция <code>OrderDbContext</code> + <code>OrderSagaDbContext</code> с <code>FOR UPDATE</code>, сверкой <code>cart_version</code> и <code>StartOrderSaga</code> в Bus Outbox.</li>
-                <li><strong>Компромисс и отказ узла:</strong> Возможен <code>409</code> при изменении корзины/цены между Фазой 1 и 3; если упал Catalog — Фаза 2 падает до write-транзакции (БД Order не страдает); честный баг в Strict V2 — проверка idempotency <em>до</em> <code>FOR UPDATE</code> даёт 409 при параллельном реплее вместо 200.</li>
-              </ul>
-            </div>
+        <section class="topic" id="case-batch">
+          <div class="topic-head"><h3><strong>N+1</strong> и пакетная обработка <strong>Outbox</strong></h3></div>
+          <div class="grid-2">
+            <article class="card" id="case-batch-productsflow">
+              <h4>ProductsFlow</h4>
+              <p>В <code>CatalogQuoteGrpcService</code> один gRPC-запрос может скрывать цикл одиночных обращений к БД. Пакетный <code>GetCheckoutQuotesBatchQueryHandler</code> читает данные набором по идентификаторам. Сравни число обращений к БД для разного размера корзины и проверь пропущенные позиции.</p>
+              <p>В PostgreSQL <strong>Outbox</strong> строки захватываются через <code><strong>SKIP LOCKED</strong></code>, публикация идёт вне транзакции, а подтверждённые записи обновляются пакетом с проверкой <code><strong>lease_id</strong></code>. <a href="tc-databases-sql.html#nplus1">Разбор <strong>N+1</strong></a> · <a href="tc-messaging-sagas.html#leased-refactoring">Разбор <strong>Outbox</strong></a>.</p>
+            </article>
+            <article class="card" id="case-batch-leasing">
+              <h4>Лизинг</h4>
+              <p><strong>Ситуация.</strong> Менеджер рассчитывает предложение на парк техники. API получает одну заявку, а внутри для каждой позиции отдельно запрашивает карточку техники и цену поставщика.</p>
+              <p><strong>Ответ на 60 секунд.</strong> «Я бы сначала посчитал SQL-команды на заявку из одной и нескольких десятков позиций. Если количество растёт вместе с размером заявки, собрал бы уникальные идентификаторы и прочитал карточки и цены пакетными запросами. Затем сопоставил бы результаты с исходными строками и отдельно вернул позиции, для которых цена отсутствует или просрочена. Проверил бы число запросов, план выполнения и p95 до и после».</p>
+              <p><strong>Уточнение про запись.</strong> Воркер <strong>Outbox</strong> может захватывать пачку событий короткой транзакцией, публиковать её вне транзакции и пакетно отмечать подтверждённые брокером строки. При сбое между публикацией и отметкой возможна повторная доставка. Обработчик проверяет идентификатор сообщения и допустимость перехода статуса.</p>
+              <p><a href="tc-databases-sql.html#nplus1">Пакетное чтение в ProductsFlow</a> · <a href="tc-messaging-sagas.html#leased-refactoring">Механика пакетного <strong>Outbox</strong></a></p>
+            </article>
           </div>
+        </section>
 
-          <div class="tab-panel">
-            <div class="card">
-              <span class="pill pill-green">Catalog &amp; PG Outbox · Готовый 60-сек скрипт про устранение Read &amp; Write N+1</span>
-              <h3>Устранение Read N+1 (100 tx → 1 tx) и Write N+1 + долгой транзакции в PG Outbox</h3>
-              <p>
-                «В проекте мы устраняли два разных вида N+1 — <strong>на чтении</strong> и <strong>на записи</strong>:
-              </p>
-              <p>
-                <strong>На чтении</strong> в <code>CatalogQuoteGrpcService.GetCheckoutQuotesBatch</code> снаружи был один gRPC-вызов на 100 позиций,
-                но внутри цикл дергал одиночный query-хендлер (до 100 транзакций SQL Server и 200 запросов).
-                Я расширил репозитории батч-методами <code>WHERE id IN (...)</code> с default-методами в интерфейсах и вынес
-                <code>GetCheckoutQuotesBatchQueryHandler</code> — сжал до <strong>1 транзакции и 2 запросов</strong> (компромисс: лимит батча <code>1..100</code>).
-                <a href="tc-databases-sql.html#nplus1">Код →</a>
-              </p>
-              <p style="margin-bottom:0;">
-                <strong>На записи</strong> в PostgreSQL Outbox-воркерах мы держали открытую транзакцию на время публикации в брокер
-                и делали по отдельному <code>UPDATE</code> через EF-контекст на каждую строку (замораживая <code>xmin</code>/<code>autovacuum</code>).
-                Я добавил <code>lease_id</code> с миграциями в 4 сервиса и реализовал <code>PostgresOutboxFactory : ILeasedOutbox</code>
-                (короткий CTE <code>SKIP LOCKED</code> + публикация вне транзакции + один <code>UPDATE ... FROM jsonb_to_recordset</code> с fencing по <code>lease_id</code> и partial flush в <code>finally</code>).
-                Компромисс — строго <em>at-least-once</em>, поэтому обязателен Inbox/watermark на стороне консьюмера.»
-                <a href="tc-messaging-sagas.html#leased-refactoring">SQL →</a>
-              </p>
-            </div>
+        <section class="topic" id="case-interface">
+          <div class="topic-head"><h3>Клиентские операции при сбое <strong>Redis</strong> и гонках</h3></div>
+          <div class="grid-2">
+            <article class="card" id="case-interface-productsflow">
+              <h4>ProductsFlow</h4>
+              <p>Storefront BFF использует <strong>Redis</strong> для web-сессий и кэша каталога. При недоступности <strong>Redis</strong> операции с web-сессией завершаются ошибкой, публичное чтение может обратиться к Catalog, а iOS с Bearer JWT сохраняет свой путь аутентификации.</p>
+              <p><strong>Single-Flight</strong> объединяет параллельные одинаковые чтения при промахе кэша. Проверь, как отмена одного запроса влияет на остальных ожидающих. <a href="storefront-auth.html">Устройство Storefront BFF</a>.</p>
+            </article>
+            <article class="card" id="case-interface-leasing">
+              <h4>Лизинг</h4>
+              <p><strong>Ситуация.</strong> Два менеджера открыли одну карточку. Первый изменил условия, второй сохранил свою версию спустя несколько минут.</p>
+              <p><strong>Ответ.</strong> «Я бы хранил версию карточки в БД и сравнивал её при сохранении. Устаревшее изменение получит <code>409 Conflict</code>, интерфейс загрузит свежую карточку и покажет конфликт. После успешной записи событие передаётся подписанным клиентам через <strong>WebSocket</strong>. При переподключении клиент запрашивает актуальные данные по REST».</p>
+              <p><strong>Если копнут глубже.</strong> <strong>Redis Pub/Sub</strong> можно использовать для рассылки между репликами, а версия карточки позволяет клиенту отбрасывать запоздалые обновления. После сбоя канала уведомлений сохранённое состояние восстанавливается чтением из API.</p>
+            </article>
           </div>
+        </section>
 
-          <div class="tab-panel">
-            <div class="card">
-              <span class="pill pill-purple">Storefront BFF · BffChannelAuthenticator.cs + RedisBffPublicCache.cs + BffGrpcCallExecutor.cs</span>
-              <h3>Изоляция отказа Redis между Web, Public и iOS + защита от Retry Storm</h3>
-              <ul style="margin-bottom:0;">
-                <li><strong>Симптом:</strong> Общая зависимость BFF от Redis при его падении роняла бы весь периметр, включая iOS и витрину.</li>
-                <li><strong>Что сделано:</strong> Web-сессии (AES-256-GCM) → <strong>fail-closed (503)</strong>; публичная витрина → <strong>fail-open</strong> + Single-Flight; iOS Bearer вообще не зависит от Redis (<code>/health/ready</code> = 200 <code>degraded</code>). Для чтений добавили per-upstream CB + <strong>5% Retry Budget</strong>, для мутаций авто-ретраи запрещены.</li>
-                <li><strong>Компромисс и edge case:</strong> При падении Redis трафик витрины идёт в Catalog (сдерживается Bulkhead <code>Catalog: 256</code>). В <code>RedisBffPublicCache</code>/<code>KeycloakBffTokenExchangeClient</code> нужно отвязать общий <code>Lazy&lt;Task&gt;</code> от <code>CancellationToken</code> 1-го клиента через <code>.WaitAsync(callerToken)</code>.</li>
-              </ul>
-            </div>
+        <section class="topic" id="case-resilience">
+          <div class="topic-head"><h3>Диагностика деградации</h3></div>
+          <div class="grid-2">
+            <article class="card" id="case-resilience-productsflow">
+              <h4>ProductsFlow</h4>
+              <p>На нагрузочном стенде checkout входной лимитер может вернуть <code>429</code> до обращения к зависимостям. Сверь распределение HTTP-кодов и трассы по <code>X-Request-Id</code> с логами приложения, прежде чем делать вывод о пропускной способности Catalog.</p>
+              <p>Проверь восстановление <strong>Circuit Breaker</strong> после отмены единственной пробы в <code><strong>HalfOpen</strong></code>. <a href="k6-load-testing.html">Нагрузочный стенд ProductsFlow</a>.</p>
+            </article>
+            <article class="card" id="case-resilience-leasing">
+              <h4>Лизинг</h4>
+              <p><strong>Ситуация.</strong> При массовом оформлении поставщик начал отвечать медленно, а часть подтверждений резерва оборвалась по таймауту.</p>
+              <p><strong>Ответ.</strong> «Я бы разделил ответы по источнику и типу: <code>429</code> от входного лимитера, таймауты внешнего API, растущий возраст задач в очереди. Для чтения доступности поставил бы ограничение параллелизма, ограниченные повторы и <strong>Circuit Breaker</strong>. При неизвестном результате резервирования сначала сверил бы операцию по её идентификатору. Автоматический повтор записи возможен, если поставщик поддерживает идемпотентную команду».</p>
+              <p><strong>Как проверить.</strong> В <strong>k6</strong> воспроизвести чтение договоров и оформление сделок при медленном ответе поставщика. Проверить p95 по операциям, рост очереди и возврат <strong>Circuit Breaker</strong> в рабочий режим, включая сценарий отмены пробного запроса в состоянии <code><strong>HalfOpen</strong></code>.</p>
+              <p><a href="tc-resilience-security.html">Таймауты и <strong>Circuit Breaker</strong></a> · <a href="k6-load-testing.html">Нагрузочный стенд ProductsFlow</a></p>
+            </article>
           </div>
-
-          <div class="tab-panel">
-            <div class="card">
-              <span class="pill pill-red">Load &amp; Resilience · reports/k6-summary-9.json + ProductsFlowCircuitBreaker.cs</span>
-              <h3>Разбор k6-прогона (97.85% ошибок, 68.5s) и аудит Circuit Breaker</h3>
-              <ul style="margin-bottom:0;">
-                <li><strong>Симптом:</strong> Прогон на 100 VUs (<code>k6-summary-9.json</code>) дал 97.85% ошибок и max 68.5s при медиане 2.5ms.</li>
-                <li><strong>Причина:</strong> (1) один IP генератора выбил per-IP лимит <code>600 req/min</code> → мгновенные <code>429</code> с <code>X-Request-Id</code> от приложения; (2) аудит resilience вскрыл баг <code>ProductsFlowCircuitBreaker</code>: отмена единственной <code>HalfOpen</code>-пробы по <code>CancellationToken</code> оставляет <code>halfOpenProbeInFlight = true</code> навсегда.</li>
-                <li><strong>Решение и компромисс:</strong> Пул <code>X-Forwarded-For</code> + реальные JWT для write-сценариев в k6; в CB — <code>ReleaseProbe()</code> в <code>finally</code> + монотонный <code>TimeProvider.GetTimestamp()</code>; распределённый Rate Limiter в Redis (компромисс: +1ms RTT и политика fail-open).</li>
-              </ul>
-            </div>
-          </div>
-        </div>
+        </section>
 
         <!-- ==================== SECTION 5: PROGRESS TRACKER ==================== -->
         <h2 id="topics-map">5. Трекер прогресса подготовки по 6 темам</h2>
@@ -413,8 +448,8 @@
           <div class="callout info" style="margin:0;">
             <strong>Быстрая самопроверка перед стартом сессии</strong>
             <ol style="margin-top:8px;margin-bottom:0;">
-              <li>Проговори вслух <strong>Управляемый питч (75–90 сек)</strong> — только те крючки, по которым готов к L3.</li>
-              <li>Держи в голове <strong>4 боевых кейса</strong>: (1) Checkout v2, (2) Read N+1 + Leased Outbox, (3) BFF Redis + Single-Flight, (4) k6 97.85% + HalfOpen CB.</li>
+              <li>Проговори <a href="#hooks-map">первый питч про лизинговую ERP</a> и по одному примеру про API, SQL и обработку сообщений.</li>
+              <li>Выбери вариант и повтори <a href="#real-cases">питч и четыре кейса</a> по оформлению, N+1 и Outbox, клиентским операциям и сбоям.</li>
               <li>Формула ответа: <em>Суть (2–3 предложения) → Механика под капотом → Ограничения и отказ узла</em>.</li>
               <li>Выдерживай <strong>спокойную паузу 2–4 секунды</strong> между вопросами — никакой воды.</li>
             </ol>

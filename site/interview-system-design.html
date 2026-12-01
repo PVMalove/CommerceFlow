@@ -41,6 +41,8 @@
             с математикой (Capacity Estimation, закон Литтла) и чеклист 45-минутной секции.
           </p>
           <div class="toc">
+            <a href="interview-theory.html">Теория по крючкам со схемами SVG</a>
+            <a href="interview-leasing.html#leasing-case">System Design: лизинговая сделка</a>
             <a href="#advanced-theory">Углубление</a>
             <a href="#business-case">Сценарий из бизнеса</a>
             <a href="#guided-practice">Пошаговая практика и ответы</a>
@@ -52,7 +54,7 @@
           </div>
         </section>
 
-        <h2 id="pitch">1. Как презентовать ProductsFlow на собеседовании (Elevator Pitch)</h2>
+        <h2 id="pitch">1. Elevator Pitch: лизинговая ERP и запасной вариант ProductsFlow</h2>
         <p>
           Вопрос <em>«Расскажите про самый сложный проект, которым вы гордитесь»</em> задают на 9 из 10 собеседований.
           Главное правило: начинайте с <strong>бизнес-контекста и масштаба</strong>, затем называйте <strong>конкретные инженерные проблемы и решения</strong>,
@@ -66,41 +68,75 @@
             <button type="button" class="tab-btn">10 минут (Architecture Deep-Dive)</button>
           </div>
           <div class="tab-panel active">
-            <div class="card">
-              <span class="pill pill-green">Скрипт на 60 секунд</span>
-              <p style="margin-top:10px;">
-                «Мой флагманский пет/учебный проект продакшен-уровня — <strong>ProductsFlow</strong>, высоконагруженная e-commerce микросервисная платформа на <strong>.NET 10 LTS</strong> (95 проектов в солюшене, 6 готовых сервисов и 11 общих платформенных библиотек).
-              </p>
-              <p>
-                Снаружи трафик Web SPA и iOS принимает выделенный <strong>Storefront API (BFF)</strong> с разными контурами безопасности: для Web — <code>HttpOnly __Host-</code> сессии в Redis с шифрованием AES-256-GCM и CSRF, для iOS — Bearer JWT. Внутри сервисы общаются по <strong>gRPC поверх HTTP/2</strong> с Keycloak Token Exchange V2 для изоляции аудиторий, а асинхронно — через <strong>Transactional Outbox/Inbox</strong> поверх Kafka и RabbitMQ.
-              </p>
-              <p style="margin-bottom:0;">
-                Отдельно я провёл полный highload-рефакторинг P0–P4: убрал сетевые вызовы из транзакций БД (3-фазный Checkout), перевёл витрину на курсорную пагинацию, разделил Primary/Read-Replica, внедрил 5% Retry Budget, кросс-под инвалидацию кэша через PostgreSQL <code>LISTEN/NOTIFY</code>, lock-free очистку очередей и покрыл всё 461 быстрым тестом + Testcontainers на PostgreSQL 18 и Redis 8.2.»
-              </p>
+            <div class="grid-2">
+              <article class="card">
+                <h3>Лизинговая ERP · основной</h3>
+                <blockquote>
+                  <p>«<strong>Архитектура.</strong> Работал над лизинговой ERP на <strong>.NET Framework</strong> и <strong>.NET Core</strong>. Кабинет, каталог техники, сделки и резервы связывает <strong>ASP.NET Core Web API</strong>. Границы сервисов и модели объясняю через <strong>DDD</strong>, <strong>CQRS</strong> и <strong>Clean Architecture</strong>.</p>
+                  <p><strong>Периметр.</strong> Для кабинета используются <strong>REST API</strong> и <strong>Redis</strong>, между сервисами <strong>gRPC</strong>. Нагрузку ограничивают <strong>rate limiting</strong> и <strong>circuit breaker</strong>.</p>
+                  <p><strong>Три задачи.</strong> История каталога и запросы в <strong>MS SQL Server (T-SQL)</strong>. Подтверждение сделки с <strong>PostgreSQL</strong>, <strong>Outbox</strong> и <strong>Kafka</strong>. Диагностика через <strong>OpenTelemetry</strong>, <strong>Prometheus</strong> и <strong>Grafana</strong>, проверки на <strong>xUnit</strong> и <strong>CI/CD</strong> в <strong>Jenkins</strong>».</p>
+                </blockquote>
+                <p><a href="techcertify-interview.html#leasing-pitch-full">Полный питч с крючками</a></p>
+              </article>
+              <article class="card">
+                <h3>ProductsFlow · запасной</h3>
+                <blockquote>
+                  <p>«<strong>Архитектура.</strong> ProductsFlow — мой проект на <strong>.NET 10</strong>. Витрина, каталог, заказы и резервы работают на <strong>ASP.NET Core Web API</strong> с <strong>DDD</strong>, <strong>CQRS</strong> и <strong>Clean Architecture</strong>.</p>
+                  <p><strong>Периметр.</strong> <strong>Storefront BFF</strong> принимает <strong>REST API</strong>, внутри используется <strong>gRPC</strong>. <strong>Redis</strong> обслуживает сессии и кэш, а <strong>rate limiting</strong> и <strong>circuit breaker</strong> ограничивают нагрузку.</p>
+                  <p><strong>Три задачи.</strong> <strong>Event Sourcing</strong> каталога в <strong>MS SQL Server (T-SQL)</strong>. Идемпотентный checkout с <strong>PostgreSQL</strong>, <strong>Outbox</strong> и <strong>Kafka</strong>. Диагностика через <strong>OpenTelemetry</strong>, <strong>Prometheus</strong> и <strong>Grafana</strong>, проверки на <strong>xUnit</strong> и <strong>CI/CD</strong> в <strong>Jenkins</strong>».</p>
+                </blockquote>
+                <p><a href="techcertify-interview.html#productsflow-pitch-full">Полный запасной питч с крючками</a></p>
+              </article>
             </div>
           </div>
           <div class="tab-panel">
-            <div class="card">
-              <span class="pill pill-blue">Структура на 3 минуты (4 блока по 45 секунд)</span>
-              <ol style="margin-top:10px;">
-                <li><strong>Домены и границы (45с):</strong> <code>Storefront</code> (единый периметр), <code>Catalog</code> (Event Sourcing MS SQL → PostgreSQL Read-Model + OpenSearch + MinIO), <code>Order</code> (корзина, 3-фазный Checkout v2, MassTransit Saga), <code>Inventory</code> (резерв/аллокация стока), <code>Identity</code> (профиль, RBAC, деактивация), <code>Support</code> (тикеты, Whisper voice, Telegram Webhook Queue). Каждый сервис разбит на изолированные Bulkhead-хосты (API, Workers, Migrator).</li>
-                <li><strong>Надёжность и данные (45с):</strong> никаких Dual-Write — только Transactional Outbox/Inbox с <code>FOR UPDATE SKIP LOCKED</code> / <code>UPDLOCK, READPAST</code>. В Checkout защитились от двойных кликов и смены цены: <code>cart_version</code> + <code>Idempotency-Key</code> + HMAC-SHA256 отпечаток + 7-дневный replay и 90-дневный recovery через компактизацию.</li>
-                <li><strong>Безопасность и Highload (45с):</strong> изоляция каналов (если упал Redis, Web отдаёт 503, публичный каталог работает fail-open с Single-Flight, а iOS вообще не замечает сбоя), Token Exchange V2 (<code>productsflow-bff → order-api → catalog-checkout</code>), <code>google.rpc.Status</code> с белым списком кодов (всё неизвестное → <code>502</code>), proxy-aware <code>ForwardedHeaders</code> строго до Rate Limiter, <code>Server GC + DATAS + 0x4B</code>.</li>
-                <li><strong>Эксплуатация и качество (45с):</strong> OpenTelemetry (RED/USE), Grafana + <code>PrometheusRule</code> SLO, Helm-чарты (HPA, PDB, <code>topologySpreadConstraints</code>, <code>NetworkPolicy</code>, PreSync Migrator), ArgoCD, нагрузочные гейты <code>k6</code> и 461 тест включая Architecture Guardrails.</li>
-              </ol>
+            <div class="grid-2">
+              <article class="card">
+                <h3>Лизинг · 3 минуты</h3>
+                <ol>
+                  <li><strong>Архитектура.</strong> Покажи кабинет, каталог, сервис сделок и учёт техники. Свяжи <strong>DDD</strong>, <strong>Clean Architecture</strong>, <strong>SOLID</strong> и <strong>CQRS</strong> с границами и ответственностью.</li>
+                  <li><strong>Периметр.</strong> Свяжи <strong>ASP.NET Core Web API</strong>, <strong>REST</strong>, <strong>gRPC</strong> и <strong>service discovery</strong>. Объясни, где работают <strong>Redis</strong>, <strong>rate limiting</strong> и <strong>circuit breaker</strong>.</li>
+                  <li><strong>Данные и сделка.</strong> История каталога через <strong>Event Sourcing</strong> в <strong>MS SQL Server (T-SQL)</strong>. Подтверждение заявки через короткую транзакцию в <strong>PostgreSQL</strong>, <strong>Transactional Outbox/Inbox</strong>, <strong>Saga</strong> и статусные события в <strong>Kafka</strong>.</li>
+                  <li><strong>Эксплуатация.</strong> Проведи сценарий позднего аванса по трейсингу <strong>OpenTelemetry</strong>, покажи метрики <strong>Prometheus</strong> и дашборд <strong>Grafana</strong>. Назови проверку на <strong>xUnit</strong> и этап <strong>CI/CD</strong> в <strong>Jenkins</strong>.</li>
+                </ol>
+                <p><a href="interview-leasing.html#leasing-case">Полный сценарий лизинговой сделки</a></p>
+              </article>
+              <article class="card">
+                <h3>ProductsFlow</h3>
+                <span class="pill pill-blue">Структура на 3 минуты (4 блока по 45 секунд)</span>
+                <ol style="margin-top:10px;">
+                  <li><strong>Домены и границы (45с):</strong> <code>Storefront</code> (единый периметр), <code>Catalog</code> (<strong>Event Sourcing</strong> MS SQL → <strong>PostgreSQL</strong> Read-Model + OpenSearch + MinIO), <code>Order</code> (корзина, 3-фазный Checkout v2, <strong>MassTransit</strong> Saga), <code>Inventory</code> (резерв/аллокация стока), <code>Identity</code> (профиль, RBAC, деактивация), <code>Support</code> (тикеты, Whisper voice, Telegram Webhook Queue). Каждый сервис разбит на изолированные Bulkhead-хосты (API, Workers, Migrator).</li>
+                  <li><strong>Надёжность и данные (45с):</strong> никаких Dual-Write — только Transactional <strong>Outbox</strong>/Inbox с <code>FOR UPDATE SKIP LOCKED</code> / <code>UPDLOCK, READPAST</code>. В Checkout защитились от двойных кликов и смены цены: <code>cart_version</code> + <code><strong>Idempotency-Key</strong></code> + HMAC-SHA256 отпечаток + 7-дневный replay и 90-дневный recovery через компактизацию.</li>
+                  <li><strong>Безопасность и Highload (45с):</strong> изоляция каналов (если упал <strong>Redis</strong>, Web отдаёт 503, публичный каталог работает fail-open с <strong>Single-Flight</strong>, а iOS вообще не замечает сбоя), Token Exchange V2 (<code>productsflow-bff → order-api → catalog-checkout</code>), <code>google.rpc.Status</code> с белым списком кодов (всё неизвестное → <code>502</code>), proxy-aware <code>ForwardedHeaders</code> строго до <strong>Rate Limiter</strong>, <code>Server GC + DATAS + 0x4B</code>.</li>
+                  <li><strong>Эксплуатация и качество (45с):</strong> <strong>OpenTelemetry</strong> (RED/USE), <strong>Grafana</strong> + <code><strong>PrometheusRule</strong></code> SLO, Helm-чарты (HPA, PDB, <code>topologySpreadConstraints</code>, <code>NetworkPolicy</code>, PreSync Migrator), <strong>ArgoCD</strong>, нагрузочные гейты <code><strong>k6</strong></code> и 461 тест включая <strong>Architecture Guardrails</strong>.</li>
+                </ol>
+              </article>
             </div>
           </div>
           <div class="tab-panel">
-            <div class="card">
-              <span class="pill pill-purple">План для 10-минутного Deep-Dive с доской</span>
-              <p style="margin-top:10px;">Если интервьюер говорит <em>«Давай порисуем ваш проект на доске»</em>, веди рассказ строго по пути одного критичного бизнес-запроса — <strong>оформление заказа (Checkout)</strong>:</p>
-              <ol>
-                <li>Нарисуй <strong>Web / iOS → Ingress → Storefront</strong> (покажи разницу cookie/CSRF vs Bearer JWT и куда идёт Rate Limiter).</li>
-                <li>Покажи <strong>Token Exchange V2</strong> в Keycloak (с Single-Flight кэшем по SHA-256) и gRPC вызов <code>Order :8081</code>.</li>
-                <li>Раскрой <strong>3-фазный Checkout внутри Order</strong>: (1) короткая транзакция чтения корзины → (2) gRPC в Catalog за ценами вне транзакции БД → (3) короткая транзакция создания заказа + <code>idempotency_keys</code> + Outbox с проверкой <code>cart_version</code>.</li>
-                <li>Покажи <strong>Outbox Relay (SKIP LOCKED) → Kafka → MassTransit Order Saga</strong> (Reserve → Authorize → Allocate [Pivot] → Capture + компенсации при отказе).</li>
-                <li>Сам первым переходи к <strong>Failure Modes</strong>: «Что будет, если упадёт Redis? Что если Catalog тормозит (Circuit Breaker + 5% Retry Budget)? Что если клиент нажал "Оплатить" дважды?» — это сразу показывает уровень Senior/Staff.</li>
-              </ol>
+            <div class="grid-2">
+              <article class="card">
+                <h3>Лизинг · 10 минут у доски</h3>
+                <ol>
+                  <li>Нарисуй <strong>BFF</strong> кабинета и границы <strong>DDD</strong>: сделки, каталог поставщиков, резерв техники, платёжный контур.</li>
+                  <li>Покажи версионированные <strong>REST API</strong>, <strong>gRPC</strong>, <strong>service discovery</strong>, получение цены вне транзакции и проверку версии заявки перед записью в <strong>PostgreSQL</strong>.</li>
+                  <li>Свяжи <strong>Idempotency-Key</strong>, атомарный резерв, <strong>Transactional Outbox/Inbox</strong> и <strong>Kafka</strong>. Покажи партиции по DealId и разные consumer groups для доски и аналитики.</li>
+                  <li>Проведи <strong>MassTransit Saga</strong> от подтверждения до готовности к выдаче. Объясни освобождение резерва и сверку позднего аванса.</li>
+                  <li>Покажи, где помогают <strong>Redis</strong>, <strong>circuit breaker</strong> и <strong>rate limiting</strong>. При зависшей сделке найди её по <strong>OpenTelemetry</strong>, проверь состояние саги, возраст <strong>Outbox</strong> и DLQ. Закончи интеграционной проверкой на <strong>xUnit</strong> в <strong>Jenkins</strong>.</li>
+                </ol>
+              </article>
+              <article class="card">
+                <h3>ProductsFlow</h3>
+                <span class="pill pill-purple">План для 10-минутного Deep-Dive с доской</span>
+                <p style="margin-top:10px;">Если интервьюер говорит <em>«Давай порисуем ваш проект на доске»</em>, веди рассказ строго по пути одного критичного бизнес-запроса — <strong>оформление заказа (Checkout)</strong>:</p>
+                <ol>
+                  <li>Нарисуй <strong>Web / iOS → Ingress → Storefront</strong> (покажи разницу cookie/CSRF vs Bearer JWT и куда идёт <strong>Rate Limiter</strong>).</li>
+                  <li>Покажи <strong>Token Exchange V2</strong> в <strong>Keycloak</strong> (с <strong>Single-Flight</strong> кэшем по SHA-256) и <strong>gRPC</strong> вызов <code>Order :8081</code>.</li>
+                  <li>Раскрой <strong>3-фазный Checkout внутри Order</strong>: (1) короткая транзакция чтения корзины → (2) <strong>gRPC</strong> в Catalog за ценами вне транзакции БД → (3) короткая транзакция создания заказа + <code>idempotency_keys</code> + <strong>Outbox</strong> с проверкой <code>cart_version</code>.</li>
+                  <li>Покажи <strong>Outbox Relay (SKIP LOCKED) → Kafka → MassTransit Order Saga</strong> (Reserve → Authorize → Allocate [Pivot] → Capture + компенсации при отказе).</li>
+                  <li>Сам первым переходи к <strong>Failure Modes</strong>: «Что будет, если упадёт <strong>Redis</strong>? Что если Catalog тормозит (<strong>Circuit Breaker</strong> + 5% Retry Budget)? Что если клиент нажал "Оплатить" дважды?» — это сразу показывает уровень Senior/Staff.</li>
+                </ol>
+              </article>
             </div>
           </div>
         </div>
@@ -114,7 +150,8 @@
           <table>
             <thead>
               <tr>
-                <th>Решение в ProductsFlow</th>
+                <th scope="col">Лизинг</th>
+                <th scope="col">ProductsFlow</th>
                 <th>Зачем выбрали (Плюсы)</th>
                 <th>Цена решения (Минусы)</th>
                 <th>Когда выбрали бы альтернативу</th>
@@ -122,42 +159,49 @@
             </thead>
             <tbody>
               <tr>
+                <td><strong>Event Sourcing</strong> карточки техники в <strong>MS SQL Server</strong> и проекции предложений в <strong>PostgreSQL</strong> и <strong>OpenSearch</strong>.</td>
                 <td><strong>Event Sourcing в <code>Catalog</code></strong> (MS SQL → PG + OpenSearch)</td>
                 <td>Полный аудит истории цен/карточек, независимые быстрые Read-модели, пересборка проекций.</td>
                 <td>Eventual consistency, сложность эволюции схем событий (upcasting), нужна стратегия снапшотов.</td>
                 <td>Для простого CRUD без истории и без разных Read-проекций (как <code>Order</code> или <code>Identity</code>) — обычная реляционная модель проще и дешевле.</td>
               </tr>
               <tr>
+                <td><strong>CQRS</strong> отделяет подтверждение сделки от чтения доски договоров.</td>
                 <td><strong>CQRS без MediatR (Scrutor)</strong></td>
                 <td>Статическая типизация, быстрый <code>ValidateOnBuild</code>, меньше аллокаций, без стороннего «магического» диспетчера.</td>
                 <td>Больше явных зависимостей в конструкторах контроллеров/endpoint-групп; нужно самим писать декораторы.</td>
                 <td>Если команде нужны <code>INotification</code> in-process pub/sub из коробки и единый тонкий контроллер поверх десятков команд.</td>
               </tr>
               <tr>
+                <td><strong>BFF</strong> кабинета объединяет данные сделки, контрагента и резерва.</td>
                 <td><strong>Выделенный <code>Storefront</code> (BFF)</strong></td>
                 <td>Разные auth-модели Web/iOS, защита токенов от XSS, агрегация (обогащение корзины), белый список gRPC→HTTP ошибок.</td>
                 <td>Лишний сетевой хоп (+2–5 мс), ещё один сервис для деплоя и поддержки контрактов.</td>
                 <td>Если есть только один простой SPA-клиент и 1–2 сервиса — достаточно API Gateway (Envoy/YARP) или монолитного API.</td>
               </tr>
               <tr>
+                <td><strong>Kafka</strong> хранит статусные события для доски и аналитики. <strong>RabbitMQ</strong> доставляет команды резерва и сверки.</td>
                 <td><strong>Kafka + RabbitMQ (2 брокера)</strong></td>
                 <td>Kafka — replay, партиционированный порядок и throughput для заказов; RabbitMQ — гибкий роутинг, DLQ и task queues.</td>
                 <td>Двойная операционная нагрузка (мониторинг, обновления, алерты, знания команды на 2 кластера).</td>
                 <td>В стартапе или команде &lt;10 человек лучше стандартизироваться на одном брокере (чаще Kafka или RabbitMQ + Streams).</td>
               </tr>
               <tr>
+                <td>Инвалидация кэша прав менеджера после изменения роли или отзыва доступа.</td>
                 <td><strong>PG <code>LISTEN/NOTIFY</code> для кэша Identity</strong></td>
                 <td>Ноль новой инфраструктуры, транзакционная привязка (уведомление только после COMMIT), микросекундный L1-кэш.</td>
                 <td>Payload ≤ 8 КБ, нет персистентности при разрыве соединения (обязателен fallback TTL + flush on reconnect).</td>
                 <td>При сотнях подов и тысячах инвалидаций/сек — лучше Redis Pub/Sub / Streams или отказ от L1 в пользу Redis L2.</td>
               </tr>
               <tr>
+                <td><strong>Bulkhead</strong> отделяет API сделок от длительных задач сверки, поиска и обработки документов.</td>
                 <td><strong>Bulkhead-хосты (20+ контейнеров)</strong></td>
                 <td>Независимый HPA/GC/ThreadPool: тяжёлый VoiceWorker или ProjectionWorker никогда не положит API.</td>
                 <td>Сложнее локальный запуск, больше Helm-манифестов, чуть выше базовый расход RAM на рантайм каждого пода.</td>
                 <td>На ранней стадии проекта — <strong>Модульный монолит</strong> (один деплой с чёткими границами модулей) с последующим распилом по метрикам.</td>
               </tr>
               <tr>
+                <td><strong>Outbox</strong> сохраняет команду резервирования вместе со сделкой. Ретрансляторы захватывают пачки через <strong>SKIP LOCKED</strong>.</td>
                 <td><strong>Polling Outbox (<code>SKIP LOCKED</code>) vs Debezium CDC</strong></td>
                 <td>Простота эксплуатации, нет Kafka Connect и рисков распухания WAL replication slot.</td>
                 <td>Добавляет периодические polling-запросы к БД и лаг ~50–200 мс.</td>
