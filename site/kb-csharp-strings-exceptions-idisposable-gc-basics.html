@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Строки, исключения, IDisposable и основы GC в C# — База знаний — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/knowledge-base.css" />
+</head>
+<body data-page="kb-csharp-strings-gc">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">K21 · База знаний</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav" aria-label="Разделы сайта"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <div class="kb-article-shell" id="kbShell">
+          <div class="kb-main-col">
+            <article class="kb-reader" id="kbReader" data-kb-font="md">
+              <header class="hero">
+                <div class="kb-meta-strip">
+                  <span class="pill pill-green">База знаний · K21</span>
+                  <span class="kb-meta-chip">Junior → Middle</span>
+                  <span class="kb-meta-chip">~9 мин чтения</span>
+                  <span class="kb-meta-chip">C# Память &amp; Ресурсы</span>
+                </div>
+                <h1>Строки, исключения, <code>IDisposable</code> и основы GC в C#</h1>
+                <p class="hero-lead">Практический конспект уровня <strong>Junior → Middle</strong> о четырёх темах, на которых регулярно сыплются кандидаты на базовом .NET-интервью: устройство <code>string</code> и <code>StringBuilder</code>, правильная работа с исключениями против <code>Result</code>, управление ресурсами через <code>IDisposable</code> / <code>IAsyncDisposable</code> и базовые поколения сборщика мусора (<code>Gen0 / Gen1 / Gen2 / LOH</code>).</p>
+              </header>
+
+              <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Шрифт</span>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="sm" title="Компактный шрифт">A−</button>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-font-set="md" title="Стандартный шрифт">A</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="lg" title="Крупный шрифт">A+</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Ширина</span>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-width-set="reading">Комфортная</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-width-set="wide">Широкая</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <a class="kb-ctrl-btn" href="knowledge-base.html" style="text-decoration:none;">← Все конспекты</a>
+                  <a class="kb-ctrl-btn" href="knowledge-base/csharp-strings-exceptions-idisposable-gc-basics.md" target="_blank" rel="noopener" style="text-decoration:none;">Исходный .md ↗</a>
+                  <button type="button" class="kb-ctrl-btn" onclick="window.print()">Печать / PDF</button>
+                </div>
+              </div>
+
+              <details class="kb-mobile-toc">
+                <summary>Содержание конспекта</summary>
+                <ul class="kb-toc-list">
+                  <li><a href="#sec-1">1. Строки в .NET: неизменяемость, интернир…</a></li>
+                  <li><a href="#sec-2">2. Исключения: throw vs throw ex, finally…</a></li>
+                  <li><a href="#sec-3">3. IDisposable, IAsyncDisposable, using и…</a></li>
+                  <li><a href="#sec-4">4. Основы поколений GC: Gen0, Gen1, Gen2 и…</a></li>
+                  <li><a href="#sec-5">5. Как это выглядит в БД (пример строк)</a></li>
+                  <li><a href="#sec-6">6. Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-7">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                  <li><a href="#sec-8">8. Куда может повести разговор интервьюер</a></li>
+                </ul>
+              </details>
+
+              <h2 id="sec-1"><span>1. Строки в .NET: неизменяемость, интернирование и <code>StringBuilder</code></span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><strong><code>string</code> — неизменяемый ссылочный тип (Immutable Reference Type).</strong> Любая операция (<code>+</code>, <code>.Replace()</code>, <code>.Trim()</code>, <code>.Substring()</code>) создаёт <strong>новый</strong> объект <code>string</code> в управляемой куче. Внутри <code>string</code> хранит длину и массив символов UTF-16 (<code>char</code>, по 2 байта на символ).</li>
+  <li><strong>Конкатенация в цикле:</strong> <code>s += item</code> для <code>N</code> элементов копирует растущую строку каждый раз — сложность по времени и памяти <strong>O(N²)</strong>, что мгновенно забивает <code>Gen0</code> (а при длинных строках &gt; 85 000 байт — <code>LOH</code>). Решение: <code>StringBuilder</code> (хранит связный список чанков <code>char[]</code>), <code>string.Create(...)</code> или <code>ReadOnlySpan&lt;char&gt;</code> для нарезки без аллокаций.</li>
+  <li><strong>String Interning (интернирование):</strong> строковые литералы компилятора (<code>&quot;RUB&quot;</code>, <code>&quot;Confirmed&quot;</code>) CLR складывает в общую таблицу интернирования на уровне процесса — одинаковые литералы ссылаются на один и тот же адрес. Динамически собранные строки автоматически не интернируются; вызов <code>string.Intern(s)</code> опасен утечкой памяти, так как интернированная строка живёт до остановки процесса.</li>
+  <li><strong>Сравнение строк:</strong> для технических идентификаторов, валют, заголовков HTTP и кодов используйте <code>StringComparison.Ordinal</code> / <code>OrdinalIgnoreCase</code> — они сравнивают байты напрямую и не зависят от локали ОС (турецкая буква <code>i/İ</code> — классический баг при <code>ToUpper()</code>).</li>
+</ul>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Задача</th><th>Плохо</th><th>Хорошо</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Сборка строки в цикле</td><td><code>res += row + &quot;\n&quot;;</code></td><td><code>StringBuilder</code> с начальным <code>capacity</code></td></tr>
+      <tr><td>Парсинг подстроки <code>key=val</code></td><td><code>s.Split(&#x27;=&#x27;)[1].Trim()</code></td><td><code>ReadOnlySpan&lt;char&gt;</code> + <code>IndexOf(&#x27;=&#x27;)</code> + <code>Slice</code></td></tr>
+      <tr><td>Сравнение кодов/валют</td><td><code>a.ToLower() == b.ToLower()</code></td><td><code>string.Equals(a, b, StringComparison.OrdinalIgnoreCase)</code></td></tr>
+      <tr><td>Форматирование логов</td><td><code>logger.LogInformation($&quot;Deal {id}&quot;)</code></td><td><code>[LoggerMessage]</code> или шаблон <code>logger.LogInformation(&quot;Deal {Id}&quot;, id)</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-2"><span>2. Исключения: <code>throw</code> vs <code>throw ex</code>, <code>finally</code> и паттерн <code>Result</code></span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>csharp</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>try
+{
+    await ProcessOrderAsync(cmd, ct);
+}
+catch (DbUpdateConcurrencyException)
+{
+    // ПРАВИЛЬНО: сохраняет исходный StackTrace и номер строки, где упало
+    throw;
+}
+catch (Exception ex) when (ex is not OperationCanceledException)
+{
+    // Exception Filter (when): выполняется ДО раскрутки стека, не портит дамп!
+    logger.LogError(ex, &quot;Unexpected failure while processing order {OrderId}&quot;, cmd.OrderId);
+    // ПЛОХО: throw ex; — перезатирает StackTrace на текущую строку!
+    throw;
+}
+finally
+{
+    // Выполнится почти всегда (даже при return или throw),
+    // КРОМЕ StackOverflowException, OutOfMemory (фатальный), Environment.FailFast и SIGKILL.
+}</code></pre>
+</div>
+
+<ul>
+  <li><strong>Цена исключений:</strong> блок <code>try</code> без выброса почти бесплатен. Дорого стоит сам <strong><code>throw</code></strong>: CLR собирает стек вызовов, ищет обработчики и раскручивает фреймы (тысячи тактов CPU). Поэтому использовать исключения для ожидаемой бизнес-логики (например, «товар закончился», «неверный промокод», «дубликат заказа») — антипаттерн на нагруженных сервисах.</li>
+  <li><strong>Паттерн <code>Result&lt;T&gt;</code> / <code>DomainError</code>:</strong> предсказуемые доменные отказы возвращаются как типизированное значение (<code>Validation</code>, <code>Conflict</code>, <code>NotFound</code>), а исключения остаются строго для исключительных сбоев инфраструктуры (обрыв сети, битый сокет, баг инварианта).</li>
+</ul>
+
+<h2 id="sec-3"><span>3. <code>IDisposable</code>, <code>IAsyncDisposable</code>, <code>using</code> и финализаторы</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><strong>Зачем нужен <code>IDisposable</code>:</strong> сборщик мусора (GC) умеет освобождать только <strong>управляемую память</strong>, но ничего не знает про неуправляемые ресурсы ОС: файловые дескрипторы, TCP-сокеты, подключения к PostgreSQL/SQL Server, буферы <code>ArrayPool</code>, <code>CancellationTokenSource</code> и <code>SemaphoreSlim</code>.</li>
+  <li><strong>Как работает <code>using</code>:</strong> <code>using var conn = ...;</code> — это синтаксический сахар компилятора для <code>try { ... } finally { conn?.Dispose(); }</code>. Для асинхронного освобождения (например, сброс буфера в сеть <code>Stream.FlushAsync</code>, закрытие <code>NpgsqlTransaction</code>) используется <code>await using var tx = ...;</code> (<code>IAsyncDisposable</code>).</li>
+  <li><strong>Финализатор (<code>~MyClass()</code>) и <code>GC.SuppressFinalize(this)</code>:</strong> если класс держит <em>напрямую</em> неуправляемый <code>IntPtr</code>, реализуют финализатор как страховку (или оборачивают в <code>SafeHandle</code>, что предпочтительнее в современном .NET). Объект с финализатором переживает лишний цикл сборки (попадает в Finalization Queue → <code>f-reachable</code> → промоутится в <code>Gen1</code>), поэтому в <code>Dispose()</code> вызывают <code>GC.SuppressFinalize(this)</code>, чтобы не тормозить GC.</li>
+  <li><strong>Главное правило в бизнес-коде:</strong> если твой класс держит только управляемые <code>IDisposable</code>-объекты (<code>DbContext</code>, <code>HttpClient</code> НЕ надо диспозить вручную — см. <code>IHttpClientFactory</code>), финализатор писать <strong>не нужно</strong> — достаточно <code>sealed class</code> + простой <code>Dispose()</code>.</li>
+</ul>
+
+<h2 id="sec-4"><span>4. Основы поколений GC: <code>Gen0</code>, <code>Gen1</code>, <code>Gen2</code> и <code>LOH</code></span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Поколение</th><th>Что туда попадает</th><th>Как часто чистится</th><th>Почему это важно на собеседовании</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>Gen0</strong></td><td>Все новые объекты &lt; 85 000 байт</td><td>Очень часто (миллисекунды, быстро)</td><td>Гипотеза поколений: 90%+ объектов в HTTP-запросе умирают сразу после ответа и дёшево убираются в Gen0.</td></tr>
+      <tr><td><strong>Gen1</strong></td><td>Выжившие после Gen0</td><td>Реже</td><td>Буфер между короткоживущими объектами запроса и долгоживущим кэшем.</td></tr>
+      <tr><td><strong>Gen2</strong></td><td>Выжившие после Gen1 (кэши, синглтоны, застрявшие объекты)</td><td>Редко, но <strong>долго</strong> (Full GC)</td><td>Если кэш течёт или <code>async</code>-запросы висят, объекты утекают в Gen2 → растут паузы Stop-The-World.</td></tr>
+      <tr><td><strong>LOH</strong></td><td>Объекты ≥ 85 000 байт (большие массивы <code>byte[]</code>, длинные строки)</td><td>Только вместе с <strong>Gen2</strong>!</td><td>По умолчанию LOH <strong>не компактифицируется</strong> → фрагментация кучи. Решение: <code>ArrayPool&lt;byte&gt;.Shared</code> и стриминг.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<ul>
+  <li><strong>Утечка памяти в управляемом .NET существует:</strong> GC не соберёт объект, пока до него есть хотя бы одна достижимая ссылка от корней (<code>GC Roots</code>: стек, <code>static</code>-поля, таймеры, незакрытые подписки на <code>event</code>). Самые частые причины утечек: подписка на событие долгоживущего синглтона без отписки (<code>-=</code>), безразмерный <code>static Dictionary</code>/кэш без TTL и забытый <code>CancellationTokenSource</code> без <code>Dispose()</code>.</li>
+</ul>
+
+<h2 id="sec-5"><span>5. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Таблица <code>domain_error_audit</code> (PostgreSQL — пример фиксации доменных отказов без исключений и технических инцидентов с <code>trace_id</code>):</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>id</th><th>order_id</th><th>error_kind</th><th>error_code</th><th>http_status</th><th>trace_id</th><th>created_at</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>9101</code></td><td><code>7c1a…01</code></td><td><code>DomainResult</code></td><td><code>order.version_conflict</code></td><td><code>409</code></td><td><code>4bf9…a10c</code></td><td><code>2026-04-02 10:15:01Z</code></td></tr>
+      <tr><td><code>9102</code></td><td><code>7c1a…02</code></td><td><code>DomainResult</code></td><td><code>inventory.out_of_stock</code></td><td><code>409</code></td><td><code>4bf9…b21d</code></td><td><code>2026-04-02 10:15:04Z</code></td></tr>
+      <tr><td><code>9103</code></td><td><code>7c1a…03</code></td><td><code>UnhandledException</code></td><td><code>npgsql.transient_timeout</code></td><td><code>503</code></td><td><code>4bf9…c32e</code></td><td><code>2026-04-02 10:15:09Z</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-6"><span>6. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Domain/Errors/DomainError.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Domain/Errors/DomainError.cs</code></a> — структурированный объект доменной ошибки вместо выброса исключений на ожидаемых отказах.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Domain/Errors/ErrorType.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Domain/Errors/ErrorType.cs</code></a> — классификация доменных ошибок (<code>Validation</code>, <code>Conflict</code>, <code>NotFound</code>, <code>Unauthorized</code>) для чистого маппинга в HTTP/gRPC.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxTransaction.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxTransaction.cs</code></a> — практический пример <code>IAsyncDisposable</code> и аккуратного закрытия транзакции и подключения к PostgreSQL.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs</code></a> — безопасная обработка контекста запроса и <code>using</code>-скоупов логирования без утечек.</li>
+</ul>
+
+<h2 id="sec-7"><span>7. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="kb-summary-box">
+  <p><strong>1. Строки и память на базовом уровне (~1 мин).</strong> «В .NET строка <code>string</code> — это неизменяемый ссылочный тип поверх UTF-16. Неизменяемость делает строки потокобезопасными и безопасными в качестве ключей <code>Dictionary</code>, но создаёт классическую ловушку: склеивание строк через <code>+</code> в цикле работает за <code>O(N²)</code> и заливает <code>Gen0</code> временными копиями. Поэтому для сборки текста я использую <code>StringBuilder</code> с предварительным размером, а для разбора заголовков, токенов или CSV на горячих путях — <code>ReadOnlySpan&lt;char&gt;</code> со <code>Slice</code>, который вообще не аллоцирует подстроки. При сравнении кодов, валют или URL всегда явно указываю <code>StringComparison.Ordinal</code> или <code>OrdinalIgnoreCase</code>, чтобы не зависеть от локали сервера и не создавать лишние строки через <code>.ToLower()</code>».</p>
+  <p><strong>2. Исключения против <code>Result</code> (~1 мин).</strong> «С исключениями важно помнить две вещи: механику и назначение. По механике — для повторного проброса всегда пишем <code>throw;</code>, а не <code>throw ex;</code>, потому что <code>throw ex;</code> обнуляет исходный <code>StackTrace</code> и прячет место реального падения. Фильтры <code>catch (Exception ex) when (...)</code> ценны тем, что проверяются до раскрутки стека и сохраняют живой контекст для дампов. По назначению — выброс исключения дорог по CPU, поэтому в бизнес-логике ожидаемые отказы вроде конфликта версии, нехватки остатка или ошибки валидации мы в ProductsFlow возвращаем через доменные <code>Result</code> и <code>DomainError</code>. Исключения оставляем для реально нештатных ситуаций — разрыва сети, таймаута БД или нарушенного системного контракта».</p>
+  <p><strong>3. Освобождение ресурсов: <code>IDisposable</code> и <code>IAsyncDisposable</code> (~1 мин).</strong> «Сборщик мусора освобождает только управляемую память, а за сокеты, файлы, подключения к БД, <code>CancellationTokenSource</code> и <code>SemaphoreSlim</code> отвечает программист. Для этого служит <code>IDisposable</code> и конструкция <code>using</code>, которая разворачивается компилятором в <code>try/finally</code>. Когда освобождение включает асинхронный I/O — например, закрытие транзакции PostgreSQL в <code>PostgresOutboxTransaction</code> или сброс сетевого буфера — используем <code>IAsyncDisposable</code> и <code>await using</code>. Финализаторы (<code>~Class</code>) в прикладном коде почти никогда не нужны: они лишь продлевают жизнь объекта до следующего поколения GC; если когда-то и нужно держать сырой хэндл ОС, правильнее обернуть его в <code>SafeHandle</code>».</p>
+  <p><strong>4. Как устроен GC и почему в .NET бывают утечки (~1 мин).</strong> «GC в .NET поколенческий и опирается на гипотезу, что большинство объектов умирает молодыми. Свежие объекты до 85 килобайт попадают в <code>Gen0</code>, который чистится за миллисекунды. Выжившие переходят в <code>Gen1</code>, а долгоживущие — в <code>Gen2</code>, сборка которого уже заметна по паузам. Всё, что больше или равно 85 килобайт, сразу попадает в <code>LOH</code> (Large Object Heap) и собирается только вместе с <code>Gen2</code>, создавая риск фрагментации — поэтому для больших буферов мы используем <code>ArrayPool&lt;byte&gt;.Shared</code> и потоковое чтение. И даже с GC в .NET легко устроить утечку памяти: достаточно забыть отписаться от события синглтона, положить объекты в безлимитный <code>static Dictionary</code> или плодить <code>CancellationTokenSource</code> без <code>Dispose()</code>».</p>
+  <p><strong>5. Как это проверяется на практике (~1 мин).</strong> «В ежедневной разработке это даёт простые инженерные привычки: анализаторы кода ловят забытые <code>IDisposable</code> и <code>throw ex</code>, нагрузочные прогоны с <code>dotnet-counters</code> показывают Allocation Rate и количество сборок Gen2, а чёткое разделение <code>DomainError</code> и системных исключений делает логи чистыми — алерты срабатывают только на реальные 5xx-инциденты, а не на бизнес-ошибки клиента».</p>
+</div>
+
+<h2 id="sec-8"><span>8. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>LOH</code> и 85 000 байт</td><td>«Как в .NET 8/9 работает Server GC и DATAS в контейнерах?»</td><td>DATAS динамически адаптирует размер кучи под реальную нагрузку, не раздувая RSS контейнера до OOMKill (137). Подробнее → <a href="kb-dotnet-gc-datas-loh-poh-span.html"><code>dotnet-gc-datas-loh-poh-span.md</code></a>.</td></tr>
+      <tr><td><code>IDisposable</code> / <code>using</code></td><td>«Почему нельзя оборачивать <code>new HttpClient()</code> в <code>using</code> на каждый запрос?»</td><td>После <code>Dispose()</code> TCP-сокет остаётся в состоянии <code>TIME_WAIT</code> на 60–240 с → исчерпание эфемерных портов (socket exhaustion). Используем <code>IHttpClientFactory</code> / <code>SocketsHttpHandler</code> с <code>PooledConnectionLifetime</code>.</td></tr>
+      <tr><td><code>Result</code> vs <code>Exception</code></td><td>«Не превращает ли <code>Result</code> код в бесконечные <code>if (res.IsFailure)</code>?»</td><td>В Application-слое проверки линейны и прозрачны, плюс на границе HTTP/gRPC один маппер превращает <code>DomainError</code> в <code>ProblemDetails</code> (400/404/409) или <code>google.rpc.Status</code> без раскрутки стека.</td></tr>
+      <tr><td>Утечки памяти в .NET</td><td>«Как ты найдёшь, какой именно объект утёк на проде в Linux?»</td><td>Снимем два <code>dotnet-gcdump</code> с интервалом 5–10 минут, сравним diff по типам и посмотрим Retention Path до GC Root. Подробнее → <a href="kb-profiling-diagnostics-dotnet-linux-k8s.html"><code>profiling-diagnostics-dotnet-linux-k8s.md</code></a>.</td></tr>
+      <tr><td><code>String.Intern</code></td><td>«Почему <code>string a = &quot;hi&quot;; string b = &quot;hi&quot;; ReferenceEquals(a, b)</code> вернёт <code>true</code>, а для <code>new string(...)</code> — <code>false</code>?»</td><td>Литералы интернируются компилятором и JIT в единый пул, а динамически созданная строка выделяется как новый объект в куче.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="kb-csharp-oop-types-collections-linq.html">K15: C#: типы, ООП, коллекции и LINQ</a>
+                <a href="kb-csharp-delegates-events-lambdas-yield-patterns.html">K22: Делегаты, event, замыкания, yield</a>
+                <a href="kb-dotnet-gc-datas-loh-poh-span.html">K6: Server GC, DATAS, LOH/POH и Span</a>
+                <a href="kb-profiling-diagnostics-dotnet-linux-k8s.html">K29: Профилирование и утечки памяти</a>
+                <a href="csharp-fundamentals.html">C# 13/14 и типовая система</a>
+              </aside>
+            </article>
+
+            <div class="chapter-footer"></div>
+          </div>
+
+          <aside class="kb-rail" aria-label="Навигация по конспекту">
+            <div class="kb-rail-card">
+              <div class="kb-rail-title">
+                <span>На этой странице</span>
+                <span class="tabular" id="kbProgressPct">0%</span>
+              </div>
+              <div class="kb-progress-mini" aria-hidden="true">
+                <div class="kb-progress-mini-fill" id="kbProgressFill"></div>
+              </div>
+              <ul class="kb-toc-list">
+                <li><a href="#sec-1">1. Строки в .NET: неизменяемость, интернир…</a></li>
+                <li><a href="#sec-2">2. Исключения: throw vs throw ex, finally…</a></li>
+                <li><a href="#sec-3">3. IDisposable, IAsyncDisposable, using и…</a></li>
+                <li><a href="#sec-4">4. Основы поколений GC: Gen0, Gen1, Gen2 и…</a></li>
+                <li><a href="#sec-5">5. Как это выглядит в БД (пример строк)</a></li>
+                <li><a href="#sec-6">6. Код в проекте ProductsFlow</a></li>
+                <li><a href="#sec-7">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                <li><a href="#sec-8">8. Куда может повести разговор интервьюер</a></li>
+              </ul>
+            </div>
+
+            <div class="kb-rail-card">
+              <div class="kb-rail-title"><span>Связанные главы</span></div>
+              <ul class="kb-rail-links">
+                <li><a href="kb-csharp-oop-types-collections-linq.html">K15: C#: типы, ООП, коллекции и LINQ</a></li>
+                <li><a href="kb-csharp-delegates-events-lambdas-yield-patterns.html">K22: Делегаты, event, замыкания, yield</a></li>
+                <li><a href="kb-dotnet-gc-datas-loh-poh-span.html">K6: Server GC, DATAS, LOH/POH и Span</a></li>
+                <li><a href="kb-profiling-diagnostics-dotnet-linux-k8s.html">K29: Профилирование и утечки памяти</a></li>
+                <li><a href="csharp-fundamentals.html">C# 13/14 и типовая система</a></li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script src="assets/knowledge-base.js"></script>
+</body>
+</html>

@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Сети, протоколы и эволюция контрактов: TCP/TLS 1.3, HTTP/2–3, Protobuf, gRPC и API Versioning — База знаний — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/knowledge-base.css" />
+</head>
+<body data-page="kb-networking-grpc">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">K19 · База знаний</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav" aria-label="Разделы сайта"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <div class="kb-article-shell" id="kbShell">
+          <div class="kb-main-col">
+            <article class="kb-reader" id="kbReader" data-kb-font="md">
+              <header class="hero">
+                <div class="kb-meta-strip">
+                  <span class="pill pill-blue">База знаний · K19</span>
+                  <span class="kb-meta-chip">Senior</span>
+                  <span class="kb-meta-chip">~10 мин чтения</span>
+                  <span class="kb-meta-chip">Сети, HTTP/2 &amp; gRPC</span>
+                </div>
+                <h1>Сети, протоколы и эволюция контрактов: TCP/TLS 1.3, HTTP/2–3, Protobuf, gRPC и API Versioning</h1>
+                <p class="hero-lead">Конспект уровня <strong>Senior</strong> по сетевому стеку и проектированию устойчивых контрактов: TCP 3-way handshake и <code>TIME_WAIT</code>, TLS 1.3 (1-RTT), сравнение HTTP/1.1 vs HTTP/2 vs HTTP/3 (QUIC), бинарный формат Protobuf (TLV, Varint, ZigZag, <code>reserved</code>), gRPC Deadlines и Rich Errors (<code>google.rpc.Status</code>), а также эволюция REST/gRPC/Event-контрактов без синхронного релиза клиентов.</p>
+              </header>
+
+              <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Шрифт</span>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="sm" title="Компактный шрифт">A−</button>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-font-set="md" title="Стандартный шрифт">A</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="lg" title="Крупный шрифт">A+</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Ширина</span>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-width-set="reading">Комфортная</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-width-set="wide">Широкая</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <a class="kb-ctrl-btn" href="knowledge-base.html" style="text-decoration:none;">← Все конспекты</a>
+                  <a class="kb-ctrl-btn" href="knowledge-base/networking-http-tls-grpc-contracts.md" target="_blank" rel="noopener" style="text-decoration:none;">Исходный .md ↗</a>
+                  <button type="button" class="kb-ctrl-btn" onclick="window.print()">Печать / PDF</button>
+                </div>
+              </div>
+
+              <details class="kb-mobile-toc">
+                <summary>Содержание конспекта</summary>
+                <ul class="kb-toc-list">
+                  <li><a href="#sec-1">1. TCP, TLS 1.3 и эволюция HTTP/1.1 → HTTP…</a></li>
+                  <li><a href="#sec-2">2. Protobuf Wire Format и gRPC</a></li>
+                  <li><a href="#sec-3">3. Эволюция API и контрактов без синхронно…</a></li>
+                  <li><a href="#sec-4">4. Как это выглядит в БД и контрактах (при…</a></li>
+                  <li><a href="#sec-5">5. Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-6">6. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                  <li><a href="#sec-7">7. Куда может повести разговор интервьюер</a></li>
+                </ul>
+              </details>
+
+              <h2 id="sec-1"><span>1. TCP, TLS 1.3 и эволюция HTTP/1.1 → HTTP/2 → HTTP/3</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><strong>TCP:</strong> 3-way handshake (<code>SYN → SYN-ACK → ACK</code>, 1 RTT), Slow Start (окно CWND растёт постепенно), <code>Keep-Alive</code> переиспользует сокеты, а массовое закрытие коротких соединений оставляет тысячи сокетов в <code>TIME_WAIT</code> (Socket Exhaustion).</li>
+  <li><strong>TLS 1.3:</strong> сократил рукопожатие с 2 RTT (TLS 1.2) до <strong>1 RTT</strong> (и 0-RTT для повторных сессий, но 0-RTT уязвим к replay-атакам — нельзя для мутаций!).</li>
+</ul>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Протокол</th><th>Транспорт</th><th>Мультиплексирование</th><th>Head-of-Line (HoL) Blocking</th><th>Где применяем</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>HTTP/1.1</strong></td><td>TCP</td><td>Нет (нужно 6+ соединений или pipelining).</td><td>На уровне HTTP-запросов.</td><td>Legacy-интеграции, простые вебхуки.</td></tr>
+      <tr><td><strong>HTTP/2</strong></td><td>TCP</td><td>Да: множество бинарных стримов в одном TCP-соединении + сжатие заголовков HPACK.</td><td>Исчез на уровне HTTP, но <strong>остался на уровне TCP</strong> (потеря 1 TCP-пакета тормозит все стримы).</td><td>Внутренний <strong>gRPC (h2c)</strong> между микросервисами (<code>:8081</code>), внешний Ingress.</td></tr>
+      <tr><td><strong>HTTP/3 (QUIC)</strong></td><td>UDP</td><td>Независимые стримы внутри QUIC + встроенный TLS 1.3 (1 RTT на всё).</td><td><strong>Нет TCP HoL Blocking</strong> + миграция соединения при смене Wi-Fi ↔ LTE.</td><td>Мобильные клиенты (iOS), CDN, нестабильные сети.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-2"><span>2. Protobuf Wire Format и gRPC</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><strong>Почему Protobuf компактнее и быстрее JSON:</strong> поля передаются не по строковым именам, а как <strong>TLV (Tag–Length–Value)</strong>, где Tag = <code>(field_number &lt;&lt; 3) | wire_type</code>. Малые числа кодируются через <strong>Varint</strong> (1–2 байта вместо 4–8), отрицательные <code>sint32</code>/<code>sint64</code> — через <strong>ZigZag</strong> (чтобы <code>-1</code> занимал 1 байт, а не 10).</li>
+  <li><strong>Критичное правило эволюции <code>.proto</code>:</strong><ul><li>Никогда не меняйте номер существующего поля и не переиспользуйте удалённые номера/имена — объявляйте их через <code>reserved</code>!</li><li>Для отличия «поле не передано» от дефолтного <code>0</code>/<code>&quot;&quot;</code> в <code>proto3</code> используйте <code>optional</code> или обёртки.</li></ul></li>
+</ul>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>protobuf</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>message QuoteItem {
+  reserved 4;
+  reserved &quot;legacy_discount&quot;;
+
+  string product_id = 1;
+  Money unit_price = 2;
+  int32 quantity = 3;
+  optional string promo_code = 5;
+}</code></pre>
+</div>
+
+<ul>
+  <li><strong>gRPC Deadlines (Propagation):</strong> клиент передаёт оставшийся бюджет времени (<code>Deadline</code>), который автоматически убывает по всей цепочке (<code>Storefront → Order → Catalog</code>). Если бюджет вышел — отменяются все дочерние вызовы (<code>StatusCode.DeadlineExceeded</code>), освобождая потоки и БД.</li>
+  <li><strong>gRPC Rich Errors (<code>google.rpc.Status</code>):</strong> вместо голого <code>FailedPrecondition</code> в трейлерах передаются типизированные детали (<code>ErrorInfo</code>, <code>BadRequest</code>, <code>PreconditionFailure</code>), которые BFF маппит в RFC 9457 <code>ProblemDetails</code> строго по белому списку (не выпуская внутренние детали наружу).</li>
+</ul>
+
+<h2 id="sec-3"><span>3. Эволюция API и контрактов без синхронного релиза</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Тип совместимости</th><th>Правило</th><th>Пример</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>Backward compatible</strong> (Новый сервер понимает старого клиента)</td><td>Добавлять только <strong>опциональные</strong> поля с дефолтами; не удалять и не переименовывать существующие.</td><td>Добавили <code>optional string promo_code</code> в запрос Checkout.</td></tr>
+      <tr><td><strong>Forward compatible</strong> (Старый клиент понимает нового сервера)</td><td>Клиент обязан игнорировать неизвестные JSON/Protobuf-поля и неизвестные значения <code>enum</code>.</td><td>Сервер добавил новый статус сделки — старый iOS-клиент не падает при десериализации.</td></tr>
+      <tr><td><strong>Breaking change</strong></td><td>Выносится в новую версию маршрута (<code>/api/web/v2/...</code>) или новый gRPC-пакет (<code>v2</code>), а старая версия получает заголовок <code>Deprecation</code> + <code>Sunset</code>.</td><td>Смена структуры ответа или типа поля <code>price</code> с <code>double</code> на <code>Money { units, nanos, currency }</code>.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<ul>
+  <li><strong>REST vs gRPC vs GraphQL:</strong> наружу к браузеру и iOS — версионированный <strong>REST/JSON</strong> (кэширование HTTP/ETag, простота отладки, прокси); внутри кластера между .NET-сервисами — <strong>gRPC h2c</strong> (строгий контракт, дедлайны, минимальная сериализация); GraphQL оправдан, когда десятки разных фронтов строят произвольные выборки по сложному графу.</li>
+</ul>
+
+<h2 id="sec-4"><span>4. Как это выглядит в БД и контрактах (пример строк)</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Таблица <code>api_contract_registry</code> (пример контроля версий и политики <code>Sunset</code> между сервисами):</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>contract_name</th><th>protocol</th><th>version</th><th>compatibility</th><th>sunset_date</th><th>owner_service</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>catalog.CatalogRead</code></td><td><code>gRPC / HTTP2</code></td><td><code>v1</code></td><td><code>Full (reserved)</code></td><td><code>NULL</code></td><td><code>Catalog</code></td></tr>
+      <tr><td><code>storefront.web.orders</code></td><td><code>REST / JSON</code></td><td><code>v1</code></td><td><code>Deprecated</code></td><td><code>2026-12-31</code></td><td><code>Storefront</code></td></tr>
+      <tr><td><code>storefront.web.orders</code></td><td><code>REST / JSON</code></td><td><code>v2</code></td><td><code>Active (Checkout v2)</code></td><td><code>NULL</code></td><td><code>Storefront</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-5"><span>5. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Contracts.Grpc/Proto/money.proto" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Contracts.Grpc/Proto/money.proto</code></a> — общий бинарный контракт <code>Money</code> для межсервисных вызовов.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Contracts/Grpc/catalog_read.proto" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Core/ProductsFlow.Catalog.Contracts/Grpc/catalog_read.proto</code></a> — реальный gRPC-контракт чтения каталога и пакетных котировок <code>GetCheckoutQuotesBatch</code>.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Contracts.Grpc/GrpcRichStatus.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Contracts.Grpc/GrpcRichStatus.cs</code></a> — упаковка и разбор <code>google.rpc.Status</code> (Rich Errors) для gRPC.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Order.Contracts/Grpc/order_customer.proto" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Order.Contracts/Grpc/order_customer.proto</code></a> — gRPC-контракт Order API для Storefront.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Hardening/HttpCacheHeaders.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Observability/Hardening/HttpCacheHeaders.cs</code></a> — HTTP-кэширование, <code>ETag</code> и <code>Vary</code>.</li>
+</ul>
+
+<h2 id="sec-6"><span>6. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="kb-summary-box">
+  <p><strong>1. Транспорт: от TCP и TLS 1.3 до HTTP/2 и HTTP/3 (~1 мин).</strong> «Понимание сетевого стека помогает избегать скрытых бутылочных горлышек в микросервисах. Каждый новый TCP-сокет стоит 1 RTT на 3-way handshake, плюс ещё 1 RTT на TLS 1.3 — поэтому создание <code>new HttpClient()</code> на каждый запрос убивает latency и забивает ОС сокетами в <code>TIME_WAIT</code>. HTTP/2 решает проблему параллелизма, мультиплексируя тысячи бинарных стримов в одном TCP-соединении, но сохраняет <strong>TCP Head-of-Line Blocking</strong>: потеря одного пакета на уровне ядра стопорит все стримы внутри сокета. HTTP/3 поверх QUIC (UDP) убирает эту проблему и бесшовно переживает переключение Wi-Fi/LTE на мобильных клиентах, а внутри дата-центра с чистой сетью стандартом остаётся HTTP/2 (h2c) для gRPC».</p>
+  <p><strong>2. Почему внутри gRPC + Protobuf, а снаружи REST (~1.5 мин).</strong> «В ProductsFlow и лизинговой ERP мы осознанно разделили протоколы по границе BFF. Снаружи для Web SPA и iOS работает версионированный REST/JSON с HTTP-кэшированием (<code>ETag</code>/<code>304 Not Modified</code>) и понятными ошибками RFC 9457 <code>ProblemDetails</code>. Внутри кластера между Storefront, Order и Catalog ходит <strong>gRPC поверх HTTP/2</strong> на выделенный внутренний порт <code>:8081</code>. Protobuf кодирует поля через бинарный TLV и Varint, что в разы компактнее JSON и снимает нагрузку с сериализации и GC. Плюс gRPC даёт два killer-механизма для highload: сквозной проброс <strong>Deadlines</strong> по цепочке вызовов (Order не продолжит мучить Catalog, если Storefront уже отменил запрос) и <strong>Rich Errors</strong> (<code>google.rpc.Status</code>), которые мы в Storefront переводим в HTTP-коды строго по белому списку».</p>
+  <p><strong>3. Подводный камень gRPC в Kubernetes (~1 мин).</strong> «Классическая грабля при выкатке gRPC в Kubernetes — стандартный <code>ClusterIP</code> работает на L4 и балансирует только открытие TCP-соединения. Так как HTTP/2 держит одно долгоживущее соединение, весь трафик залипает на одном единственном Pod. Мы решаем это либо клиентской балансировкой Round-Robin поверх Headless Service (<code>clusterIP: None</code>), либо L7-балансировщиком вроде Envoy / Service Mesh, который распределяет каждый отдельный HTTP/2-стрим по всем репликам».</p>
+  <p><strong>4. Эволюция контрактов без синхронных релизов (~1.5 мин).</strong> «В продакшене старые и новые реплики (а также старые версии iOS-приложения) всегда живут одновременно. Поэтому любая правка контракта обязана сохранять обратную и прямую совместимость: добавляем только опциональные поля, клиенты обязаны игнорировать незнакомые поля и неизвестные значения <code>enum</code>, а в <code>.proto</code> удалённые номера и имена полей навсегда закрепляем директивой <code>reserved</code>, чтобы через год другой разработчик не сломал десериализацию. Если изменение ломающее (например, смена формата цены или Checkout v1 → v2), поднимаем новую версию маршрута/пакета, а старой выставляем заголовки <code>Deprecation</code> и <code>Sunset</code> с понятным окном миграции».</p>
+</div>
+
+<h2 id="sec-7"><span>7. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>TIME_WAIT</code> и <code>HttpClient</code></td><td>«Как <code>IHttpClientFactory</code> решает проблему <code>Socket Exhaustion</code> и смены DNS?»</td><td>Переиспользует пул <code>SocketsHttpHandler</code> и ротирует обработчики по <code>PooledConnectionLifetime</code> (по умолчанию 2 мин), не держа вечных сокетов со старым DNS.</td></tr>
+      <tr><td><code>google.rpc.Status</code> (Rich Errors)</td><td>«Почему нельзя пробрасывать внутреннюю ошибку gRPC напрямую клиенту?»</td><td>Риск утечки внутренних деталей (имена таблиц, SQL, стектрейсы, внутренние URL). На BFF работает белый список маппинга доменных кодов в RFC 9457 <code>ProblemDetails</code>.</td></tr>
+      <tr><td>gRPC Deadlines</td><td>«Чем <code>Deadline</code> в gRPC отличается от локального <code>HttpClient.Timeout</code>?»</td><td><code>Deadline</code> — это абсолютная временная метка (или оставшийся бюджет), передаваемая в заголовке <code>grpc-timeout</code> вниз по всей цепочке сервисов, чтобы сервер сам прекратил бесполезную работу, когда клиент уже не ждёт.</td></tr>
+      <tr><td>Эволюция событий Kafka</td><td>«Как обеспечить совместимость схем в асинхронных событиях?»</td><td>Schema Registry (Backward/Forward/Full compatibility) либо версионирование топиков (<code>v1</code> → <code>v2</code>) и паттерн <strong>Upcasting</strong> при чтении старых событий Event Store. Подробнее → <a href="kb-databases-postgresql-vacuum-sharding-mssql.html"><code>databases-postgresql-vacuum-sharding-mssql.md</code></a>.</td></tr>
+      <tr><td>HTTP <code>ETag</code> / <code>304</code></td><td>«Как <code>ETag</code> экономит трафик и когда использовать слабый <code>W/</code> ETag?»</td><td>Клиент шлёт <code>If-None-Match</code>; если версия карточки не менялась, сервер возвращает пустой <code>304 Not Modified</code>. Сильный ETag гарантирует побайтовое совпадение (нужен для <code>If-Match</code> и оптимистической записи), слабый <code>W/</code> — семантическую эквивалентность.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="kb-http-rest-json-auth-basics.html">K23: HTTP, REST, JSON, CORS и Auth</a>
+                <a href="kb-ddd-grpc-redis-testing-cicd.html">K8: DDD, gRPC в K8s, Redis и CI/CD</a>
+                <a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html">K3: Rate Limiter, Bulkhead, Circuit Breaker</a>
+                <a href="networking-protocols-grpc.html">Сеть, HTTP/2, gRPC и L4 vs L7 в K8s</a>
+                <a href="api-design-contracts.html">API Design и эволюция контрактов</a>
+              </aside>
+            </article>
+
+            <div class="chapter-footer"></div>
+          </div>
+
+          <aside class="kb-rail" aria-label="Навигация по конспекту">
+            <div class="kb-rail-card">
+              <div class="kb-rail-title">
+                <span>На этой странице</span>
+                <span class="tabular" id="kbProgressPct">0%</span>
+              </div>
+              <div class="kb-progress-mini" aria-hidden="true">
+                <div class="kb-progress-mini-fill" id="kbProgressFill"></div>
+              </div>
+              <ul class="kb-toc-list">
+                <li><a href="#sec-1">1. TCP, TLS 1.3 и эволюция HTTP/1.1 → HTTP…</a></li>
+                <li><a href="#sec-2">2. Protobuf Wire Format и gRPC</a></li>
+                <li><a href="#sec-3">3. Эволюция API и контрактов без синхронно…</a></li>
+                <li><a href="#sec-4">4. Как это выглядит в БД и контрактах (при…</a></li>
+                <li><a href="#sec-5">5. Код в проекте ProductsFlow</a></li>
+                <li><a href="#sec-6">6. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                <li><a href="#sec-7">7. Куда может повести разговор интервьюер</a></li>
+              </ul>
+            </div>
+
+            <div class="kb-rail-card">
+              <div class="kb-rail-title"><span>Связанные главы</span></div>
+              <ul class="kb-rail-links">
+                <li><a href="kb-http-rest-json-auth-basics.html">K23: HTTP, REST, JSON, CORS и Auth</a></li>
+                <li><a href="kb-ddd-grpc-redis-testing-cicd.html">K8: DDD, gRPC в K8s, Redis и CI/CD</a></li>
+                <li><a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html">K3: Rate Limiter, Bulkhead, Circuit Breaker</a></li>
+                <li><a href="networking-protocols-grpc.html">Сеть, HTTP/2, gRPC и L4 vs L7 в K8s</a></li>
+                <li><a href="api-design-contracts.html">API Design и эволюция контрактов</a></li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script src="assets/knowledge-base.js"></script>
+</body>
+</html>

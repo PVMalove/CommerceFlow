@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>ASP.NET Core на практике: Options, BackgroundService, [LoggerMessage] и IHttpClientFactory — База знаний — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/knowledge-base.css" />
+</head>
+<body data-page="kb-aspnet-ops">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">K27 · База знаний</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav" aria-label="Разделы сайта"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <div class="kb-article-shell" id="kbShell">
+          <div class="kb-main-col">
+            <article class="kb-reader" id="kbReader" data-kb-font="md">
+              <header class="hero">
+                <div class="kb-meta-strip">
+                  <span class="pill pill-blue">База знаний · K27</span>
+                  <span class="kb-meta-chip">Middle</span>
+                  <span class="kb-meta-chip">~10 мин чтения</span>
+                  <span class="kb-meta-chip">ASP.NET Core Production</span>
+                </div>
+                <h1>ASP.NET Core на практике: Options, <code>BackgroundService</code>, <code>[LoggerMessage]</code> и <code>IHttpClientFactory</code></h1>
+                <p class="hero-lead">Практический конспект уровня <strong>Middle</strong> по инженерным паттернам ASP.NET Core в продакшене: конфигурация и валидация опций на старте (<code>IOptions</code> / <code>IOptionsSnapshot</code> / <code>IOptionsMonitor</code>), фоновые воркеры на <code>BackgroundService</code> + <code>PeriodicTimer</code>, высокопроизводительное структурное логирование <code>[LoggerMessage]</code> и правильное управление HTTP-подключениями через <code>IHttpClientFactory</code>.</p>
+              </header>
+
+              <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Шрифт</span>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="sm" title="Компактный шрифт">A−</button>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-font-set="md" title="Стандартный шрифт">A</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="lg" title="Крупный шрифт">A+</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Ширина</span>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-width-set="reading">Комфортная</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-width-set="wide">Широкая</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <a class="kb-ctrl-btn" href="knowledge-base.html" style="text-decoration:none;">← Все конспекты</a>
+                  <a class="kb-ctrl-btn" href="knowledge-base/aspnet-configuration-options-logging-background-services.md" target="_blank" rel="noopener" style="text-decoration:none;">Исходный .md ↗</a>
+                  <button type="button" class="kb-ctrl-btn" onclick="window.print()">Печать / PDF</button>
+                </div>
+              </div>
+
+              <details class="kb-mobile-toc">
+                <summary>Содержание конспекта</summary>
+                <ul class="kb-toc-list">
+                  <li><a href="#sec-1">1. Конфигурация и паттерн Options</a></li>
+                  <li><a href="#sec-2">2. Фоновые сервисы: IHostedService, Backgr…</a></li>
+                  <li><a href="#sec-3">3. Структурное логирование и [LoggerMessag…</a></li>
+                  <li><a href="#sec-4">4. IHttpClientFactory, SocketsHttpHandler…</a></li>
+                  <li><a href="#sec-5">5. Как это выглядит в БД (пример строк)</a></li>
+                  <li><a href="#sec-6">6. Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-7">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                  <li><a href="#sec-8">8. Куда может повести разговор интервьюер</a></li>
+                </ul>
+              </details>
+
+              <h2 id="sec-1"><span>1. Конфигурация и паттерн Options</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><strong>Приоритет источников конфигурации по умолчанию</strong> (каждый следующий перезаписывает предыдущий): <code>appsettings.json</code> → <code>appsettings.{Env}.json</code> → User Secrets (только Dev) → <strong>Environment Variables</strong> (<code>Section__Key</code>) → Command-line args (плюс Kubernetes ConfigMap/Secrets).</li>
+  <li><strong>Три интерфейса Options — в чём разница:</strong></li>
+</ul>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Интерфейс</th><th>Lifetime в DI</th><th>Перечитывает изменения на лету?</th><th>Именованные опции (<code>Get(&quot;name&quot;)</code>)</th><th>Когда использовать</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>IOptions&lt;T&gt;</code></td><td><strong>Singleton</strong></td><td>Нет (читается один раз на старте)</td><td>Нет</td><td>Статичные настройки, синглтоны.</td></tr>
+      <tr><td><code>IOptionsSnapshot&lt;T&gt;</code></td><td><strong>Scoped</strong></td><td>Да (раз на HTTP-запрос)</td><td>Да</td><td>Фича-флаги/лимиты, которые должны быть консистентны внутри одного запроса.</td></tr>
+      <tr><td><code>IOptionsMonitor&lt;T&gt;</code></td><td><strong>Singleton</strong></td><td>Да (<code>CurrentValue</code> + <code>OnChange</code>)</td><td>Да</td><td>Синглтоны и <code>BackgroundService</code>, которым нужно живое обновление (например, пороги Rate Limiter).</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<ul>
+  <li><strong>Fail-Fast валидация на старте:</strong> всегда добавляйте <code>.ValidateDataAnnotations().ValidateOnStart()</code> (или свой <code>IValidateOptions&lt;T&gt;</code>), чтобы битая переменная окружения уронила под <strong>на старте в CI/Staging</strong>, а не через 3 часа при первом боевом запросе в полночь.</li>
+</ul>
+
+<h2 id="sec-2"><span>2. Фоновые сервисы: <code>IHostedService</code>, <code>BackgroundService</code> и <code>PeriodicTimer</code></span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>csharp</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>public sealed class OutboxRetentionWorker(
+    IServiceScopeFactory scopeFactory,
+    ILogger&lt;OutboxRetentionWorker&gt; logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(5));
+        while (await timer.WaitForNextTickAsync(stoppingToken))
+        {
+            try
+            {
+                await using var scope = scopeFactory.CreateAsyncScope();
+                var pruner = scope.ServiceProvider.GetRequiredService&lt;IOutboxPruner&gt;();
+                await pruner.PruneAsync(stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                // Без catch необработанное исключение в .NET 6+ ОСТАНОВИТ ВЕСЬ HOST!
+                logger.LogError(ex, &quot;Retention cleanup iteration failed&quot;);
+            }
+        }
+    }
+}</code></pre>
+</div>
+
+<ul>
+  <li><strong>Четыре правила надёжного <code>BackgroundService</code>:</strong></li>
+</ul>
+
+<ol>
+  <li><code>BackgroundService</code> — это <strong>Singleton</strong>! Чтобы достать <code>Scoped</code>-зависимость (<code>DbContext</code>, репозиторий), обязательно создавайте <code>await using var scope = scopeFactory.CreateAsyncScope()</code>.</li>
+  <li>С .NET 6+ <code>BackgroundServiceExceptionBehavior.StopHost</code> по умолчанию: <strong>непойманное исключение внутри <code>ExecuteAsync</code> уронит всё веб-приложение</strong>. Оборачивайте итерацию цикла в <code>try/catch</code>.</li>
+  <li>Используйте <strong><code>PeriodicTimer</code></strong> (.NET 6+) вместо <code>System.Timers.Timer</code> или <code>Task.Delay</code>: он полностью асинхронный, не перекрывает тики, если итерация затянулась, и не течёт колбэками.</li>
+  <li>Уважайте <code>stoppingToken</code>: при <code>SIGTERM</code> от Kubernetes воркер должен чисто прервать цикл и отпустить lease/транзакцию.</li>
+</ol>
+
+<h2 id="sec-3"><span>3. Структурное логирование и <code>[LoggerMessage]</code> Source Generator</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><strong>Почему интерполяция строк в логах — зло:</strong><ul><li><code>logger.LogInformation($&quot;Order {orderId} failed&quot;)</code> — во-первых, строка собирается <strong>даже если уровень <code>Information</code> выключен</strong>; во-вторых, шаблон теряется (Loki/Seq не сможет фильтровать по полю <code>orderId</code>, а Prometheus-метрики взорвутся по кардинальности).</li></ul></li>
+  <li><strong>Правильно:</strong> шаблоны <code>logger.LogInformation(&quot;Order {OrderId} confirmed in {ElapsedMs}ms&quot;, id, ms)</code>, а на горячих путях — <strong>Source-Generated <code>[LoggerMessage]</code></strong>:</li>
+</ul>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>csharp</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>public static partial class OrderLog
+{
+    [LoggerMessage(EventId = 1001, Level = LogLevel.Information,
+        Message = &quot;Order {OrderId} confirmed for customer {CustomerId}&quot;)]
+    public static partial void OrderConfirmed(ILogger logger, Guid orderId, string customerId);
+}</code></pre>
+</div>
+
+<ul>
+  <li><code>[LoggerMessage]</code> проверяет <code>IsEnabled(level)</code> <strong>до</strong> любых аллокаций, не боксит <code>Guid</code>/<code>int</code>/<code>long</code> в <code>object[]</code> и не парсит шаблон строки в рантайме.</li>
+</ul>
+
+<h2 id="sec-4"><span>4. <code>IHttpClientFactory</code>, <code>SocketsHttpHandler</code> и проблема DNS/сокетов</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Подход</th><th>Проблема / результат</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>using var client = new HttpClient()</code> на каждый запрос</td><td><strong>Socket Exhaustion:</strong> сокеты копятся в <code>TIME_WAIT</code> → исчерпание эфемерных портов под нагрузкой.</td></tr>
+      <tr><td>Один <code>static HttpClient</code> без настроек</td><td><strong>Stale DNS:</strong> пул держит TCP-соединения вечно и не видит смену IP при переезде подов в Kubernetes!</td></tr>
+      <tr><td><code>IHttpClientFactory</code> (Typed Client) или <code>SocketsHttpHandler</code> с <code>PooledConnectionLifetime = TimeSpan.FromMinutes(2)</code></td><td><strong>Оптимально:</strong> пулит <code>HttpMessageHandler</code> (нет утечки сокетов) и регулярно ротирует соединения (подхватывает свежий DNS).</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<ul>
+  <li><strong>Ловушка Typed Client + Singleton:</strong> Typed Client, зарегистрированный через <code>AddHttpClient&lt;ICatalogClient, CatalogClient&gt;()</code>, имеет жизненный цикл <strong>Transient</strong>. Если внедрить его напрямую в <code>Singleton</code>, он захватит старый <code>HttpMessageHandler</code> навсегда! В синглтонах используйте <code>IHttpClientFactory.CreateClient(...)</code> или <code>SocketsHttpHandler</code> с <code>PooledConnectionLifetime</code>.</li>
+</ul>
+
+<h2 id="sec-5"><span>5. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Таблица <code>outbox_cleanup_runs</code> (PostgreSQL — аудит периодических запусков <code>OutboxRetentionCleanupService</code> на базе <code>BackgroundService</code>):</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>run_id</th><th>service_name</th><th>deleted_rows</th><th>duration_ms</th><th>status</th><th>finished_at</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>501</code></td><td><code>order-api</code></td><td><code>14200</code></td><td><code>84</code></td><td><code>Succeeded</code></td><td><code>2026-04-02 10:00:00Z</code></td></tr>
+      <tr><td><code>502</code></td><td><code>catalog-api</code></td><td><code>3150</code></td><td><code>29</code></td><td><code>Succeeded</code></td><td><code>2026-04-02 10:00:01Z</code></td></tr>
+      <tr><td><code>503</code></td><td><code>order-api</code></td><td><code>0</code></td><td><code>5012</code></td><td><code>TimeoutRetried</code></td><td><code>2026-04-02 10:05:05Z</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-6"><span>6. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability.Core/Maintenance/OutboxRetentionCleanupService.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Observability.Core/Maintenance/OutboxRetentionCleanupService.cs</code></a> — реальный <code>BackgroundService</code> периодической очистки старых записей Outbox с корректным скоупингом и обработкой отмены.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Timeouts/OrderSagaTimeoutWorker.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Timeouts/OrderSagaTimeoutWorker.cs</code></a> — фоновый воркер обработки таймаутов саги заказов.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Inject.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Observability/Inject.cs</code></a> — регистрация опций наблюдаемости, OpenTelemetry и структурного логирования в DI.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.IdentityClient/KeycloakIdentityTokenExchange.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.IdentityClient/KeycloakIdentityTokenExchange.cs</code></a> — корректная работа с <code>HttpClient</code>, таймаутами и кэшированием при вызове внешнего Identity-сервиса.</li>
+</ul>
+
+<h2 id="sec-7"><span>7. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="kb-summary-box">
+  <p><strong>1. Конфигурация и Fail-Fast через Options (~1 мин).</strong> «В ASP.NET Core я всегда типизирую конфигурацию через паттерн Options и выбираю интерфейс строго по жизненному циклу: <code>IOptions&lt;T&gt;</code> для статичных настроек, <code>IOptionsSnapshot&lt;T&gt;</code> когда нужно согласованное значение на время одного Scoped HTTP-запроса, и <code>IOptionsMonitor&lt;T&gt;</code> в синглтонах и фоновых воркерах, где конфигурацию нужно подхватывать без рестарта. Обязательная практика — <code>.ValidateDataAnnotations().ValidateOnStart()</code> или <code>IValidateOptions&lt;T&gt;</code>: если в Kubernetes ConfigMap забыли указать строку подключения или задали отрицательный таймаут, под упадёт сразу при деплое на readiness-пробе, а не тихо в продакшене».</p>
+  <p><strong>2. <code>BackgroundService</code> без утечек и падений хоста (~1 мин).</strong> «Для фоновых процессов внутри сервиса — например, <code>OutboxRetentionCleanupService</code> или <code>OrderSagaTimeoutWorker</code> в ProductsFlow — использую <code>BackgroundService</code> с <code>PeriodicTimer</code>. Тут есть три классических правила, о которых часто спрашивают: во-первых, <code>BackgroundService</code> — синглтон, поэтому <code>DbContext</code> и другие Scoped-сервисы резолвим строго через <code>IServiceScopeFactory.CreateAsyncScope()</code> на каждую итерацию; во-вторых, любую ошибку внутри цикла нужно ловить и логировать, потому что начиная с .NET 6 необработанное исключение в <code>BackgroundService</code> останавливает весь веб-хост; в-третьих, при получении <code>stoppingToken</code> нужно корректно свернуть текущую пачку работы».</p>
+  <p><strong>3. Высокопроизводительное логирование (~1 мин).</strong> «Логи должны быть структурными, чтобы в Loki/Grafana можно было искать по <code>order_id</code>, <code>trace_id</code> и <code>tenant_id</code>, а не грепать по регуляркам. Никогда не пишу интерполированные строки <code>$&quot;...&quot;</code> в <code>ILogger</code>, потому что они аллоцируют строку даже при выключенном уровне логирования и ломают структуру. На горячих путях использую source-generated <code>[LoggerMessage]</code>: он проверяет уровень логирования до любых аллокаций и не боксит <code>Guid</code>/<code>int</code> в <code>object[]</code>. Плюс в <code>RequestContextMiddleware</code> мы добавляем <code>traceId</code> и <code>correlationId</code> в <code>BeginScope</code>, чтобы все логи одного запроса склеивались автоматически».</p>
+  <p><strong>4. <code>IHttpClientFactory</code> и ротация соединений (~1 мин).</strong> «С <code>HttpClient</code> есть две крайности, обе плохие: создавать <code>using new HttpClient()</code> на каждый запрос приводит к исчерпанию портов (<code>TIME_WAIT</code> socket exhaustion), а держать один <code>static HttpClient</code> со стандартными настройками ломает обновление DNS, когда поды в Kubernetes меняют IP-адреса. Решение — <code>IHttpClientFactory</code> (с пулом хендлеров и ротацией каждые 2 минуты) либо явный <code>SocketsHttpHandler</code> с <code>PooledConnectionLifetime</code>. И важно помнить ловушку: не инжектить Transient Typed HttpClient напрямую в Singleton — иначе handler не будет ротироваться».</p>
+  <p><strong>5. Наблюдаемость и эксплуатация (~1 мин).</strong> «Вместе эти четыре практики дают предсказуемый в эксплуатации сервис: он валидирует конфиг на старте, не течёт сокетами и памятью в фоновых циклах, не нагружает GC лишним логированием и чисто завершается по <code>SIGTERM</code> при выкатке новой версии».</p>
+</div>
+
+<h2 id="sec-8"><span>8. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>BackgroundService</code> на 5 подах</td><td>«Если запущено 5 реплик пода, не запустят ли они очистку или cron-задачу 5 раз одновременно?»</td><td>Да! Нужно либо координировать через БД (<code>SKIP LOCKED</code> / advisory lock / Distributed Lock), либо выносить одиночный cron в Kubernetes <code>CronJob</code>.</td></tr>
+      <tr><td><code>IHttpClientFactory</code> + Resilience</td><td>«Как навесить таймаут, ретраи и Circuit Breaker на <code>HttpClient</code> в .NET 8/9?»</td><td>Через <code>Microsoft.Extensions.Http.Resilience</code> (<code>AddStandardResilienceHandler</code>) или кастомный <code>DelegatingHandler</code> (Rate Limiter / Retry Budget / Circuit Breaker). Подробнее → <a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html"><code>resilience-rate-limiter-bulkhead-circuit-breaker.md</code></a>.</td></tr>
+      <tr><td><code>PeriodicTimer</code></td><td>«Что сделает <code>PeriodicTimer</code>, если итерация заняла 7 минут при периоде 5 минут?»</td><td>Не запустит второй поток параллельно! Следующий <code>WaitForNextTickAsync</code> вернётся сразу (коалесцирует пропущенные тики в один), исключая наложение задач.</td></tr>
+      <tr><td><code>ILogger</code> и PII</td><td>«Как гарантировать, что пароли, токены или номера карт не попадут в логи?»</td><td>Политика деструктуризации / редактор PII (<code>Microsoft.Extensions.Compliance.Redaction</code>), никогда не логировать заголовки <code>Authorization</code>/<code>Cookie</code> и тела авторизации.</td></tr>
+      <tr><td><code>IHostedLifecycleService</code></td><td>«В чём отличие <code>StartAsync</code> от <code>ExecuteAsync</code> при старте ASP.NET Core?»</td><td><code>StartAsync</code> выполняется последовательно до открытия порта Kestrel (если там долго ждать синхронно, под не пройдёт Startup Probe!). <code>BackgroundService</code> запускает <code>ExecuteAsync</code> и возвращает <code>Task</code> немедленно (или ждёт первый <code>await</code>).</td></tr>
+    </tbody>
+  </table>
+</div>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="kb-aspnet-core-di-middleware-rest-efcore.html">K16: ASP.NET Core: DI, Middleware, REST</a>
+                <a href="kb-observability-opentelemetry-grafana-stack.html">K13: OpenTelemetry, Prometheus, Loki, Tempo</a>
+                <a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html">K3: Rate Limiter, Bulkhead, Circuit Breaker</a>
+                <a href="kb-csharp-strings-exceptions-idisposable-gc-basics.html">K21: Строки, IDisposable и базовый GC</a>
+                <a href="aspnet-di-middleware.html">ASP.NET Core: DI и Middleware</a>
+              </aside>
+            </article>
+
+            <div class="chapter-footer"></div>
+          </div>
+
+          <aside class="kb-rail" aria-label="Навигация по конспекту">
+            <div class="kb-rail-card">
+              <div class="kb-rail-title">
+                <span>На этой странице</span>
+                <span class="tabular" id="kbProgressPct">0%</span>
+              </div>
+              <div class="kb-progress-mini" aria-hidden="true">
+                <div class="kb-progress-mini-fill" id="kbProgressFill"></div>
+              </div>
+              <ul class="kb-toc-list">
+                <li><a href="#sec-1">1. Конфигурация и паттерн Options</a></li>
+                <li><a href="#sec-2">2. Фоновые сервисы: IHostedService, Backgr…</a></li>
+                <li><a href="#sec-3">3. Структурное логирование и [LoggerMessag…</a></li>
+                <li><a href="#sec-4">4. IHttpClientFactory, SocketsHttpHandler…</a></li>
+                <li><a href="#sec-5">5. Как это выглядит в БД (пример строк)</a></li>
+                <li><a href="#sec-6">6. Код в проекте ProductsFlow</a></li>
+                <li><a href="#sec-7">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                <li><a href="#sec-8">8. Куда может повести разговор интервьюер</a></li>
+              </ul>
+            </div>
+
+            <div class="kb-rail-card">
+              <div class="kb-rail-title"><span>Связанные главы</span></div>
+              <ul class="kb-rail-links">
+                <li><a href="kb-aspnet-core-di-middleware-rest-efcore.html">K16: ASP.NET Core: DI, Middleware, REST</a></li>
+                <li><a href="kb-observability-opentelemetry-grafana-stack.html">K13: OpenTelemetry, Prometheus, Loki, Tempo</a></li>
+                <li><a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html">K3: Rate Limiter, Bulkhead, Circuit Breaker</a></li>
+                <li><a href="kb-csharp-strings-exceptions-idisposable-gc-basics.html">K21: Строки, IDisposable и базовый GC</a></li>
+                <li><a href="aspnet-di-middleware.html">ASP.NET Core: DI и Middleware</a></li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script src="assets/knowledge-base.js"></script>
+</body>
+</html>

@@ -39,9 +39,9 @@
               <header class="hero">
                 <div class="kb-meta-strip">
                   <span class="pill pill-green">База знаний · K7</span>
-                  <span class="kb-meta-chip">dotnet-concurrency-starvation-lock-valuetask.md</span>
-                  <span class="kb-meta-chip">~9 мин чтения</span>
-                  <span class="kb-meta-chip">.NET Runtime & Concurrency</span>
+                  <span class="kb-meta-chip">Senior</span>
+                  <span class="kb-meta-chip">~11 мин чтения</span>
+                  <span class="kb-meta-chip">.NET Runtime &amp; Concurrency</span>
                 </div>
                 <h1>Многопоточность в .NET: ThreadPool Starvation, <code>lock</code> vs <code>SemaphoreSlim</code> и <code>Task</code> vs <code>ValueTask</code></h1>
                 <p class="hero-lead">Конспект по внутренностям многопоточности и асинхронности в C#/.NET: голодание пула потоков (Sync-over-Async), дедлоки, диагностика дампов, запрет <code>await</code> внутри <code>lock</code>, асинхронные критические секции на <code>SemaphoreSlim</code>, неблокирующий I/O (IOCP/epoll) и выбор между <code>Task</code> и <code>ValueTask</code>.</p>
@@ -84,7 +84,9 @@
                   <li><a href="#sec-13">4. Task&lt;T&gt; vs ValueTask&lt;T&gt;: когда оправдан…</a></li>
                   <li class="kb-toc-sub"><a href="#sec-14">Критические запреты для ValueTask&lt;T&gt;</a></li>
                   <li><a href="#sec-15">5. Как это выглядит в БД (пример строк)</a></li>
-                  <li><a href="#sec-16">Краткий пересказ-ответ для интервью</a></li>
+                  <li><a href="#sec-16">6. Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-17">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                  <li><a href="#sec-18">8. Куда может повести разговор интервьюер</a></li>
                 </ul>
               </details>
 
@@ -272,19 +274,48 @@ finally
   </table>
 </div>
 
-<h2 id="sec-16"><span>Краткий пересказ-ответ для интервью</span><a class="kb-anchor" href="#sec-16" aria-label="Ссылка на раздел">#</a></h2>
+<h2 id="sec-16"><span>6. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-16" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs</code></a> — неблокирующий Single-Flight без <code>lock</code> поверх <code>await</code> и без ThreadPool Starvation.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs</code></a> — асинхронное ограничение параллелизма через <code>ConcurrencyLimiter</code> / <code>ValueTask</code>.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.IdentityClient/KeycloakIdentityTokenExchange.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.IdentityClient/KeycloakIdentityTokenExchange.cs</code></a> — потокобезопасное асинхронное кэширование и обмен токенов с учётом <code>CancellationToken</code>.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs</code></a> — перенос корреляционного контекста через <code>ExecutionContext</code> / <code>AsyncLocal</code> сквозь <code>await</code>.</li>
+</ul>
+
+<h2 id="sec-17"><span>7. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-17" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="kb-summary-box">
-  <p>«<strong>ThreadPool Starvation</strong> возникает из-за Sync-over-Async (<code>.Result</code> / <code>.Wait()</code>): рабочий поток пула засыпает на ожидании, I/O завершается в ядре ОС (IOCP/epoll), но продолжение задачи требует свободный поток из того же пула, а Hill Climbing добавляет лишь 1–2 потока в 500 мс — в итоге сервис встаёт при низком CPU и растущей <code>ThreadPool Queue Length</code>. Внутри <code>lock</code> компилятор запрещает <code>await</code> (<code>CS1996</code>), потому что <code>Monitor</code> привязан к конкретному потоку ОС (Thread Affinity), а продолжение после <code>await</code> часто идёт на другом потоке. Для асинхронной критической секции берём <strong><code>SemaphoreSlim(1, 1)</code></strong>, вызывая <code>await _sem.WaitAsync(ct)</code> строго <strong>до <code>try</code></strong>, чтобы отмена не вызвала лишний <code>Release()</code> (и помня, что семафор не реентерабелен). А <strong><code>ValueTask&lt;T&gt;</code></strong> оправдан на горячих путях с высокой долей синхронных попаданий (кэш/буферы), но его нельзя <code>await</code>-ить дважды и передавать напрямую в <code>Task.WhenAll</code> без <code>.AsTask()</code>».</p>
+  <p><strong>1. ThreadPool Starvation и почему <code>.Result</code> убивает сервис (~1 мин).</strong> «Самая разрушительная ошибка в асинхронном ASP.NET Core — Sync-over-Async (<code>.Result</code>, <code>.Wait()</code>, <code>.GetAwaiter().GetResult()</code>). Рабочий поток из <code>ThreadPool</code> засыпает и ничего не делает, ожидая I/O. Когда сетевой ответ приходит из ядра ОС (IOCP в Windows или <code>epoll</code> в Linux), продолжению <code>Task</code> нужен свободный поток из того же пула, а все потоки заняты блокирующим ожиданием. Алгоритм Hill Climbing впрыскивает новые потоки очень медленно — по 1–2 потока в секунду — поэтому сервис зависает при CPU 10–15% и растущей <code>ThreadPool Queue Length</code>».</p>
+  <p><strong>2. Кто ждёт I/O, если поток ушёл в пул (~1 мин).</strong> «Если на интервью спрашивают «а кто же ждёт ответа от PostgreSQL?», точный ответ — <strong>ни один поток .NET не ждёт</strong>. Сетевой вызов регистрируется в ядре ОС (<code>epoll</code>/<code>IOCP</code>), поток возвращается в пул обрабатывать другие HTTP-запросы, а когда сетевая карта получает пакет, аппаратное прерывание будит ядро, I/O-диспетчер завершает <code>Task</code>, и любой свободный рабочий поток пула выполняет следующий шаг <code>MoveNext()</code>».</p>
+  <p><strong>3. Почему нельзя <code>await</code> внутри <code>lock</code> и как правильно брать <code>SemaphoreSlim</code> (~1 мин).</strong> «<code>lock</code> (и новый <code>System.Threading.Lock</code> в .NET 9) обладает <strong>Thread Affinity</strong>: снять блокировку обязан ровно тот же поток ОС, который её взял. После <code>await</code> продолжение почти наверняка окажется на другом потоке пула, поэтому компилятор жёстко запрещает <code>await</code> внутри <code>lock</code> (<code>CS1996</code>). Для асинхронной критической секции я использую <code>SemaphoreSlim(1, 1)</code> с тремя обязательными мерами предосторожности: <code>await _sem.WaitAsync(ct)</code> всегда стоит <strong>до <code>try</code></strong> (чтобы при отмене <code>ct</code> в <code>finally</code> не вылетел лишний <code>Release()</code> и <code>SemaphoreFullException</code>), никогда не вхожу в него повторно из вложенного метода (он не реентерабелен → самодедлок), и всегда ставлю таймаут на сетевые вызовы внутри».</p>
+  <p><strong>4. Контексты и ловушки <code>async void</code> / eliding / <code>Task.Run</code> (~1 мин).</strong> «Важно чётко различать два контекста: <code>ExecutionContext</code> переносит <code>AsyncLocal&lt;T&gt;</code> и <code>traceparent</code> автоматически через все <code>await</code> (и <code>ConfigureAwait(false)</code> его <strong>не ломает</strong>), а <code>SynchronizationContext</code> отвечает за возврат в конкретный поток (в ASP.NET Core его нет, но в общих библиотеках <code>ConfigureAwait(false)</code> страхует UI-потребителей от дедлока). Ещё три антипаттерна, которые всегда ловлю на ревью: <code>async void</code> (непойманное исключение роняет процесс), слепой eliding <code>return repo.GetAsync()</code> внутри <code>using</code>/<code>try-catch</code> (ресурс закроется до конца задачи!) и <code>Task.Run</code> вокруг асинхронного I/O».</p>
+  <p><strong>5. <code>Task&lt;T&gt;</code> vs <code>ValueTask&lt;T&gt;</code> (~1 мин).</strong> «По умолчанию в прикладном коде всегда возвращаю <code>Task&lt;T&gt;</code> — он простой, безопасный и многоразовый. На <strong><code>ValueTask&lt;T&gt;</code></strong> перехожу только после профилирования горячих путей с высокой долей синхронных завершений (95%+ кэш-хит, буферы <code>PipeReader</code>/<code>Channel</code>, <code>BffConcurrencyLimiter.cs</code>), жёстко соблюдая контракт: один <code>await</code>, никакого <code>.Result</code> до завершения и явный <code>.AsTask()</code> перед передачей в <code>Task.WhenAll</code>».</p>
+</div>
+
+<h2 id="sec-18"><span>8. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-18" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>ThreadPool.SetMinThreads</code></td><td>«Можно ли просто поднять <code>SetMinThreads(500, 500)</code> и забыть про Starvation?»</td><td>Это костыль: он лишь маскирует проблему ценой сотен лишних стеков потоков (по ~1 МБ), context switching и давления на GC — чинить нужно саму причину (убирать sync-over-async и ставить Bulkhead).</td></tr>
+      <tr><td><code>System.Threading.Lock</code> (.NET 9)</td><td>«Чем новый <code>Lock</code> в .NET 9 лучше <code>lock (new object())</code>?»</td><td>Выделенный тип без оверхеда <code>SyncBlock</code> у <code>object</code>, более быстрый fast-path и удобный <code>using (_lock.EnterScope())</code>, но для <code>await</code> внутри он по-прежнему не подходит.</td></tr>
+      <tr><td><code>SemaphoreSlim</code> vs <code>Single-Flight</code></td><td>«Почему для кэша по ключу один глобальный <code>SemaphoreSlim(1, 1)</code> плох?»</td><td>Он сериализует промахи по <em>разным</em> ключам! Правильнее либо <code>ConcurrentDictionary&lt;TKey, Lazy&lt;Task&lt;T&gt;&gt;&gt;</code> (Single-Flight, как <code>SearchSingleFlightCoordinator.cs</code>), либо полосатый (striped) массив семафоров.</td></tr>
+      <tr><td><code>TaskCreationOptions.RunContinuationsAsynchronously</code></td><td>«Зачем передавать этот флаг в <code>TaskCompletionSource</code>?»</td><td>Без него <code>TrySetResult()</code> может синхронно выполнить тяжёлый код продолжения прямо на потоке, который вызвал <code>TrySetResult()</code> (например, на критичном I/O-потоке или внутри <code>lock</code> → риск дедлока!).</td></tr>
+      <tr><td><code>CancellationToken</code></td><td>«Как проверить, что зависший вызов действительно отменяется по <code>CancellationToken</code>?»</td><td>Передавать <code>ct</code> вплоть до драйвера (<code>Npgsql</code>, <code>HttpClient</code>, <code>gRPC</code>), а в тестах пробрасывать отменённый токен или <code>CancelAfter(50ms)</code> и проверять <code>OperationCanceledException</code>.</td></tr>
+    </tbody>
+  </table>
 </div>
 
               <aside class="kb-related" aria-label="Связанные страницы справочника">
                 <span class="kb-related-label">См. также на сайте</span>
                 <a href="kb-async-await-dotnet9.html">K2: Как работает async/await в .NET 9</a>
+                <a href="kb-dotnet-multithreading-primitives-channels-parallel.html">K26: Memory Model, Interlocked, Channels</a>
                 <a href="tc-async-concurrency.html#s3-starvation">TC-2: Async, Starvation, Deadlock (5 SVG)</a>
-                <a href="concurrency-multithreading-dotnet.html#t-conc-1">Многопоточность и Lock-Free</a>
-                <a href="dotnet-runtime-async.html#t3-2">CLR, ThreadPool и Single-Flight</a>
-                <a href="profiling-diagnostics.html">Профилирование: dotnet-dump и counters</a>
+                <a href="kb-profiling-diagnostics-dotnet-linux-k8s.html">K29: Профилирование: dotnet-dump</a>
                 <a href="kb-dotnet-gc-datas-loh-poh-span.html">K6: Server GC, DATAS, LOH/POH и Span</a>
               </aside>
             </article>
@@ -317,7 +348,9 @@ finally
                 <li><a href="#sec-13">4. Task&lt;T&gt; vs ValueTask&lt;T&gt;: когда оправдан…</a></li>
                 <li class="kb-toc-sub"><a href="#sec-14">Критические запреты для ValueTask&lt;T&gt;</a></li>
                 <li><a href="#sec-15">5. Как это выглядит в БД (пример строк)</a></li>
-                <li><a href="#sec-16">Краткий пересказ-ответ для интервью</a></li>
+                <li><a href="#sec-16">6. Код в проекте ProductsFlow</a></li>
+                <li><a href="#sec-17">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                <li><a href="#sec-18">8. Куда может повести разговор интервьюер</a></li>
               </ul>
             </div>
 
@@ -325,10 +358,9 @@ finally
               <div class="kb-rail-title"><span>Связанные главы</span></div>
               <ul class="kb-rail-links">
                 <li><a href="kb-async-await-dotnet9.html">K2: Как работает async/await в .NET 9</a></li>
+                <li><a href="kb-dotnet-multithreading-primitives-channels-parallel.html">K26: Memory Model, Interlocked, Channels</a></li>
                 <li><a href="tc-async-concurrency.html#s3-starvation">TC-2: Async, Starvation, Deadlock (5 SVG)</a></li>
-                <li><a href="concurrency-multithreading-dotnet.html#t-conc-1">Многопоточность и Lock-Free</a></li>
-                <li><a href="dotnet-runtime-async.html#t3-2">CLR, ThreadPool и Single-Flight</a></li>
-                <li><a href="profiling-diagnostics.html">Профилирование: dotnet-dump и counters</a></li>
+                <li><a href="kb-profiling-diagnostics-dotnet-linux-k8s.html">K29: Профилирование: dotnet-dump</a></li>
                 <li><a href="kb-dotnet-gc-datas-loh-poh-span.html">K6: Server GC, DATAS, LOH/POH и Span</a></li>
               </ul>
             </div>

@@ -39,9 +39,9 @@
               <header class="hero">
                 <div class="kb-meta-strip">
                   <span class="pill pill-cyan">База знаний · K11</span>
-                  <span class="kb-meta-chip">databases-postgresql-vacuum-sharding-mssql.md</span>
-                  <span class="kb-meta-chip">~10 мин чтения</span>
-                  <span class="kb-meta-chip">PostgreSQL & MS SQL Server</span>
+                  <span class="kb-meta-chip">Senior</span>
+                  <span class="kb-meta-chip">~12 мин чтения</span>
+                  <span class="kb-meta-chip">PostgreSQL &amp; MS SQL Server</span>
                 </div>
                 <h1>Реляционные БД: PostgreSQL (<code>VACUUM</code>, партиции, пул) и MS SQL Server (N+1, <code>INCLUDE</code>, Event Sourcing)</h1>
                 <p class="hero-lead">Конспект по эксплуатации и оптимизации реляционных СУБД под высокой нагрузкой: почему сетевой I/O внутри SQL-транзакции убивает пул по закону Литтла, устройство <code>VACUUM</code> и борьба с bloat в PostgreSQL, партиционирование vs шардирование, устранение N+1 и <code>Key Lookup</code> в MS SQL Server, а также реализация Event Sourcing в MS SQL.</p>
@@ -86,7 +86,9 @@
                   <li><a href="#sec-15">5. Event Sourcing в MS SQL Server</a></li>
                   <li class="kb-toc-sub"><a href="#sec-16">Схема Event Store + Snapshots и оптимистич…</a></li>
                   <li><a href="#sec-17">6. Как это выглядит в БД (пример строк)</a></li>
-                  <li><a href="#sec-18">Краткий пересказ-ответ для интервью</a></li>
+                  <li><a href="#sec-18">7. Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-19">8. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                  <li><a href="#sec-20">9. Куда может повести разговор интервьюер</a></li>
                 </ul>
               </details>
 
@@ -343,20 +345,50 @@ VALUES (@streamId, @expectedVersion + 1, @eventType, @payloadJson);</code></pre>
   </table>
 </div>
 
-<h2 id="sec-18"><span>Краткий пересказ-ответ для интервью</span><a class="kb-anchor" href="#sec-18" aria-label="Ссылка на раздел">#</a></h2>
+<h2 id="sec-18"><span>7. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-18" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/EventSourcing/PostgresEventStore.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Persistence.Postgres/EventSourcing/PostgresEventStore.cs</code></a> — append-only Event Store в PostgreSQL с оптимистическим контролем версии потока.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.SqlServer/EventSourcing/SqlServerEventStore.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Persistence.SqlServer/EventSourcing/SqlServerEventStore.cs</code></a> — Event Store на MS SQL Server с составным ключом <code>(stream_id, version)</code> и обработкой конфликтов записи.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Products/Queries/GetCheckoutQuotesBatchQueryHandler.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Products/Queries/GetCheckoutQuotesBatchQueryHandler.cs</code></a> — пакетное чтение котировок вместо цикла N+1.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxRetentionPruner.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxRetentionPruner.cs</code></a> — контролируемая пакетная очистка Outbox в PostgreSQL для снижения нагрузки на <code>autovacuum</code>.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.SqlServer/Outbox/SqlServerOutboxRetentionPruner.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Persistence.SqlServer/Outbox/SqlServerOutboxRetentionPruner.cs</code></a> — аналогичная очистка Outbox на MS SQL Server без блокировки всей таблицы.</li>
+</ul>
+
+<h2 id="sec-19"><span>8. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-19" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="kb-summary-box">
-  <p>«В реляционных БД главные точки деградации — удержание SQL-транзакций на сетевом I/O (по закону Литтла при 200 RPS переход с 3 мс до 150 мс забивает пул в 50 раз быстрее → выносим I/O наружу и используем Outbox) и раздувание таблиц в PostgreSQL из-за MVCC. Обычный <strong><code>VACUUM</code></strong> освобождает место внутри страниц (FSM), обновляет Visibility Map для <code>Index-Only Scan</code> и защищает от <strong>XID Wraparound</strong>, а <strong><code>VACUUM FULL</code></strong> запрещён под нагрузкой из-за <code>AccessExclusiveLock</code> (для горячего Outbox лучше дневное партиционирование <code>RANGE</code> и мгновенный <code>DROP TABLE</code>, а для горизонтального масштабирования — Citus). В <strong>MS SQL Server</strong> проблему N+1 на парке из 30–40 машин мы убрали пакетным <code>WHERE id IN (...)</code> и покрывающим индексом с <code>INCLUDE</code> (устраняет <code>Key Lookup</code>), включив RCSI для неблокирующих чтений, а историю цен и комплектаций хранили в <strong>Event Store</strong> с <code>PK (stream_id, version)</code>, снимками (Snapshots) и Upcasting».</p>
+  <p><strong>1. Закон Литтла и пул соединений БД (~1 мин).</strong> «Первое правило работы с реляционными БД под нагрузкой — никогда не держать открытую SQL-транзакцию во время сетевых походов по HTTP/gRPC. По закону Литтла (<code>L = λ × W</code>) при 200 RPS переход длительности транзакции с 3 мс до 150 мс увеличивает число одновременно занятых соединений в 50 раз (с &lt;1 до 30), мгновенно исчерпывая пул <code>Npgsql</code> или <code>SqlConnection</code>. Поэтому весь внешний I/O мы выносим за границы транзакции (как в 3-фазном Checkout), а публикацию событий перекладываем в Transactional Outbox».</p>
+  <p><strong>2. PostgreSQL: MVCC, <code>VACUUM</code> и защита от Bloat (~1 мин).</strong> «В PostgreSQL механизм MVCC не перезаписывает строки на месте: каждый <code>UPDATE</code> и <code>DELETE</code> создаёт мёртвые кортежи (dead tuples). Обычный фоновый <strong><code>autovacuum</code></strong> помечает освободившееся место в Free Space Map для переиспользования, обновляет Visibility Map (без него невозможен быстрый <code>Index-Only Scan</code>) и замораживает старые XID, защищая базу от катастрофического <strong>XID Wraparound</strong>. При этом <code>VACUUM FULL</code> в проде на горячих таблицах запрещён — он берёт <code>AccessExclusiveLock</code> и останавливает весь сервис. Для высокоинтенсивных таблиц вроде Outbox мы либо тюним <code>autovacuum</code> и чистим пачками (<code>PostgresOutboxRetentionPruner.cs</code>), либо делаем дневное <code>RANGE</code>-партиционирование с мгновенным <code>DROP TABLE</code>».</p>
+  <p><strong>3. Масштабирование PostgreSQL: партиционирование и шардирование (~1 мин).</strong> «Важно не путать партиционирование (разбиение большой таблицы внутри <strong>одного</strong> сервера ради pruning, локальных индексов и быстрого удаления старых партиций) с горизонтальным шардированием (распределение данных по <strong>разным</strong> узлам, например через Citus или шардирование на уровне приложения). Шардирование — крайняя мера после оптимизации индексов, CQRS и read-реплик, потому что кросс-шардовые <code>JOIN</code> и распределённые транзакции резко усложняют систему».</p>
+  <p><strong>4. MS SQL Server: диагностика N+1, RCSI и покрывающие индексы (~1 мин).</strong> «В MS SQL Server мы ловили и чинили классический кейс N+1 при расчёте лизингового графика на парк из 30–40 машин: цикл одиночных запросов заменили на один пакетный запрос (<code>WHERE id IN (...)</code> / TVP / <code>STRING_SPLIT</code> с учётом лимита 2100 параметров, аналогично <code>GetCheckoutQuotesBatchQueryHandler.cs</code>). По Actual Execution Plan и <code>SET STATISTICS IO, TIME ON</code> увидели <code>Key Lookup</code> в кластерный индекс и закрыли его покрывающим некластерным индексом с <code>INCLUDE (price, vat, effective_date)</code>. Плюс включили <strong>RCSI</strong>, чтобы читатели не блокировали писателей через версионирование строк в <code>tempdb</code>, помня, что RCSI не заменяет оптимистическую проверку записи».</p>
+  <p><strong>5. Event Sourcing в MS SQL Server (~1 мин).</strong> «Для каталога техники и истории цен, где требовался строгий финансовый аудит на любую дату в прошлом, мы внедрили <strong>Event Sourcing</strong> (<code>SqlServerEventStore.cs</code>): append-only таблица событий с кластерным <code>PK (stream_id, version)</code>, где уникальность ключа механически гарантирует оптимистический append по <code>expected_version</code>. Чтобы не проигрывать тысячи событий при чтении, каждые 50–100 событий сохраняем <strong>Snapshot</strong>, эволюцию форматов закрываем слоем <strong>Upcasting</strong>, а витрины для поиска и доски кормим асинхронно как CQRS Read Models».</p>
+</div>
+
+<h2 id="sec-20"><span>9. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-20" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>HOT Updates</code> в PostgreSQL</td><td>«Как снизить нагрузку на <code>VACUUM</code> при частых <code>UPDATE</code> одной и той же строки (например, статусов)?»</td><td>Heap-Only Tuples (HOT): не индексировать часто меняемую колонку и задать <code>fillfactor = 70–80</code>, чтобы новые версии кортежа помещались в ту же 8 КБ страницу без обновления индексов.</td></tr>
+      <tr><td><code>Parameter Sniffing</code> в MS SQL</td><td>«Почему один и тот же запрос в MS SQL вчера летал за 5 мс, а сегодня вдруг стал выполняться 15 секунд?»</td><td>Классический Parameter Sniffing: план закэшировался под редкий параметр (1 строка → Nested Loops), а затем пришёл параметр на 500 000 строк. Диагностируем по расхождению Estimated vs Actual rows; лечим <code>OPTION (RECOMPILE)</code> для отчётных запросов, <code>OPTIMIZE FOR UNKNOWN</code> или свежей статистикой.</td></tr>
+      <tr><td><code>pg_repack</code></td><td>«Как всё-таки вернуть место на диск ОС в PostgreSQL без простоя от <code>VACUUM FULL</code>?»</td><td>Утилита <strong><code>pg_repack</code></strong>: создаёт новую чистую копию таблицы онлайн с триггером на дельту и переключает таблицы под мгновенной блокировкой.</td></tr>
+      <tr><td><code>PgBouncer</code> Transaction Pooling</td><td>«Какую настройку пулера в <code>Npgsql</code> нужно проверить при работе через PgBouncer в режиме <code>transaction</code>?»</td><td>Совместимость с prepared statements (<code>No Reset On Close</code> / поддержка server-side prepared statements в PgBouncer 1.21+ или <code>Max Auto Prepare = 0</code>) и отказ от session-level <code>SET</code> / <code>LISTEN/NOTIFY</code> через transaction-пулер (для <code>LISTEN</code> нужно прямое session-соединение).</td></tr>
+      <tr><td><code>Event Sourcing</code> + GDPR</td><td>«Как удалить персональные данные пользователя, если Event Store — append-only и неизменяемый?»</td><td>Паттерн <strong>Crypto-Shredding</strong>: PII шифруется персональным ключом пользователя из отдельной таблицы; при запросе на удаление ключ уничтожается, и старые события с PII становятся нечитаемым шумом.</td></tr>
+    </tbody>
+  </table>
 </div>
 
               <aside class="kb-related" aria-label="Связанные страницы справочника">
                 <span class="kb-related-label">См. также на сайте</span>
-                <a href="databases-sql.html#t5-1">PostgreSQL: MVCC, SKIP LOCKED, пулы и Литтл</a>
-                <a href="database-sharding.html">Партиции, шарды и реплики PG и Mongo</a>
-                <a href="storage-resilience.html#autovacuum">Outbox, Inbox и autovacuum PostgreSQL</a>
-                <a href="mssql-deep-dive.html#t7-4">MS SQL Server: RCSI, Event Store, коды ошибок</a>
-                <a href="tc-databases-sql.html#nplus1">TC-3: БД, SQL, N+1 и Catalog Batch</a>
+                <a href="kb-sql-fundamentals-joins-indexes-transactions.html">K17: SQL фундамент: JOIN, индексы, ACID</a>
+                <a href="kb-efcore-deep-dive-migrations-concurrency-dapper.html">K25: EF Core глубоко и Dapper</a>
                 <a href="kb-mongodb-nosql-sharding-replication.html">K12: MongoDB, репликация и шардирование</a>
+                <a href="databases-sql.html#t5-1">PostgreSQL: MVCC, SKIP LOCKED и Литтл</a>
+                <a href="mssql-deep-dive.html#t7-4">MS SQL Server: RCSI, Event Store</a>
               </aside>
             </article>
 
@@ -390,19 +422,20 @@ VALUES (@streamId, @expectedVersion + 1, @eventType, @payloadJson);</code></pre>
                 <li><a href="#sec-15">5. Event Sourcing в MS SQL Server</a></li>
                 <li class="kb-toc-sub"><a href="#sec-16">Схема Event Store + Snapshots и оптимистич…</a></li>
                 <li><a href="#sec-17">6. Как это выглядит в БД (пример строк)</a></li>
-                <li><a href="#sec-18">Краткий пересказ-ответ для интервью</a></li>
+                <li><a href="#sec-18">7. Код в проекте ProductsFlow</a></li>
+                <li><a href="#sec-19">8. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                <li><a href="#sec-20">9. Куда может повести разговор интервьюер</a></li>
               </ul>
             </div>
 
             <div class="kb-rail-card">
               <div class="kb-rail-title"><span>Связанные главы</span></div>
               <ul class="kb-rail-links">
-                <li><a href="databases-sql.html#t5-1">PostgreSQL: MVCC, SKIP LOCKED, пулы и Литтл</a></li>
-                <li><a href="database-sharding.html">Партиции, шарды и реплики PG и Mongo</a></li>
-                <li><a href="storage-resilience.html#autovacuum">Outbox, Inbox и autovacuum PostgreSQL</a></li>
-                <li><a href="mssql-deep-dive.html#t7-4">MS SQL Server: RCSI, Event Store, коды ошибок</a></li>
-                <li><a href="tc-databases-sql.html#nplus1">TC-3: БД, SQL, N+1 и Catalog Batch</a></li>
+                <li><a href="kb-sql-fundamentals-joins-indexes-transactions.html">K17: SQL фундамент: JOIN, индексы, ACID</a></li>
+                <li><a href="kb-efcore-deep-dive-migrations-concurrency-dapper.html">K25: EF Core глубоко и Dapper</a></li>
                 <li><a href="kb-mongodb-nosql-sharding-replication.html">K12: MongoDB, репликация и шардирование</a></li>
+                <li><a href="databases-sql.html#t5-1">PostgreSQL: MVCC, SKIP LOCKED и Литтл</a></li>
+                <li><a href="mssql-deep-dive.html#t7-4">MS SQL Server: RCSI, Event Store</a></li>
               </ul>
             </div>
           </aside>

@@ -39,9 +39,9 @@
               <header class="hero">
                 <div class="kb-meta-strip">
                   <span class="pill pill-blue">База знаний · K1</span>
-                  <span class="kb-meta-chip">saga-checkout-optimistic-concurrency.md</span>
-                  <span class="kb-meta-chip">~10 мин чтения</span>
-                  <span class="kb-meta-chip">Оригинальный текст без изменений</span>
+                  <span class="kb-meta-chip">Senior</span>
+                  <span class="kb-meta-chip">~12 мин чтения</span>
+                  <span class="kb-meta-chip">Саги &amp; Брокеры</span>
                 </div>
                 <h1>Saga, трёхфазный Checkout и оптимистическая конкуренция</h1>
                 <p class="hero-lead">
@@ -84,8 +84,10 @@
                   <li><a href="#sec-5">5. Отказ или таймаут при прохождении Pivot</a></li>
                   <li><a href="#sec-6">6. Как связаны версии, Outbox и повторная доставка</a></li>
                   <li><a href="#sec-7">7. Короткие ответы для собеседования</a></li>
-                  <li><a href="#sec-db-sample">Как это выглядит в БД (пример строк)</a></li>
-                  <li><a href="#sec-summary">Краткий пересказ-ответ для интервью</a></li>
+                  <li><a href="#sec-db-sample">8. Как это выглядит в БД (пример строк)</a></li>
+                  <li><a href="#sec-code">9. Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-summary">10. Развёрнутый рассказ для интервью (~5 мин)</a></li>
+                  <li><a href="#sec-followups">11. Куда может повести разговор интервьюер</a></li>
                 </ul>
               </details>
 
@@ -941,11 +943,8 @@ During(ReservationRejected, Ignore(AssetReservationFailed));</code></pre>
                 <a href="kb-async-await-dotnet9.html">Следующий конспект: async/await в .NET 9 →</a>
               </aside>
 
-              <!-- ===== Дополнение к конспекту (исходный .md не изменён) ===== -->
-              <section class="kb-appendix" aria-label="Примеры таблиц БД и краткий пересказ">
-                <span class="kb-appendix-badge">Дополнение к странице · Исходный .md без изменений</span>
-
-                <h2 id="sec-db-sample"><span>Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-db-sample" aria-label="Ссылка на пример таблиц БД">#</a></h2>
+              <!-- ===== 8. Как это выглядит в БД ===== -->
+              <h2 id="sec-db-sample"><span>8. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-db-sample" aria-label="Ссылка на пример таблиц БД">#</a></h2>
 
                 <p>Таблица <code>deals</code> (PostgreSQL — оптимистическая версия <code>version</code> + системный <code>xmin</code> и доменные поля сделки):</p>
                 <div class="table-wrap">
@@ -1027,11 +1026,72 @@ During(ReservationRejected, Ignore(AssetReservationFailed));</code></pre>
                   </table>
                 </div>
 
-                <h2 id="sec-summary"><span>Краткий пересказ-ответ для интервью</span><a class="kb-anchor" href="#sec-summary" aria-label="Ссылка на краткий пересказ">#</a></h2>
+                <h2 id="sec-code"><span>9. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-code" aria-label="Ссылка на код в проекте">#</a></h2>
+                <ul>
+                  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs</code></a> — трёхфазный сценарий Checkout: чтение, gRPC-котировки вне транзакции, затем короткий атомарный коммит с <code>Idempotency-Key</code> и Outbox.</li>
+                  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaStateMachine.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaStateMachine.cs</code></a> — оркестратор MassTransit Saga с состояниями, корреляцией, компенсациями и обработкой гонок поздних ответов.</li>
+                  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Persistence/OrderSagaMap.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Persistence/OrderSagaMap.cs</code></a> — маппинг строки саги в PostgreSQL с токеном оптимистической конкурентности.</li>
+                  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Repositories/PostgresIdempotencyKeyRepository.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Repositories/PostgresIdempotencyKeyRepository.cs</code></a> — идемпотентная фиксация ключа запроса и HMAC-отпечатка тела в PostgreSQL.</li>
+                  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/MassTransitOrderSagaIntegrationTests.cs" target="_blank" rel="noopener"><code>backend/tests/ProductsFlow.Infrastructure.IntegrationTests/MassTransitOrderSagaIntegrationTests.cs</code></a> — интеграционные тесты прохождения и компенсации саги на Testcontainers.</li>
+                </ul>
+
+                <h2 id="sec-summary"><span>10. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-summary" aria-label="Ссылка на рассказ для интервью">#</a></h2>
                 <div class="kb-summary-box">
-                  <p>«Чтобы подтверждение сделки не вешало пул БД и не плодило дубли, мы делим Checkout на три фазы: быстро читаем черновик и <code>expected_version</code>, ходим за котировками по gRPC <strong>вне транзакции БД</strong> (закон Литтла: аренда коннекта падает с ~125 мс до ~5 мс), и в короткой ACID-транзакции атомарно занимаем <code>Idempotency-Key</code> (с HMAC-отпечатком), делаем условный <code>UPDATE ... WHERE version = @expected_version</code> и пишем команду запуска саги в Outbox. Гонку за одну машину между разными сделками закрывает частичный уникальный индекс по VIN (<code>WHERE status = 'Active'</code>) в БД владельца актива, а различие PostgreSQL <code>xmin</code> / SQL Server <code>rowversion</code> vs RCSI в том, что RCSI отвечает за видимость чтений, а токен — за обнаружение конкурентной записи. Дальше MassTransit Saga ведёт шаги вокруг точки <strong>Pivot</strong> (регистрация договора в СЭД): до Pivot при подтверждённом отказе выполняем идемпотентные компенсации (отмена холда/возврат по стабильному <code>RefundRequestId</code> и освобождение конкретной брони), при таймауте на Pivot сначала сверяем исход по <code>OperationId</code>, а после Pivot — только forward-ретраи или ручная сверка».</p>
+                  <p><strong>1. Проблема и трёхфазный Checkout (~1 мин).</strong><br>
+                  «При подтверждении лизинговой сделки или заказа в высоконагруженной системе главные враги — двойные списания, гонки версий и удержание соединения БД на время сетевых походов. Если открыть транзакцию PostgreSQL, сходить внутри неё по gRPC за актуальными ценами на 120 мс и только потом закоммитить, то по закону Литтла пул из 20 соединений ляжет уже при ~160 RPS. Поэтому в <code>CheckoutCommandHandler.cs</code> мы разносим процесс на три фазы: быстро читаем черновик и <code>expected_version</code>, делаем gRPC-батч за котировками <strong>вне транзакции БД</strong>, и только потом открываем короткую ACID-транзакцию на ~3–5 мс».</p>
+
+                  <p><strong>2. Идемпотентность, OCC и защита от двойного резерва (~1 мин).</strong><br>
+                  «Внутри этой короткой транзакции мы атомарно занимаем <code>Idempotency-Key</code> (сохраняя HMAC-отпечаток тела, чтобы отличить безопасный ретрай от конфликтующего запроса), делаем условный <code>UPDATE ... WHERE id = @id AND version = @expected_version</code> и пишем команду запуска саги в таблицу Outbox. Если два менеджера правили один черновик, проигравший получает <code>0 rows affected</code> → <code>409 Conflict</code>. А если две <em>разные</em> сделки одновременно претендуют на один автомобиль по VIN, оптимистическая версия сделки уже не поможет — инвариант закрывается в БД владельца активов через частичный уникальный индекс <code>UNIQUE (vin) WHERE status = 'Active'</code>».</p>
+
+                  <p><strong>3. PostgreSQL <code>xmin</code> vs SQL Server <code>rowversion</code> и RCSI (~1 мин).</strong><br>
+                  «На собеседовании важно чётко разделять изоляцию чтения и защиту записи. В SQL Server режим <code>RCSI</code> (как и MVCC в PostgreSQL) лишь позволяет чтениям не блокировать писателей, но <em>не защищает</em> от Lost Update при двух параллельных <code>UPDATE</code>. Для обнаружения конкурентной записи нужен токен конкурентности в <code>WHERE</code>: явный <code>version</code>, системный <code>xmin</code> в PostgreSQL (с учётом его 32-битного wraparound) или <code>rowversion</code> в SQL Server. А в Event Sourcing тем же механизмом выступает уникальный ключ <code>(stream_id, version)</code> при вставке с <code>expected_version</code>».</p>
+
+                  <p><strong>4. MassTransit Saga и граница Pivot (~1 мин).</strong><br>
+                  «После коммита Checkout локально зафиксировал намерение, а дальше процесс ведёт оркестратор <code>OrderSagaStateMachine.cs</code> на MassTransit: <code>Резерв VIN → Холд/оплата аванса → Регистрация договора [Pivot] → Выдача</code>. Ключевое понятие — точка <strong>Pivot</strong>, после которой юридически или финансово обратного хода нет. До Pivot при подтверждённом бизнес-отказе мы выполняем идемпотентные компенсации в обратном порядке (отмена холда или возврат по стабильному <code>RefundRequestId</code> и освобождение <em>конкретной</em> <code>ReservationId</code>). После Pivot компенсаций нет — только forward-ретраи и передача оператору».</p>
+
+                  <p><strong>5. Таймаут на Pivot, поздние события и at-least-once (~1 мин).</strong><br>
+                  «Самый хитрый кейс — таймаут на самом Pivot, когда запрос ушёл, а ответ потерялся. Мы не имеем права ни сразу компенсировать, ни молча считать сделку успешной: сага переходит в состояние сверки по стабильному <code>OperationId</code>. По всему контуру доставка at-least-once (Outbox + RabbitMQ Publisher Confirms), поэтому каждый участник держит Transactional Inbox для локальных дублей, а сага сверяет <code>OperationId</code>/<code>CompensationVersion</code>, чтобы запоздалое сообщение от старой попытки не сломало актуальное состояние».</p>
                 </div>
-              </section>
+
+                <h2 id="sec-followups"><span>11. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-followups" aria-label="Ссылка на ветки интервью">#</a></h2>
+                <div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Если ты упомянул...</th>
+                        <th>Что может спросить интервьюер</th>
+                        <th>Вектор сильного ответа</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td><code>OrderSagaMap</code> и гонка обработчиков</td>
+                        <td>«Что произойдёт, если два пода одновременно получат события для одной саги?»</td>
+                        <td>Оптимистический репозиторий саги сохранит только один переход по версии, второй откатится вместе со своим Outbox и перечитает актуальное состояние при повторе.</td>
+                      </tr>
+                      <tr>
+                        <td><code>Idempotency-Key</code> и ретраи</td>
+                        <td>«Что делать, если первый запрос ещё выполняется (in-flight), а клиент уже прислал повтор с тем же ключом?»</td>
+                        <td>Хранить статус ключа (<code>InProgress</code> / <code>Completed</code>): при <code>InProgress</code> возвращать <code>409 Conflict</code> (или <code>425</code>) с коротким <code>Retry-After</code>, а не запускать второй checkout.</td>
+                      </tr>
+                      <tr>
+                        <td><code>xmin</code> в PostgreSQL</td>
+                        <td>«Почему явная колонка <code>version BIGINT</code> часто надёжнее системного <code>xmin</code>?»</td>
+                        <td><code>xmin</code> — 32-битный XID (требует осторожности при wraparound и <code>VACUUM FREEZE</code>) и привязан к физическому обновлению кортежа, тогда как явный <code>version</code> переносим и прозрачен в API.</td>
+                      </tr>
+                      <tr>
+                        <td><code>Pivot</code> и поздний платёж</td>
+                        <td>«Резерв уже отменили по таймауту, а через 2 минуты прилетел <code>PaymentCaptured</code> — что делать?»</td>
+                        <td>Никогда не «воскрешать» отменённую сделку; сохранить финансовый факт с <code>PaymentId</code> и инициировать автоматический возврат по стабильному <code>RefundRequestId</code> или ручную сверку.</td>
+                      </tr>
+                      <tr>
+                        <td>Оркестрация vs Хореография</td>
+                        <td>«Почему для Checkout выбрали оркестрацию (MassTransit Saga), а не хореографию по событиям?»</td>
+                        <td>В процессе с 4+ шагами, компенсациями, таймаутами и точкой Pivot оркестратор даёт единую точку видимости состояния и исключает циклические зависимости между сервисами.</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
             </article>
 
             <div class="chapter-footer"></div>
@@ -1061,8 +1121,10 @@ During(ReservationRejected, Ignore(AssetReservationFailed));</code></pre>
                 <li><a href="#sec-5">5. Таймаут при Pivot</a></li>
                 <li><a href="#sec-6">6. Версии, Outbox и Inbox</a></li>
                 <li><a href="#sec-7">7. Короткие ответы</a></li>
-                <li><a href="#sec-db-sample">Пример таблиц БД</a></li>
-                <li><a href="#sec-summary">Краткий пересказ-ответ</a></li>
+                <li><a href="#sec-db-sample">8. Пример таблиц БД</a></li>
+                <li><a href="#sec-code">9. Код в проекте</a></li>
+                <li><a href="#sec-summary">10. Рассказ для интервью (~5 мин)</a></li>
+                <li><a href="#sec-followups">11. Куда поведёт интервьюер</a></li>
               </ul>
             </div>
 

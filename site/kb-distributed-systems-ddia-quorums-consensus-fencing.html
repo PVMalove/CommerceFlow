@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Теория распределённых систем (DDIA): CAP/PACELC, кворумы, Raft, Fencing Token и часы — База знаний — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/knowledge-base.css" />
+</head>
+<body data-page="kb-ddia">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">K30 · База знаний</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav" aria-label="Разделы сайта"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <div class="kb-article-shell" id="kbShell">
+          <div class="kb-main-col">
+            <article class="kb-reader" id="kbReader" data-kb-font="md">
+              <header class="hero">
+                <div class="kb-meta-strip">
+                  <span class="pill pill-purple">База знаний · K30</span>
+                  <span class="kb-meta-chip">Senior</span>
+                  <span class="kb-meta-chip">~11 мин чтения</span>
+                  <span class="kb-meta-chip">DDIA &amp; Консенсус</span>
+                </div>
+                <h1>Теория распределённых систем (DDIA): CAP/PACELC, кворумы, Raft, Fencing Token и часы</h1>
+                <p class="hero-lead">Конспект уровня <strong>Senior → Staff</strong> по фундаменту распределённых систем (по мотивам <em>Designing Data-Intensive Applications</em>): честный смысл CAP и PACELC, кворумы <code>W + R &gt; N</code>, консенсус Raft и Split-Brain, почему распределённой блокировки в Redis недостаточно без <strong>Fencing Token</strong>, Consistent Hashing, рассинхронизация часов (NTP/Clock Skew) и модели консистентности.</p>
+              </header>
+
+              <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Шрифт</span>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="sm" title="Компактный шрифт">A−</button>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-font-set="md" title="Стандартный шрифт">A</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="lg" title="Крупный шрифт">A+</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Ширина</span>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-width-set="reading">Комфортная</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-width-set="wide">Широкая</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <a class="kb-ctrl-btn" href="knowledge-base.html" style="text-decoration:none;">← Все конспекты</a>
+                  <a class="kb-ctrl-btn" href="knowledge-base/distributed-systems-ddia-quorums-consensus-fencing.md" target="_blank" rel="noopener" style="text-decoration:none;">Исходный .md ↗</a>
+                  <button type="button" class="kb-ctrl-btn" onclick="window.print()">Печать / PDF</button>
+                </div>
+              </div>
+
+              <details class="kb-mobile-toc">
+                <summary>Содержание конспекта</summary>
+                <ul class="kb-toc-list">
+                  <li><a href="#sec-1">1. CAP и PACELC без мифов</a></li>
+                  <li><a href="#sec-2">2. Кворумы (W + R &gt; N), Raft и Split-Brain</a></li>
+                  <li><a href="#sec-3">3. Почему Distributed Lock (Redlock) опасе…</a></li>
+                  <li><a href="#sec-4">4. Время (Clock Skew), Consistent Hashing…</a></li>
+                  <li><a href="#sec-5">5. Как это выглядит в БД (пример строк)</a></li>
+                  <li><a href="#sec-6">6. Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-7">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                  <li><a href="#sec-8">8. Куда может повести разговор интервьюер</a></li>
+                </ul>
+              </details>
+
+              <h2 id="sec-1"><span>1. CAP и PACELC без мифов</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><strong>Почему «выбери 2 из 3» в CAP — неточная формулировка:</strong> сетевые разрывы (<strong>P</strong>, Partition) в распределённой системе <strong>неизбежны</strong> — от <code>P</code> отказаться нельзя. Реальный выбор происходит <strong>в момент сетевого разделения</strong>:<ul><li><strong>CP (Consistency over Availability):</strong> узел в меньшинстве отказывает в записи/чтении (<code>503</code>), чтобы не отдать устаревшие данные и не допустить Split-Brain (примеры: Raft/etcd, PostgreSQL Sync Quorum, ZooKeeper).</li><li><strong>AP (Availability over Consistency):</strong> обе стороны продолжают принимать запросы, но данные расходятся и требуют последующего слияния (примеры: Cassandra/Dynamo с <code>W=1</code>, DNS, кэш-реплики).</li></ul></li>
+  <li><strong>PACELC (Дэниел Абади) — более точная модель:</strong><ul><li><em>If <strong>P</strong>artition → choose <strong>A</strong> or <strong>C</strong>;</em></li><li><em><strong>E</strong>lse (в нормальном режиме без разрыва!) → choose <strong>L</strong>atency or <strong>C</strong>onsistency.</em></li><li>Пример: PostgreSQL с асинхронной репликацией — это <strong>PC/EL</strong> (низкая задержка записи, но чтение с реплики может увидеть старую версию); синхронная репликация — <strong>PC/EC</strong> (платим сетевым RTT за строгую консистентность на каждой записи).</li></ul></li>
+</ul>
+
+<h2 id="sec-2"><span>2. Кворумы (<code>W + R &gt; N</code>), Raft и Split-Brain</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><strong>Кворумное правило:</strong> при <code>N</code> репликах, подтверждении записи от <code>W</code> узлов и чтении с <code>R</code> узлов пересечение гарантировано, если <strong><code>W + R &gt; N</code></strong> (классика: <code>N=3, W=2, R=2</code>).<ul><li><strong>Тонкость DDIA:</strong> даже при <code>W + R &gt; N</code> возможны краевые случаи без консенсуса (sloppy quorum, конкурентные записи с одинаковым timestamp, откат незавершённой записи) — строгую линеаризуемость даёт только протокол консенсуса.</li></ul></li>
+  <li><strong>Raft (консенсус для реплицированного лога — etcd, Kafka KRaft, CockroachDB):</strong><ul><li>В любой момент есть максимум один <strong>Leader</strong> в текущем <strong>Term</strong> (эпохе).</li><li>Лидер рассылает Heartbeat; если Follower не слышит лидера <code>election_timeout</code>, он увеличивает <code>Term</code> и становится Candidate.</li><li>Лидером становится только узел, собравший <strong>большинство голосов (<code>⌊N/2⌋ + 1</code>)</strong> и имеющий самый свежий лог.</li><li><strong>Почему кластер всегда из нечётного числа узлов (3, 5, 7)?</strong> Для <code>N=3</code> кворум = 2 (переживёт падение 1 узла); для <code>N=4</code> кворум = 3 (всё равно переживёт падение только 1 узла, но при сетевом делении 2-на-2 кластер полностью встанет!).</li></ul></li>
+</ul>
+
+<h2 id="sec-3"><span>3. Почему Distributed Lock (Redlock) опасен и как работает Fencing Token</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>схема / текст</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>Client A                   Lock Service (Lease)            Storage / PostgreSQL
+   |--- Acquire Lock ----------&gt;|                                    |
+   |&lt;-- OK (token = 33) --------|                                    |
+   |  [STOP-THE-WORLD GC PAUSE 15s! Lease истёк!]                    |
+   |                            |&lt;-- Acquire Lock --- Client B       |
+   |                            |--- OK (token = 34) -&gt; Client B     |
+   |                            |                       |-- Write(token=34) --&gt;| [OK, max_token=34]
+   |  [Client A проснулся!]     |                                    |
+   |---------------------------- Write(token=33) -------------------&gt;| [REJECTED! 33 &lt; 34]</code></pre>
+</div>
+
+<ul>
+  <li><strong>Критика Мартина Клеппмана:</strong> даже если блокировка в Redis/Redlock идеально выдана, клиент A может встать на <strong>паузу GC</strong>, перегрузиться по CPU (CFS Throttling) или задержать TCP-пакет в сети. Его lease истекает, клиент B получает блокировку и обновляет ресурс, а затем проснувшийся клиент A перезаписывает данные поверх B!</li>
+  <li><strong>Решение — Fencing Token (монотонно растущий номер эпохи):</strong> сервис блокировок (или БД) выдаёт с каждой арендой монотонно растущее число (<code>lease_token</code> / <code>version</code> / <code>epoch</code>). Хранилище (PostgreSQL/SQL Server) проверяет <code>WHERE lease_token = @my_token</code> (или <code>new_token &gt; stored_token</code>) атомарно при записи и <strong>отклоняет</strong> запоздавший запрос от «зомби-клиента».</li>
+</ul>
+
+<h2 id="sec-4"><span>4. Время (Clock Skew), Consistent Hashing и модели консистентности</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><strong>Часы на серверах врут:</strong> <code>DateTime.UtcNow</code> (Wall Clock, синхронизируется по NTP) может <strong>прыгнуть назад</strong> при коррекции NTP!<ul><li>Для измерения длительностей, таймаутов и lease используйте <strong>монотонные часы</strong> (<code>Stopwatch.GetTimestamp()</code> / <code>TimeProvider.GetTimestamp()</code>), а не разницу <code>DateTime.UtcNow</code>.</li><li>Для порядка событий в распределённой системе нельзя полагаться на «Last-Write-Wins по локальным часам клиента» — используйте версии агрегата, монотонные sequence БД, логические часы (Lamport / HLC) или offset партиции Kafka.</li></ul></li>
+  <li><strong>Consistent Hashing:</strong> размещает шарды и ключи на хеш-кольце (<code>0..2³²-1</code>) с <strong>виртуальными узлами (vnodes)</strong>. При добавлении или падении 1 узла из <code>N</code> переезжает только <strong><code>~1/N</code> ключей</strong>, а не почти 100%, как при <code>hash(key) % N</code>.</li>
+  <li><strong>Иерархия моделей консистентности (от слабой к сильной):</strong></li>
+</ul>
+
+<ol>
+  <li><strong>Eventual Consistency</strong> — со временем реплики сойдутся (проекции каталога).</li>
+  <li><strong>Read-Your-Own-Writes</strong> — пользователь сразу видит <em>свои</em> правки (роутим его чтения на primary на 5 сек или передаём watermark версии).</li>
+  <li><strong>Monotonic Reads</strong> — время для клиента не идёт «назад» (липкая привязка к одной реплике).</li>
+  <li><strong>Linearizability (Strong Consistency)</strong> — система ведёт себя как единая копия данных (дорого по задержке, нужно для списания баланса и уникального резерва VIN).</li>
+</ol>
+
+<h2 id="sec-5"><span>5. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Таблица <code>outbox_messages</code> (PostgreSQL — практический <strong>Fencing</strong> через <code>lease_id</code> и <code>leased_until</code> в Leased Outbox: «зомби-воркер» после паузы GC не сможет отметить чужую запись как отправленную):</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>id</th><th>aggregate_id</th><th>event_type</th><th>status</th><th>lease_id</th><th>fencing_epoch</th><th>leased_until</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>10401</code></td><td><code>7c1a…01</code></td><td><code>OrderConfirmed</code></td><td><code>Processing</code></td><td><code>pod-2#9f1</code></td><td><code>42</code></td><td><code>2026-04-02 10:30:30Z</code></td></tr>
+      <tr><td><code>10402</code></td><td><code>7c1a…02</code></td><td><code>OrderConfirmed</code></td><td><code>Published</code></td><td><code>pod-1#4a0</code></td><td><code>41</code></td><td><code>2026-04-02 10:29:55Z</code></td></tr>
+      <tr><td><code>10403</code></td><td><code>7c1a…03</code></td><td><code>PaymentFailed</code></td><td><code>Pending</code></td><td><code>NULL</code></td><td><code>0</code></td><td><code>NULL</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-6"><span>6. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Outbox/ILeasedOutbox.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Platform/Outbox/ILeasedOutbox.cs</code></a> — контракт аренды и fencing-закрытия сообщений Outbox (защита от зомби-воркеров).</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxFactory.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxFactory.cs</code></a> — реализация конкурентного захвата пачек и проверки <code>lease_id</code> при подтверждении.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs" target="_blank" rel="noopener"><code>backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs</code></a> — защита от out-of-order событий в Eventual Consistency Read-Model через monotonic version / watermark upsert.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/EventStoreConcurrencyIntegrationTests.cs" target="_blank" rel="noopener"><code>backend/tests/ProductsFlow.Infrastructure.IntegrationTests/EventStoreConcurrencyIntegrationTests.cs</code></a> — проверка оптимистического fencing по <code>expected_version</code> при параллельной записи в Event Store.</li>
+</ul>
+
+<h2 id="sec-7"><span>7. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="kb-summary-box">
+  <p><strong>1. CAP и PACELC в реальной архитектуре (~1 мин).</strong> «В распределённых системах сетевой разрыв (Partition) не является опцией — он рано или поздно случается. Поэтому на практике мы всегда мыслим через PACELC: что делаем при разрыве (CP или AP) и за что платим в нормальном режиме (Latency или Consistency). В наших проектах эти режимы спокойно живут рядом в одной системе: для подтверждения заказа, списания денег и уникального резерва VIN мы выбираем строгую консистентность на primary PostgreSQL (CP), а для публичной витрины каталога и кэша в Redis — доступность и минимальную задержку (AP/EL) с eventual consistency и деградацией Fail-Open».</p>
+  <p><strong>2. Кворумы и Raft (~1 мин).</strong> «Когда нужна отказоустойчивая согласованность без единой точки отказа (etcd, Kafka KRaft, Patroni), работает консенсус вроде Raft и кворум <code>W + R &gt; N</code>. Всегда разворачиваем нечётное число узлов — 3 или 5: 3 узла переживают отказ одного, 5 — двух, а чётные 4 узла не дают лишней отказоустойчивости и создают риск патовой ситуации 2-на-2 при сетевом сплите. Split-Brain предотвращается тем, что меньшая часть кластера не может набрать кворум и перестаёт принимать записи».</p>
+  <p><strong>3. Distributed Locks и Fencing Token (~1 мин).</strong> «Один из самых полезных инсайтов DDIA — почему нельзя слепо доверять распределённой блокировке вроде Redis <code>SET NX EX</code> или Redlock для защиты целостности данных. Любой процесс может замереть на паузе GC или CPU-троттлинге дольше TTL замка; второй воркер перехватит замок и обновит данные, а проснувшийся первый «зомби» перезапишет их поверх. Поэтому замок хорош только для экономии лишней работы (efficiency), а для корректности (correctness) нужен <strong>Fencing Token</strong> — проверка <code>lease_id</code> или монотонной версии прямо на стороне БД. Именно так устроен наш <code>ILeasedOutbox</code> и <code>EventStore</code>: при коммите мы проверяем <code>WHERE id = @id AND lease_id = @lease_id</code> или <code>expected_version</code>».</p>
+  <p><strong>4. Ненадёжность часов и порядок событий (~1 мин).</strong> «Вторая классическая ловушка — доверять <code>DateTime.UtcNow</code> для таймаутов или разрешения конфликтов. Настенные часы синхронизируются по NTP и могут прыгать как вперёд, так и назад. Поэтому для замера таймаутов, Circuit Breaker и lease-окон используем монотонные часы (<code>Stopwatch.GetTimestamp</code> / <code>TimeProvider</code>), а для порядка событий в асинхронной проекции — монотонный номер версии агрегата. Например, в <code>MongoInventoryReadModelStore.cs</code> мы применяем условный upsert по версии: если запоздалое старое событие пришло из Kafka позже нового, MongoDB его просто игнорирует».</p>
+  <p><strong>5. Read-Your-Own-Writes и Consistent Hashing (~1 мин).</strong> «Наконец, при масштабировании шардов и кэша мы используем Consistent Hashing с виртуальными узлами, чтобы при добавлении узла переезжала только <code>1/N</code> ключей, а для комфорта пользователя в системах с read-репликами и CQRS обеспечиваем <strong>Read-Your-Own-Writes</strong> — возвращая клиенту обновлённый объект прямо из ответа команды или кратковременно маршрутизируя его чтения на primary».</p>
+</div>
+
+<h2 id="sec-8"><span>8. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>Fencing Token</code> / Redlock</td><td>«Когда всё-таки допустимо использовать простой Redis <code>SET NX EX</code> без Fencing Token?»</td><td>Только для <strong>efficiency</strong> (чтобы два крон-воркера не делали одну и ту же идемпотентную работу по обновлению кэша), но <strong>никогда</strong> для correctness финансовых списаний.</td></tr>
+      <tr><td><code>Read-Your-Own-Writes</code></td><td>«Как обеспечить Read-Your-Own-Writes, если у тебя CQRS с проекцией в MongoDB/OpenSearch с лагом 300 мс?»</td><td>1) Вернуть свежее состояние/версию прямо в ответе команды; 2) Поллинг/WebSocket по <code>expectedVersion</code>; 3) Временный fallback на Write-store, если <code>user_last_write_version &gt; read_model_version</code>.</td></tr>
+      <tr><td><code>Split-Brain</code> в PostgreSQL</td><td>«Как Patroni защищает PostgreSQL от двух одновременно пишущих primary?»</td><td>Через распределённый консенсус (etcd/Raft): старый primary при потере связи с etcd обязан сам перевести себя в read-only (demote), плюс на уровне сети/STONITH закрывается доступ.</td></tr>
+      <tr><td><code>Consistent Hashing</code></td><td>«Зачем на кольце Consistent Hashing нужны виртуальные узлы (vnodes)?»</td><td>Без vnodes 3–5 физических серверов распределяются по кольцу неравномерно (перекос нагрузки до ×3) и при падении 1 узла вся его нагрузка валится на одного соседа вместо равномерного размазывания по всем.</td></tr>
+      <tr><td><code>2PC</code> vs <code>Saga</code></td><td>«Почему в микросервисах почти не используют двухфазный коммит (2PC / XA)?»</td><td>2PC — блокирующий протокол: при падении координатора после фазы Prepare участники держат блокировки строк БД бесконечно, что убивает доступность и пропускную способность. Подробнее → <a href="kb-saga-checkout-optimistic-concurrency.html"><code>saga-checkout-optimistic-concurrency.md</code></a>.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="kb-outbox-inbox-idempotency-brokers.html">K10: Kafka, RabbitMQ, Leased Outbox</a>
+                <a href="kb-saga-checkout-optimistic-concurrency.html">K1: Saga, 3-фазный Checkout и OCC</a>
+                <a href="kb-mongodb-nosql-sharding-replication.html">K12: MongoDB: Replica Set и Sharding</a>
+                <a href="kb-system-design-capacity-patterns-tradeoffs.html">K20: System Design: расчёты и паттерны</a>
+                <a href="distributed-systems-ddia.html">Распределённые системы (DDIA)</a>
+              </aside>
+            </article>
+
+            <div class="chapter-footer"></div>
+          </div>
+
+          <aside class="kb-rail" aria-label="Навигация по конспекту">
+            <div class="kb-rail-card">
+              <div class="kb-rail-title">
+                <span>На этой странице</span>
+                <span class="tabular" id="kbProgressPct">0%</span>
+              </div>
+              <div class="kb-progress-mini" aria-hidden="true">
+                <div class="kb-progress-mini-fill" id="kbProgressFill"></div>
+              </div>
+              <ul class="kb-toc-list">
+                <li><a href="#sec-1">1. CAP и PACELC без мифов</a></li>
+                <li><a href="#sec-2">2. Кворумы (W + R &gt; N), Raft и Split-Brain</a></li>
+                <li><a href="#sec-3">3. Почему Distributed Lock (Redlock) опасе…</a></li>
+                <li><a href="#sec-4">4. Время (Clock Skew), Consistent Hashing…</a></li>
+                <li><a href="#sec-5">5. Как это выглядит в БД (пример строк)</a></li>
+                <li><a href="#sec-6">6. Код в проекте ProductsFlow</a></li>
+                <li><a href="#sec-7">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                <li><a href="#sec-8">8. Куда может повести разговор интервьюер</a></li>
+              </ul>
+            </div>
+
+            <div class="kb-rail-card">
+              <div class="kb-rail-title"><span>Связанные главы</span></div>
+              <ul class="kb-rail-links">
+                <li><a href="kb-outbox-inbox-idempotency-brokers.html">K10: Kafka, RabbitMQ, Leased Outbox</a></li>
+                <li><a href="kb-saga-checkout-optimistic-concurrency.html">K1: Saga, 3-фазный Checkout и OCC</a></li>
+                <li><a href="kb-mongodb-nosql-sharding-replication.html">K12: MongoDB: Replica Set и Sharding</a></li>
+                <li><a href="kb-system-design-capacity-patterns-tradeoffs.html">K20: System Design: расчёты и паттерны</a></li>
+                <li><a href="distributed-systems-ddia.html">Распределённые системы (DDIA)</a></li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script src="assets/knowledge-base.js"></script>
+</body>
+</html>

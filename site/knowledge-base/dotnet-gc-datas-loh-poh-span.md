@@ -103,6 +103,36 @@ finally
 | `imp-302` | ООО «КамАЗ-Дилер» | `43 100` | `186 200` | `1 820` | `0` | `ReadOnlySpan+Pool` | `Completed` |
 | `imp-303` | АО «СпецТехника» | `18 450` | `74 500` | `640` | `0` | `ReadOnlySpan+Pool` | `Completed` |
 
-## Краткий пересказ-ответ для интервью
+## 5. Код в проекте ProductsFlow
 
-> «Классический **Server GC** создаёт кучу и поток GC на каждое логическое ядро — на многоядерных нодах Kubernetes с жёстким лимитом RAM это раздувало Working Set и приводило к `OOMKilled (Exit 137)`. В .NET 8–10 механизм **DATAS** динамически подстраивает число куч и размеры поколений под реальный объём живых данных, экономя 20–40% памяти ценой небольшого роста числа коротких сборок. Для снижения давления на GC важно помнить три зоны: **LOH** (объекты ≥ 85 КБ, собирается в Gen2 и не уплотняется по умолчанию → переиспользуем буферы через `ArrayPool<T>.Shared` с `Return` в `finally`), **POH** (отдельная куча для pinned-буферов сокетов/I/O) и `ref struct` **`Span<T>`** на стеке для парсинга без аллокаций (а через `await` передаём **`Memory<T>`**). На уровне C#/.NET фундамент дополняют `SafeHandle` вместо финализаторов, `Channel<T>` с backpressure и `IHttpClientFactory` против Socket Exhaustion».
+- [`backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/BffSessionCipher.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/BffSessionCipher.cs) — работа со срезами `Span<byte>` / `ReadOnlySpan<byte>` при шифровании и расшифровке сессий без лишних копий массивов.
+- [`backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Pagination/CatalogCursorCodec.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Pagination/CatalogCursorCodec.cs) — компактное кодирование/декодирование курсоров без раздувания строк на горячем пути каталога.
+- [`backend/services/Order/src/Core/ProductsFlow.Order.Domain/ValueObjects/Money.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Domain/ValueObjects/Money.cs) — неизменяемый Value Object на стеке без аллокаций в куче.
+- [`backend/services/Catalog/Dockerfile`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/Dockerfile) — контейнерная сборка .NET-сервиса для работы под лимитами cgroups v2 в Kubernetes.
+
+## 6. Развёрнутый рассказ для интервью (~5 минут)
+
+> **1. Server GC, Kubernetes и DATAS (~1 мин).**
+> «Классический **Server GC** в .NET создаёт отдельную кучу и поток сборщика на каждое логическое ядро. На сервере без контейнеров это отлично масштабирует пропускную способность, но на 32-ядерной ноде Kubernetes, где нашему поду выдали 512–1024 МБ RAM, статический Server GC раздувал Working Set и регулярно упирался в `OOMKilled (Exit 137)`. В .NET 8–10 появился и стал стандартом **DATAS (Dynamic Adaptation To Application Sizes)**: рантайм динамически подстраивает число куч и пороги поколений под реальный объём живых данных, срезая потребление памяти на 20–40% ценой небольшого роста частых и коротких сборок Gen0».
+>
+> **2. LOH, POH и борьба с фрагментацией (~1 мин).**
+> «Под высокой нагрузкой нужно помнить про две специальные кучи. В **LOH (Large Object Heap)** попадают объекты от **85 000 байт** (крупные массивы `byte[]`, огромные JSON-строки, буферы файлов). LOH собирается только вместе с дорогим `Gen2` и по умолчанию не компактифицируется, что ведёт к фрагментации и росту RSS. Вторая зона — **POH (Pinned Object Heap)**, созданная специально для закреплённых буферов сокетов и нативного I/O, чтобы пиннинг не мешал GC уплотнять обычные поколения. Вместо выделения новых больших массивов на каждый запрос мы арендуем буферы через **`ArrayPool<byte>.Shared`** и гарантированно возвращаем их в `finally` (с `clearArray: true` для токенов и секретов)».
+>
+> **3. `Span<T>`, `Memory<T>` и `stackalloc` (~1 мин).**
+> «Для парсинга больших прайс-листов, заголовков, курсоров или криптографии (как в `BffSessionCipher.cs`) настоящим прорывом стало семейство `Span<T>` / `ReadOnlySpan<T>`. Это `ref struct`, живущий строго на стеке и позволяющий делать `.Slice()` поверх массива, строки или `stackalloc`-буфера вообще без аллокаций в куче. У него есть жёсткое ограничение: `ref struct` нельзя положить в поле обычного класса и нельзя пронести через `await` (потому что машина состояний `async` переезжает в кучу). Если буфер нужен через границу `await` — используем **`Memory<T>`** и уже внутри синхронной фазы берём `.Span`».
+>
+> **4. Безопасный паттерн `stackalloc` + `ArrayPool` и эффект в цифрах (~1 мин).**
+> «На практике для мелких буферов до ~1 КБ мы используем `stackalloc`, а для всего крупнее — `ArrayPool<T>.Shared.Rent(size)`, защищаясь от `StackOverflowException` и не забывая про два риска пула: забытый `Return()` (утечка) и Use-After-Free (запись после возврата). В нашем кейсе импорта прайса поставщика на 185 тысяч строк перевод парсера со `string.Split` на `ReadOnlySpan<char>` + `ArrayPool` сократил время разбора с ~12 секунд и 14 сборок Gen2 до ~1.8 секунды и **0 сборок Gen2**».
+>
+> **5. Фундамент ресурсов и примитивов (~1 мин).**
+> «Помимо GC, на интервью всегда держу рядом три базовые опоры рантайма: для неуправляемых дескрипторов — `IDisposable` и `SafeHandle` вместо ручных финализаторов (которые продлевают жизнь объектам до Gen1/Gen2); для асинхронных очередей с backpressure — `BoundedChannel<T>`; и для исходящего HTTP — `IHttpClientFactory` / `SocketsHttpHandler` с ротацией пула, чтобы не ловить `TIME_WAIT` Socket Exhaustion и устаревший DNS».
+
+## 7. Куда может повести разговор интервьюер
+
+| Если ты упомянул... | Что может спросить интервьюер | Вектор сильного ответа |
+| --- | --- | --- |
+| `DATAS` | «Когда DATAS может ухудшить ситуацию и его стоит выключить?» | На сервисах с экстремальными требованиями к максимальному throughput и запасом RAM (где не нужны частые мелкие сборки при пиках), но для большинства K8s-микросервисов DATAS выигрывает. |
+| `Span<T>` и `async` | «Почему в C# 13 стало можно использовать `ref struct` в `async`-методе?» | Можно только если переменная `Span<T>` *не пересекает* границу `await` (используется до `await` или после него, но не живёт между ними в полях State Machine). |
+| `LOH` компактификация | «Можно ли принудительно уплотнить LOH и стоит ли делать это по таймеру?» | Через `GCSettings.LargeObjectHeapCompactionMode = CompactOnce` + `GC.Collect()`, но в проде это вызывает огромную паузу STW — правильно изначально не мусорить в LOH (использовать `ArrayPool` и стриминг). |
+| `ArrayPool<T>.Shared` | «Что вернёт `ArrayPool<byte>.Shared.Rent(100)`?» | Массив длиной **не меньше** 100 (обычно степень двойки, например 128 байт) с мусором от предыдущего владельца — всегда работаем через `.AsSpan(0, 100)`! |
+| `GC.SuppressFinalize` | «Зачем вызывать `GC.SuppressFinalize(this)` в `Dispose()`?» | Чтобы убрать объект из Finalization Queue: иначе даже уже закрытый ресурс переживёт сборку Gen0 и попадёт в очередь финализации (`f-reachable`), зря нагружая GC. |

@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Staff / Tech Lead раунд: Behavioral (STAR), RFC/ADR, Postmortem и культура команды — База знаний — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/knowledge-base.css" />
+</head>
+<body data-page="kb-sd-staff-behavioral">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">K34 · База знаний</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav" aria-label="Разделы сайта"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <div class="kb-article-shell" id="kbShell">
+          <div class="kb-main-col">
+            <article class="kb-reader" id="kbReader" data-kb-font="md">
+              <header class="hero">
+                <div class="kb-meta-strip">
+                  <span class="pill pill-purple">База знаний · K34</span>
+                  <span class="kb-meta-chip">System Design</span>
+                  <span class="kb-meta-chip">~10 мин чтения</span>
+                  <span class="kb-meta-chip">Staff / Tech Lead</span>
+                </div>
+                <h1>Staff / Tech Lead раунд: Behavioral (STAR), RFC/ADR, Postmortem и культура команды</h1>
+                <p class="hero-lead">Конспект уровня <strong>Senior → Staff / Tech Lead</strong> по нетехническому и архитектурно-лидерскому раунду (Hiring Manager / Bar Raiser): как упаковывать реальные кейсы по методике <strong>STAR</strong>, как писать сильные <strong>RFC и ADR</strong>, как проводить <strong>Blameless Postmortem</strong>, договариваться с бизнесом про техдолг, ревьюить код и какие вопросы задавать интервьюеру.</p>
+              </header>
+
+              <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Шрифт</span>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="sm" title="Компактный шрифт">A−</button>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-font-set="md" title="Стандартный шрифт">A</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="lg" title="Крупный шрифт">A+</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Ширина</span>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-width-set="reading">Комфортная</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-width-set="wide">Широкая</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <a class="kb-ctrl-btn" href="knowledge-base.html" style="text-decoration:none;">← Все конспекты</a>
+                  <a class="kb-ctrl-btn" href="knowledge-base/system-design-behavioral-staff-rfc-postmortem.md" target="_blank" rel="noopener" style="text-decoration:none;">Исходный .md ↗</a>
+                  <button type="button" class="kb-ctrl-btn" onclick="window.print()">Печать / PDF</button>
+                </div>
+              </div>
+
+              <details class="kb-mobile-toc">
+                <summary>Содержание конспекта</summary>
+                <ul class="kb-toc-list">
+                  <li><a href="#sec-1">1. Методика STAR для Behavioral-вопросов</a></li>
+                  <li><a href="#sec-2">2. RFC и ADR (Architecture Decision Records)</a></li>
+                  <li><a href="#sec-3">3. Blameless Postmortem (Разбор инцидентов…</a></li>
+                  <li><a href="#sec-4">4. Code Review культура и сильные вопросы…</a></li>
+                  <li><a href="#sec-5">5. Как это выглядит в БД (пример строк)</a></li>
+                  <li><a href="#sec-6">6. Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-7">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                  <li><a href="#sec-8">8. Куда может повести разговор интервьюер</a></li>
+                </ul>
+              </details>
+
+              <h2 id="sec-1"><span>1. Методика STAR для Behavioral-вопросов</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Любой вопрос «Расскажите о сложном инциденте / конфликте / ошибке / архитектурном решении» разбирайте за <strong>2–3 минуты</strong> строго по формуле:</p>
+
+<ul>
+  <li><strong>S (Situation, 15%):</strong> масштаб, бизнес-контекст и ограничение (лизинговая ERP / highload e-commerce, 40+ позиций в договоре, жёсткий дедлайн).</li>
+  <li><strong>T (Task, 15%):</strong> какая именно стояла проблема и какой метрикой измерялся успех (снизить p99, убрать дубли сделок, довести сходимость с VB6 до 0.00 ₽).</li>
+  <li><strong>A (Action, 50%):</strong> <strong>что сделал лично ты</strong> («я предложил», «я спроектировал», «я договорился с бизнесом», а не только «мы сделали»), какие альтернативы взвесил и почему отклонил.</li>
+  <li><strong>R (Result, 20%):</strong> <strong>измеримый итог в цифрах</strong> + чему это научило команду (новый стандарт, тест, алерт, документ ADR).</li>
+</ul>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Типовой вопрос Hiring Manager</th><th>Что проверяют на самом деле</th><th>Опорная история из нашего опыта</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>«Расскажите про ваш самый болезненный баг/инцидент в проде»</td><td>Умение брать ответственность без поиска виноватых и чинить <em>систему</em>, а не только симптом.</td><td>Гонка/дубли или деградация пула соединений при сетевом I/O внутри транзакции → 3-фазный checkout + Outbox + нагрузочный k6-гейт в CI.</td></tr>
+      <tr><td>«Как вы разрешали конфликт с коллегой или PM?»</td><td>Способность переводить споры из вкусовщины в данные, риски и компромиссы.</td><td>Спор «Debezium CDC vs Leased Outbox» или «переписать весь VB6 сразу vs Strangler Fig + Shadow-сверка» → таблица рисков, TCO эксплуатации и поэтапный релиз.</td></tr>
+      <tr><td>«Как вы обосновывали бизнесу время на техдолг?»</td><td>Говорите ли вы на языке бизнеса (деньги, риски, скорость фич), а не «код некрасивый».</td><td>Перевод N+1 / отсутствия observability / ручных релизов в конкретный риск: часы простоя, потерянные сделки, задержка time-to-market на каждую новую фичу.</td></tr>
+      <tr><td>«Как вы принимаете решение при неполных требованиях?»</td><td>Автономность и умение управлять неопределённостью.</td><td>Фиксируем допущения в коротком 1-страничном RFC, согласуем обратимые (two-way door) и необратимые (one-way door) решения, выкатываем за feature-флагом.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-2"><span>2. RFC и ADR (Architecture Decision Records)</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><strong>RFC (Request for Comments):</strong> документ <em>до</em> реализации для сбора критики команды и смежных отделов. Содержит: Контекст и цель → Не-цели (Non-Goals) → Рассмотренные варианты (минимум 2–3 с плюсами/минусами) → План миграции и отката → Метрики успеха и риски.</li>
+  <li><strong>ADR (Architecture Decision Record):</strong> короткая (1 страница) неизменяемая запись в Git (<code>docs/adr/0012-leased-outbox.md</code>), фиксирующая <strong>почему</strong> мы приняли именно это решение (Контекст → Решение → Последствия). Новичок через год прочитает ADR и не сломает работающий инвариант со словами «а зачем тут эта таблица?».</li>
+  <li><strong>Принцип One-Way vs Two-Way Doors (Джефф Безос):</strong><ul><li><em>Обратимое решение (Two-Way Door)</em> — имя внутреннего класса, библиотека маппинга → принимаем быстро, не раздуваем бюрократию.</li><li><em>Необратимое решение (One-Way Door)</em> — выбор БД, ключ шардирования, публичный контракт API/событий → обязательно RFC, нагрузочный прототип и ревью старших инженеров.</li></ul></li>
+</ul>
+
+<h2 id="sec-3"><span>3. Blameless Postmortem (Разбор инцидентов без поиска виноватых)</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><strong>Философия:</strong> если один разработчик одной командой смог уронить продакшен — виноват не разработчик, а <strong>система</strong> (нет проверки в CI, нет лимита, нет канареечной выкатки, нет алерта). Поиск виноватых учит людей скрывать ошибки, а не предотвращать их.</li>
+  <li><strong>Структура сильного Postmortem:</strong></li>
+</ul>
+
+<ol>
+  <li><strong>Impact:</strong> сколько минут длилось, какой процент запросов/пользователей пострадал, нарушен ли SLO/Error Budget.</li>
+  <li><strong>Timeline (UTC):</strong> обнаружение → диагностика → митигация (откат/флаг) → полное восстановление.</li>
+  <li><strong>Root Cause (5 Whys):</strong> техническая первопричина, а не поверхностный триггер.</li>
+  <li><strong>Action Items (с владельцем и сроком!):</strong> конкретные задачи в бэклог — тест, архитектурный гейт (<code>OrderArchitectureTests</code>), лимит, дашборд или алерт, чтобы класс инцидента не повторился.</li>
+</ol>
+
+<h2 id="sec-4"><span>4. Code Review культура и сильные вопросы интервьюеру</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><strong>Как Senior проводит Code Review:</strong><ul><li>Автоматика (линтеры, форматирование, архитектурные тесты <code>NetArchTest</code>) проверяет стиль и зависимости; человек проверяет <strong>корректность, конкурентность, границы транзакций, безопасность, миграции и читаемость</strong>.</li><li>Разделяйте комментарии по префиксам: <code>[blocker]</code> (баг/уязвимость/потеря данных) vs <code>[nit]</code> (мелочь, не блокирует мерж). Критикуем <em>код</em>, а не автора, и предлагаем конкретную альтернативу.</li></ul></li>
+  <li><strong>5 сильных вопросов, которые стоит задать в конце интервью:</strong></li>
+</ul>
+
+<ol>
+  <li><em>«Какой самый болезненный технический вызов или узкое место стоит перед командой в ближайшие 6 месяцев?»</em></li>
+  <li><em>«Как у вас устроен путь изменения от PR до продакшена — сколько времени занимает выкатка и как организованы тесты/миграции БД?»</em></li>
+  <li><em>«Как вы измеряете здоровье сервисов в проде (SLO, Error Budget, on-call дежурства) и как проходят постмортемы?»</em></li>
+  <li><em>«Какой баланс сейчас между продуктовыми фичами и инженерными задачами/техдолгом?»</em></li>
+  <li><em>«По каким критериям через 3 и 6 месяцев вы поймёте, что наём на эту позицию прошёл отлично?»</em></li>
+</ol>
+
+<h2 id="sec-5"><span>5. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Таблица <code>architecture_decisions</code> (PostgreSQL — пример реестра ADR и Action Items постмортемов, привязанных к сервисам и SLO):</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>adr_id</th><th>service_name</th><th>title</th><th>status</th><th>door_type</th><th>owner_team</th><th>decided_at</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>ADR-014</code></td><td><code>order-api</code></td><td><code>3-Phase Checkout + Leased Outbox</code></td><td><code>Accepted</code></td><td><code>OneWay</code></td><td><code>Core Checkout</code></td><td><code>2026-02-12</code></td></tr>
+      <tr><td><code>ADR-019</code></td><td><code>catalog-api</code></td><td><code>Batch Quotes gRPC instead of N+1</code></td><td><code>Accepted</code></td><td><code>TwoWay</code></td><td><code>Catalog</code></td><td><code>2026-03-04</code></td></tr>
+      <tr><td><code>ADR-023</code></td><td><code>storefront-bff</code></td><td><code>Redis Fail-Open + Local Fallback</code></td><td><code>Accepted</code></td><td><code>TwoWay</code></td><td><code>Edge / BFF</code></td><td><code>2026-03-21</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-6"><span>6. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/tests/ProductsFlow.Order.Infrastructure.Tests/OrderArchitectureTests.cs" target="_blank" rel="noopener"><code>backend/services/Order/tests/ProductsFlow.Order.Infrastructure.Tests/OrderArchitectureTests.cs</code></a> — автоматизация архитектурных правил (ADR в коде): тесты не дают нарушить границы слоёв на Code Review.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderDependencyInjectionIntegrationTests.cs" target="_blank" rel="noopener"><code>backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderDependencyInjectionIntegrationTests.cs</code></a> — автоматическая проверка графа DI, закрывающая целый класс релизных инцидентов до прода.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/observability/grafana/productsflow-highload-slo-dashboard.json" target="_blank" rel="noopener"><code>backend/observability/grafana/productsflow-highload-slo-dashboard.json</code></a> — SLO и Error Budget дашборд, на основе которого принимаются решения о приоритете техдолга.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/loadtests/k6/catalog.js" target="_blank" rel="noopener"><code>backend/loadtests/k6/catalog.js</code></a> — воспроизводимый нагрузочный тест для доказательной защиты архитектурных RFC цифрами.</li>
+</ul>
+
+<h2 id="sec-7"><span>7. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="kb-summary-box">
+  <p><strong>1. Как я принимаю сложные архитектурные решения (~1 мин).</strong> «В работе над критичными подсистемами я разделяю решения на обратимые (two-way doors) и необратимые (one-way doors). Для первых не раздуваю бюрократию — быстро пробуем и измеряем. Для вторых — выбор хранилища, схемы Outbox/Saga, публичного контракта или стратегии миграции — пишу короткий RFC на 1–2 страницы: цель, явные non-goals, 2–3 альтернативы с ценой эксплуатации и план безопасного отката. После согласования фиксируем итог в ADR прямо в репозитории, а где возможно — закрепляем инвариант автоматическими архитектурными тестами, как <code>OrderArchitectureTests.cs</code> в ProductsFlow».</p>
+  <p><strong>2. Как я договариваюсь с бизнесом о техдолге (~1 мин).</strong> «Я никогда не прошу у продакта «спринт на рефакторинг ради красивого кода». Вместо этого перевожу инженерные риски на язык бизнеса и SLO: показываю на графиках Grafana (вроде <code>productsflow-highload-slo-dashboard.json</code>) и нагрузочных прогонах k6, что текущее узкое место сожжёт Error Budget при росте трафика в 2 раза или замедляет вывод каждой следующей фичи на 3 дня. Когда бизнес видит конкретный риск в деньгах, простоях или time-to-market, мы спокойно закладываем 15–20% ёмкости или встраиваем улучшение в ближайшую фичу».</p>
+  <p><strong>3. Подход к инцидентам и Blameless Postmortem (~1 мин).</strong> «При инциденте в продакшене приоритет №1 — не поиск корня любой ценой, а <strong>митигация</strong>: откатить релиз, выключить feature-флаг или ограничить трафик, чтобы вернуть сервис пользователям. И только потом проводим Blameless Postmortem: восстанавливаем таймлайн, докапываемся до системной причины через 5 Whys и главное — заводим конкретные Action Items с владельцами. Если проблема случилась из-за сломанного DI или деградации SQL, итогом становится интеграционный тест (<code>OrderDependencyInjectionIntegrationTests.cs</code>) или алерт, а не «попросить всех быть внимательнее»».</p>
+  <p><strong>4. Code Review и развитие команды (~1 мин).</strong> «В Code Review я стараюсь максимально переложить рутину на CI — форматирование, анализаторы, юнит-, интеграционные и архитектурные тесты. Тогда время ревьюера уходит на действительно важные вещи: конкурентность, границы транзакций, идемпотентность, безопасность и понятность контракта. В комментариях всегда разделяю реальные блокеры и необязательные <code>[nit]</code>-предложения, объясняя <em>почему</em> вариант опасен и предлагая решение — это держит высокую скорость поставки и здоровую атмосферу в команде».</p>
+  <p><strong>5. Упаковка собственного опыта по STAR (~1 мин).</strong> «На поведенческих вопросах я опираюсь на конкретные измеримые кейсы по STAR: миграция расчётов из VB6 по Strangler Fig с shadow-сверкой до копейки, переход на 3-фазный checkout с Leased Outbox против дублей и гонок, или устранение N+1 в каталоге. В каждом таком кейсе важно честно показать не только успех, но и какие компромиссы мы сознательно приняли».</p>
+</div>
+
+<h2 id="sec-8"><span>8. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>RFC / ADR</code></td><td>«Что ты делаешь, если команда категорически не согласна с твоим RFC?»</td><td>Перевожу дискуссию из мнений в измеримые критерии (риски, TCO, быстрый PoC/бенчмарк на 1 день); если консенсус не сложился — применяем <em>Disagree and Commit</em> и фиксируем критерии пересмотра решения.</td></tr>
+      <tr><td><code>Blameless Postmortem</code></td><td>«Не приводит ли Blameless-культура к безответственности?»</td><td>Наоборот: Blameless ≠ отсутствие ответственности (accountability). Мы не наказываем за честную ошибку, но строго спрашиваем за выполнение Action Items и соблюдение инженерных стандартов.</td></tr>
+      <tr><td><code>SLO / Error Budget</code></td><td>«Что делает команда, если Error Budget за месяц полностью исчерпан?»</td><td>Временно замораживаются рискованные продуктовые релизы, и фокус переключается на задачи надёжности (стабилизация, алерты, тесты, оптимизация узких мест), пока SLO не вернётся в норму.</td></tr>
+      <tr><td><code>Техдолг</code></td><td>«Как ты отличаешь &quot;хороший&quot; техдолг от &quot;плохого&quot;?»</td><td>Осознанный техдолг (быстрый MVP за feature-флагом с понятным планом доработки после проверки гипотезы) помогает бизнесу; неосознанный (отсутствие тестов, связность без границ, утечки) тормозит всю команду.</td></tr>
+      <tr><td><code>Менторство</code></td><td>«Как ты помогаешь джуниору или мидлу расти в команде?»</td><td>Парное проектирование перед кодом (чтобы не переписывать огромный PR), конструктивные ревью с объяснением «почему», делегирование небольших автономных задач с понятным DoD и разбором постмортемов.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="kb-leasing-pitch-and-hooks.html">K4: Питч лизинга и 15 крючков</a>
+                <a href="kb-mock-interview-and-system-design-script.html">K14: Сценарии: 14 Q&amp;A + System Design</a>
+                <a href="kb-patterns-solid-testing-git-basics.html">K18: SOLID, паттерны и тестирование</a>
+                <a href="kb-system-design-capacity-patterns-tradeoffs.html">K20: System Design: каркас и расчёты</a>
+                <a href="interview-cheatsheet.html">Шпаргалка «30 минут до звонка»</a>
+              </aside>
+            </article>
+
+            <div class="chapter-footer"></div>
+          </div>
+
+          <aside class="kb-rail" aria-label="Навигация по конспекту">
+            <div class="kb-rail-card">
+              <div class="kb-rail-title">
+                <span>На этой странице</span>
+                <span class="tabular" id="kbProgressPct">0%</span>
+              </div>
+              <div class="kb-progress-mini" aria-hidden="true">
+                <div class="kb-progress-mini-fill" id="kbProgressFill"></div>
+              </div>
+              <ul class="kb-toc-list">
+                <li><a href="#sec-1">1. Методика STAR для Behavioral-вопросов</a></li>
+                <li><a href="#sec-2">2. RFC и ADR (Architecture Decision Records)</a></li>
+                <li><a href="#sec-3">3. Blameless Postmortem (Разбор инцидентов…</a></li>
+                <li><a href="#sec-4">4. Code Review культура и сильные вопросы…</a></li>
+                <li><a href="#sec-5">5. Как это выглядит в БД (пример строк)</a></li>
+                <li><a href="#sec-6">6. Код в проекте ProductsFlow</a></li>
+                <li><a href="#sec-7">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                <li><a href="#sec-8">8. Куда может повести разговор интервьюер</a></li>
+              </ul>
+            </div>
+
+            <div class="kb-rail-card">
+              <div class="kb-rail-title"><span>Связанные главы</span></div>
+              <ul class="kb-rail-links">
+                <li><a href="kb-leasing-pitch-and-hooks.html">K4: Питч лизинга и 15 крючков</a></li>
+                <li><a href="kb-mock-interview-and-system-design-script.html">K14: Сценарии: 14 Q&amp;A + System Design</a></li>
+                <li><a href="kb-patterns-solid-testing-git-basics.html">K18: SOLID, паттерны и тестирование</a></li>
+                <li><a href="kb-system-design-capacity-patterns-tradeoffs.html">K20: System Design: каркас и расчёты</a></li>
+                <li><a href="interview-cheatsheet.html">Шпаргалка «30 минут до звонка»</a></li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script src="assets/knowledge-base.js"></script>
+</body>
+</html>

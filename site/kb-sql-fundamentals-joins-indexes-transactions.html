@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>SQL фундамент: JOIN, оконные функции, B-Tree индексы, Keyset и уровни изоляции — База знаний — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/knowledge-base.css" />
+</head>
+<body data-page="kb-sql-fundamentals">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">K17 · База знаний</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav" aria-label="Разделы сайта"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <div class="kb-article-shell" id="kbShell">
+          <div class="kb-main-col">
+            <article class="kb-reader" id="kbReader" data-kb-font="md">
+              <header class="hero">
+                <div class="kb-meta-strip">
+                  <span class="pill pill-cyan">База знаний · K17</span>
+                  <span class="kb-meta-chip">Middle</span>
+                  <span class="kb-meta-chip">~10 мин чтения</span>
+                  <span class="kb-meta-chip">SQL Фундамент</span>
+                </div>
+                <h1>SQL фундамент: <code>JOIN</code>, оконные функции, B-Tree индексы, Keyset и уровни изоляции</h1>
+                <p class="hero-lead">Конспект уровня <strong>Middle</strong> по SQL и реляционным СУБД (PostgreSQL / MS SQL): типы соединений и группировок, оконные функции (<code>ROW_NUMBER</code>, <code>RANK</code>, <code>SUM OVER</code>), устройство B-Tree индексов (правило левого префикса, покрывающие и частичные индексы), курсорная (Keyset) пагинация против <code>OFFSET</code>, ACID и уровни изоляции транзакций.</p>
+              </header>
+
+              <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Шрифт</span>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="sm" title="Компактный шрифт">A−</button>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-font-set="md" title="Стандартный шрифт">A</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="lg" title="Крупный шрифт">A+</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Ширина</span>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-width-set="reading">Комфортная</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-width-set="wide">Широкая</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <a class="kb-ctrl-btn" href="knowledge-base.html" style="text-decoration:none;">← Все конспекты</a>
+                  <a class="kb-ctrl-btn" href="knowledge-base/sql-fundamentals-joins-indexes-transactions.md" target="_blank" rel="noopener" style="text-decoration:none;">Исходный .md ↗</a>
+                  <button type="button" class="kb-ctrl-btn" onclick="window.print()">Печать / PDF</button>
+                </div>
+              </div>
+
+              <details class="kb-mobile-toc">
+                <summary>Содержание конспекта</summary>
+                <ul class="kb-toc-list">
+                  <li><a href="#sec-1">1. Порядок логического выполнения SQL и ти…</a></li>
+                  <li><a href="#sec-2">2. Оконные функции (Window Functions)</a></li>
+                  <li><a href="#sec-3">3. Индексы B-Tree: правило левого префикса…</a></li>
+                  <li><a href="#sec-4">4. Keyset (Cursor) Pagination vs OFFSET</a></li>
+                  <li><a href="#sec-5">5. ACID и уровни изоляции транзакций</a></li>
+                  <li><a href="#sec-6">6. Как это выглядит в БД (пример строк)</a></li>
+                  <li><a href="#sec-7">7. Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-8">8. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                  <li><a href="#sec-9">9. Куда может повести разговор интервьюер</a></li>
+                </ul>
+              </details>
+
+              <h2 id="sec-1"><span>1. Порядок логического выполнения SQL и типы <code>JOIN</code></span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Порядок, в котором СУБД логически вычисляет запрос (объясняет, почему алиас из <code>SELECT</code> нельзя использовать в <code>WHERE</code>, но можно в <code>ORDER BY</code>):</p>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>схема / текст</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>FROM / JOIN → WHERE → GROUP BY → HAVING → SELECT (и оконные функции) → DISTINCT → ORDER BY → LIMIT/OFFSET</code></pre>
+</div>
+
+<ul>
+  <li><strong><code>INNER JOIN</code>:</strong> только совпавшие строки с обеих сторон.</li>
+  <li><strong><code>LEFT JOIN</code>:</strong> все строки левой таблицы + совпавшие справа (иначе <code>NULL</code>). <em>Частая ошибка:</em> фильтр по правой таблице в <code>WHERE r.status = &#x27;Active&#x27;</code> превращает <code>LEFT JOIN</code> обратно в <code>INNER JOIN</code> — условие нужно переносить в <code>ON</code>.</li>
+  <li><strong><code>WHERE</code> vs <code>HAVING</code>:</strong> <code>WHERE</code> фильтрует сырые строки <em>до</em> группировки, <code>HAVING</code> фильтрует уже <em>агрегированные группы</em> (<code>HAVING COUNT(*) &gt; 5</code>).</li>
+</ul>
+
+<h2 id="sec-2"><span>2. Оконные функции (Window Functions)</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>В отличие от <code>GROUP BY</code>, оконные функции <strong>не схлопывают строки</strong>, а вычисляют агрегат или ранг поверх «окна» (<code>PARTITION BY ... ORDER BY ...</code>).</p>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>sql</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>-- Последний актуальный расчёт по каждой сделке без коррелированного подзапроса
+WITH ranked AS (
+    SELECT
+        deal_id,
+        deal_no,
+        total_amount,
+        created_at,
+        ROW_NUMBER() OVER (PARTITION BY deal_id ORDER BY created_at DESC) AS rn
+    FROM deal_quotes
+)
+SELECT deal_id, deal_no, total_amount, created_at
+FROM ranked
+WHERE rn = 1;</code></pre>
+</div>
+
+<ul>
+  <li><strong><code>ROW_NUMBER()</code>:</strong> строгая нумерация <code>1, 2, 3, 4</code> (даже при равных значениях).</li>
+  <li><strong><code>RANK()</code>:</strong> при равенстве пропускает номера <code>1, 2, 2, 4</code>.</li>
+  <li><strong><code>DENSE_RANK()</code>:</strong> при равенстве без пропусков <code>1, 2, 2, 3</code>.</li>
+  <li><strong><code>LAG()</code> / <code>LEAD()</code>:</strong> доступ к предыдущей / следующей строке окна (например, дельта изменения цены).</li>
+</ul>
+
+<h2 id="sec-3"><span>3. Индексы B-Tree: правило левого префикса, покрывающие и частичные</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><strong>B-Tree</strong> хранит ключи в отсортированном сбалансированном дереве: поиск, диапазон (<code>BETWEEN</code>, <code>&gt;</code>, <code>&lt;</code>) и сортировка (<code>ORDER BY</code>) работают за <code>O(log N)</code>.</li>
+  <li><strong>Правило левого префикса (Leftmost Prefix):</strong> составной индекс <code>(branch_id, status, created_at)</code> ускорит запросы по <code>(branch_id)</code>, <code>(branch_id, status)</code> и <code>(branch_id, status, created_at)</code>, но <strong>не поможет</strong> при поиске только по <code>(status)</code> или <code>(created_at)</code>.</li>
+  <li><strong>Почему индекс не используется:</strong> обёртка колонки в функцию (<code>WHERE LOWER(email) = ...</code> без функционального индекса), ведущий <code>%</code> (<code>LIKE &#x27;%abc&#x27;</code>), низкая селективность (например, boolean-флаг, где 90% строк <code>true</code> — <code>Seq Scan</code> дешевле).</li>
+  <li><strong>Покрывающий индекс (<code>INCLUDE</code>):</strong> кладёт дополнительные колонки в листовые страницы B-Tree → <code>Index-Only Scan</code> (PostgreSQL) / устранение <code>Key Lookup</code> (MS SQL).</li>
+  <li><strong>Частичный индекс (<code>WHERE status = &#x27;Active&#x27;</code>):</strong> индексирует только горячее подмножество строк (например, активные брони VIN) — крошечный размер и высокая скорость записи.</li>
+</ul>
+
+<h2 id="sec-4"><span>4. Keyset (Cursor) Pagination vs <code>OFFSET</code></span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><strong><code>OFFSET 100000 LIMIT 20</code>:</strong> база вынуждена прочитать, отсортировать и <strong>выбросить</strong> 100 000 строк (<code>O(N)</code>). Кроме того, при вставке новых записей во время листания страницы «плывут» — пользователь видит дубли или пропуски.</li>
+  <li><strong>Keyset (курсорная) пагинация (<code>O(log N)</code> на любой странице):</strong> опирается на составной индекс <code>(created_at DESC, id DESC)</code> с тайбрейкером <code>id</code>:</li>
+</ul>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>sql</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>SELECT id, deal_no, status, created_at
+FROM deals
+WHERE (created_at, id) &lt; (@cursorCreatedAt, @cursorId)
+ORDER BY created_at DESC, id DESC
+LIMIT 20;</code></pre>
+</div>
+
+<p>Компромисс: стабильные 2–5 мс даже на миллионной строке и нет дублей, но нельзя прыгнуть напрямую на «страницу №42».</p>
+
+<h2 id="sec-5"><span>5. ACID и уровни изоляции транзакций</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Уровень изоляции</th><th>Dirty Read</th><th>Non-Repeatable Read</th><th>Phantom Read</th><th>Write Skew</th><th>Поведение в PostgreSQL</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>Read Uncommitted</code></td><td>Возможен (по стандарту)</td><td>Возможен</td><td>Возможен</td><td>Возможен</td><td>В PostgreSQL работает как <code>Read Committed</code> (грязного чтения нет).</td></tr>
+      <tr><td><strong><code>Read Committed</code></strong> <em>(дефолт PG/MSSQL)</em></td><td>Нет</td><td>Возможен</td><td>Возможен</td><td>Возможен</td><td>Снимок на каждый отдельный SQL-оператор (в MS SQL по умолчанию через S-блокировки, с RCSI — через версии).</td></tr>
+      <tr><td><strong><code>Repeatable Read</code></strong></td><td>Нет</td><td>Нет</td><td>В PG нет (Snapshot Isolation)</td><td><strong>Возможен!</strong></td><td>Снимок на всю транзакцию; при конфликте записи одной строки — ошибка <code>40001</code>.</td></tr>
+      <tr><td><strong><code>Serializable</code></strong></td><td>Нет</td><td>Нет</td><td>Нет</td><td><strong>Нет</strong></td><td>В PG — SSI (Serializable Snapshot Isolation); может откатывать транзакцию (<code>40001</code>), нужен retry в приложении.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<ul>
+  <li><strong>Аномалия Write Skew:</strong> две транзакции под <code>Repeatable Read</code> читают один снимок (например, «у дежурных сейчас 2 врача на смене»), и каждая снимает с дежурства <em>свою</em> строку. Конфликта по одной строке нет — обе коммитятся, но глобальный инвариант («минимум 1 дежурный») сломан. Лечится <code>Serializable</code>, <code>SELECT ... FOR UPDATE</code> или уникальным ограничением БД.</li>
+</ul>
+
+<h2 id="sec-6"><span>6. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Таблица <code>deals</code> (PostgreSQL — под индекс <code>CREATE INDEX ix_deals_cursor ON deals (created_at DESC, id DESC)</code> для Keyset-пагинации):</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>id</th><th>deal_no</th><th>branch_id</th><th>status</th><th>total_amount</th><th>created_at</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>7c1a…99</code></td><td>LS-2026-0415</td><td><code>MSK-01</code></td><td><code>Active</code></td><td><code>11 200 000</code></td><td><code>2026-12-02 10:30:00Z</code></td></tr>
+      <tr><td><code>7c1a…98</code></td><td>LS-2026-0414</td><td><code>MSK-01</code></td><td><code>Active</code></td><td><code>4 800 000</code></td><td><code>2026-12-02 10:30:00Z</code></td></tr>
+      <tr><td><code>7c1a…97</code></td><td>LS-2026-0413</td><td><code>SPB-02</code></td><td><code>Draft</code></td><td><code>6 200 000</code></td><td><code>2026-12-02 10:22:11Z</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>Обрати внимание на первые две строки с одинаковым <code>created_at</code>: без тайбрейкера <code>id</code> в курсоре <code>(created_at, id)</code> вторая строка могла бы потеряться на границе страницы.</p>
+
+<h2 id="sec-7"><span>7. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Pagination/Cursor.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Platform/Pagination/Cursor.cs</code></a> — реализация курсорной пагинации в платформенной библиотеке.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Pagination/CatalogCursorCodec.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Pagination/CatalogCursorCodec.cs</code></a> — кодирование и валидация курсора каталога.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Repositories/PostgresProductRepository.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Repositories/PostgresProductRepository.cs</code></a> — реальные запросы с фильтрацией и пагинацией в PostgreSQL.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Infrastructure/Repositories/PostgresInventoryRepository.cs" target="_blank" rel="noopener"><code>backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Infrastructure/Repositories/PostgresInventoryRepository.cs</code></a> — транзакционные операции и блокировки в PostgreSQL.</li>
+</ul>
+
+<h2 id="sec-8"><span>8. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="kb-summary-box">
+  <p><strong>1. Как читаем и проектируем SQL (~1 мин).</strong> «Когда на собеседовании или в проде заходит речь про SQL, я отталкиваюсь от логического порядка выполнения запроса: <code>FROM/JOIN → WHERE → GROUP BY → HAVING → SELECT/Window → ORDER BY → LIMIT</code>. Из этого сразу вытекают базовые правила: условие по правой таблице <code>LEFT JOIN</code> нельзя писать в <code>WHERE</code>, иначе джойн молча станет внутренним; а сложные задачи вроде «взять последний статус каждой сделки» мы решаем оконными функциями (<code>ROW_NUMBER() OVER (PARTITION BY deal_id ORDER BY created_at DESC)</code>) вместо медленных коррелированных подзапросов».</p>
+  <p><strong>2. Индексы B-Tree и <code>EXPLAIN ANALYZE</code> (~1.5 мин).</strong> «В основе реляционной производительности лежит B-Tree индекс и чтение реального плана выполнения (<code>EXPLAIN (ANALYZE, BUFFERS)</code> в PostgreSQL или Actual Execution Plan в MS SQL). Составной индекс работает строго по правилу левого префикса: для <code>(branch_id, status, created_at)</code> равенства ставим слева, а диапазон или сортировку — справа. Если обернуть колонку в функцию или поставить ведущий <code>%</code> в <code>LIKE</code>, индекс отвалится в <code>Seq Scan</code>. Чтобы избавиться от лишних чтений самой таблицы (<code>Heap Fetch</code> / <code>Key Lookup</code>), добавляем покрывающие колонки через <code>INCLUDE</code>, а для редких критичных состояний вроде активных броней делаем частичный индекс <code>WHERE status = &#x27;Active&#x27;</code> — он в разы меньше и дешевле при записи».</p>
+  <p><strong>3. Пагинация на больших таблицах (~1 мин).</strong> «На больших списках договоров или каталога классический <code>OFFSET</code> деградирует линейно: чтобы отдать 10 000-ю страницу, база читает и выбрасывает сотни тысяч строк, а при параллельных вставках записи начинают дублироваться или пропадать. Поэтому в ProductsFlow и на доске договоров мы используем <strong>Keyset (курсорную) пагинацию</strong> по составному индексу <code>(created_at DESC, id DESC)</code> с условием <code>(created_at, id) &lt; (@ts, @id)</code>. Вторая колонка <code>id</code> обязательна как уникальный тайбрейкер на случай совпадающих таймстампов. Время ответа держится на уровне 2–5 мс на любой глубине ценой невозможности прыгнуть на произвольный номер страницы».</p>
+  <p><strong>4. Транзакции и уровни изоляции (~1.5 мин).</strong> «На уровне транзакций важно понимать реальную разницу между <code>Read Committed</code>, <code>Repeatable Read</code> и <code>Serializable</code> в конкретной СУБД. В PostgreSQL на <code>Read Committed</code> (дефолт) каждый отдельный <code>SELECT</code> видит свежий снимок коммитов благодаря MVCC — читатели не блокируют писателей, но два <code>SELECT</code> внутри одной транзакции могут увидеть разные данные. <code>Repeatable Read</code> фиксирует снимок на всю транзакцию и спасает от неповторяемого чтения, но всё ещё подвержен аномалии <strong>Write Skew</strong>, когда две транзакции меняют разные строки, нарушая общий инвариант. Закрыть такие инварианты можно либо <code>Serializable</code> (с обязательным retry на код <code>40001</code>), либо условным <code>UPDATE ... WHERE version = @v</code>, либо частичным уникальным индексом, либо явным <code>SELECT ... FOR UPDATE</code> в едином порядке ID, чтобы исключить дедлоки».</p>
+</div>
+
+<h2 id="sec-9"><span>9. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-9" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>MVCC и <code>Read Committed</code></td><td>«Откуда в PostgreSQL берётся bloat и чем <code>VACUUM</code> отличается от <code>VACUUM FULL</code>?»</td><td><code>UPDATE</code>/<code>DELETE</code> оставляют dead tuples; <code>VACUUM</code> обновляет FSM/VM и делает Freeze без блокировки чтения/записи; <code>VACUUM FULL</code> берёт <code>AccessExclusiveLock</code> и запрещён под нагрузкой. Подробнее → <a href="kb-databases-postgresql-vacuum-sharding-mssql.html"><code>databases-postgresql-vacuum-sharding-mssql.md</code></a>.</td></tr>
+      <tr><td><code>SELECT ... FOR UPDATE</code></td><td>«Как избежать дедлоков при блокировке нескольких строк и как сделать очередь на таблице?»</td><td>Блокировать строки строго в детерминированном порядке <code>ORDER BY id</code>, а для воркеров очередей (Outbox) использовать <code>FOR UPDATE SKIP LOCKED</code>. Подробнее → <a href="kb-outbox-inbox-idempotency-brokers.html"><code>outbox-inbox-idempotency-brokers.md</code></a>.</td></tr>
+      <tr><td>Индексы <code>INCLUDE</code></td><td>«Когда добавление индекса делает системе хуже?»</td><td>Каждый лишний индекс ускоряет <code>SELECT</code>, но замедляет <code>INSERT</code>/<code>UPDATE</code>/<code>DELETE</code>, мешает HOT-обновлениям в PostgreSQL, увеличивает WAL и занимает память в <code>shared_buffers</code>.</td></tr>
+      <tr><td><code>Serializable</code> (<code>40001</code>)</td><td>«Чем <code>Read Committed</code> в MS SQL по умолчанию отличается от PostgreSQL?»</td><td>В MS SQL классический <code>Read Committed</code> берёт Shared-блокировки и блокирует читателей на время записи; чтобы получить версионное чтение как в PG, включают <strong>RCSI</strong>. Подробнее → <a href="kb-saga-checkout-optimistic-concurrency.html"><code>saga-checkout-optimistic-concurrency.md</code></a>.</td></tr>
+      <tr><td>Keyset-пагинация</td><td>«А как в ProductsFlow устроен курсор на уровне кода?»</td><td>См. <code>Cursor.cs</code> и <code>CatalogCursorCodec.cs</code>: курсор кодируется в непрозрачный Base64URL-токен с валидацией формата, чтобы клиент не зависел от структуры БД.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="kb-databases-postgresql-vacuum-sharding-mssql.html">K11: PG VACUUM/Партиции и MS SQL N+1</a>
+                <a href="kb-efcore-deep-dive-migrations-concurrency-dapper.html">K25: EF Core глубоко и Dapper</a>
+                <a href="kb-mongodb-nosql-sharding-replication.html">K12: MongoDB: BSON, WiredTiger, Sharding</a>
+                <a href="databases-sql.html">PostgreSQL: MVCC, SKIP LOCKED и Литтл</a>
+                <a href="tc-databases-sql.html">TC-3: БД, SQL, N+1 и Catalog Batch</a>
+              </aside>
+            </article>
+
+            <div class="chapter-footer"></div>
+          </div>
+
+          <aside class="kb-rail" aria-label="Навигация по конспекту">
+            <div class="kb-rail-card">
+              <div class="kb-rail-title">
+                <span>На этой странице</span>
+                <span class="tabular" id="kbProgressPct">0%</span>
+              </div>
+              <div class="kb-progress-mini" aria-hidden="true">
+                <div class="kb-progress-mini-fill" id="kbProgressFill"></div>
+              </div>
+              <ul class="kb-toc-list">
+                <li><a href="#sec-1">1. Порядок логического выполнения SQL и ти…</a></li>
+                <li><a href="#sec-2">2. Оконные функции (Window Functions)</a></li>
+                <li><a href="#sec-3">3. Индексы B-Tree: правило левого префикса…</a></li>
+                <li><a href="#sec-4">4. Keyset (Cursor) Pagination vs OFFSET</a></li>
+                <li><a href="#sec-5">5. ACID и уровни изоляции транзакций</a></li>
+                <li><a href="#sec-6">6. Как это выглядит в БД (пример строк)</a></li>
+                <li><a href="#sec-7">7. Код в проекте ProductsFlow</a></li>
+                <li><a href="#sec-8">8. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                <li><a href="#sec-9">9. Куда может повести разговор интервьюер</a></li>
+              </ul>
+            </div>
+
+            <div class="kb-rail-card">
+              <div class="kb-rail-title"><span>Связанные главы</span></div>
+              <ul class="kb-rail-links">
+                <li><a href="kb-databases-postgresql-vacuum-sharding-mssql.html">K11: PG VACUUM/Партиции и MS SQL N+1</a></li>
+                <li><a href="kb-efcore-deep-dive-migrations-concurrency-dapper.html">K25: EF Core глубоко и Dapper</a></li>
+                <li><a href="kb-mongodb-nosql-sharding-replication.html">K12: MongoDB: BSON, WiredTiger, Sharding</a></li>
+                <li><a href="databases-sql.html">PostgreSQL: MVCC, SKIP LOCKED и Литтл</a></li>
+                <li><a href="tc-databases-sql.html">TC-3: БД, SQL, N+1 и Catalog Batch</a></li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script src="assets/knowledge-base.js"></script>
+</body>
+</html>

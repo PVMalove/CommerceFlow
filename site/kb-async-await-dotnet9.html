@@ -39,9 +39,9 @@
               <header class="hero">
                 <div class="kb-meta-strip">
                   <span class="pill pill-green">База знаний · K2</span>
-                  <span class="kb-meta-chip">async-await-dotnet9.md</span>
-                  <span class="kb-meta-chip">~10 мин чтения</span>
-                  <span class="kb-meta-chip">Оригинальный текст без изменений</span>
+                  <span class="kb-meta-chip">Senior</span>
+                  <span class="kb-meta-chip">~12 мин чтения</span>
+                  <span class="kb-meta-chip">.NET &amp; Async</span>
                 </div>
                 <h1>Как работает <code>async</code>/<code>await</code> в .NET 9</h1>
                 <p class="hero-lead">
@@ -86,8 +86,10 @@
                   <li class="kb-toc-sub"><a href="#sec-6-savings">Где видна экономия</a></li>
                   <li><a href="#sec-7">7. Как ответить на собеседовании</a></li>
                   <li><a href="#sec-sources">Источники по реализации</a></li>
-                  <li><a href="#sec-db-sample">Как это выглядит в БД (пример строк)</a></li>
-                  <li><a href="#sec-summary">Краткий пересказ-ответ для интервью</a></li>
+                  <li><a href="#sec-db-sample">8. Как это выглядит в БД (пример строк)</a></li>
+                  <li><a href="#sec-code">9. Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-summary">10. Развёрнутый рассказ для интервью (~5 мин)</a></li>
+                  <li><a href="#sec-followups">11. Куда может повести разговор интервьюер</a></li>
                 </ul>
               </details>
 
@@ -946,11 +948,8 @@ int second = await sharedRead;</code></pre>
                 <a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html">Следующий конспект: Rate Limiter, Bulkhead, CB →</a>
               </aside>
 
-              <!-- ===== Дополнение к конспекту (исходный .md не изменён) ===== -->
-              <section class="kb-appendix" aria-label="Примеры данных и краткий пересказ">
-                <span class="kb-appendix-badge">Дополнение к странице · Исходный .md без изменений</span>
-
-                <h2 id="sec-db-sample"><span>Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-db-sample" aria-label="Ссылка на пример таблиц БД">#</a></h2>
+              <!-- ===== 8. Как это выглядит в БД ===== -->
+              <h2 id="sec-db-sample"><span>8. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-db-sample" aria-label="Ссылка на пример таблиц БД">#</a></h2>
 
                 <p>Таблица <code>users</code> (PostgreSQL — источник для примера <code>GetUserAsync(int id)</code> с кэшированием и <code>ValueTask&lt;User&gt;</code> из раздела 2.3):</p>
                 <div class="table-wrap">
@@ -1020,11 +1019,71 @@ int second = await sharedRead;</code></pre>
                   </table>
                 </div>
 
-                <h2 id="sec-summary"><span>Краткий пересказ-ответ для интервью</span><a class="kb-anchor" href="#sec-summary" aria-label="Ссылка на краткий пересказ">#</a></h2>
+                <h2 id="sec-code"><span>9. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-code" aria-label="Ссылка на код в проекте">#</a></h2>
+                <ul>
+                  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs</code></a> — асинхронная координация общих задач Single-Flight без блокировки потоков ThreadPool.</li>
+                  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs</code></a> — горячий кэш-путь, где понимание fast-path (<code>IsCompleted == true</code>) и минимизации аллокаций критично под высоким RPS.</li>
+                  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs</code></a> — асинхронное ограничение параллелизма на базе <code>ValueTask</code> / <code>ConcurrencyLimiter</code>.</li>
+                  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs</code></a> — перенос корреляционного контекста через <code>ExecutionContext</code> / <code>AsyncLocal</code> сквозь все <code>await</code>-точки запроса.</li>
+                </ul>
+
+                <h2 id="sec-summary"><span>10. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-summary" aria-label="Ссылка на рассказ для интервью">#</a></h2>
                 <div class="kb-summary-box">
-                  <p>«В Release компилятор превращает <code>async</code>-метод в <code>struct</code>-машину состояний (<code>IAsyncStateMachine</code>), а первый <code>MoveNext()</code> запускается синхронно. На каждом <code>await</code> путь решает <code>awaiter.IsCompleted</code>: если <code>true</code> (Fast-Path) — сразу вызываем <code>GetResult()</code> без аллокаций и переключений; если <code>false</code> (Slow-Path) — билдер выделяет один <code>AsyncStateMachineBox&lt;T&gt;</code> (он же возвращаемый <code>Task</code>), <strong>до копирования</strong> записывает ссылку на него в <code>m_task</code>, копирует структуру в поле <code>box.StateMachine</code> и регистрирует продолжение через <code>AwaitUnsafeOnCompleted</code>. Поэтому даже 10 приостановок в одном вызове создают один box этой машины. Суффикс <code>Unsafe</code> означает лишь то, что <code>ExecutionContext</code> (включая <code>AsyncLocal&lt;T&gt;</code>) переносит сам билдер, а не awaiter — при <code>ConfigureAwait(false)</code> <code>AsyncLocal</code> не теряется. Чтобы убрать аллокацию задачи на горячих синхронных путях или I/O, используют <code>ValueTask&lt;T&gt;</code> с переиспользуемым <code>IValueTaskSource&lt;T&gt;</code> и версией <code>short token</code>, соблюдая контракт однократного потребления».</p>
+                  <p><strong>1. Во что компилируется <code>async</code>-метод (~1 мин).</strong><br>
+                  «В Release-сборке компилятор C# превращает <code>async</code>-метод в структуру (<code>struct</code>), реализующую <code>IAsyncStateMachine</code>. Метод-обёртка инициализирует эту структуру на стеке вместе с <code>AsyncTaskMethodBuilder</code> и синхронно вызывает <code>Start(ref stateMachine)</code>, который сразу запускает первый <code>MoveNext()</code> в текущем потоке. Все локальные переменные, которым нужно пережить <code>await</code>, становятся полями этой структуры; остальные остаются обычными локальными переменными внутри <code>MoveNext()</code>».</p>
+
+                  <p><strong>2. Fast-Path vs Slow-Path по <code>awaiter.IsCompleted</code> (~1 мин).</strong><br>
+                  «На каждом <code>await</code> сгенерированный код получает awaiter и проверяет <code>IsCompleted</code>. Если результат уже готов (например, кэш-хит в памяти или данные уже в буфере сокета), выполняется <strong>Fast-Path</strong>: сразу вызывается <code>GetResult()</code> и метод идёт дальше синхронно без единого переключения потока и без упаковки автомата в кучу. Если <code>IsCompleted == false</code> — запускается <strong>Slow-Path</strong>: метод сохраняет номер состояния <code>&lt;&gt;1__state</code> и awaiter, регистрирует продолжение и возвращает вызывающему коду незавершённый <code>Task</code>, освобождая поток пула для других HTTP-запросов».</p>
+
+                  <p><strong>3. Почему 10 <code>await</code> дают только один box (~1 мин).</strong><br>
+                  «В современном .NET (начиная с .NET Core и в .NET 9) стандартный билдер при первой реальной приостановке выделяет один типизированный объект <code>AsyncStateMachineBox&lt;TResult, TStateMachine&gt;</code>, который <em>одновременно</em> является и возвращаемым <code>Task&lt;T&gt;</code>, и контейнером для структуры автомата. Хитрость в том, что ссылку на этот box билдер записывает в своё поле <code>m_task</code> <strong>до</strong> копирования структуры в поле <code>box.StateMachine</code>. Поэтому на 2-м, 3-м и 10-м <code>await</code> внутри того же вызова билдер видит, что <code>m_task</code> уже указывает на box, просто обновляет поля прямо в куче и переиспользует этот же объект — нового боксинга не происходит».</p>
+
+                  <p><strong>4. <code>AwaitUnsafeOnCompleted</code>, <code>ExecutionContext</code> и <code>ConfigureAwait(false)</code> (~1 мин).</strong><br>
+                  «Частый подвох на интервью — путать <code>ExecutionContext</code> и <code>SynchronizationContext</code>. Суффикс <code>Unsafe</code> в <code>AwaitUnsafeOnCompleted</code> означает лишь то, что awaiter не должен сам дублировать захват <code>ExecutionContext</code> — этим эффективно управляет сам билдер внутри <code>AsyncStateMachineBox</code>. Поэтому <code>AsyncLocal&lt;T&gt;</code> (на котором держится <code>Activity.Current</code> OpenTelemetry и наш <code>RequestContextMiddleware.cs</code>) <strong>не теряется</strong> ни при <code>UnsafeOnCompleted</code>, ни при <code>ConfigureAwait(false)</code>. А <code>ConfigureAwait(false)</code> касается только планировщика (<code>SynchronizationContext</code> / <code>TaskScheduler</code>), которого в ASP.NET Core и так нет, но его полезно указывать в общих библиотеках».</p>
+
+                  <p><strong>5. <code>ValueTask&lt;T&gt;</code> и переиспользуемый <code>IValueTaskSource&lt;T&gt;</code> (~1 мин).</strong><br>
+                  «Когда на горячих путях (Kestrel, <code>System.IO.Pipelines</code>, <code>Socket.ReceiveAsync</code>, <code>Channels</code>, <code>Npgsql</code> или кэширующие репозитории) критична даже одна аллокация <code>Task</code> на вызов, используют <code>ValueTask&lt;T&gt;</code>. Он умеет нести либо готовое значение <code>T</code> без кучи, либо ссылку на переиспользуемый <code>IValueTaskSource&lt;T&gt;</code> (поверх <code>ManualResetValueTaskSourceCore&lt;T&gt;</code>) вместе с версией <code>short token</code>. После однократного <code>await</code> источник сбрасывается и возвращается в пул. Главное правило контракта: <code>ValueTask</code> можно потребить строго <strong>один раз</strong> — если результат нужен нескольким потребителям или для <code>Task.WhenAll</code>, сначала конвертируем через <code>.AsTask()</code>».</p>
                 </div>
-              </section>
+
+                <h2 id="sec-followups"><span>11. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-followups" aria-label="Ссылка на ветки интервью">#</a></h2>
+                <div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Если ты упомянул...</th>
+                        <th>Что может спросить интервьюер</th>
+                        <th>Вектор сильного ответа</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td><code>ValueTask&lt;T&gt;</code></td>
+                        <td>«Что конкретно сломается, если сделать <code>await</code> по одному и тому же <code>ValueTask</code> дважды?»</td>
+                        <td>Если внутри пулируемый <code>IValueTaskSource</code>, после первого <code>GetResult()</code> источник уже сброшен и выдан другому запросу → <code>InvalidOperationException</code> по <code>token</code> или тихое чтение чужих данных.</td>
+                      </tr>
+                      <tr>
+                        <td><code>SynchronizationContext</code></td>
+                        <td>«Почему в ASP.NET Core нет <code>SynchronizationContext</code>, а в WPF/WinForms есть, и откуда там deadlock при <code>.Result</code>?»</td>
+                        <td>UI-поток один и обязан обновлять контролы; синхронное <code>.Result</code> блокирует UI-поток, а продолжение <code>await</code> ждёт освобождения того же UI-потока → взаимная блокировка. Подробнее → <code>dotnet-concurrency-starvation-lock-valuetask.md</code>.</td>
+                      </tr>
+                      <tr>
+                        <td><code>async void</code></td>
+                        <td>«Почему <code>async void</code> опасен в бэкенде?»</td>
+                        <td>У него нет <code>Task</code>, вызывающий код не может дождаться завершения, а необработанное исключение вылетает напрямую в <code>ThreadPool</code> / <code>SynchronizationContext</code> и роняет весь процесс. Допустим только для UI event handlers.</td>
+                      </tr>
+                      <tr>
+                        <td><code>AsyncLocal&lt;T&gt;</code></td>
+                        <td>«Если изменить <code>AsyncLocal&lt;T&gt;</code> внутри дочернего <code>async</code>-метода, увидит ли родитель новое значение?»</td>
+                        <td>Нет! <code>ExecutionContext</code> использует модель copy-on-write: изменения текут вниз по дереву вызовов, но не возвращаются вверх к родителю (если не мутировать общий ссылочный контейнер внутри).</td>
+                      </tr>
+                      <tr>
+                        <td><code>PoolingAsyncValueTaskMethodBuilder</code></td>
+                        <td>«Можно ли избавиться даже от аллокации самого <code>AsyncStateMachineBox</code> при асинхронном ожидании?»</td>
+                        <td>Да, через атрибут <code>[AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder&lt;&gt;))]</code>, но это имеет смысл только после замеров в <code>BenchmarkDotNet</code> на сверхгорячих путях.</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
             </article>
 
             <div class="chapter-footer"></div>
@@ -1056,8 +1115,10 @@ int second = await sharedRead;</code></pre>
                 <li class="kb-toc-sub"><a href="#sec-6-savings">Где видна экономия</a></li>
                 <li><a href="#sec-7">7. Как ответить</a></li>
                 <li><a href="#sec-sources">Источники по реализации</a></li>
-                <li><a href="#sec-db-sample">Пример таблиц БД</a></li>
-                <li><a href="#sec-summary">Краткий пересказ-ответ</a></li>
+                <li><a href="#sec-db-sample">8. Пример таблиц БД</a></li>
+                <li><a href="#sec-code">9. Код в проекте</a></li>
+                <li><a href="#sec-summary">10. Рассказ для интервью (~5 мин)</a></li>
+                <li><a href="#sec-followups">11. Куда поведёт интервьюер</a></li>
               </ul>
             </div>
 

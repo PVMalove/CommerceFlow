@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>C# фундамент: типы, ООП, коллекции, Generics, IEnumerable vs IQueryable и LINQ — База знаний — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/knowledge-base.css" />
+</head>
+<body data-page="kb-csharp-basics">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">K15 · База знаний</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav" aria-label="Разделы сайта"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <div class="kb-article-shell" id="kbShell">
+          <div class="kb-main-col">
+            <article class="kb-reader" id="kbReader" data-kb-font="md">
+              <header class="hero">
+                <div class="kb-meta-strip">
+                  <span class="pill pill-green">База знаний · K15</span>
+                  <span class="kb-meta-chip">Junior → Middle</span>
+                  <span class="kb-meta-chip">~9 мин чтения</span>
+                  <span class="kb-meta-chip">C# Фундамент</span>
+                </div>
+                <h1>C# фундамент: типы, ООП, коллекции, Generics, <code>IEnumerable</code> vs <code>IQueryable</code> и LINQ</h1>
+                <p class="hero-lead">Базовый конспект уровня <strong>Junior → Middle</strong> по языку C# и CLR: типы значений и ссылочные типы (<code>struct</code>, <code>record</code>, <code>class</code>), boxing/unboxing, ключевые механизмы ООП (<code>virtual</code>/<code>override</code>/<code>new</code>, <code>sealed</code>, <code>Equals</code>/<code>GetHashCode</code>), устройство <code>List&lt;T&gt;</code> и <code>Dictionary&lt;TKey, TValue&gt;</code>, reified Generics и разница между <code>IEnumerable&lt;T&gt;</code> и <code>IQueryable&lt;T&gt;</code> в LINQ.</p>
+              </header>
+
+              <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Шрифт</span>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="sm" title="Компактный шрифт">A−</button>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-font-set="md" title="Стандартный шрифт">A</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="lg" title="Крупный шрифт">A+</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Ширина</span>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-width-set="reading">Комфортная</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-width-set="wide">Широкая</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <a class="kb-ctrl-btn" href="knowledge-base.html" style="text-decoration:none;">← Все конспекты</a>
+                  <a class="kb-ctrl-btn" href="knowledge-base/csharp-oop-types-collections-linq.md" target="_blank" rel="noopener" style="text-decoration:none;">Исходный .md ↗</a>
+                  <button type="button" class="kb-ctrl-btn" onclick="window.print()">Печать / PDF</button>
+                </div>
+              </div>
+
+              <details class="kb-mobile-toc">
+                <summary>Содержание конспекта</summary>
+                <ul class="kb-toc-list">
+                  <li><a href="#sec-1">1. Value Types vs Reference Types, struct,…</a></li>
+                  <li><a href="#sec-2">2. ООП в C#: override vs new, Equals/GetHa…</a></li>
+                  <li><a href="#sec-3">3. Коллекции и Generics: List&lt;T&gt;, Dictiona…</a></li>
+                  <li><a href="#sec-4">4. LINQ: IEnumerable&lt;T&gt; vs IQueryable&lt;T&gt;,…</a></li>
+                  <li><a href="#sec-5">5. Как это выглядит в БД (пример строк)</a></li>
+                  <li><a href="#sec-6">6. Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-7">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                  <li><a href="#sec-8">8. Куда может повести разговор интервьюер</a></li>
+                </ul>
+              </details>
+
+              <h2 id="sec-1"><span>1. Value Types vs Reference Types, <code>struct</code>, <code>record</code> и <code>sealed</code></span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Критерий</th><th><code>class</code> (ссылочный тип)</th><th><code>struct</code> / <code>readonly record struct</code> (тип значения)</th><th><code>record class</code></th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Семантика копирования</td><td>Копируется ссылка на объект в куче.</td><td>Копируется само значение (целиком по полям).</td><td>Копируется ссылка, но с value-equality и <code>with</code>.</td></tr>
+      <tr><td>Где хранится</td><td>Всегда в управляемой куче (Heap); переменная хранит ссылку.</td><td>В контексте владельца: стек (локальная), поле класса (в куче), элемент массива (в куче).</td><td>В куче; удобна для DTO, команд и событий.</td></tr>
+      <tr><td>Сравнение по умолчанию</td><td>По ссылке (<code>ReferenceEquals</code>).</td><td>По значению полей (у <code>struct</code> без переопределения через медленную рефлексию; у <code>record struct</code> — быстрый сгенерированный <code>IEquatable&lt;T&gt;</code>).</td><td>По значению всех свойств (генерируется компилятором).</td></tr>
+      <tr><td>Когда выбирать</td><td>Сущности с жизненным циклом и идентичностью (<code>Deal</code>, <code>Order</code>), сервисы.</td><td>Мелкие неизменяемые Value Objects (<code>Money</code>, <code>DealId</code>, <code>Currency</code>), ≤ 16–24 байт.</td><td>Неизменяемые DTO, доменные события, команды CQRS.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<ul>
+  <li><strong>Boxing / Unboxing:</strong> приведение <code>struct</code> к <code>object</code> или не-generic интерфейсу (<code>IComparable</code>) создаёт объект-обёртку в куче и копирует туда значение. Generic-ограничения <code>where T : IEquatable&lt;T&gt;</code> позволяют избежать boxing.</li>
+  <li><strong><code>sealed</code> и RyuJIT:</strong> пометка классов как <code>sealed</code> позволяет JIT-компилятору девиртуализировать и инлайнить вызовы методов, а также ускоряет проверки типов <code>is</code>/<code>as</code>.</li>
+  <li><strong>Строки (<code>string</code>):</strong> ссылочный неизменяемый тип; конкатенация в цикле создаёт O(N²) мусора в Gen0 → используйте <code>StringBuilder</code>, интерполяцию или <code>Span&lt;char&gt;</code>.</li>
+</ul>
+
+<h2 id="sec-2"><span>2. ООП в C#: <code>override</code> vs <code>new</code>, <code>Equals</code>/<code>GetHashCode</code> и <code>abstract</code> vs <code>interface</code></span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><strong><code>virtual</code>/<code>override</code> vs <code>new</code>:</strong> <code>override</code> переопределяет метод в таблице виртуальных методов (VMT) — при вызове через ссылку базового типа сработает реализация наследника (полиморфизм). Ключевое слово <code>new</code> лишь <em>скрывает</em> метод: при вызове через базовый тип выполнится старый метод базы.</li>
+  <li><strong>Контракт <code>Equals</code> и <code>GetHashCode</code>:</strong> если <code>a.Equals(b) == true</code>, то <code>a.GetHashCode() == b.GetHashCode()</code> обязан выполняться всегда (обратное не обязательно — возможны коллизии). Если положить объект в <code>Dictionary</code>/<code>HashSet</code>, а затем изменить поле, участвующее в <code>GetHashCode()</code>, объект «потеряется» в таблице. Поэтому ключи коллекций должны быть неизменяемыми.</li>
+  <li><strong><code>interface</code> vs <code>abstract class</code>:</strong> интерфейс задаёт контракт возможностей (множественная реализация, нет состояния полей); абстрактный класс задаёт общую базу и разделяемое состояние/шаблонный метод (<code>EventSourcedAggregate</code>).</li>
+</ul>
+
+<h2 id="sec-3"><span>3. Коллекции и Generics: <code>List&lt;T&gt;</code>, <code>Dictionary&lt;TKey, TValue&gt;</code>, <code>FrozenDictionary</code></span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Коллекция</th><th>Устройство внутри</th><th>Поиск</th><th>Вставка</th><th>Замечания для продакшена</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>List&lt;T&gt;</code></td><td>Массив <code>T[]</code>, при переполнении удваивается (<code>×2</code>) с копированием.</td><td>O(1) по индексу, O(N) по значению</td><td>Амортизированное O(1) в конец, O(N) в середину</td><td>Задавайте <code>capacity</code>, если размер известен заранее — избежите лишних реаллокаций.</td></tr>
+      <tr><td><code>Dictionary&lt;TKey, TValue&gt;</code></td><td>Массив <code>buckets</code> + массив <code>entries</code> (цепочки коллизий внутри одного массива без узлов-классов).</td><td>O(1) среднее, O(N) при коллизиях</td><td>O(1) среднее</td><td>Не потокобезопасен! При конкурентной записи без синхронизации может сломать внутреннюю структуру.</td></tr>
+      <tr><td><code>HashSet&lt;T&gt;</code></td><td>Та же хеш-таблица без значения <code>Value</code>.</td><td>O(1) среднее</td><td>O(1) среднее</td><td>Идеально для проверки уникальности (<code>vinSet.Contains(vin)</code>).</td></tr>
+      <tr><td><code>FrozenDictionary&lt;K, V&gt;</code></td><td>Неизменяемая таблица (.NET 8+), оптимизирующая хеш-функцию на этапе сборки.</td><td>Быстрее <code>Dictionary</code> на чтении</td><td>Только при создании</td><td>Идеально для справочников, кодов ошибок и таблиц маршрутизации.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<ul>
+  <li><strong>Reified Generics в .NET:</strong> в отличие от Java (type erasure), CLR сохраняет информацию о типах-параметрах в рантайме. Для каждого value-типа (<code>List&lt;int&gt;</code>, <code>List&lt;Guid&gt;</code>) JIT генерирует отдельный нативный код без boxing; для всех ссылочных типов (<code>List&lt;string&gt;</code>, <code>List&lt;Order&gt;</code>) машинный код переиспользуется общий (так как размер ссылки одинаков).</li>
+</ul>
+
+<h2 id="sec-4"><span>4. LINQ: <code>IEnumerable&lt;T&gt;</code> vs <code>IQueryable&lt;T&gt;</code>, отложенное выполнение и замыкания</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>csharp</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>// IQueryable&lt;T&gt;: строится Expression Tree → транслируется EF Core в SQL WHERE на стороне БД
+IQueryable&lt;Deal&gt; query = db.Deals.Where(d =&gt; d.Status == DealStatus.Active);
+var top10 = await query.OrderByDescending(d =&gt; d.CreatedAt).Take(10).ToListAsync(ct);
+
+// ОПАСНО: .AsEnumerable() или .ToList() слишком рано переносит фильтрацию в память .NET!
+var bad = db.Deals.AsEnumerable().Where(d =&gt; d.Status == DealStatus.Active).Take(10).ToList();</code></pre>
+</div>
+
+<ul>
+  <li><strong>Отложенное выполнение (Deferred Execution):</strong> <code>Where</code>, <code>Select</code>, <code>OrderBy</code> не выполняют запрос немедленно — они возвращают итератор или дерево выражений. Выполнение запускается при <code>foreach</code>, <code>ToListAsync()</code>, <code>CountAsync()</code>, <code>FirstOrDefaultAsync()</code>.</li>
+  <li><strong>Множественное перечисление:</strong> два <code>foreach</code> или <code>.Count()</code> + <code>.ToList()</code> по одному ленивому <code>IEnumerable</code> / <code>IQueryable</code> запустят вычисление (или SQL-запрос!) <strong>дважды</strong>.</li>
+  <li><strong>Замыкания (Closures):</strong> лямбда, захватывающая локальную переменную (<code>x =&gt; x.Id == targetId</code>), заставляет компилятор сгенерировать скрытый класс-контейнер (<code>DisplayClass</code>) в куче. В C# 9+ на горячих путях используйте <code>static</code>-лямбды, чтобы механически запретить случайный захват.</li>
+</ul>
+
+<h2 id="sec-5"><span>5. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Таблица <code>orders</code> (PostgreSQL — пример проекции <code>Money</code> как <code>readonly record struct</code> в колонки суммы и валюты):</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>id</th><th>customer_id</th><th>order_no</th><th>total_amount</th><th>currency</th><th>status</th><th>version</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>7c1a…01</code></td><td><code>usr-1042</code></td><td>ORD-2026-0412</td><td><code>9450000.00</code></td><td><code>RUB</code></td><td><code>Confirmed</code></td><td><code>4</code></td></tr>
+      <tr><td><code>7c1a…02</code></td><td><code>usr-1087</code></td><td>ORD-2026-0413</td><td><code>6200000.00</code></td><td><code>RUB</code></td><td><code>Draft</code></td><td><code>1</code></td></tr>
+      <tr><td><code>7c1a…03</code></td><td><code>usr-1042</code></td><td>ORD-2026-0414</td><td><code>4800000.00</code></td><td><code>RUB</code></td><td><code>Cancelled</code></td><td><code>3</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-6"><span>6. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Domain/ValueObjects/Money.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Core/ProductsFlow.Order.Domain/ValueObjects/Money.cs</code></a> — Value Object <code>Money</code> на базе неизменяемой структуры с доменными инвариантами валюты и суммы.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Domain/Primitives/Enumeration.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Domain/Primitives/Enumeration.cs</code></a> — типобезопасная альтернатива <code>enum</code> с переопределением <code>Equals</code>/<code>GetHashCode</code> и <code>IComparable</code>.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Domain/Errors/DomainError.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Domain/Errors/DomainError.cs</code></a> — неизменяемые доменные ошибки без выброса исключений.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Domain/Abstractions/EventSourcedAggregate.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Domain/Abstractions/EventSourcedAggregate.cs</code></a> — пример базового абстрактного класса для агрегатов.</li>
+</ul>
+
+<h2 id="sec-7"><span>7. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="kb-summary-box">
+  <p><strong>1. Контекст и фундамент типов (~1 мин).</strong> «В C# фундамент производительности и надёжности начинается с правильного выбора типов. Ссылочные типы (<code>class</code>) всегда живут в куче и передаются по ссылке — их используем для сущностей с жизненным циклом и сервисов. Типы значений (<code>struct</code>, особенно <code>readonly record struct</code>) копируются по значению и не создают лишних объектов в куче, если остаются локальными или встраиваются в массивы и поля классов. Ключевая ловушка здесь — скрытый boxing: если передать структуру туда, где ожидается <code>object</code> или не-generic интерфейс, CLR упакует её в кучу. Поэтому в .NET так важны reified Generics: CLR генерирует специализированный нативный код под каждый значимый тип без упаковки, в отличие от стирания типов в Java. Дополнительно классы, от которых мы не планируем наследоваться, стоит помечать как <code>sealed</code>, чтобы RyuJIT мог девиртуализировать и заинлайнить вызовы».</p>
+  <p><strong>2. ООП и контракты равенства (~1 мин).</strong> «Из вопросов по ООП чаще всего на практике стреляют две вещи: <code>override</code> против <code>new</code> и контракт <code>Equals</code>/<code>GetHashCode</code>. <code>override</code> честно подменяет запись в таблице виртуальных методов, обеспечивая полиморфизм через базовую ссылку, а <code>new</code> просто прячет имя и ломает ожидания вызывающего кода. С <code>Equals</code> и <code>GetHashCode</code> железное правило одно: равные объекты обязаны отдавать одинаковый хеш-код, и поля, участвующие в расчёте хеша, должны быть неизменяемыми. Если положить мутабельный объект ключом в <code>Dictionary</code>, а потом поменять поле — мы просто не найдём его обратно, потому что он окажется не в том бакете».</p>
+  <p><strong>3. Коллекции под капотом (~1 мин).</strong> «Внутри <code>List&lt;T&gt;</code> лежит обычный массив, который при переполнении удваивается и копирует элементы — поэтому при известном размере выгодно сразу задать <code>capacity</code>. Внутри <code>Dictionary&lt;K, V&gt;</code> лежат два плоских массива <code>buckets</code> и <code>entries</code>, что даёт среднее <code>O(1)</code> и хорошее попадание в кэш CPU, но словарь абсолютно не потокобезопасен: параллельные записи могут повредить внутренние ссылки. Для read-only справочников в современном .NET 8–10 я использую <code>FrozenDictionary</code>, который тратит чуть больше времени при старте, но заметно быстрее на чтении».</p>
+  <p><strong>4. LINQ: <code>IEnumerable</code> vs <code>IQueryable</code> и проект (~1 мин).</strong> «Самая частая продакшен-ошибка в LINQ — перепутать <code>IEnumerable&lt;T&gt;</code> и <code>IQueryable&lt;T&gt;</code>. <code>IQueryable</code> накапливает дерево выражений (<code>Expression</code>), которое провайдер вроде EF Core переводит в SQL <code>WHERE</code> и <code>LIMIT</code> на стороне БД. Как только кто-то раньше времени вызвал <code>.AsEnumerable()</code> или <code>.ToList()</code>, фильтрация уезжает в память процесса, и база начинает перекачивать гигабайты лишних строк. Вторая ловушка — отложенное выполнение и двойное перечисление: если сначала проверить <code>.Any()</code> или <code>.Count()</code>, а потом пройтись <code>foreach</code> по тому же запросу, база выполнит два SQL-запроса. В ProductsFlow мы держим Value Objects вроде <code>Money</code> как неизменяемые типы с проверкой валюты, а запросы чтения проектируем напрямую через <code>Select</code> в плоские DTO или Dapper».</p>
+  <p><strong>5. Память на горячих путях (~1 мин).</strong> «Наконец, при профилировании горячих путей важно замечать скрытые аллокации: конкатенация строк в цикле, замыкания лямбд, захватывающие локальные переменные в сгенерированный <code>DisplayClass</code>, и лишние копии массивов. Там, где профилировщик показывает давление на Gen0, мы переходим на <code>static</code>-лямбды, <code>StringBuilder</code> или <code>ReadOnlySpan&lt;char&gt;</code>, не переусложняя обычный бизнес-код раньше измерений».</p>
+</div>
+
+<h2 id="sec-8"><span>8. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>readonly record struct</code> / <code>struct</code></td><td>«А правда, что <code>struct</code> всегда лежит на стеке?»</td><td>Нет: <code>struct</code> описывает семантику значения; если она поле класса, элемент массива или захвачена замыканием/<code>async</code>, она лежит внутри объекта в куче. Подробнее → <a href="kb-dotnet-gc-datas-loh-poh-span.html"><code>dotnet-gc-datas-loh-poh-span.md</code></a>.</td></tr>
+      <tr><td><code>Dictionary&lt;K, V&gt;</code></td><td>«Как разрешаются коллизии и что будет при многопоточной записи?»</td><td>Метод цепочек поверх плоского массива <code>entries</code> (chaining). При конкурентной записи без синхронизации возможны гонки, потеря данных или <code>InvalidOperationException</code> → нужен <code>ConcurrentDictionary</code> (помня, что фабрика <code>GetOrAdd</code> может вызваться дважды).</td></tr>
+      <tr><td><code>IQueryable&lt;T&gt;</code></td><td>«Что произойдёт, если передать в <code>Where</code> обычный C#-метод?»</td><td>EF Core не сможет транслировать произвольный C#-метод в SQL и выбросит исключение клиентской трансляции на этапе выполнения.</td></tr>
+      <tr><td>Замыкания и аллокации</td><td>«Как на проде найти, что именно аллоцирует в Gen0/LOH?»</td><td><code>dotnet-counters</code> (Allocation Rate), <code>dotnet-trace</code> / PerfView / <code>dotnet-gcdump</code> + микробенчмарки <code>BenchmarkDotNet</code> с <code>[MemoryDiagnoser]</code>.</td></tr>
+      <tr><td><code>Equals</code> / <code>GetHashCode</code></td><td>«Чем <code>==</code> отличается от <code>.Equals()</code> в C#?»</td><td><code>==</code> — статический оператор (разрешается на этапе компиляции, для <code>object</code> сравнивает ссылки); <code>.Equals()</code> — виртуальный метод (полиморфный вызов в рантайме).</td></tr>
+    </tbody>
+  </table>
+</div>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="kb-csharp-strings-exceptions-idisposable-gc-basics.html">K21: Строки, исключения, IDisposable и GC</a>
+                <a href="kb-csharp-delegates-events-lambdas-yield-patterns.html">K22: Делегаты, event, yield, NRT, Patterns</a>
+                <a href="kb-algorithms-data-structures-backend-csharp.html">K28: Алгоритмы и Big-O на C#</a>
+                <a href="kb-dotnet-gc-datas-loh-poh-span.html">K6: Server GC, DATAS, LOH/POH и Span</a>
+                <a href="csharp-fundamentals.html">C# 13/14 и типовая система</a>
+              </aside>
+            </article>
+
+            <div class="chapter-footer"></div>
+          </div>
+
+          <aside class="kb-rail" aria-label="Навигация по конспекту">
+            <div class="kb-rail-card">
+              <div class="kb-rail-title">
+                <span>На этой странице</span>
+                <span class="tabular" id="kbProgressPct">0%</span>
+              </div>
+              <div class="kb-progress-mini" aria-hidden="true">
+                <div class="kb-progress-mini-fill" id="kbProgressFill"></div>
+              </div>
+              <ul class="kb-toc-list">
+                <li><a href="#sec-1">1. Value Types vs Reference Types, struct,…</a></li>
+                <li><a href="#sec-2">2. ООП в C#: override vs new, Equals/GetHa…</a></li>
+                <li><a href="#sec-3">3. Коллекции и Generics: List&lt;T&gt;, Dictiona…</a></li>
+                <li><a href="#sec-4">4. LINQ: IEnumerable&lt;T&gt; vs IQueryable&lt;T&gt;,…</a></li>
+                <li><a href="#sec-5">5. Как это выглядит в БД (пример строк)</a></li>
+                <li><a href="#sec-6">6. Код в проекте ProductsFlow</a></li>
+                <li><a href="#sec-7">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                <li><a href="#sec-8">8. Куда может повести разговор интервьюер</a></li>
+              </ul>
+            </div>
+
+            <div class="kb-rail-card">
+              <div class="kb-rail-title"><span>Связанные главы</span></div>
+              <ul class="kb-rail-links">
+                <li><a href="kb-csharp-strings-exceptions-idisposable-gc-basics.html">K21: Строки, исключения, IDisposable и GC</a></li>
+                <li><a href="kb-csharp-delegates-events-lambdas-yield-patterns.html">K22: Делегаты, event, yield, NRT, Patterns</a></li>
+                <li><a href="kb-algorithms-data-structures-backend-csharp.html">K28: Алгоритмы и Big-O на C#</a></li>
+                <li><a href="kb-dotnet-gc-datas-loh-poh-span.html">K6: Server GC, DATAS, LOH/POH и Span</a></li>
+                <li><a href="csharp-fundamentals.html">C# 13/14 и типовая система</a></li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script src="assets/knowledge-base.js"></script>
+</body>
+</html>

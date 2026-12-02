@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Git, Docker и базовый Linux для .NET-разработчика — База знаний — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/knowledge-base.css" />
+</head>
+<body data-page="kb-git-docker-linux">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">K24 · База знаний</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav" aria-label="Разделы сайта"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <div class="kb-article-shell" id="kbShell">
+          <div class="kb-main-col">
+            <article class="kb-reader" id="kbReader" data-kb-font="md">
+              <header class="hero">
+                <div class="kb-meta-strip">
+                  <span class="pill pill-amber">База знаний · K24</span>
+                  <span class="kb-meta-chip">Junior → Middle</span>
+                  <span class="kb-meta-chip">~9 мин чтения</span>
+                  <span class="kb-meta-chip">Git, Docker &amp; Linux</span>
+                </div>
+                <h1>Git, Docker и базовый Linux для .NET-разработчика</h1>
+                <p class="hero-lead">Практический конспект уровня <strong>Junior → Middle</strong> по инструментам ежедневной разработки и доставки сервисов: Git-процессы (<code>merge</code> vs <code>rebase</code>, <code>cherry-pick</code>, <code>bisect</code>), сборка безопасных и лёгких Docker-образов для .NET (multi-stage, слои, non-root) и базовые команды Linux, которые спрашивают на собеседованиях.</p>
+              </header>
+
+              <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Шрифт</span>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="sm" title="Компактный шрифт">A−</button>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-font-set="md" title="Стандартный шрифт">A</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="lg" title="Крупный шрифт">A+</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Ширина</span>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-width-set="reading">Комфортная</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-width-set="wide">Широкая</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <a class="kb-ctrl-btn" href="knowledge-base.html" style="text-decoration:none;">← Все конспекты</a>
+                  <a class="kb-ctrl-btn" href="knowledge-base/git-docker-linux-cli-basics.md" target="_blank" rel="noopener" style="text-decoration:none;">Исходный .md ↗</a>
+                  <button type="button" class="kb-ctrl-btn" onclick="window.print()">Печать / PDF</button>
+                </div>
+              </div>
+
+              <details class="kb-mobile-toc">
+                <summary>Содержание конспекта</summary>
+                <ul class="kb-toc-list">
+                  <li><a href="#sec-1">1. Git: рабочие команды и командная гигиена</a></li>
+                  <li><a href="#sec-2">2. Docker для .NET: слои, Multi-Stage и бе…</a></li>
+                  <li><a href="#sec-3">3. Базовый Linux в контейнерах и на сервере</a></li>
+                  <li><a href="#sec-4">4. Как это выглядит в БД (пример строк)</a></li>
+                  <li><a href="#sec-5">5. Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-6">6. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                  <li><a href="#sec-7">7. Куда может повести разговор интервьюер</a></li>
+                </ul>
+              </details>
+
+              <h2 id="sec-1"><span>1. Git: рабочие команды и командная гигиена</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Операция</th><th>Что делает</th><th>Когда применять / чего избегать</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>git fetch</code> vs <code>git pull</code></td><td><code>fetch</code> только скачивает изменения в <code>origin/*</code>; <code>pull</code> = <code>fetch</code> + <code>merge</code> (или <code>rebase</code>).</td><td>Предпочитайте <code>fetch</code> + осознанный <code>rebase</code>/<code>merge</code>, чтобы видеть дивергенцию до слияния.</td></tr>
+      <tr><td><code>git merge</code></td><td>Создаёт merge-коммит с двумя родителями, сохраняя точную топологию ветвления.</td><td>Вливание PR в <code>main</code> (или Squash Merge для чистой истории фич).</td></tr>
+      <tr><td><code>git rebase</code></td><td>Переносит ваши коммиты поверх нового базового коммита, создавая <strong>новые SHA</strong>.</td><td>Обновление <em>личной</em> feature-ветки перед PR. <strong>Никогда не делайте <code>rebase</code> + <code>push --force</code> на общую ветку (<code>main</code>, <code>release</code>)</strong>; для своей используйте <code>--force-with-lease</code>.</td></tr>
+      <tr><td><code>git cherry-pick &lt;sha&gt;</code></td><td>Копирует один конкретный коммит в текущую ветку.</td><td>Срочный hotfix из <code>main</code> в релизную ветку.</td></tr>
+      <tr><td><code>git revert &lt;sha&gt;</code></td><td>Создаёт <em>новый</em> коммит, отменяющий изменения старого (безопасно для общей истории).</td><td>Откат сломанного релиза в <code>main</code> вместо <code>git reset --hard</code>.</td></tr>
+      <tr><td><code>git bisect</code></td><td>Бинарный поиск (<code>O(log N)</code>) коммита, который сломал тест или поведение.</td><td>Быстрый поиск регрессии среди сотен коммитов.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<ul>
+  <li><strong>Разница <code>git reset</code>:</strong> <code>--soft</code> оставляет изменения в staging (index), <code>--mixed</code> (по умолчанию) оставляет в рабочей папке, <code>--hard</code> стирает и индекс, и рабочие файлы (потерянные коммиты всё ещё можно спасти через <code>git reflog</code>, пока не отработал <code>git gc</code>).</li>
+</ul>
+
+<h2 id="sec-2"><span>2. Docker для .NET: слои, Multi-Stage и безопасность</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>dockerfile</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code># Stage 1: сборка (тяжёлый SDK ~800 МБ, НЕ попадёт в прод)
+FROM mcr.microsoft.com/dotnet/sdk:9.0 AS build
+WORKDIR /src
+# Сначала копируем только *.csproj → кэшируем слой dotnet restore!
+COPY Directory.Packages.props Directory.Build.props ./
+COPY services/Catalog/src/Hosts/Catalog.Api/Catalog.Api.csproj services/Catalog/src/Hosts/Catalog.Api/
+RUN dotnet restore services/Catalog/src/Hosts/Catalog.Api/Catalog.Api.csproj
+
+COPY . .
+RUN dotnet publish services/Catalog/src/Hosts/Catalog.Api/Catalog.Api.csproj \
+    -c Release -o /app/publish --no-restore
+
+# Stage 2: финальный образ (лёгкий aspnet / chiseled ~110–220 МБ)
+FROM mcr.microsoft.com/dotnet/aspnet:9.0-noble-chiseled AS runtime
+WORKDIR /app
+USER $APP_UID
+COPY --from=build /app/publish .
+ENV ASPNETCORE_HTTP_PORTS=8080
+EXPOSE 8080
+ENTRYPOINT [&quot;dotnet&quot;, &quot;Catalog.Api.dll&quot;]</code></pre>
+</div>
+
+<ul>
+  <li><strong>Кэширование слоёв (Layer Caching):</strong> Docker пересобирает все слои ниже первого изменившегося. Поэтому копирование <code>.csproj</code> + <code>dotnet restore</code> всегда идёт <em>до</em> <code>COPY . .</code> — при правке кода пакеты NuGet не качаются заново.</li>
+  <li><strong><code>.dockerignore</code>:</strong> обязательно исключайте <code>bin/</code>, <code>obj/</code>, <code>.git/</code>, <code>node_modules/</code>, секреты <code>.env</code> — это ускоряет передачу build context в разы и не допускает утечки секретов в образ.</li>
+  <li><strong>Безопасность образа:</strong> запуск от non-root (<code>USER $APP_UID</code> в .NET 8/9), использование chiseled/distroless образов без <code>bash</code>/<code>curl</code>, порт 8080 вместо привилегированного 80, отсутствие секретов в <code>ENV</code>/<code>ARG</code> Dockerfile.</li>
+  <li><strong><code>CMD</code> vs <code>ENTRYPOINT</code> (exec-форма):</strong> всегда используйте JSON-массив <code>ENTRYPOINT [&quot;dotnet&quot;, &quot;App.dll&quot;]</code>, а не shell-форму <code>ENTRYPOINT dotnet App.dll</code>. В shell-форме PID 1 — это <code>/bin/sh</code>, который <strong>не пересылает <code>SIGTERM</code></strong> приложению → контейнер при остановке висит 30 секунд и убивается грубым <code>SIGKILL</code>!</li>
+</ul>
+
+<h2 id="sec-3"><span>3. Базовый Linux в контейнерах и на сервере</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Задача</th><th>Команда</th><th>Зачем знать бэкендеру</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Процессы и нагрузка</td><td><code>ps aux</code>, <code>top</code> / <code>htop</code>, <code>uptime</code></td><td>Увидеть PID, загрузку CPU, RSS-память и Load Average.</td></tr>
+      <tr><td>Сеть и порты</td><td><code>ss -tulpn</code>, <code>curl -v</code>, <code>dig</code> / <code>nslookup</code></td><td>Проверить, кто слушает порт 8080, открыто ли TCP-соединение и как резолвится DNS в K8s.</td></tr>
+      <tr><td>Логи и файлы</td><td><code>grep -rn</code>, <code>tail -f</code>, <code>journalctl -u</code>, <code>df -h</code>, <code>du -sh *</code></td><td>Быстро найти ошибку в логах или переполненный диск (<code>No space left on device</code>).</td></tr>
+      <tr><td>Лимиты и права</td><td><code>ulimit -n</code>, <code>chmod</code>, <code>chown</code>, <code>id</code></td><td><code>ulimit -n</code> показывает лимит файловых дескрипторов (сокеты = файлы; при нехватке → <code>Too many open files</code>).</td></tr>
+      <tr><td>Сигналы остановки</td><td><code>SIGTERM (15)</code> vs <code>SIGKILL (9)</code></td><td><code>SIGTERM</code> запускает <strong>Graceful Shutdown</strong> (<code>IHostApplicationLifetime.ApplicationStopping</code>): дорабатываем текущие HTTP-запросы, закрываем консьюмеры Kafka/RabbitMQ и только потом выходим. <code>SIGKILL</code> обрывает процесс мгновенно без <code>finally</code>.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-4"><span>4. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Таблица <code>deployment_releases</code> (PostgreSQL — метаданные сборок и релизов в CI/CD с привязкой к Git SHA и Docker digest):</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>release_id</th><th>service_name</th><th>git_sha</th><th>image_digest</th><th>environment</th><th>status</th><th>deployed_at</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>rel-412</code></td><td><code>catalog-api</code></td><td><code>9f3a1c2</code></td><td><code>sha256:4b82…19ef</code></td><td><code>production</code></td><td><code>Active</code></td><td><code>2026-04-02 09:00:12Z</code></td></tr>
+      <tr><td><code>rel-411</code></td><td><code>catalog-api</code></td><td><code>7e2d8b4</code></td><td><code>sha256:1a90…77cd</code></td><td><code>production</code></td><td><code>Superseded</code></td><td><code>2026-04-01 14:22:05Z</code></td></tr>
+      <tr><td><code>rel-413</code></td><td><code>order-api</code></td><td><code>c41e0a9</code></td><td><code>sha256:9c31…02ab</code></td><td><code>staging</code></td><td><code>RolledBack</code></td><td><code>2026-04-02 10:05:44Z</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-5"><span>5. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/Dockerfile" target="_blank" rel="noopener"><code>backend/services/Catalog/Dockerfile</code></a> — реальный multi-stage Dockerfile сервиса Catalog с кэшированием слоёв восстановления пакетов и сборкой минимального runtime-образа.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/loadtests/k6/catalog.js" target="_blank" rel="noopener"><code>backend/loadtests/k6/catalog.js</code></a> — нагрузочный сценарий k6, который прогоняется против контейнеризованного окружения для проверки регрессий.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OutboxEndToEndTests.cs" target="_blank" rel="noopener"><code>backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OutboxEndToEndTests.cs</code></a> — интеграционные тесты на базе Docker и Testcontainers (реальные PostgreSQL и брокеры).</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Program.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Program.cs</code></a> — конфигурация веб-хоста, health-проб и корректной остановки приложения в контейнере.</li>
+</ul>
+
+<h2 id="sec-6"><span>6. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="kb-summary-box">
+  <p><strong>1. Git в командной разработке (~1 мин).</strong> «В ежедневной работе с Git для меня важны предсказуемая история и безопасность общих веток. Личную ветку перед ревью я обновляю через <code>git fetch</code> и <code>rebase</code>, чтобы убрать лишние merge-коммиты, но для общих веток вроде <code>main</code> действует железное правило: никакого <code>rebase</code> и <code>force push</code> — откатываем сломанный релиз только через <code>git revert</code>, который сохраняет аудит. Если нужно перенести срочный фикс в релизную ветку, использую <code>cherry-pick</code>, а для поиска неочевидной регрессии в сотнях коммитов — <code>git bisect</code>, который находит виновный коммит за <code>O(log N)</code> шагов».</p>
+  <p><strong>2. Multi-stage Docker для .NET (~1.5 мин).</strong> «Dockerfile для .NET-сервисов я всегда строю как multi-stage. Первый этап на базе <code>dotnet/sdk</code> компилирует проект, причём я сначала копирую <code>Directory.Packages.props</code> и <code>.csproj</code>-файлы, делаю <code>dotnet restore</code>, и только потом копирую исходники — благодаря кэшированию слоёв Docker сборка при правке кода занимает секунды. Во второй этап на базе <code>aspnet</code> (или <code>chiseled</code>-образа) попадают только скомпилированные артефакты — образ весит ~120–200 МБ вместо гигабайта и не содержит SDK или компилятора. Обязательно прописываем <code>.dockerignore</code>, запускаем процесс от non-root пользователя <code>$APP_UID</code> на порту 8080 и используем exec-форму <code>ENTRYPOINT [&quot;dotnet&quot;, &quot;App.dll&quot;]</code>, чтобы процесс стал PID 1».</p>
+  <p><strong>3. Сигналы Linux и Graceful Shutdown (~1 мин).</strong> «Почему PID 1 критически важен? Когда Kubernetes выводит под из ротации при деплое, он шлёт процессу сигнал <code>SIGTERM (15)</code>. Если <code>ENTRYPOINT</code> написан в shell-форме, <code>SIGTERM</code> проглатывается <code>/bin/sh</code>, приложение не начинает плавную остановку, а через <code>terminationGracePeriodSeconds</code> kubelet убивает под сигналом <code>SIGKILL (9)</code> — обрываются активные HTTP-запросы и транзакции. С exec-формой .NET-хост честно ловит <code>SIGTERM</code>, перестаёт принимать новый трафик, дожидается завершения текущих запросов и корректно закрывает консьюмеры Kafka/RabbitMQ».</p>
+  <p><strong>4. Диагностика в Linux-среде (~1 мин).</strong> «Базовый набор Linux-команд сильно экономит время при разборе проблем на стенде и в CI: <code>ss -tulpn</code> проверяет, слушается ли порт и нет ли переполнения сокетов, <code>ulimit -n</code> показывает лимит открытых файловых дескрипторов (а каждый TCP-сокет в Linux — это дескриптор), <code>df -h</code> и <code>du -sh</code> быстро ловят забитый диск, а <code>curl -v</code> и <code>dig</code> отделяют проблемы DNS и TLS от проблем кода приложения».</p>
+  <p><strong>5. Связь с CI/CD и воспроизводимостью (~0.5 мин).</strong> «Когда сборка, тесты на Testcontainers (как в <code>OutboxEndToEndTests.cs</code>) и финальный контейнер описаны декларативно в репозитории, а в кластер деплоится конкретный неизменяемый <code>image_digest</code>, исчезает проблема «у меня на машине работало» и появляется прозрачный откат на предыдущий digest за секунды».</p>
+</div>
+
+<h2 id="sec-7"><span>7. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>SIGTERM</code> и K8s</td><td>«Как избежать 502-ошибок в момент остановки пода при Rolling Update?»</td><td><code>preStop</code> sleep 5–10 с, пока Endpoints/kube-proxy обновят таблицы маршрутизации, + <code>Readiness</code> probe + <code>SIGTERM</code> Graceful Shutdown.</td></tr>
+      <tr><td><code>OOMKill</code> / контейнеры</td><td>«Что означает exit code 137 у контейнера и как .NET узнаёт лимиты RAM/CPU?»</td><td><code>137 = 128 + 9 (SIGKILL)</code> от Linux OOM Killer при превышении <code>memory.max</code> cgroups v2. .NET читает cgroups автоматически и ограничивает кучу GC (~75% лимита). Подробнее → <a href="kb-profiling-diagnostics-dotnet-linux-k8s.html"><code>profiling-diagnostics-dotnet-linux-k8s.md</code></a>.</td></tr>
+      <tr><td>Docker-слои</td><td>«Уменьшится ли размер образа, если в следующем <code>RUN</code> удалить временный файл из предыдущего <code>RUN</code>?»</td><td>Нет! Слои неизменяемы (UnionFS / OverlayFS) — файл лишь скроется whiteout-меткой, но останется в нижнем слое. Удалять нужно в той же команде <code>RUN ... &amp;&amp; rm -rf ...</code>.</td></tr>
+      <tr><td><code>git reset</code> vs <code>revert</code></td><td>«Как спасти коммиты после случайного <code>git reset --hard</code>?»</td><td>Через <code>git reflog</code> найти старый SHA <code>HEAD@{n}</code> и сделать <code>git checkout -b rescue &lt;sha&gt;</code> или <code>git reset --hard &lt;sha&gt;</code>.</td></tr>
+      <tr><td><code>Chiseled</code> образы</td><td>«Как отладить chiseled-контейнер в K8s, если внутри нет даже <code>bash</code> и <code>sh</code>?»</td><td>Через <code>kubectl debug -it &lt;pod&gt; --image=... --target=&lt;container&gt;</code> (ephemeral containers) с общим process namespace.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="kb-patterns-solid-testing-git-basics.html">K18: SOLID, паттерны и Testcontainers</a>
+                <a href="kb-profiling-diagnostics-dotnet-linux-k8s.html">K29: Профилирование, cgroups v2, OOMKill</a>
+                <a href="kb-ddd-grpc-redis-testing-cicd.html">K8: DDD, gRPC в K8s и CI/CD</a>
+                <a href="cicd-k8s-gitops.html">Docker, K8s Probes, Helm, ArgoCD</a>
+                <a href="linux-os-internals.html">Linux OS, cgroups v2 и Kestrel</a>
+              </aside>
+            </article>
+
+            <div class="chapter-footer"></div>
+          </div>
+
+          <aside class="kb-rail" aria-label="Навигация по конспекту">
+            <div class="kb-rail-card">
+              <div class="kb-rail-title">
+                <span>На этой странице</span>
+                <span class="tabular" id="kbProgressPct">0%</span>
+              </div>
+              <div class="kb-progress-mini" aria-hidden="true">
+                <div class="kb-progress-mini-fill" id="kbProgressFill"></div>
+              </div>
+              <ul class="kb-toc-list">
+                <li><a href="#sec-1">1. Git: рабочие команды и командная гигиена</a></li>
+                <li><a href="#sec-2">2. Docker для .NET: слои, Multi-Stage и бе…</a></li>
+                <li><a href="#sec-3">3. Базовый Linux в контейнерах и на сервере</a></li>
+                <li><a href="#sec-4">4. Как это выглядит в БД (пример строк)</a></li>
+                <li><a href="#sec-5">5. Код в проекте ProductsFlow</a></li>
+                <li><a href="#sec-6">6. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                <li><a href="#sec-7">7. Куда может повести разговор интервьюер</a></li>
+              </ul>
+            </div>
+
+            <div class="kb-rail-card">
+              <div class="kb-rail-title"><span>Связанные главы</span></div>
+              <ul class="kb-rail-links">
+                <li><a href="kb-patterns-solid-testing-git-basics.html">K18: SOLID, паттерны и Testcontainers</a></li>
+                <li><a href="kb-profiling-diagnostics-dotnet-linux-k8s.html">K29: Профилирование, cgroups v2, OOMKill</a></li>
+                <li><a href="kb-ddd-grpc-redis-testing-cicd.html">K8: DDD, gRPC в K8s и CI/CD</a></li>
+                <li><a href="cicd-k8s-gitops.html">Docker, K8s Probes, Helm, ArgoCD</a></li>
+                <li><a href="linux-os-internals.html">Linux OS, cgroups v2 и Kestrel</a></li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script src="assets/knowledge-base.js"></script>
+</body>
+</html>

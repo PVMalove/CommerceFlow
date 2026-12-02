@@ -115,6 +115,35 @@ await collection.UpdateOneAsync(filter, update, new UpdateOptions { IsUpsert = t
 | `asset_77124` | `Excavator` | `CAT032…889` | `{ bucket_m3: 1.6, reach_m: 9.8, weight_t: 22 }` | `2` | `2026-12-01T11:20Z` |
 | `asset_77125` | `CncMachine` | `DMG009…017` | `{ axes: 5, voltage_v: 380, spindle_rpm: 18000 }` | `1` | `2026-12-02T08:45Z` |
 
-## Краткий пересказ-ответ для интервью
+## 6. Код в проекте ProductsFlow
 
-> «В архитектуре Polyglot Persistence мы оставляем финансовое ядро, резервы и Outbox в PostgreSQL/MS SQL (многострочный ACID), а **MongoDB** берём для полиморфных каталогов и денормализованных CQRS Read-моделей, где вся карточка с десятками разных атрибутов читается по `_id` за 1–2 мс без `JOIN` и EAV. Движок **WiredTiger** хранит типизированный **BSON**, блокирует на уровне документа, но требует явного `--wiredTigerCacheSizeGB` в Kubernetes (против OOMKill) и соблюдения лимита **16 МБ** (никаких бесконечных массивов внутри документа). Отказоустойчивость обеспечивает **Replica Set** (минимум 3 узла, выборы лидера, стандарт `w: "majority"` + `j: true` против потери данных при failover), а горизонтальное масштабирование — **Sharded Cluster** (`mongos` + CSRS + шарды-RS), где монотонный Ranged Shard Key создаёт hotspot на последнем шарде, низкая кардинальность рождает Jumbo Chunks, а Hashed Sharding равномерно распределяет запись ценой Scatter-Gather на диапазонных выборках».
+- [`backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs) — CQRS Read-Model на MongoDB с идемпотентным watermark upsert по версии против out-of-order событий.
+- [`backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/Documents/InventoryReadDocuments.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/Documents/InventoryReadDocuments.cs) — структура денормализованных BSON-документов для быстрого чтения по `_id` без `JOIN`.
+- [`backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Infrastructure/Repositories/PostgresInventoryRepository.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Infrastructure/Repositories/PostgresInventoryRepository.cs) — канонический Write-store остатков в PostgreSQL (пример Polyglot Persistence в связке с MongoDB Read-Model).
+
+## 7. Развёрнутый рассказ для интервью (~5 минут)
+
+> **1. Polyglot Persistence: зачем MongoDB рядом с PostgreSQL (~1 мин).**
+> «Я никогда не выбираю NoSQL «потому что модно» — всегда отталкиваюсь от паттерна доступа к данным. Финансовое ядро, резервы остатков/VIN и Outbox требуют строгих многострочных ACID-транзакций и остаются в PostgreSQL (`PostgresInventoryRepository.cs`). А вот полиморфный каталог техники (где у тягача, экскаватора и станка совершенно разные наборы технических характеристик) или денормализованная CQRS Read-Model (`MongoInventoryReadModelStore.cs`) идеально ложатся на **MongoDB**: вместо 6 `JOIN` или нечитаемой таблицы EAV мы читаем готовую карточку целиком по `_id` за 1–2 мс».
+>
+> **2. BSON, WiredTiger и ловушки моделирования (~1 мин).**
+> «Под капотом MongoDB хранит бинарный типизированный **BSON** (с нативной поддержкой `Decimal128` для денег и дат) поверх движка **WiredTiger** с блокировками на уровне документа. В эксплуатации и проектировании держим три железных правила: 1) в Kubernetes обязательно ограничиваем `--wiredTigerCacheSizeGB`, иначе WiredTiger по умолчанию заберёт половину RAM *физической ноды* и поймает `OOMKill 137`; 2) помним про жёсткий лимит документа **16 МБ** — никаких бесконечно растущих массивов логов или комментариев внутри документа (выносим в отдельную коллекцию со ссылкой или Bucket Pattern); 3) проектируем встраивание (embedding) под то, что читается вместе и ограничено по размеру».
+>
+> **3. Репликация (Replica Set) и гарантии `WriteConcern` / `ReadConcern` (~1 мин).**
+> «Отказоустойчивость строится на **Replica Set** минимум из 3 узлов (Primary + 2 Secondary, всегда нечётное число для кворума выборов лидера без Split-Brain). Если писать с `w: 1`, подтверждение придёт до репликации на Secondary — при внезапном падении Primary и failover эти данные будут откачены (rollback). Поэтому для важных проекций и документов стандарт — `w: "majority"` + `j: true` (запись в журнал WAL), а при чтении — `readConcern: "majority"`, чтобы не прочитать неподтверждённые «грязные» данные».
+>
+> **4. Горизонтальное шардирование и выбор Shard Key (~1 мин).**
+> «Когда коллекция перерастает один сервер, включается **Sharded Cluster** (`mongos` роутер + Config Server Replica Set + шарды). Выбор **Shard Key** — самое ответственное решение (поменять его на живой базе очень дорого). Главные ловушки: монотонный ключ вроде `ObjectId` или `created_at` при Ranged Sharding загонит 100% новых вставок в один последний шард (Write Hotspot); а ключ с низкой кардинальностью вроде `status` или `country` породит неделимые **Jumbo Chunks**. Поэтому для равномерного распределения записей берём **Hashed Sharding** или составной ключ `(tenant_id, asset_id)`, осознавая компромисс: запросы без Shard Key превращаются в дорогой **Scatter-Gather** по всем шардам».
+>
+> **5. Защита CQRS-проекции в MongoDB от гонок (~1 мин).**
+> «Поскольку Read-Model в MongoDB наполняется асинхронно из Kafka, события могут приходить повторно или не по порядку. В `MongoInventoryReadModelStore.cs` мы решаем это атомарным условным upsert с фильтром по монотонной версии (`version < incomingVersion`): устаревшее событие просто не пройдёт фильтр, а актуальный документ обновится идемпотентно без дополнительных транзакций».
+
+## 8. Куда может повести разговор интервьюер
+
+| Если ты упомянул... | Что может спросить интервьюер | Вектор сильного ответа |
+| --- | --- | --- |
+| `MongoDB` транзакции | «Но ведь с MongoDB 4.0 есть многодокументные ACID-транзакции — почему бы не держать там всё ядро?» | Многодокументные (и особенно кросс-шардовые) транзакции в MongoDB имеют заметный оверхед на WiredTiger и oplog (ограничение по времени/размеру) — их используют как исключение, а для реляционного транзакционного ядра PostgreSQL естественнее и быстрее. |
+| `Scatter-Gather` | «Как узнать, что запрос в шардированной MongoDB делает Scatter-Gather, а не Targeted Query?» | Через `.explain("executionStats")`: в плане будет стадия `SHARD_MERGE` по всем шардам вместо одного `SINGLE_SHARD`. |
+| `WiredTiger` + `OOMKill` | «Кроме кэша WiredTiger, что ещё ест RAM в процессе `mongod`?» | Кэш операционной системы (Page Cache для сжатых файлов данных), рабочие буферы сортировок (`allowDiskUse`), агрегаций и стек на каждое активное клиентское соединение (~1 МБ на коннект — важно настраивать `MaxConnectionPoolSize` в драйвере C#!). |
+| `TTL-индексы` | «Как автоматически удалять старые документы в MongoDB без cron-скриптов?» | Создать **TTL Index** по полю типа `Date` (`expireAfterSeconds`): фоновый поток раз в 60 секунд сам удаляет просроченные документы (отлично для сессий, временных логов и кэша). |
+| `Multikey Index` | «Можно ли сделать составной индекс сразу по двум полям-массивам в MongoDB?» | Нет! MongoDB запрещает индекс по двум параллельным массивам из-за декартова взрыва числа записей в индексе — нужно пересмотреть схему документа. |

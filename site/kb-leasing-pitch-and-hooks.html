@@ -39,9 +39,9 @@
               <header class="hero">
                 <div class="kb-meta-strip">
                   <span class="pill pill-blue">База знаний · K4</span>
-                  <span class="kb-meta-chip">leasing-pitch-and-hooks.md</span>
-                  <span class="kb-meta-chip">~12 мин чтения</span>
-                  <span class="kb-meta-chip">Собеседование & Питч</span>
+                  <span class="kb-meta-chip">Senior</span>
+                  <span class="kb-meta-chip">~14 мин чтения</span>
+                  <span class="kb-meta-chip">Собеседование &amp; Питч</span>
                 </div>
                 <h1>Питч о работе в лизинговой ERP и 15 слов-крючков</h1>
                 <p class="hero-lead">Готовый рассказ о коммерческом опыте в лизинговой компании, карта из 15 технических крючков и структурированный разбор каждого крючка по схеме <strong>механика под капотом → кейс в лизинге → компромисс / отказ узла</strong>.</p>
@@ -88,7 +88,9 @@
                   <li class="kb-toc-sub"><a href="#sec-17">3.14. Стек Grafana: OpenTelemetry, Prometh…</a></li>
                   <li class="kb-toc-sub"><a href="#sec-18">3.15. Качество и поставка: xUnit, Testcont…</a></li>
                   <li><a href="#sec-19">4. Как это выглядит в БД (пример строк)</a></li>
-                  <li><a href="#sec-20">Краткий пересказ-ответ для интервью</a></li>
+                  <li><a href="#sec-20">5. Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-21">6. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                  <li><a href="#sec-22">7. Куда может повести разговор интервьюер</a></li>
                 </ul>
               </details>
 
@@ -267,10 +269,41 @@
   </table>
 </div>
 
-<h2 id="sec-20"><span>Краткий пересказ-ответ для интервью</span><a class="kb-anchor" href="#sec-20" aria-label="Ссылка на раздел">#</a></h2>
+<h2 id="sec-20"><span>5. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-20" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs</code></a> — трёхфазный сценарий оформления заказа с проверкой версии, <code>Idempotency-Key</code> и Outbox.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaStateMachine.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaStateMachine.cs</code></a> — оркестратор MassTransit Saga, компенсации и контроль гонок поздних ответов.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Program.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Program.cs</code></a> — BFF-периметр с Redis-сессиями, Rate Limiting, Bulkhead и строгим порядком Middleware.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.SqlServer/EventSourcing/SqlServerEventStore.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Persistence.SqlServer/EventSourcing/SqlServerEventStore.cs</code></a> — Event Store на MS SQL Server с оптимистической проверкой <code>expected_version</code>.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/observability/grafana/productsflow-highload-slo-dashboard.json" target="_blank" rel="noopener"><code>backend/observability/grafana/productsflow-highload-slo-dashboard.json</code></a> — дашборд сквозной наблюдаемости и SLO в Grafana.</li>
+</ul>
+
+<h2 id="sec-21"><span>6. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-21" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="kb-summary-box">
-  <p>«В лизинговой ERP я развивал бэкенд договоров и проверок контрагентов и поэтапно переносил расчёты из legacy VB6 в ASP.NET Core (DDD, Clean Architecture, CQRS) через Strangler Fig и shadow-сверку до копейки. Внешний кабинет менеджера работал через BFF, REST и Redis (сессии + кэш + Pub/Sub для доски), внутренние сервисы общались по gRPC с Keycloak Token Exchange и барьерами устойчивости (Rate Limiting, Bulkhead, Circuit Breaker). Команды саги оформления шли через RabbitMQ + MassTransit, публичные события для витрин и аналитики — через Kafka. Главные инженерные опоры — 3-фазный Checkout с Outbox/Inbox и частичным уникальным индексом VIN в PostgreSQL, Event Sourcing цен и устранение N+1 в MS SQL Server, сквозной стек Grafana (OpenTelemetry, Prometheus, Loki, Tempo) и интеграционные тесты на Testcontainers».</p>
+  <p><strong>1. Бизнес-контекст и миграция из legacy (~1 мин).</strong> «На последнем проекте я развивал корпоративную ERP-платформу в лизинговой компании — отвечал за бизнес-логику договоров, расчёты графиков и проверку контрагентов, а также за поэтапный перенос критичных модулей из legacy на VB6 в современный ASP.NET Core с DDD, Clean Architecture и CQRS. Вместо рискованного Big Bang переписывания мы шли по паттерну Strangler Fig: ставили фасад, фиксировали контракты и гоняли параллельную shadow-сверку на реальных договорах до сходимости «в копейку» (включая тонкости <code>MidpointRounding</code> и календаря праздников)».</p>
+  <p><strong>2. Периметр BFF, безопасность и внутренний транспорт (~1 мин).</strong> «Наружу кабинет менеджера работал через BFF и версионированный REST API: авторизация шла по OIDC Authorization Code + PKCE, зашифрованные сессии (<code>AES-256-GCM</code>) и кэш жили в Redis, а браузер получал только защищённую <code>HttpOnly</code> cookie без утечки JWT в JS. Внутри кластера сервисы общались по gRPC с жёсткими deadline и <strong>Keycloak Token Exchange (RFC 8693)</strong>, чтобы каждый сервис получал токен только со своей узкой аудиторией. На границе и между сервисами стоял эшелон устойчивости: Rate Limiting (<code>ForwardedHeaders</code> строго до <code>RateLimiter</code>), Bulkhead, Circuit Breaker и Retry Budget».</p>
+  <p><strong>3. Разделение асинхронных потоков: RabbitMQ vs Kafka (~1 мин).</strong> «Асинхронные потоки мы осознанно разделили по семантике. Приватные команды оркестрации сделки шли через <strong>RabbitMQ и MassTransit Saga</strong>, потому что там нужны точечная маршрутизация, retry-лестница и DLQ. А публичные статусные события для витрин, доски договоров, поиска и аналитики публиковались в <strong>Apache Kafka</strong> с партиционированием по <code>deal_id</code> и возможностью <code>replay</code> независимыми Consumer Groups».</p>
+  <p><strong>4. Две ключевые задачи по данным: PostgreSQL и MS SQL Server (~1 мин).</strong> «По данным у нас были две главные инженерные опоры. В <strong>PostgreSQL</strong> мы защитили оформление сделки от дублей и гонок через трёхфазный Checkout (вынос gRPC-котировок из SQL-транзакции по закону Литтла), <code>Idempotency-Key</code> с HMAC-отпечатком, <strong>Leased Outbox</strong> (<code>FOR UPDATE SKIP LOCKED</code>), Transactional Inbox и частичный уникальный индекс <code>UNIQUE (vin) WHERE status = &#x27;Active&#x27;</code>. А в <strong>MS SQL Server</strong> мы вели историю цен и комплектаций техники поверх <strong>Event Sourcing</strong> с <code>PK (stream_id, version)</code> и снимками, плюс устранили N+1 на парках из 30–40 машин пакетным <code>WHERE id IN (...)</code> и покрывающим индексом с <code>INCLUDE</code> под RCSI».</p>
+  <p><strong>5. Наблюдаемость, тесты и поставка (~1 мин).</strong> «Чтобы безопасно развивать всё это, мы внедрили сквозную наблюдаемость на стеке <strong>Grafana</strong> (OpenTelemetry с W3C <code>traceparent</code>, Prometheus с низкокардинальными метриками, Loki с <code>trace_id</code> и Tempo с tail-based sampling) и автоматизировали тестирование на <strong>xUnit + Testcontainers</strong> (реальные БД и брокеры вместо InMemory) с нагрузочными прогонами <strong>k6</strong> и zero-downtime миграциями Expand &amp; Contract в CI/CD».</p>
+</div>
+
+<h2 id="sec-22"><span>7. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-22" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>Strangler Fig</code> + <code>VB6</code></td><td>«Как именно вы доказывали бизнесу, что новый C#-расчёт не расходится со старым?»</td><td>Shadow Run + автоматический Diff Engine с метрикой <code>shadow_mismatches_total == 0</code> и фиксацией <code>MidpointRounding.AwayFromZero</code>. Подробнее → <a href="kb-migration-strangler-fig-shadow-run.html"><code>migration-strangler-fig-shadow-run.md</code></a>.</td></tr>
+      <tr><td><code>RabbitMQ</code> + <code>Kafka</code></td><td>«Зачем тащить два брокера в один проект — разве нельзя всё сделать на одной Kafka?»</td><td>Можно, но RabbitMQ нативнее для командных очередей, MassTransit Saga и точечного retry/DLQ, а Kafka — для публичного replay-лога и независимых витрин. Подробнее → <a href="kb-outbox-inbox-idempotency-brokers.html"><code>outbox-inbox-idempotency-brokers.md</code></a>.</td></tr>
+      <tr><td><code>Трёхфазный Checkout</code></td><td>«Как устроены фазы и что будет, если два менеджера одновременно жмут Подтвердить?»</td><td>Проверка <code>expected_version</code> (оптимистическая блокировка) даёт <code>409 Conflict</code> второму, а на разные сделки за один VIN срабатывает частичный уникальный индекс. Подробнее → <a href="kb-saga-checkout-optimistic-concurrency.html"><code>saga-checkout-optimistic-concurrency.md</code></a>.</td></tr>
+      <tr><td><code>Event Sourcing</code> в MS SQL</td><td>«Как вы эволюционировали схемы старых событий и не тормозили чтение длинных потоков?»</td><td>Snapshots каждые 50–100 событий + слой Upcasting (v1 → v2 при чтении) + асинхронные CQRS Read Models. Подробнее → <a href="kb-databases-postgresql-vacuum-sharding-mssql.html"><code>databases-postgresql-vacuum-sharding-mssql.md</code></a>.</td></tr>
+      <tr><td><code>Keycloak Token Exchange</code></td><td>«Не кладёт ли обмен токенов на каждый хоп сам Keycloak под нагрузкой?»</td><td>Нет — локальный Single-Flight кэш обменов по <code>SHA-256(token)+aud</code> с TTL чуть меньше жизни токена + локальная проверка JWKS. Подробнее → <a href="kb-security-keycloak-token-exchange-middleware.html"><code>security-keycloak-token-exchange-middleware.md</code></a>.</td></tr>
+    </tbody>
+  </table>
 </div>
 
               <aside class="kb-related" aria-label="Связанные страницы справочника">
@@ -280,7 +313,7 @@
                 <a href="kb-saga-checkout-optimistic-concurrency.html">K1: Saga, Checkout и OCC</a>
                 <a href="kb-migration-strangler-fig-shadow-run.html">K5: Strangler Fig и Shadow-сверка</a>
                 <a href="kb-mock-interview-and-system-design-script.html">K14: Полные сценарии интервью</a>
-                <a href="interview-cheatsheet.html">Шпаргалка «30 минут до звонка»</a>
+                <a href="kb-system-design-behavioral-staff-rfc-postmortem.html">K34: Staff / Behavioral (STAR)</a>
               </aside>
             </article>
 
@@ -316,7 +349,9 @@
                 <li class="kb-toc-sub"><a href="#sec-17">3.14. Стек Grafana: OpenTelemetry, Prometh…</a></li>
                 <li class="kb-toc-sub"><a href="#sec-18">3.15. Качество и поставка: xUnit, Testcont…</a></li>
                 <li><a href="#sec-19">4. Как это выглядит в БД (пример строк)</a></li>
-                <li><a href="#sec-20">Краткий пересказ-ответ для интервью</a></li>
+                <li><a href="#sec-20">5. Код в проекте ProductsFlow</a></li>
+                <li><a href="#sec-21">6. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                <li><a href="#sec-22">7. Куда может повести разговор интервьюер</a></li>
               </ul>
             </div>
 
@@ -328,7 +363,7 @@
                 <li><a href="kb-saga-checkout-optimistic-concurrency.html">K1: Saga, Checkout и OCC</a></li>
                 <li><a href="kb-migration-strangler-fig-shadow-run.html">K5: Strangler Fig и Shadow-сверка</a></li>
                 <li><a href="kb-mock-interview-and-system-design-script.html">K14: Полные сценарии интервью</a></li>
-                <li><a href="interview-cheatsheet.html">Шпаргалка «30 минут до звонка»</a></li>
+                <li><a href="kb-system-design-behavioral-staff-rfc-postmortem.html">K34: Staff / Behavioral (STAR)</a></li>
               </ul>
             </div>
           </aside>

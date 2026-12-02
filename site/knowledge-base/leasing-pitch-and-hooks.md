@@ -144,6 +144,37 @@
 | `7c1a…02` | LS-2026-0413 | ООО «СтройПарк» | `Z94CB41BBNR018291` | 6 200 000 ₽ | `AwaitingAdvance` | `3` | `2026-12-02 10:22Z` |
 | `7c1a…03` | LS-2026-0414 | ИП Соколов А.В. | `XW8ZZZ5NZMG004512` | 4 800 000 ₽ | `Draft` | `1` | `2026-12-02 10:30Z` |
 
-## Краткий пересказ-ответ для интервью
+## 5. Код в проекте ProductsFlow
 
-> «В лизинговой ERP я развивал бэкенд договоров и проверок контрагентов и поэтапно переносил расчёты из legacy VB6 в ASP.NET Core (DDD, Clean Architecture, CQRS) через Strangler Fig и shadow-сверку до копейки. Внешний кабинет менеджера работал через BFF, REST и Redis (сессии + кэш + Pub/Sub для доски), внутренние сервисы общались по gRPC с Keycloak Token Exchange и барьерами устойчивости (Rate Limiting, Bulkhead, Circuit Breaker). Команды саги оформления шли через RabbitMQ + MassTransit, публичные события для витрин и аналитики — через Kafka. Главные инженерные опоры — 3-фазный Checkout с Outbox/Inbox и частичным уникальным индексом VIN в PostgreSQL, Event Sourcing цен и устранение N+1 в MS SQL Server, сквозной стек Grafana (OpenTelemetry, Prometheus, Loki, Tempo) и интеграционные тесты на Testcontainers».
+- [`backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs) — трёхфазный сценарий оформления заказа с проверкой версии, `Idempotency-Key` и Outbox.
+- [`backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaStateMachine.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaStateMachine.cs) — оркестратор MassTransit Saga, компенсации и контроль гонок поздних ответов.
+- [`backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Program.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Program.cs) — BFF-периметр с Redis-сессиями, Rate Limiting, Bulkhead и строгим порядком Middleware.
+- [`backend/libs/ProductsFlow.Persistence.SqlServer/EventSourcing/SqlServerEventStore.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.SqlServer/EventSourcing/SqlServerEventStore.cs) — Event Store на MS SQL Server с оптимистической проверкой `expected_version`.
+- [`backend/observability/grafana/productsflow-highload-slo-dashboard.json`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/observability/grafana/productsflow-highload-slo-dashboard.json) — дашборд сквозной наблюдаемости и SLO в Grafana.
+
+## 6. Развёрнутый рассказ для интервью (~5 минут)
+
+> **1. Бизнес-контекст и миграция из legacy (~1 мин).**
+> «На последнем проекте я развивал корпоративную ERP-платформу в лизинговой компании — отвечал за бизнес-логику договоров, расчёты графиков и проверку контрагентов, а также за поэтапный перенос критичных модулей из legacy на VB6 в современный ASP.NET Core с DDD, Clean Architecture и CQRS. Вместо рискованного Big Bang переписывания мы шли по паттерну Strangler Fig: ставили фасад, фиксировали контракты и гоняли параллельную shadow-сверку на реальных договорах до сходимости «в копейку» (включая тонкости `MidpointRounding` и календаря праздников)».
+>
+> **2. Периметр BFF, безопасность и внутренний транспорт (~1 мин).**
+> «Наружу кабинет менеджера работал через BFF и версионированный REST API: авторизация шла по OIDC Authorization Code + PKCE, зашифрованные сессии (`AES-256-GCM`) и кэш жили в Redis, а браузер получал только защищённую `HttpOnly` cookie без утечки JWT в JS. Внутри кластера сервисы общались по gRPC с жёсткими deadline и **Keycloak Token Exchange (RFC 8693)**, чтобы каждый сервис получал токен только со своей узкой аудиторией. На границе и между сервисами стоял эшелон устойчивости: Rate Limiting (`ForwardedHeaders` строго до `RateLimiter`), Bulkhead, Circuit Breaker и Retry Budget».
+>
+> **3. Разделение асинхронных потоков: RabbitMQ vs Kafka (~1 мин).**
+> «Асинхронные потоки мы осознанно разделили по семантике. Приватные команды оркестрации сделки шли через **RabbitMQ и MassTransit Saga**, потому что там нужны точечная маршрутизация, retry-лестница и DLQ. А публичные статусные события для витрин, доски договоров, поиска и аналитики публиковались в **Apache Kafka** с партиционированием по `deal_id` и возможностью `replay` независимыми Consumer Groups».
+>
+> **4. Две ключевые задачи по данным: PostgreSQL и MS SQL Server (~1 мин).**
+> «По данным у нас были две главные инженерные опоры. В **PostgreSQL** мы защитили оформление сделки от дублей и гонок через трёхфазный Checkout (вынос gRPC-котировок из SQL-транзакции по закону Литтла), `Idempotency-Key` с HMAC-отпечатком, **Leased Outbox** (`FOR UPDATE SKIP LOCKED`), Transactional Inbox и частичный уникальный индекс `UNIQUE (vin) WHERE status = 'Active'`. А в **MS SQL Server** мы вели историю цен и комплектаций техники поверх **Event Sourcing** с `PK (stream_id, version)` и снимками, плюс устранили N+1 на парках из 30–40 машин пакетным `WHERE id IN (...)` и покрывающим индексом с `INCLUDE` под RCSI».
+>
+> **5. Наблюдаемость, тесты и поставка (~1 мин).**
+> «Чтобы безопасно развивать всё это, мы внедрили сквозную наблюдаемость на стеке **Grafana** (OpenTelemetry с W3C `traceparent`, Prometheus с низкокардинальными метриками, Loki с `trace_id` и Tempo с tail-based sampling) и автоматизировали тестирование на **xUnit + Testcontainers** (реальные БД и брокеры вместо InMemory) с нагрузочными прогонами **k6** и zero-downtime миграциями Expand & Contract в CI/CD».
+
+## 7. Куда может повести разговор интервьюер
+
+| Если ты упомянул... | Что может спросить интервьюер | Вектор сильного ответа |
+| --- | --- | --- |
+| `Strangler Fig` + `VB6` | «Как именно вы доказывали бизнесу, что новый C#-расчёт не расходится со старым?» | Shadow Run + автоматический Diff Engine с метрикой `shadow_mismatches_total == 0` и фиксацией `MidpointRounding.AwayFromZero`. Подробнее → `migration-strangler-fig-shadow-run.md`. |
+| `RabbitMQ` + `Kafka` | «Зачем тащить два брокера в один проект — разве нельзя всё сделать на одной Kafka?» | Можно, но RabbitMQ нативнее для командных очередей, MassTransit Saga и точечного retry/DLQ, а Kafka — для публичного replay-лога и независимых витрин. Подробнее → `outbox-inbox-idempotency-brokers.md`. |
+| `Трёхфазный Checkout` | «Как устроены фазы и что будет, если два менеджера одновременно жмут Подтвердить?» | Проверка `expected_version` (оптимистическая блокировка) даёт `409 Conflict` второму, а на разные сделки за один VIN срабатывает частичный уникальный индекс. Подробнее → `saga-checkout-optimistic-concurrency.md`. |
+| `Event Sourcing` в MS SQL | «Как вы эволюционировали схемы старых событий и не тормозили чтение длинных потоков?» | Snapshots каждые 50–100 событий + слой Upcasting (v1 → v2 при чтении) + асинхронные CQRS Read Models. Подробнее → `databases-postgresql-vacuum-sharding-mssql.md`. |
+| `Keycloak Token Exchange` | «Не кладёт ли обмен токенов на каждый хоп сам Keycloak под нагрузкой?» | Нет — локальный Single-Flight кэш обменов по `SHA-256(token)+aud` с TTL чуть меньше жизни токена + локальная проверка JWKS. Подробнее → `security-keycloak-token-exchange-middleware.md`. |

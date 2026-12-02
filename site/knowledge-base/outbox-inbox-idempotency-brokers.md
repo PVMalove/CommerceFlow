@@ -219,6 +219,37 @@ await consumerContext.Ack(); // ACK строго ПОСЛЕ коммита БД
 | `inbox_messages` | `msg-4410` + `asset-reserver` | LS-2026-0412 · `XWE…412` | Вставлено (`ON CONFLICT DO NOTHING`) | `2026-12-02 10:15:02Z` |
 | `idempotency_keys` | `idem-8f31…9a` | LS-2026-0412 · 9 450 000 ₽ | `Completed` · `HTTP 202` · `hmac: 9a4f…` | `2026-12-02 10:15:01Z` |
 
-## Краткий пересказ-ответ для интервью
+## 6. Код в проекте ProductsFlow
 
-> «**RabbitMQ** и **Kafka** решают разные задачи: RabbitMQ нужен для приватных команд саги с точечным retry и DLQ (удаляет сообщение после `ACK`), а Kafka — для публичного потока событий с хранением и `replay` для независимых Consumer Groups (доска, поиск, аналитика); в Kafka мы выключаем `EnableAutoCommit`, коммитим offset вручную строго после записи проекции и защищаемся от дублей версией события, а poison pills уводим в DLT. Проблему Dual-Write закрывает **Leased Outbox**: пишем сделку и событие в одной транзакции, воркеры берут пачки через `FOR UPDATE SKIP LOCKED` с `lease_id`, публикуют вне транзакции БД и закрывают строки с fencing-проверкой `lease_id`. Поскольку доставка `at-least-once`, на стороне консьюмера стоит **Transactional Inbox** (`ON CONFLICT DO NOTHING` в одной транзакции с эффектом), а на внешнем REST API — **`Idempotency-Key`** с HMAC-отпечатком тела и возвратом сохранённого HTTP-ответа».
+- [`backend/libs/ProductsFlow.Kernel.Platform/Outbox/ILeasedOutbox.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Outbox/ILeasedOutbox.cs) — интерфейс Leased Outbox с захватом пачки и fencing-подтверждением по `lease_id`.
+- [`backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxFactory.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxFactory.cs) — реализация `FOR UPDATE SKIP LOCKED` и аренды записей Outbox в PostgreSQL.
+- [`backend/libs/ProductsFlow.Persistence.Postgres/EntityFramework/Configurations/CommandInboxRowConfiguration.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/EntityFramework/Configurations/CommandInboxRowConfiguration.cs) — конфигурация таблицы Transactional Inbox с уникальным ключом `(message_id, consumer_name)`.
+- [`backend/libs/ProductsFlow.Messaging.Kafka/Producers/ConfluentKafkaProducer.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.Kafka/Producers/ConfluentKafkaProducer.cs) — продьюсер Apache Kafka с идемпотентностью и пробросом `traceparent`.
+- [`backend/libs/ProductsFlow.Messaging.RabbitMq/Consumers/RabbitMqCommandConsumer.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.RabbitMq/Consumers/RabbitMqCommandConsumer.cs) — консьюмер команд RabbitMQ с ручным `ACK`, retry и DLQ.
+
+## 7. Развёрнутый рассказ для интервью (~5 минут)
+
+> **1. Разделение ролей: RabbitMQ vs Apache Kafka (~1 мин).**
+> «В распределённых системах я разделяю транспорт по смыслу сообщений. **RabbitMQ** (с MassTransit) идеально подходит для приватных *команд* оркестрации саги: брокер маршрутизирует сообщение по Exchange/Queue, удаляет его после `ACK` и из коробки поддерживает retry-лестницу и DLQ. **Apache Kafka** — это неизменяемый распределённый лог для публичных *событий*: сообщения хранятся по retention, партиционируются по ключу агрегата (`deal_id` / `order_id`, гарантируя порядок внутри одной сделки), и десятки независимых Consumer Groups (витрина доски, поиск OpenSearch, DWH) читают и переигрывают (`replay`) поток независимо друг от друга».
+>
+> **2. Надёжный консьюмер Kafka и RabbitMQ (~1 мин).**
+> «Чтобы не терять сообщения и не ловить «перекос» коммитов, в Kafka мы отключаем `EnableAutoCommit` и коммитим offset вручную строго **после** фиксации результата в БД или проекции, а на продьюсере (`ConfluentKafkaProducer.cs`) включаем `EnableIdempotence = true` и `Acks.All`. В RabbitMQ (`RabbitMqCommandConsumer.cs`) включаем Publisher Confirms, ограничиваем `prefetch` и чётко различаем транзиентные сбои (retry с backoff + jitter) и poison pills (уводим в DLQ/DLT, чтобы одно битое сообщение не заморозило всю партицию)».
+>
+> **3. Dual-Write и Leased Outbox с `SKIP LOCKED` (~1 мин).**
+> «Классический баг — сохранить заказ в БД и отдельно вызвать `broker.Publish()`: если сервис упадёт между двумя шагами или брокер недоступен, данные разъедутся (Dual-Write). Решаем через **Transactional Outbox** (`PostgresOutboxFactory.cs`): бизнес-сущность и запись события коммитятся в **одной** локальной ACID-транзакции. Чтобы масштабировать публикацию на несколько воркеров без удержания SQL-транзакции на время сетевого I/O, используем **Leased Outbox**: короткая транзакция берёт пачку через `SELECT ... FOR UPDATE SKIP LOCKED` и ставит `lease_id + lease_expires_at`, публикация в брокер идёт вне транзакции БД, а затем короткий батч-апдейт закрывает строки с fencing-проверкой `WHERE id = ANY(...) AND lease_id = @lease_id`».
+>
+> **4. Transactional Inbox против `at-least-once` дублей (~1 мин).**
+> «Поскольку Outbox и брокеры дают гарантию **at-least-once** (воркер может упасть сразу после публикации до отметки `Sent`), потребитель обязан быть идемпотентным. На стороне консьюмера мы ставим **Transactional Inbox** (`CommandInboxRowConfiguration.cs`): в одной транзакции с бизнес-эффектом делаем оптимистичный `INSERT INTO inbox_messages ... ON CONFLICT (message_id, consumer_name) DO NOTHING`. Если `rowsAffected == 0` — это дубль, откатываемся и сразу шлём `ACK` в брокер; если `1` — применяем бизнес-эффект, коммитим БД и только потом отправляем `ACK`. Вместе Outbox + Inbox дают **Effectively-Once**».
+>
+> **5. Чем `Inbox` отличается от `Idempotency-Key` в REST API (~1 мин).**
+> «На интервью часто просят сравнить `Inbox` и `Idempotency-Key`. Оба защищают от повторов, но на разных границах: `Inbox` стоит на асинхронном брокере (где payload неизменен, а реакция на дубль — тихий `ACK` и хранение 7–14 дней), а `Idempotency-Key` — на синхронном REST-периметре (где обязательно сверять HMAC-отпечаток тела запроса, чтобы отдать `422` при подмене payload, `409` если первый запрос ещё `Processing`, и сохранённый JSON-ответ при успешном повторе)».
+
+## 8. Куда может повести разговор интервьюер
+
+| Если ты упомянул... | Что может спросить интервьюер | Вектор сильного ответа |
+| --- | --- | --- |
+| `Leased Outbox` vs `Debezium CDC` | «Когда вы бы всё-таки перешли с SQL-polling Outbox на Debezium CDC?» | При сверхвысоком потоке записи (> 5–10k событий/с) или жёстком требовании к лагу < 10–20 мс, когда polling начинает заметно грузить IOPS и autovacuum PostgreSQL. |
+| `Outbox` Table Bloat | «Как бороться с раздуванием таблицы `outbox_messages`, если через неё проходит 10 млн строк в день?» | Либо агрессивный `autovacuum` + пакетная очистка (`OutboxRetentionCleanupService`), либо дневное `RANGE`-партиционирование по `created_at` с мгновенным `DROP TABLE` старой партиции. |
+| `Kafka` Rebalancing | «Что происходит с консьюмерами при деплое нового пода и как снизить паузы ребалансировки?» | Используем `CooperativeStickyAssignor` (инкрементальная ребалансировка без полной остановки мира) и корректный `Graceful Shutdown` (закрытие консьюмера до `SIGKILL`). |
+| `Kafka` порядок событий | «Если у топика 12 партиций и нужно увеличить до 24 — что случится с порядком по `deal_id`?» | Хеш `murmur2(key) % N` изменится, и новые события того же ключа попадут в другую партицию — поэтому число партиций закладывают с запасом заранее или дренажат/мигрируют в новый топик `v2`. |
+| `Transactional Outbox` + Event Sourcing | «Нужен ли отдельный Outbox, если у нас уже есть Event Store?» | Event Store сам является append-only журналом (можно стримить из него по `global_position`), но явный Outbox часто удобнее, когда внешние интеграционные события отличаются от внутренних доменных событий. |

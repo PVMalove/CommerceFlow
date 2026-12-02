@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>EF Core глубоко: Change Tracker, миграции, конкурентность, N+1 и Dapper — База знаний — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/knowledge-base.css" />
+</head>
+<body data-page="kb-efcore-deep">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">K25 · База знаний</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav" aria-label="Разделы сайта"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <div class="kb-article-shell" id="kbShell">
+          <div class="kb-main-col">
+            <article class="kb-reader" id="kbReader" data-kb-font="md">
+              <header class="hero">
+                <div class="kb-meta-strip">
+                  <span class="pill pill-cyan">База знаний · K25</span>
+                  <span class="kb-meta-chip">Middle</span>
+                  <span class="kb-meta-chip">~10 мин чтения</span>
+                  <span class="kb-meta-chip">EF Core &amp; Dapper</span>
+                </div>
+                <h1>EF Core глубоко: Change Tracker, миграции, конкурентность, N+1 и Dapper</h1>
+                <p class="hero-lead">Практический конспект уровня <strong>Middle</strong> по доступу к реляционным БД в .NET: жизненный цикл <code>DbContext</code>, тонкости <code>Change Tracker</code>, стратегии загрузки (<code>Include</code> / <code>AsSplitQuery</code> / проекции), массовые операции <code>ExecuteUpdate</code>/<code>ExecuteDelete</code>, оптимистическая конкурентность, безопасные миграции без даунтайма и честная граница между EF Core и Dapper.</p>
+              </header>
+
+              <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Шрифт</span>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="sm" title="Компактный шрифт">A−</button>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-font-set="md" title="Стандартный шрифт">A</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="lg" title="Крупный шрифт">A+</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Ширина</span>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-width-set="reading">Комфортная</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-width-set="wide">Широкая</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <a class="kb-ctrl-btn" href="knowledge-base.html" style="text-decoration:none;">← Все конспекты</a>
+                  <a class="kb-ctrl-btn" href="knowledge-base/efcore-deep-dive-migrations-concurrency-dapper.md" target="_blank" rel="noopener" style="text-decoration:none;">Исходный .md ↗</a>
+                  <button type="button" class="kb-ctrl-btn" onclick="window.print()">Печать / PDF</button>
+                </div>
+              </div>
+
+              <details class="kb-mobile-toc">
+                <summary>Содержание конспекта</summary>
+                <ul class="kb-toc-list">
+                  <li><a href="#sec-1">1. DbContext, Change Tracker и режимы отсл…</a></li>
+                  <li><a href="#sec-2">2. N+1, декартово взрывание (Include) и As…</a></li>
+                  <li><a href="#sec-3">3. Массовые операции, Savepoints, наследов…</a></li>
+                  <li><a href="#sec-4">4. EF Core vs Dapper: практическая матрица…</a></li>
+                  <li><a href="#sec-5">5. Как это выглядит в БД (пример строк)</a></li>
+                  <li><a href="#sec-6">6. Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-7">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                  <li><a href="#sec-8">8. Куда может повести разговор интервьюер</a></li>
+                </ul>
+              </details>
+
+              <h2 id="sec-1"><span>1. <code>DbContext</code>, <code>Change Tracker</code> и режимы отслеживания</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><strong><code>DbContext</code> НЕ потокобезопасен:</strong> нельзя разделять один экземпляр между <code>Task.WhenAll(...)</code> или регистрировать его как <code>Singleton</code> (классический Captive Dependency). В ASP.NET Core стандарт — <code>Scoped</code> (один на HTTP-запрос), а в <code>BackgroundService</code>/воркерах — <code>IDbContextFactory&lt;AppDbContext&gt;</code> на каждую единицу работы.</li>
+  <li><strong>Как работает Change Tracker:</strong> при чтении сущностей без <code>AsNoTracking()</code> EF Core кладёт каждую сущность в словарь идентичности (Identity Map) и сохраняет её <strong>снимок (Snapshot)</strong> исходных значений. При <code>SaveChangesAsync()</code> EF Core сравнивает текущие свойства со снимками (<code>DetectChanges</code> — O(N) по числу отслеживаемых объектов!) и генерирует <code>INSERT</code>/<code>UPDATE</code>/<code>DELETE</code>.</li>
+  <li><strong>Выбор режима чтения:</strong><ul><li><code>AsNoTracking()</code> — для read-only запросов (быстрее и в разы меньше памяти в Gen0/Gen1).</li><li><code>AsNoTrackingWithIdentityResolution()</code> — когда нужно читать граф без трекинга, но не плодить дубликаты одного и того же <code>Customer</code> на 500 заказах.</li><li><code>Select(x =&gt; new OrderDto(...))</code> — <strong>лучший вариант для чтения</strong>: тянет из БД только нужные колонки (попадает в покрывающий индекс) и автоматически не включает трекинг.</li></ul></li>
+</ul>
+
+<h2 id="sec-2"><span>2. N+1, декартово взрывание (<code>Include</code>) и <code>AsSplitQuery</code></span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>csharp</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>// ПЛОХО: 1 запрос заказов + N запросов позиций (или раздутый Cartesian Explosion при 3 Include!)
+var bad = await db.Orders
+    .Include(o =&gt; o.Items)
+    .Include(o =&gt; o.Payments)
+    .ToListAsync(ct);
+
+// ХОРОШО для чтения: плоская проекция (1 компактный SQL без Change Tracker)
+var good = await db.Orders
+    .Where(o =&gt; o.CustomerId == customerId)
+    .Select(o =&gt; new OrderSummaryDto(o.Id, o.OrderNo, o.TotalAmount, o.Items.Count))
+    .ToListAsync(ct);
+
+// ХОРОШО для графа коллекций: AsSplitQuery (2 отдельных SQL вместо декартова произведения)
+var graph = await db.Orders
+    .AsSplitQuery()
+    .Include(o =&gt; o.Items)
+    .Include(o =&gt; o.Payments)
+    .FirstOrDefaultAsync(o =&gt; o.Id == id, ct);</code></pre>
+</div>
+
+<ul>
+  <li><strong>Cartesian Explosion:</strong> если у заказа 20 позиций и 10 платежей, один <code>JOIN</code> вернёт <code>20 × 10 = 200</code> строк с повторением всех колонок заказа. <code>AsSplitQuery()</code> разбивает запрос на 2–3 отдельных SQL, но помните о компромиссе: между ними нет единого снимка без транзакции <code>Repeatable Read</code>.</li>
+  <li><strong>Compiled Queries (<code>EF.CompileAsyncQuery</code>):</strong> на сверхгорячих read-точках убирают накладные расходы на повторный разбор Expression Tree и генерацию SQL.</li>
+</ul>
+
+<h2 id="sec-3"><span>3. Массовые операции, <code>Savepoints</code>, наследование и Конкурентность</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><strong><code>ExecuteUpdateAsync</code> / <code>ExecuteDeleteAsync</code> (.NET 7+):</strong> выполняют прямой SQL <code>UPDATE ... WHERE ...</code> / <code>DELETE ... WHERE ...</code> <strong>без загрузки сущностей в память и без Change Tracker</strong>. Идеально для retention-очистки Outbox/Idempotency, массового закрытия истёкших броней или обновления статусов.</li>
+  <li><strong>Optimistic Concurrency (<code>[ConcurrencyCheck]</code> / <code>IsConcurrencyToken()</code> / <code>xmin</code> в PostgreSQL / <code>rowversion</code> в SQL Server):</strong> при <code>SaveChangesAsync()</code> EF добавляет <code>WHERE id = @id AND version = @old_version</code>. Если затронуто <code>0 rows</code>, выбрасывается <code>DbUpdateConcurrencyException</code> → маппится в <code>409 Conflict</code> или безопасный ретрай.</li>
+  <li><strong>Стратегии наследования (TPH vs TPT vs TPC):</strong><ul><li><strong>TPH (Table-Per-Hierarchy, по умолчанию):</strong> одна таблица + колонка <code>Discriminator</code> — самый быстрый вариант (нет <code>JOIN</code>), но nullable-колонки подклассов.</li><li><strong>TPT (Table-Per-Type):</strong> по таблице на каждый класс — тяжёлые <code>JOIN</code> на каждый запрос (частый источник проблем производительности).</li><li><strong>TPC (Table-Per-Concrete-Type):</strong> отдельная таблица на каждый конкретный класс — быстро при чтении конкретного типа, но <code>UNION ALL</code> при полиморфных запросах.</li></ul></li>
+  <li><strong>Миграции без даунтайма (Expand-and-Contract):</strong> никогда не запускайте <code>db.Database.Migrate()</code> в <code>Program.cs</code> при старте 10 подов одновременно (гонка и блокировки!). Применяйте миграции отдельным шагом CI/CD (SQL-скрипт или Migration Bundle) и не делайте destructive <code>DROP COLUMN</code> в том же релизе, пока старые поды ещё читают эту колонку.</li>
+</ul>
+
+<h2 id="sec-4"><span>4. EF Core vs Dapper: практическая матрица выбора</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Сценарий</th><th>Что выбираем</th><th>Почему</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Запись доменных агрегатов, саги, транзакции с Outbox</td><td><strong>EF Core</strong></td><td>Единый Unit of Work, трекинг, типизированные миграции и защита от опечаток в колонках.</td></tr>
+      <tr><td>Тяжёлые аналитические выборки, оконные функции, <code>SKIP LOCKED</code>, пакетный batch</td><td><strong>Dapper</strong></td><td>Полный контроль над планом выполнения, hint-ами, zero-overhead маппинг, отсутствие генерации громоздкого SQL.</td></tr>
+      <tr><td>Гибрид в одном сервисе (CQRS)</td><td><strong>EF Core (Write) + Dapper (Read/Outbox)</strong></td><td>Лучшее из двух миров: чистый домен на записи и максимальная предсказуемость на горячем чтении.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-5"><span>5. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Таблица <code>__EFMigrationsHistory</code> + таблица <code>order_sagas</code> (PostgreSQL — версионирование схемы и колонка <code>version</code> для оптимистической конкурентности):</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>correlation_id</th><th>current_state</th><th>order_no</th><th>expected_amount</th><th>version</th><th>updated_at</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>a1b2…01</code></td><td><code>AwaitingPayment</code></td><td>ORD-2026-0412</td><td><code>9450000.00</code></td><td><code>3</code></td><td><code>2026-04-02 10:12:04Z</code></td></tr>
+      <tr><td><code>a1b2…02</code></td><td><code>Completed</code></td><td>ORD-2026-0413</td><td><code>6200000.00</code></td><td><code>5</code></td><td><code>2026-04-02 10:12:19Z</code></td></tr>
+      <tr><td><code>a1b2…03</code></td><td><code>Compensating</code></td><td>ORD-2026-0414</td><td><code>4800000.00</code></td><td><code>4</code></td><td><code>2026-04-02 10:12:41Z</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-6"><span>6. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Persistence/Configurations/IdempotencyKeyConfiguration.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Persistence/Configurations/IdempotencyKeyConfiguration.cs</code></a> — явная Fluent API-конфигурация индексов, ограничений и длин колонок в EF Core.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Persistence/OrderSagaMap.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Persistence/OrderSagaMap.cs</code></a> — маппинг состояния MassTransit Saga с токеном оптимистической конкурентности.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/EntityFramework/Configurations/CommandInboxRowConfiguration.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Persistence.Postgres/EntityFramework/Configurations/CommandInboxRowConfiguration.cs</code></a> — конфигурация таблицы Inbox с уникальным ключом дедупликации.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Persistence.SqlServer/Repositories/SqlServerProductRepository.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Persistence.SqlServer/Repositories/SqlServerProductRepository.cs</code></a> — пример прямого контролируемого SQL-доступа рядом с EF Core.</li>
+</ul>
+
+<h2 id="sec-7"><span>7. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="kb-summary-box">
+  <p><strong>1. Жизненный цикл <code>DbContext</code> и Change Tracker (~1 мин).</strong> «При работе с EF Core я всегда начинаю с его главного ограничения: <code>DbContext</code> не потокобезопасен и хранит в себе Change Tracker со снимками всех загруженных сущностей. В вебе он живёт <code>Scoped</code> — строго один на HTTP-запрос, а в фоновых воркерах мы создаём отдельный экземпляр через <code>IDbContextFactory</code> на каждую пачку задач. На read-путях я никогда не оставляю трекинг включённым по умолчанию: либо проецирую запрос сразу через <code>.Select(...)</code> в плоский DTO (тогда EF тянет только нужные колонки и сам выключает трекинг), либо явно ставлю <code>AsNoTracking()</code>».</p>
+  <p><strong>2. Борьба с N+1 и Cartesian Explosion (~1 мин).</strong> «Две главные ловушки EF Core в проде — это N+1 и декартово размножение строк. N+1 возникает, когда внутри цикла по сущностям делаются ленивые подгрузки или отдельные запросы — лечится пакетными запросами <code>WHERE id IN (...)</code> или проекциями. А когда на одном запросе вешают три <code>.Include()</code> на разные коллекции, SQL-сервер умножает строки и перекачивает мегабайты дублей — здесь помогает либо отказ от загрузки полного графа в пользу проекции, либо <code>AsSplitQuery()</code>, если нужен именно полный агрегат. В ProductsFlow мы отдельно проверяли планы выполнения на каталоге и заменяли одиночные обращения на батч <code>GetCheckoutQuotesBatch</code>».</p>
+  <p><strong>3. Массовые операции и Optimistic Concurrency (~1 мин).</strong> «Для фоновых операций вроде очистки устаревших записей Outbox/Idempotency или пакетного обновления статусов в современном EF Core нельзя загружать тысячи строк в память ради цикла <code>RemoveRange</code> — используем <code>ExecuteDeleteAsync</code> и <code>ExecuteUpdateAsync</code>, которые отправляют один прямой SQL-запрос мимо Change Tracker. А для защиты от перезатирания чужих изменений на конкурентных обновлениях (как в <code>OrderSagaMap.cs</code>) используем токен конкурентности (<code>version</code> или <code>xmin</code>/<code>rowversion</code>): EF сам добавляет его в <code>WHERE</code>, и при <code>0 rows affected</code> бросает <code>DbUpdateConcurrencyException</code>, который мы осознанно обрабатываем как <code>409 Conflict</code>».</p>
+  <p><strong>4. Безопасные миграции в Zero-Downtime CI/CD (~1 мин).</strong> «В продакшене я никогда не вызываю <code>Database.Migrate()</code> из <code>Program.cs</code>: при раскатке нескольких реплик одновременно это создаёт гонку, блокировки таблиц и непредсказуемый старт. Миграции применяются отдельным контролируемым шагом пайплайна через idempotent SQL-скрипт или EF Migration Bundle, а несовместимые изменения схемы вроде удаления или переименования колонки всегда идут по паттерну Expand-and-Contract в два релиза».</p>
+  <p><strong>5. Когда переходим на Dapper (~1 мин).</strong> «Я не противопоставляю EF Core и Dapper — в CQRS они отлично дополняют друг друга. EF Core прекрасен на Write-стороне: сложные агрегаты, конфигурации индексов вроде <code>IdempotencyKeyConfiguration.cs</code>, единый Unit of Work с Outbox и миграции. Но там, где нужен тонкий контроль над SQL — <code>SELECT ... FOR UPDATE SKIP LOCKED</code> в Leased Outbox, сложные оконные функции, покрывающие индексы или горячие батч-выборки (как в <code>SqlServerProductRepository.cs</code>) — я без колебаний беру Dapper или чистый ADO.NET».</p>
+</div>
+
+<h2 id="sec-8"><span>8. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>DbContext</code> + <code>Task.WhenAll</code></td><td>«Что случится, если запустить два <code>await db.Orders.FindAsync(...)</code> параллельно через <code>Task.WhenAll</code>?»</td><td><code>InvalidOperationException: A second operation was started on this context instance</code> — <code>DbContext</code> однопоточный; для параллельных запросов нужны отдельные контексты из <code>IDbContextFactory</code>.</td></tr>
+      <tr><td><code>ExecuteUpdateAsync</code></td><td>«Обновляет ли <code>ExecuteUpdateAsync</code> сущности, которые уже загружены в <code>ChangeTracker</code>?»</td><td>Нет! Он бьёт напрямую в БД, и закэшированные в текущем <code>DbContext</code> сущности станут устаревшими (stale), если их не перечитать или не очистить трекер (<code>ChangeTracker.Clear()</code>).</td></tr>
+      <tr><td><code>Global Query Filters</code></td><td>«В чём плюсы и скрытые риски Soft Delete (<code>IsDeleted</code>) через <code>HasQueryFilter</code>?»</td><td>Плюс: единая защита от чтения удалённых строк. Риск: забыть включить <code>is_deleted = false</code> в частичные уникальные индексы БД и получить неожиданный <code>UniqueViolation</code> при пересоздании записи.</td></tr>
+      <tr><td><code>DbContext Pooling</code></td><td>«Чем <code>AddDbContextPool</code> отличается от <code>AddDbContext</code>?»</td><td>Переиспользует инстансы <code>DbContext</code> (сбрасывая состояние), экономя аллокации при высоком RPS; но нельзя хранить в полях контекста пользовательское состояние между запросами.</td></tr>
+      <tr><td><code>Compiled Queries</code> / SQL-инъекции</td><td>«Можно ли словить SQL-инъекцию в <code>FromSqlInterpolated</code>?»</td><td><code>FromSqlInterpolated($&quot;SELECT ... WHERE id = {id}&quot;)</code> автоматически параметризует аргументы (безопасно), а <code>FromSqlRaw(&quot;... &quot; + userInput)</code> — прямая уязвимость SQL Injection.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="kb-sql-fundamentals-joins-indexes-transactions.html">K17: SQL фундамент: JOIN, индексы, ACID</a>
+                <a href="kb-databases-postgresql-vacuum-sharding-mssql.html">K11: PostgreSQL и MS SQL Server N+1</a>
+                <a href="kb-aspnet-core-di-middleware-rest-efcore.html">K16: ASP.NET Core: DI, Middleware, EF</a>
+                <a href="kb-saga-checkout-optimistic-concurrency.html">K1: Saga, 3-фазный Checkout и OCC</a>
+                <a href="tc-databases-sql.html#efcore">TC-3: БД, EF Core и N+1</a>
+              </aside>
+            </article>
+
+            <div class="chapter-footer"></div>
+          </div>
+
+          <aside class="kb-rail" aria-label="Навигация по конспекту">
+            <div class="kb-rail-card">
+              <div class="kb-rail-title">
+                <span>На этой странице</span>
+                <span class="tabular" id="kbProgressPct">0%</span>
+              </div>
+              <div class="kb-progress-mini" aria-hidden="true">
+                <div class="kb-progress-mini-fill" id="kbProgressFill"></div>
+              </div>
+              <ul class="kb-toc-list">
+                <li><a href="#sec-1">1. DbContext, Change Tracker и режимы отсл…</a></li>
+                <li><a href="#sec-2">2. N+1, декартово взрывание (Include) и As…</a></li>
+                <li><a href="#sec-3">3. Массовые операции, Savepoints, наследов…</a></li>
+                <li><a href="#sec-4">4. EF Core vs Dapper: практическая матрица…</a></li>
+                <li><a href="#sec-5">5. Как это выглядит в БД (пример строк)</a></li>
+                <li><a href="#sec-6">6. Код в проекте ProductsFlow</a></li>
+                <li><a href="#sec-7">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                <li><a href="#sec-8">8. Куда может повести разговор интервьюер</a></li>
+              </ul>
+            </div>
+
+            <div class="kb-rail-card">
+              <div class="kb-rail-title"><span>Связанные главы</span></div>
+              <ul class="kb-rail-links">
+                <li><a href="kb-sql-fundamentals-joins-indexes-transactions.html">K17: SQL фундамент: JOIN, индексы, ACID</a></li>
+                <li><a href="kb-databases-postgresql-vacuum-sharding-mssql.html">K11: PostgreSQL и MS SQL Server N+1</a></li>
+                <li><a href="kb-aspnet-core-di-middleware-rest-efcore.html">K16: ASP.NET Core: DI, Middleware, EF</a></li>
+                <li><a href="kb-saga-checkout-optimistic-concurrency.html">K1: Saga, 3-фазный Checkout и OCC</a></li>
+                <li><a href="tc-databases-sql.html#efcore">TC-3: БД, EF Core и N+1</a></li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script src="assets/knowledge-base.js"></script>
+</body>
+</html>

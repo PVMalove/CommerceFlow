@@ -262,3 +262,54 @@ int second = await sharedRead;
 - .NET Runtime. [`AsyncTaskMethodBuilder<TResult>`](https://source.dot.net/System.Private.CoreLib/System/Runtime/CompilerServices/AsyncTaskMethodBuilderT.cs.html)
 - Microsoft Learn. [`IValueTaskSource<TResult>`](https://learn.microsoft.com/en-us/dotnet/api/system.threading.tasks.sources.ivaluetasksource-1?view=net-9.0)
 - Microsoft Learn. [`ValueTask<TResult>`](https://learn.microsoft.com/en-us/dotnet/api/system.threading.tasks.valuetask-1?view=net-9.0)
+
+
+## 8. Как это выглядит в БД (пример строк)
+
+Таблица `users` (PostgreSQL — источник для примера `GetUserAsync(int id)` с кэшированием и `ValueTask<User>` из раздела 2.3):
+
+| id | email | full_name | role | branch_code | updated_at |
+| --- | --- | --- | --- | --- | --- |
+| `1042` | a.ivanov@lease.ru | Иванов Алексей | `DealManager` | MSK-01 | `2026-12-01 09:15Z` |
+| `1087` | e.petrova@lease.ru | Петрова Елена | `RiskOfficer` | SPB-02 | `2026-12-02 07:40Z` |
+
+Таблица `orders` (к примеру `ProcessOrderAsync(Guid orderId)` с двумя `await` из раздела 2):
+
+| id | order_no | customer_name | amount | payment_status | updated_at |
+| --- | --- | --- | --- | --- | --- |
+| `5f8c…11` | ORD-2026-8841 | ООО «ТрансЛогистик» | 125 000 ₽ | `Paid` | `2026-12-02 11:02Z` |
+| `5f8c…12` | ORD-2026-8842 | ООО «Вектор» | 84 500 ₽ | `PendingPayment` | `2026-12-02 11:04Z` |
+
+## 9. Код в проекте ProductsFlow
+
+- [`backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs) — асинхронная координация общих задач Single-Flight без блокировки потоков ThreadPool.
+- [`backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs) — горячий кэш-путь, где понимание fast-path (`IsCompleted == true`) и минимизации аллокаций критично под высоким RPS.
+- [`backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs) — асинхронное ограничение параллелизма на базе `ValueTask` / `ConcurrencyLimiter`.
+- [`backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs) — перенос корреляционного контекста через `ExecutionContext` / `AsyncLocal` сквозь все `await`-точки запроса.
+
+## 10. Развёрнутый рассказ для интервью (~5 минут)
+
+> **1. Во что компилируется `async`-метод (~1 мин).**
+> «В Release-сборке компилятор C# превращает `async`-метод в структуру (`struct`), реализующую `IAsyncStateMachine`. Метод-обёртка инициализирует эту структуру на стеке вместе с `AsyncTaskMethodBuilder` и синхронно вызывает `Start(ref stateMachine)`, который сразу запускает первый `MoveNext()` в текущем потоке. Все локальные переменные, которым нужно пережить `await`, становятся полями этой структуры; остальные остаются обычными локальными переменными внутри `MoveNext()`».
+>
+> **2. Fast-Path vs Slow-Path по `awaiter.IsCompleted` (~1 мин).**
+> «На каждом `await` сгенерированный код получает awaiter и проверяет `IsCompleted`. Если результат уже готов (например, кэш-хит в памяти или данные уже в буфере сокета), выполняется **Fast-Path**: сразу вызывается `GetResult()` и метод идёт дальше синхронно без единого переключения потока и без упаковки автомата в кучу. Если `IsCompleted == false` — запускается **Slow-Path**: метод сохраняет номер состояния `<>1__state` и awaiter, регистрирует продолжение и возвращает вызывающему коду незавершённый `Task`, освобождая поток пула для других HTTP-запросов».
+>
+> **3. Почему 10 `await` дают только один box (~1 мин).**
+> «В современном .NET (начиная с .NET Core и в .NET 9) стандартный билдер при первой реальной приостановке выделяет один типизированный объект `AsyncStateMachineBox<TResult, TStateMachine>`, который *одновременно* является и возвращаемым `Task<T>`, и контейнером для структуры автомата. Хитрость в том, что ссылку на этот box билдер записывает в своё поле `m_task` **до** копирования структуры в поле `box.StateMachine`. Поэтому на 2-м, 3-м и 10-м `await` внутри того же вызова билдер видит, что `m_task` уже указывает на box, просто обновляет поля прямо в куче и переиспользует этот же объект — нового боксинга не происходит».
+>
+> **4. `AwaitUnsafeOnCompleted`, `ExecutionContext` и `ConfigureAwait(false)` (~1 мин).**
+> «Частый подвох на интервью — путать `ExecutionContext` и `SynchronizationContext`. Суффикс `Unsafe` в `AwaitUnsafeOnCompleted` означает лишь то, что awaiter не должен сам дублировать захват `ExecutionContext` — этим эффективно управляет сам билдер внутри `AsyncStateMachineBox`. Поэтому `AsyncLocal<T>` (на котором держится `Activity.Current` OpenTelemetry и наш `RequestContextMiddleware.cs`) **не теряется** ни при `UnsafeOnCompleted`, ни при `ConfigureAwait(false)`. А `ConfigureAwait(false)` касается только планировщика (`SynchronizationContext` / `TaskScheduler`), которого в ASP.NET Core и так нет, но его полезно указывать в общих библиотеках».
+>
+> **5. `ValueTask<T>` и переиспользуемый `IValueTaskSource<T>` (~1 мин).**
+> «Когда на горячих путях (Kestrel, `System.IO.Pipelines`, `Socket.ReceiveAsync`, `Channels`, `Npgsql` или кэширующие репозитории) критична даже одна аллокация `Task` на вызов, используют `ValueTask<T>`. Он умеет нести либо готовое значение `T` без кучи, либо ссылку на переиспользуемый `IValueTaskSource<T>` (поверх `ManualResetValueTaskSourceCore<T>`) вместе с версией `short token`. После однократного `await` источник сбрасывается и возвращается в пул. Главное правило контракта: `ValueTask` можно потребить строго **один раз** — если результат нужен нескольким потребителям или для `Task.WhenAll`, сначала конвертируем через `.AsTask()`».
+
+## 11. Куда может повести разговор интервьюер
+
+| Если ты упомянул... | Что может спросить интервьюер | Вектор сильного ответа |
+| --- | --- | --- |
+| `ValueTask<T>` | «Что конкретно сломается, если сделать `await` по одному и тому же `ValueTask` дважды?» | Если внутри пулируемый `IValueTaskSource`, после первого `GetResult()` источник уже сброшен и выдан другому запросу → `InvalidOperationException` по `token` или тихое чтение чужих данных. |
+| `SynchronizationContext` | «Почему в ASP.NET Core нет `SynchronizationContext`, а в WPF/WinForms есть, и откуда там deadlock при `.Result`?» | UI-поток один и обязан обновлять контролы; синхронное `.Result` блокирует UI-поток, а продолжение `await` ждёт освобождения того же UI-потока → взаимная блокировка. Подробнее → `dotnet-concurrency-starvation-lock-valuetask.md`. |
+| `async void` | «Почему `async void` опасен в бэкенде?» | У него нет `Task`, вызывающий код не может дождаться завершения, а необработанное исключение вылетает напрямую в `ThreadPool` / `SynchronizationContext` и роняет весь процесс. Допустим только для UI event handlers. |
+| `AsyncLocal<T>` | «Если изменить `AsyncLocal<T>` внутри дочернего `async`-метода, увидит ли родитель новое значение?» | Нет! `ExecutionContext` использует модель copy-on-write: изменения текут вниз по дереву вызовов, но не возвращаются вверх к родителю (если не мутировать общий ссылочный контейнер внутри). |
+| `PoolingAsyncValueTaskMethodBuilder` | «Можно ли избавиться даже от аллокации самого `AsyncStateMachineBox` при асинхронном ожидании?» | Да, через атрибут `[AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]`, но это имеет смысл только после замеров в `BenchmarkDotNet` на сверхгорячих путях. |

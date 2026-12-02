@@ -269,3 +269,56 @@ stateDiagram-v2
 **Что делать при таймауте в момент Pivot?** Сверить исход по идентификатору операции, потому что подтверждение могло потеряться после успешной регистрации. Подтверждённый отказ до Pivot позволяет начать компенсацию. Подтверждённое прохождение Pivot запускает завершение следующих шагов или ручное разрешение сбоя.
 
 **Гарантирует ли Saga ровно одну отправку или ровно один возврат?** Outbox позволяет доставить сохранённое намерение и допускает повторы. Inbox и бизнес-идентификаторы делают локальные обработчики идемпотентными. Внешний возврат требует стабильного ключа у эквайера и сверки при неизвестном результате.
+
+
+## 8. Как это выглядит в БД (пример строк)
+
+Таблица `deals` (PostgreSQL — оптимистическая версия `version` + системный `xmin` и доменные поля сделки):
+
+| id | deal_no | lessee_name | total_amount | status | version | xmin |
+| --- | --- | --- | --- | --- | --- | --- |
+| `7c1a…01` | LS-2026-0412 | ООО «ТрансЛогистик» | 9 450 000 ₽ | `CheckoutInitiated` | `4` | `814209` |
+| `7c1a…02` | LS-2026-0413 | ООО «СтройПарк» | 6 200 000 ₽ | `Draft` | `1` | `814215` |
+| `7c1a…03` | LS-2026-0409 | ИП Соколов А.В. | 4 800 000 ₽ | `ReservationRejected` | `5` | `814190` |
+
+Таблица `asset_reservations` (инвариант `UNIQUE (vin) WHERE status = 'Active'`):
+
+| id | vin | asset_model | deal_id | status | expires_at |
+| --- | --- | --- | --- | --- | --- |
+| `r-901` | `XWE12345678900412` | КАМАЗ-54901 (6×4) | `7c1a…01` | `Active` | `2026-12-03 14:00Z` |
+| `r-884` | `XWE12345678900412` | КАМАЗ-54901 (6×4) | `7c1a…03` | `Released` | `2026-12-01 18:30Z` |
+
+## 9. Код в проекте ProductsFlow
+
+- [`backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs) — трёхфазный сценарий Checkout: чтение, gRPC-котировки вне транзакции, затем короткий атомарный коммит с `Idempotency-Key` и Outbox.
+- [`backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaStateMachine.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaStateMachine.cs) — оркестратор MassTransit Saga с состояниями, корреляцией, компенсациями и обработкой гонок поздних ответов.
+- [`backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Persistence/OrderSagaMap.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Persistence/OrderSagaMap.cs) — маппинг строки саги в PostgreSQL с токеном оптимистической конкурентности.
+- [`backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Repositories/PostgresIdempotencyKeyRepository.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Repositories/PostgresIdempotencyKeyRepository.cs) — идемпотентная фиксация ключа запроса и HMAC-отпечатка тела в PostgreSQL.
+- [`backend/tests/ProductsFlow.Infrastructure.IntegrationTests/MassTransitOrderSagaIntegrationTests.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/MassTransitOrderSagaIntegrationTests.cs) — интеграционные тесты прохождения и компенсации саги на Testcontainers.
+
+## 10. Развёрнутый рассказ для интервью (~5 минут)
+
+> **1. Проблема и трёхфазный Checkout (~1 мин).**
+> «При подтверждении лизинговой сделки или заказа в высоконагруженной системе главные враги — двойные списания, гонки версий и удержание соединения БД на время сетевых походов. Если открыть транзакцию PostgreSQL, сходить внутри неё по gRPC за актуальными ценами на 120 мс и только потом закоммитить, то по закону Литтла пул из 20 соединений ляжет уже при ~160 RPS. Поэтому в `CheckoutCommandHandler.cs` мы разносим процесс на три фазы: быстро читаем черновик и `expected_version`, делаем gRPC-батч за котировками **вне транзакции БД**, и только потом открываем короткую ACID-транзакцию на ~3–5 мс».
+>
+> **2. Идемпотентность, OCC и защита от двойного резерва (~1 мин).**
+> «Внутри этой короткой транзакции мы атомарно занимаем `Idempotency-Key` (сохраняя HMAC-отпечаток тела, чтобы отличить безопасный ретрай от конфликтующего запроса), делаем условный `UPDATE ... WHERE id = @id AND version = @expected_version` и пишем команду запуска саги в таблицу Outbox. Если два менеджера правили один черновик, проигравший получает `0 rows affected` → `409 Conflict`. А если две *разные* сделки одновременно претендуют на один автомобиль по VIN, оптимистическая версия сделки уже не поможет — инвариант закрывается в БД владельца активов через частичный уникальный индекс `UNIQUE (vin) WHERE status = 'Active'`».
+>
+> **3. PostgreSQL `xmin` vs SQL Server `rowversion` и RCSI (~1 мин).**
+> «На собеседовании важно чётко разделять изоляцию чтения и защиту записи. В SQL Server режим `RCSI` (как и MVCC в PostgreSQL) лишь позволяет чтениям не блокировать писателей, но *не защищает* от Lost Update при двух параллельных `UPDATE`. Для обнаружения конкурентной записи нужен токен конкурентности в `WHERE`: явный `version`, системный `xmin` в PostgreSQL (с учётом его 32-битного wraparound) или `rowversion` в SQL Server. А в Event Sourcing тем же механизмом выступает уникальный ключ `(stream_id, version)` при вставке с `expected_version`».
+>
+> **4. MassTransit Saga и граница Pivot (~1 мин).**
+> «После коммита Checkout локально зафиксировал намерение, а дальше процесс ведёт оркестратор `OrderSagaStateMachine.cs` на MassTransit: `Резерв VIN → Холд/оплата аванса → Регистрация договора [Pivot] → Выдача`. Ключевое понятие — точка **Pivot**, после которой юридически или финансово обратного хода нет. До Pivot при подтверждённом бизнес-отказе мы выполняем идемпотентные компенсации в обратном порядке (отмена холда или возврат по стабильному `RefundRequestId` и освобождение *конкретной* `ReservationId`). После Pivot компенсаций нет — только forward-ретраи и передача оператору».
+>
+> **5. Таймаут на Pivot, поздние события и at-least-once (~1 мин).**
+> «Самый хитрый кейс — таймаут на самом Pivot, когда запрос ушёл, а ответ потерялся. Мы не имеем права ни сразу компенсировать, ни молча считать сделку успешной: сага переходит в состояние сверки по стабильному `OperationId`. По всему контуру доставка at-least-once (Outbox + RabbitMQ Publisher Confirms), поэтому каждый участник держит Transactional Inbox для локальных дублей, а сага сверяет `OperationId`/`CompensationVersion`, чтобы запоздалое сообщение от старой попытки не сломало актуальное состояние».
+
+## 11. Куда может повести разговор интервьюер
+
+| Если ты упомянул... | Что может спросить интервьюер | Вектор сильного ответа |
+| --- | --- | --- |
+| `OrderSagaMap` и гонка обработчиков | «Что произойдёт, если два пода одновременно получат события для одной саги?» | Оптимистический репозиторий саги сохранит только один переход по версии, второй откатится вместе со своим Outbox и перечитает актуальное состояние при повторе. |
+| `Idempotency-Key` и ретраи | «Что делать, если первый запрос ещё выполняется (in-flight), а клиент уже прислал повтор с тем же ключом?» | Хранить статус ключа (`InProgress` / `Completed`): при `InProgress` возвращать `409 Conflict` (или `425`) с коротким `Retry-After`, а не запускать второй checkout. |
+| `xmin` в PostgreSQL | «Почему явная колонка `version BIGINT` часто надёжнее системного `xmin`?» | `xmin` — 32-битный XID (требует осторожности при wraparound и `VACUUM FREEZE`) и привязан к физическому обновлению кортежа, тогда как явный `version` переносим и прозрачен в API. |
+| `Pivot` и поздний платёж | «Резерв уже отменили по таймауту, а через 2 минуты прилетел `PaymentCaptured` — что делать?» | Никогда не «воскрешать» отменённую сделку; сохранить финансовый факт с `PaymentId` и инициировать автоматический возврат по стабильному `RefundRequestId` или ручную сверку. |
+| Оркестрация vs Хореография | «Почему для Checkout выбрали оркестрацию (MassTransit Saga), а не хореографию по событиям?» | В процессе с 4+ шагами, компенсациями, таймаутами и точкой Pivot оркестратор даёт единую точку видимости состояния и исключает циклические зависимости между сервисами. |

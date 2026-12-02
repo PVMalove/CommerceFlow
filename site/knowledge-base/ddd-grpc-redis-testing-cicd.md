@@ -83,6 +83,37 @@
 | Redis (кэш каталога) | `catalog:asset:XWE…412` | `{ model, price, specs }` | `TTL = 574s` (600s + jitter), `allkeys-lru` |
 | Redis (Web-сессия) | `session:9f4b…c2` | `employee = 'a.ivanov'`, `branch = 'MSK-01'` | `AES-256-GCM` ciphertext, `noeviction` |
 
-## Краткий пересказ-ответ для интервью
+## 6. Код в проекте ProductsFlow
 
-> «В архитектуре мы опираемся на четыре правила: 1) в **DDD** один агрегат равен одной локальной ACID-транзакции (поэтому Сделка и Резерв VIN разделены), зависимости идут внутрь (`Clean Architecture`), DI проверяется через `ValidateOnBuild`, а штатные отказы возвращаются через `Result`; 2) **gRPC поверх HTTP/2** в Kubernetes залипает на одном Pod за L4 `ClusterIP`, поэтому балансируем его либо через L7 (Envoy), либо клиентским Round-Robin поверх Headless Service (`clusterIP: None`), а удалённые поля `.proto` помечаем `reserved`; 3) в **Redis** гасим Cache Stampede через Single-Flight с обязательным `.WaitAsync(callerCt)` и TTL Jitter, витрину держим в Fail-Open, а WebSocket поверх Pub/Sub страхуем добором по REST; 4) тестируем гонки и миграции на реальных **Testcontainers** (не EF InMemory) с `FakeTimeProvider`, в K8s не кладём БД в `livenessProbe`, делаем `preStop: sleep 5` и выкатываем схемы через **Expand & Contract** в PreSync Job ArgoCD».
+- [`backend/libs/ProductsFlow.Kernel.Domain/Abstractions/EventSourcedAggregate.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Domain/Abstractions/EventSourcedAggregate.cs) — базовый агрегат DDD с доменными событиями и проверкой инвариантов.
+- [`backend/services/Catalog/src/Core/ProductsFlow.Catalog.Contracts/Grpc/catalog_read.proto`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Contracts/Grpc/catalog_read.proto) — Protobuf-контракт gRPC с жёсткой схемой и батч-запросами котировок.
+- [`backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs) — кэширование витрины в Redis с политикой Fail-Open.
+- [`backend/services/Order/tests/ProductsFlow.Order.Infrastructure.Tests/OrderArchitectureTests.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/tests/ProductsFlow.Order.Infrastructure.Tests/OrderArchitectureTests.cs) — архитектурные тесты, проверяющие направление зависимостей Clean Architecture в CI.
+- [`backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderDependencyInjectionIntegrationTests.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderDependencyInjectionIntegrationTests.cs) — проверка графа DI (`ValidateOnBuild` / `ValidateScopes`) в автотестах.
+
+## 7. Развёрнутый рассказ для интервью (~5 минут)
+
+> **1. DDD, границы агрегатов и Clean Architecture (~1 мин).**
+> «В проектировании сервисов я отталкиваюсь от прагматичного DDD: **один агрегат равен границе одной локальной ACID-транзакции**. Именно поэтому в лизинге и в ProductsFlow мы разделили Сделку/Заказ и Резерв актива (VIN/склад) — иначе при нагрузке они блокировали бы друг друга, а так каждый агрегат отвечает за свои инварианты, а междоменная согласованность идёт через сагу. Внутри сервиса слои подчиняются Clean Architecture (`Infrastructure → Application → Domain`), направление зависимостей проверяется автоматически в `OrderArchitectureTests.cs`, DI валидируется на старте против Captive Dependency, а ожидаемые бизнес-отказы возвращаются через `Result`/`DomainError`, не раскручивая стек исключениями».
+>
+> **2. gRPC, Protobuf и балансировка в Kubernetes (~1 мин).**
+> «Для синхронных межсервисных вызовов (например, `GetCheckoutQuotesBatch` в `catalog_read.proto`) мы используем gRPC поверх HTTP/2: строгая схема, компактный бинарный Protobuf и сквозной `Deadline`. Главный подвох gRPC в Kubernetes — **L4 ClusterIP не балансирует HTTP/2**: первое долгоживущее TCP-соединение залипает на одном поде, и при скейлинге с 2 до 10 подов трафик продолжает идти на старые 2. Решаем либо L7-балансировкой (Envoy / Service Mesh), либо клиентским Round-Robin поверх Headless Service (`clusterIP: None`). В эволюции `.proto` никогда не переиспользуем номера удалённых полей — обязательно объявляем их как `reserved`».
+>
+> **3. Redis: Cache Stampede, Fail-Open и Pub/Sub (~1 мин).**
+> «Redis у нас закрывает три роли с разными политиками отказа: кэш каталога (`RedisBffPublicCache.cs` с `allkeys-lru` и Fail-Open при падении Redis), зашифрованные веб-сессии BFF (`noeviction`) и лёгкую доставку обновлений доски через Pub/Sub → WebSocket. Чтобы при протухании горячего ключа не устроить Cache Stampede, добавляем случайный jitter к TTL и ставим Single-Flight (`SearchSingleFlightCoordinator.cs`) с обязательным `.WaitAsync(callerCt)` — чтобы отмена одного нетерпеливого клиента не оборвала общий запрос в БД для остальных 50 ожидающих. А для WebSocket поверх Pub/Sub помним, что Pub/Sub — fire-and-forget, поэтому после реконнекта клиент всегда добирает дельту по REST».
+>
+> **4. Тестирование на Testcontainers и `TimeProvider` (~1 мин).**
+> «Я принципиально не использую EF Core InMemory для проверки репозиториев и транзакций: он не проверяет частичные уникальные индексы, `FOR UPDATE SKIP LOCKED`, изоляцию MVCC и реальный SQL. Пирамиду тестов строим так: быстрые юнит-тесты на xUnit + абстракция `TimeProvider`/`FakeTimeProvider` для детерминированных таймаутов, архитектурные и DI-тесты, а для БД, Outbox и MassTransit Saga — интеграционные тесты на **Testcontainers** в Docker + нагрузочные сценарии **k6** перед релизом».
+>
+> **5. Kubernetes и Zero-Downtime CI/CD (~1 мин).**
+> «В поставке держим три железных правила: никогда не проверять доступность БД в `livenessProbe` (только в `readinessProbe`, иначе кратковременный failover БД уронит весь кластер в `CrashLoopBackOff`), добавлять `preStop: sleep 5` для чистого дренажа трафика перед `SIGTERM` и катить миграции БД строго по паттерну **Expand & Contract** отдельным PreSync-шагом GitOps/ArgoCD».
+
+## 8. Куда может повести разговор интервьюер
+
+| Если ты упомянул... | Что может спросить интервьюер | Вектор сильного ответа |
+| --- | --- | --- |
+| `Single-Flight` + `CancellationToken` | «Что будет, если первый клиент, запустивший общую задачу в Single-Flight, отменил свой HTTP-запрос?» | Фоновый запрос в БД/поиск должен использовать собственный токен с таймаутом (или отменяться, только когда отменились *все* подписчики), а каждый клиент ждёт через `sharedTask.WaitAsync(callerCt)`. |
+| `gRPC` Headless Service | «Если клиент делает Round-Robin через DNS Headless Service, как он узнает о новых подах при автоскейлинге?» | В .NET gRPC настраиваем `DnsResolverFactory` с периодическим refresh интервалом (например, 30 с) или переходим на xDS / Envoy L7-прокси. |
+| `Redis` `noeviction` vs `allkeys-lru` | «Зачем разделять инстансы/политики Redis для кэша и для сессий?» | Если сессии и кэш лежат в одном инстансе с `allkeys-lru`, наплыв кэша начнёт молча выкидывать активные сессии пользователей (массовый разлогин!). |
+| `Testcontainers` в CI | «Не слишком ли медленно крутить Testcontainers на каждом PR?» | Контейнер PostgreSQL/RabbitMQ поднимается один раз на тестовый класс/коллекцию через `ICollectionFixture` + `Respawn` для мгновенной очистки таблиц между тестами — весь прогон занимает секунды. |
+| `Expand & Contract` | «Приведи конкретный пример переименования колонки без даунтайма» | Релиз 1: добавить новую колонку + писать в обе + бэкфилл старых строк. Релиз 2: переключить чтение на новую и перестать писать в старую. Релиз 3: удалить старую колонку. |

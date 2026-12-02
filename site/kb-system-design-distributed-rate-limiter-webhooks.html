@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>System Design кейсы: Распределённый Rate Limiter и приёмник Webhooks — База знаний — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/knowledge-base.css" />
+</head>
+<body data-page="kb-sd-ratelimit-webhooks">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">K33 · База знаний</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav" aria-label="Разделы сайта"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <div class="kb-article-shell" id="kbShell">
+          <div class="kb-main-col">
+            <article class="kb-reader" id="kbReader" data-kb-font="md">
+              <header class="hero">
+                <div class="kb-meta-strip">
+                  <span class="pill pill-amber">База знаний · K33</span>
+                  <span class="kb-meta-chip">System Design</span>
+                  <span class="kb-meta-chip">~11 мин чтения</span>
+                  <span class="kb-meta-chip">System Design · Edge</span>
+                </div>
+                <h1>System Design кейсы: Распределённый Rate Limiter и приёмник Webhooks</h1>
+                <p class="hero-lead">Практический разбор двух самых популярных архитектурных задач на <strong>System Design</strong> интервью для Senior .NET-инженеров: 1) проектирование распределённого Rate Limiter на 20+ подах с Redis Lua и Fail-Open деградацией; 2) проектирование отказоустойчивого приёмника и отправителя Webhooks (HMAC-верификация, <code>webhook_inbox</code>, <code>SKIP LOCKED</code>, защита от Replay-атак и штормов).</p>
+              </header>
+
+              <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Шрифт</span>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="sm" title="Компактный шрифт">A−</button>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-font-set="md" title="Стандартный шрифт">A</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="lg" title="Крупный шрифт">A+</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Ширина</span>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-width-set="reading">Комфортная</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-width-set="wide">Широкая</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <a class="kb-ctrl-btn" href="knowledge-base.html" style="text-decoration:none;">← Все конспекты</a>
+                  <a class="kb-ctrl-btn" href="knowledge-base/system-design-distributed-rate-limiter-webhooks.md" target="_blank" rel="noopener" style="text-decoration:none;">Исходный .md ↗</a>
+                  <button type="button" class="kb-ctrl-btn" onclick="window.print()">Печать / PDF</button>
+                </div>
+              </div>
+
+              <details class="kb-mobile-toc">
+                <summary>Содержание конспекта</summary>
+                <ul class="kb-toc-list">
+                  <li><a href="#sec-1">1. Кейс А: Распределённый Rate Limiter (20…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-2">Выбор алгоритма</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-3">Почему нужен Redis Lua-скрипт (атомарность…</a></li>
+                  <li><a href="#sec-4">2. Кейс Б: Надёжный приёмник и отправитель…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-5">Пять критических требований к приёмнику We…</a></li>
+                  <li><a href="#sec-6">3. Как это выглядит в БД (пример строк)</a></li>
+                  <li><a href="#sec-7">4. Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-8">5. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                  <li><a href="#sec-9">6. Куда может повести разговор интервьюер</a></li>
+                </ul>
+              </details>
+
+              <h2 id="sec-1"><span>1. Кейс А: Распределённый Rate Limiter (20+ подов, 20 000 RPS)</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
+
+<h3 id="sec-2"><span>Выбор алгоритма</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h3>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Алгоритм</th><th>Плюсы</th><th>Минусы</th><th>Где применять</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>Fixed Window</strong></td><td>Простейший (<code>INCR</code> + <code>EXPIRE</code>), 8 байт на ключ.</td><td><strong>Boundary Burst:</strong> на стыке 00:59 и 01:00 клиент проталкивает <strong>×2 лимита</strong>.</td><td>Грубые анти-DDoS лимиты, где ×2 всплеск допустим.</td></tr>
+      <tr><td><strong>Sliding Window Log</strong></td><td>Абсолютная точность (Redis <code>ZSET</code> с timestamp).</td><td>Дорого по RAM: хранит <strong>каждый</strong> запрос внутри окна.</td><td>Низкие лимиты (например, 5 SMS в час на номер).</td></tr>
+      <tr><td><strong>Sliding Window Counter</strong></td><td>2 счётчика (прошлое + текущее окно) с весовой интерполяцией → ~16 байт, почти без boundary burst.</td><td>Минимальная аппроксимация (~0.1% погрешность).</td><td>Общесистемный API Rate Limit (лучший баланс памяти и точности).</td></tr>
+      <tr><td><strong>Token Bucket</strong></td><td>Разрешает контролируемые короткие всплески (<code>burst</code>) при стабильной средней скорости (<code>refill_rate</code>).</td><td>Чуть сложнее состояние (2 поля: <code>tokens</code>, <code>last_refill</code>).</td><td>Публичные API, клиенты с пачками запросов, квоты партнёров.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3 id="sec-3"><span>Почему нужен Redis Lua-скрипт (атомарность без гонок)</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li>Если делать из C# два отдельных вызова <code>GET</code> → проверка → <code>INCR</code>, между ними на 20 подах случится гонка (TOCTOU Race Condition) и лимит пробьётся.</li>
+  <li><strong>Решение:</strong> одноатомарный <strong>Lua-скрипт (<code>EVALSHA</code>)</strong> в Redis (выполняется в главном потоке Redis без прерываний за ~50 мкс): читает <code>tokens</code> и <code>last_ts</code>, доливает токены по времени Redis (<code>redis.call(&#x27;TIME&#x27;)</code>, чтобы не зависеть от Clock Skew подов!), списывает 1 токен, обновляет <code>EXPIRE</code> и возвращает <code>[allowed, remaining, retry_after_ms]</code>.</li>
+  <li><strong>Ответ клиенту:</strong> при отказе всегда возвращаем <code>429 Too Many Requests</code> + заголовки <code>Retry-After</code>, <code>X-RateLimit-Limit</code>, <code>X-RateLimit-Remaining</code>.</li>
+  <li><strong>Fail-Open vs Fail-Closed при падении Redis:</strong><ul><li>Для публичной витрины / каталога: <strong>Fail-Open с локальным fallback-лимитом в памяти пода</strong> (<code>RateLimit / PodCount * 1.5</code>), чтобы падение Redis не положило весь бизнес.</li><li>Для SMS/оплат/логина (защита от перебора паролей и списания денег): <strong>Fail-Closed</strong> или жёсткий локальный лимит.</li></ul></li>
+  <li><strong>Проблема 20 000 RPS в один Redis:</strong> если каждый HTTP-запрос делает RTT в Redis, это лишние 1–2 мс и нагрузка на Redis. Для очень больших RPS применяют <strong>Local Quota Batching</strong> — под раз в 200 мс «выкупает» у Redis пачку из 50 токенов и раздаёт локально за наносекунды!</li>
+</ul>
+
+<h2 id="sec-4"><span>2. Кейс Б: Надёжный приёмник и отправитель Webhooks (платежи / партнёры)</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>схема / текст</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>[Payment Gateway] --(POST + X-Signature + X-Timestamp)--&gt; [Webhook Edge API]
+       |  (ответ 200 OK за &lt; 30 мс!)                             |
+       |                                        1. Verify HMAC-SHA256 (FixedTimeEquals)
+       |                                        2. Check |now - timestamp| &lt;= 5 min (Replay!)
+       |                                        3. INSERT INTO webhook_inbox ON CONFLICT DO NOTHING
+       v                                                         |
+[Partner доволен, не ретраит]                  [Background Workers: SKIP LOCKED]
+                                                                 |
+                                               4. Обработка домена / запуск Saga (идемпотентно)</code></pre>
+</div>
+
+<h3 id="sec-5"><span>Пять критических требований к приёмнику Webhooks</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h3>
+
+<ol>
+  <li><strong>Быстрый <code>200 OK</code> без тяжёлой логики в HTTP-запросе:</strong> платёжные шлюзы держат таймаут 3–5 секунд; если делать тяжёлые запросы или ходить в 3 микросервиса прямо в контроллере, шлюз решит, что доставка упала, и завалит ретраями. Мы только проверяем подпись и <strong>сохраняем сырое событие в <code>webhook_inbox</code></strong> (PostgreSQL) — ответ уходит за 10–20 мс.</li>
+  <li><strong>Криптографическая проверка + Replay-защита:</strong> считаем <code>HMAC-SHA256(secret, timestamp + &quot;.&quot; + rawBody)</code> по <strong>сырым байтам</strong> тела до парсинга JSON, сравниваем через <code>CryptographicOperations.FixedTimeEquals</code> и отклоняем события старше 5 минут (<code>Replay Attack</code>).</li>
+  <li><strong>Идемпотентность по <code>external_event_id</code>:</strong> <code>UNIQUE (provider, external_event_id)</code> + <code>ON CONFLICT DO NOTHING</code> — дубликаты от провайдера мгновенно возвращают <code>200 OK</code> без повторного зачисления платежа!</li>
+  <li><strong>Асинхронная обработка воркерами (<code>SKIP LOCKED</code>) и Out-of-Order:</strong> воркеры забирают события пачками с exponential backoff + full jitter и DLQ после <code>N</code> попыток. Если пришёл <code>payment.refunded</code> раньше <code>payment.succeeded</code>, конечный автомат саги/заказа корректно учитывает порядок переходов.</li>
+  <li><strong>Если Webhooks отправляем МЫ (Outbound):</strong> изолированный пул <code>HttpClient</code>, строгий таймаут 5 с, защита от <strong>SSRF</strong> (запрет <code>127.0.0.1</code>, <code>10.0.0.0/8</code>, <code>169.254.169.254</code> после DNS-резолва), отдельный <strong>Circuit Breaker на каждого партнёра</strong> (чтобы один упавший клиент не забил общую очередь доставки другим!).</li>
+</ol>
+
+<h2 id="sec-6"><span>3. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Таблица <code>webhook_inbox</code> (PostgreSQL — дедупликация входящих платёжных событий по <code>UNIQUE (provider, external_event_id)</code> и конкурентная обработка воркерами):</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>id</th><th>provider</th><th>external_event_id</th><th>event_type</th><th>status</th><th>attempts</th><th>next_retry_at</th><th>received_at</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>wh-701</code></td><td><code>yookassa</code></td><td><code>evt_99a1b2</code></td><td><code>payment.succeeded</code></td><td><code>Processed</code></td><td><code>1</code></td><td><code>NULL</code></td><td><code>2026-04-02 10:20:01Z</code></td></tr>
+      <tr><td><code>wh-702</code></td><td><code>yookassa</code></td><td><code>evt_99a1b3</code></td><td><code>payment.canceled</code></td><td><code>Pending</code></td><td><code>2</code></td><td><code>2026-04-02 10:21:15Z</code></td><td><code>2026-04-02 10:20:10Z</code></td></tr>
+      <tr><td><code>wh-703</code></td><td><code>stripe</code></td><td><code>evt_3Pq8x9</code></td><td><code>charge.refunded</code></td><td><code>DeadLetter</code></td><td><code>8</code></td><td><code>NULL</code></td><td><code>2026-04-02 09:40:00Z</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-7"><span>4. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowRateLimitPolicies.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowRateLimitPolicies.cs</code></a> — политики Rate Limiting на периметре API (разделение ключей, burst, <code>429</code> + <code>Retry-After</code>).</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/EntityFramework/Configurations/CommandInboxRowConfiguration.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Persistence.Postgres/EntityFramework/Configurations/CommandInboxRowConfiguration.cs</code></a> — схема таблицы Inbox с уникальным ключом дедупликации (тот же паттерн для <code>webhook_inbox</code>).</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Repositories/PostgresIdempotencyKeyRepository.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Repositories/PostgresIdempotencyKeyRepository.cs</code></a> — безопасная идемпотентная вставка в PostgreSQL без гонок.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Resilience/ProductsFlowCircuitBreaker.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Platform/Resilience/ProductsFlowCircuitBreaker.cs</code></a> — изоляция сбойных внешних получателей через Circuit Breaker.</li>
+</ul>
+
+<h2 id="sec-8"><span>5. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="kb-summary-box">
+  <p><strong>1. Распределённый Rate Limiter: алгоритмы и границы (~1 мин).</strong> «Если на System Design просят спроектировать распределённый Rate Limiter на 20 подов, я сразу начинаю с алгоритма и точности. Fixed Window дёшев, но пропускает двойной всплеск на границе минуты; Sliding Window Log точен, но жрёт память пропорционально RPS. Поэтому для продакшена обычно выбираю либо <strong>Token Bucket</strong> (если нужны контролируемые burst-всплески), либо <strong>Sliding Window Counter</strong> (два счётчика с интерполяцией — константная память и практически без boundary burst). При превышении возвращаем честный <code>429 Too Many Requests</code> с <code>Retry-After</code> и определяем реальный IP клиента только через доверенный <code>ForwardedHeaders</code>».</p>
+  <p><strong>2. Атомарность в Redis и деградация (~1 мин).</strong> «Чтобы 20 подов не устраивали гонку <code>GET → INCR</code>, вся логика проверки и списания токена выполняется атомарно внутри одного <strong>Redis Lua-скрипта (<code>EVALSHA</code>)</strong> с использованием времени самого Redis (<code>TIME</code>), а не часов приложений. При очень высоком RPS вместо сетевого похода в Redis на каждый запрос применяем локальное квотирование (под забирает пачку токенов на 200 мс вперёд). И обязательно продумываем отказ Redis: для публичного API — <strong>Fail-Open с локальным in-memory fallback-лимитом</strong>, чтобы сбой кэша не уронил сервис, а для чувствительных ручек вроде логина или SMS — Fail-Closed».</p>
+  <p><strong>3. Приёмник Webhooks: быстрый ACK и безопасность (~1 мин).</strong> «Во втором классическом кейсе — приёме платёжных вебхуков — главная ошибка новичков в том, чтобы проводить всю бизнес-логику заказа прямо в HTTP-обработчике. Внешний шлюз имеет жёсткий таймаут и при задержке начинает шторм ретраев. Поэтому наш Edge-эндпоинт делает строго три быстрых шага за 15 мс: проверяет <code>HMAC-SHA256</code> по сырому телу через <code>CryptographicOperations.FixedTimeEquals</code>, отсекает Replay-атаки по окну <code>X-Timestamp</code> (±5 минут) и записывает событие в таблицу <code>webhook_inbox</code> с уникальным индексом <code>(provider, external_event_id)</code> и <code>ON CONFLICT DO NOTHING</code>, сразу отвечая <code>200 OK</code>».</p>
+  <p><strong>4. Асинхронная обработка и идемпотентность (~1 мин).</strong> «Дальше фоновые воркеры (или Outbox → RabbitMQ/MassTransit Saga) забирают новые записи из <code>webhook_inbox</code> через <code>FOR UPDATE SKIP LOCKED</code> с exponential backoff + full jitter. Благодаря уникальному ключу дубли от провайдера абсолютно безвредны, а при устойчивом сбое событие уходит в Dead Letter с алертом дежурному инженеру и возможностью безопасного перепроигрывания после фикса».</p>
+  <p><strong>5. Исходящие Webhooks и изоляция партнёров (~1 мин).</strong> «Если мы сами отправляем вебхуки десяткам партнёров, добавляются две важные вещи: защита от <strong>SSRF</strong> (блокируем приватные подсети и <code>169.254.169.254</code> после DNS-резолва) и <strong>per-tenant изоляция</strong> — отдельный Circuit Breaker (как <code>ProductsFlowCircuitBreaker.cs</code>) и квота очередей на каждого партнёра, чтобы один тормозящий сервер клиента не парализовал доставку всем остальным».</p>
+</div>
+
+<h2 id="sec-9"><span>6. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-9" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>Redis Cluster</code> + Lua</td><td>«Как поведёт себя твой Lua-скрипт в Redis Cluster, если он трогает несколько ключей?»</td><td>В Redis Cluster все ключи одного Lua-скрипта обязаны жить в одном hash-слоте — используем hash tags <code>{user:1042}:tokens</code> и <code>{user:1042}:ts</code>.</td></tr>
+      <tr><td><code>X-Forwarded-For</code> спуфинг</td><td>«А что если злоумышленник сам присылает случайный заголовок <code>X-Forwarded-For</code> на каждый запрос, чтобы обойти IP Rate Limit?»</td><td>В ASP.NET Core настраиваем <code>ForwardedHeadersMiddleware</code> со строгим <code>KnownProxies</code>/<code>KnownIPNetworks</code> (только наш Ingress/LB) и <code>ForwardLimit = 1</code>, отбрасывая недоверенные заголовки клиента!</td></tr>
+      <tr><td><code>Webhook</code> порядок событий</td><td>«Что делать, если вебхук <code>payment.refunded</code> пришёл раньше <code>payment.succeeded</code>?»</td><td>Либо в таблице состояния хранить монотонную версию/приоритет статусов, либо в Saga отложить несогласованное событие на короткий retry-интервал, не падая в DLQ сразу.</td></tr>
+      <tr><td><code>webhook_inbox</code> рост таблицы</td><td>«Через полгода в <code>webhook_inbox</code> будет 500 млн строк — что будет с индексами и <code>VACUUM</code>?»</td><td>Дневное/недельное <strong>партиционирование по <code>received_at</code></strong> (<code>DROP TABLE</code> старой партиции за миллисекунду вместо тяжёлого <code>DELETE</code> и bloat), а для дедупликации окна 7 дней — индекс на активных партициях.</td></tr>
+      <tr><td><code>Local Quota Batching</code></td><td>«Какой компромисс у пачечного выкупа токенов у Redis?»</td><td>Небольшая потеря точности (если под упал с неиспользованными 30 токенами или при очень низком лимите 5 req/min batching отключаем и идём в Redis напрямую).</td></tr>
+    </tbody>
+  </table>
+</div>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html">K3: Rate Limiter, Bulkhead, Circuit Breaker</a>
+                <a href="kb-security-cryptography-owasp-jwt-jwks.html">K31: Криптография HMAC и OWASP</a>
+                <a href="kb-outbox-inbox-idempotency-brokers.html">K10: Outbox, Inbox и брокеры</a>
+                <a href="kb-system-design-capacity-patterns-tradeoffs.html">K20: System Design: каркас и расчёты</a>
+                <a href="kb-system-design-highload-catalog-caching-search.html">K32: SD: Витрина каталога 10k RPS</a>
+              </aside>
+            </article>
+
+            <div class="chapter-footer"></div>
+          </div>
+
+          <aside class="kb-rail" aria-label="Навигация по конспекту">
+            <div class="kb-rail-card">
+              <div class="kb-rail-title">
+                <span>На этой странице</span>
+                <span class="tabular" id="kbProgressPct">0%</span>
+              </div>
+              <div class="kb-progress-mini" aria-hidden="true">
+                <div class="kb-progress-mini-fill" id="kbProgressFill"></div>
+              </div>
+              <ul class="kb-toc-list">
+                <li><a href="#sec-1">1. Кейс А: Распределённый Rate Limiter (20…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-2">Выбор алгоритма</a></li>
+                <li class="kb-toc-sub"><a href="#sec-3">Почему нужен Redis Lua-скрипт (атомарность…</a></li>
+                <li><a href="#sec-4">2. Кейс Б: Надёжный приёмник и отправитель…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-5">Пять критических требований к приёмнику We…</a></li>
+                <li><a href="#sec-6">3. Как это выглядит в БД (пример строк)</a></li>
+                <li><a href="#sec-7">4. Код в проекте ProductsFlow</a></li>
+                <li><a href="#sec-8">5. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                <li><a href="#sec-9">6. Куда может повести разговор интервьюер</a></li>
+              </ul>
+            </div>
+
+            <div class="kb-rail-card">
+              <div class="kb-rail-title"><span>Связанные главы</span></div>
+              <ul class="kb-rail-links">
+                <li><a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html">K3: Rate Limiter, Bulkhead, Circuit Breaker</a></li>
+                <li><a href="kb-security-cryptography-owasp-jwt-jwks.html">K31: Криптография HMAC и OWASP</a></li>
+                <li><a href="kb-outbox-inbox-idempotency-brokers.html">K10: Outbox, Inbox и брокеры</a></li>
+                <li><a href="kb-system-design-capacity-patterns-tradeoffs.html">K20: System Design: каркас и расчёты</a></li>
+                <li><a href="kb-system-design-highload-catalog-caching-search.html">K32: SD: Витрина каталога 10k RPS</a></li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script src="assets/knowledge-base.js"></script>
+</body>
+</html>

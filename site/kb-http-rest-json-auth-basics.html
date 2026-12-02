@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>HTTP, REST, JSON, валидация и базовые схемы аутентификации — База знаний — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/knowledge-base.css" />
+</head>
+<body data-page="kb-http-rest-basics">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">K23 · База знаний</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav" aria-label="Разделы сайта"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <div class="kb-article-shell" id="kbShell">
+          <div class="kb-main-col">
+            <article class="kb-reader" id="kbReader" data-kb-font="md">
+              <header class="hero">
+                <div class="kb-meta-strip">
+                  <span class="pill pill-blue">База знаний · K23</span>
+                  <span class="kb-meta-chip">Junior → Middle</span>
+                  <span class="kb-meta-chip">~9 мин чтения</span>
+                  <span class="kb-meta-chip">HTTP, REST &amp; Auth</span>
+                </div>
+                <h1>HTTP, REST, JSON, валидация и базовые схемы аутентификации</h1>
+                <p class="hero-lead">Фундаментальный конспект уровня <strong>Junior → Middle</strong> по веб-разработке на ASP.NET Core: анатомия HTTP-запроса и ответа, семантика методов и статус-кодов, идемпотентность REST, работа CORS и кэш-заголовков, сериализация через <code>System.Text.Json</code>, валидация <code>FluentValidation</code> и сравнение Cookies vs JWT.</p>
+              </header>
+
+              <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Шрифт</span>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="sm" title="Компактный шрифт">A−</button>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-font-set="md" title="Стандартный шрифт">A</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="lg" title="Крупный шрифт">A+</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Ширина</span>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-width-set="reading">Комфортная</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-width-set="wide">Широкая</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <a class="kb-ctrl-btn" href="knowledge-base.html" style="text-decoration:none;">← Все конспекты</a>
+                  <a class="kb-ctrl-btn" href="knowledge-base/http-rest-json-auth-basics.md" target="_blank" rel="noopener" style="text-decoration:none;">Исходный .md ↗</a>
+                  <button type="button" class="kb-ctrl-btn" onclick="window.print()">Печать / PDF</button>
+                </div>
+              </div>
+
+              <details class="kb-mobile-toc">
+                <summary>Содержание конспекта</summary>
+                <ul class="kb-toc-list">
+                  <li><a href="#sec-1">1. HTTP-методы: безопасность (Safe) и идем…</a></li>
+                  <li><a href="#sec-2">2. CORS, кэширование (ETag / Cache-Control…</a></li>
+                  <li><a href="#sec-3">3. System.Text.Json и FluentValidation</a></li>
+                  <li><a href="#sec-4">4. Аутентификация: Session Cookie vs JWT</a></li>
+                  <li><a href="#sec-5">5. Как это выглядит в БД (пример строк)</a></li>
+                  <li><a href="#sec-6">6. Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-7">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                  <li><a href="#sec-8">8. Куда может повести разговор интервьюер</a></li>
+                </ul>
+              </details>
+
+              <h2 id="sec-1"><span>1. HTTP-методы: безопасность (Safe) и идемпотентность</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Метод</th><th>Безопасный (не меняет состояние)?</th><th>Идемпотентный (N вызовов = 1 вызов)?</th><th>Типичный пример в REST API</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>GET</code></td><td>Да</td><td>Да</td><td>Получить карточку заказа <code>GET /api/v1/orders/{id}</code></td></tr>
+      <tr><td><code>HEAD</code></td><td>Да</td><td>Да</td><td>Проверить <code>ETag</code> / <code>Content-Length</code> без тела</td></tr>
+      <tr><td><code>PUT</code></td><td>Нет</td><td><strong>Да</strong></td><td>Полная замена ресурса или upsert по известному ID</td></tr>
+      <tr><td><code>DELETE</code></td><td>Нет</td><td><strong>Да</strong></td><td>Удаление ресурса (повторный вызов не меняет итог)</td></tr>
+      <tr><td><code>POST</code></td><td>Нет</td><td><strong>Нет</strong> (без <code>Idempotency-Key</code>)</td><td>Создание заказа, запуск checkout</td></tr>
+      <tr><td><code>PATCH</code></td><td>Нет</td><td>Зависит от операции</td><td>Частичное обновление полей (JSON Merge Patch / JSON Patch)</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<ul>
+  <li><strong>Статус-коды, которые нужно знать наизусть:</strong><ul><li><code>200 OK</code>, <code>201 Created</code> (с заголовком <code>Location</code>), <code>202 Accepted</code> (асинхронная задача принята, например сага), <code>204 No Content</code>.</li><li><code>304 Not Modified</code> (клиент прислал <code>If-None-Match</code> с совпадающим <code>ETag</code> — экономим трафик).</li><li><code>400 Bad Request</code> (битый JSON/синтаксис), <code>401 Unauthorized</code> (не аутентифицирован — нет/протух токен), <code>403 Forbidden</code> (аутентифицирован, но нет прав на этот ресурс), <code>404 Not Found</code>, <code>409 Conflict</code> (версия устарела / дубль), <code>422 Unprocessable Entity</code> (валидный JSON, но нарушены бизнес-правила), <code>429 Too Many Requests</code> (+ <code>Retry-After</code>).</li><li><code>500 Internal Server Error</code>, <code>502 Bad Gateway</code>, <code>503 Service Unavailable</code>, <code>504 Gateway Timeout</code>.</li></ul></li>
+</ul>
+
+<h2 id="sec-2"><span>2. CORS, кэширование (<code>ETag</code> / <code>Cache-Control</code>) и <code>ProblemDetails</code></span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><strong>CORS (Cross-Origin Resource Sharing):</strong> ограничение <strong>браузера</strong>, а не сервера (curl и Postman игнорируют CORS). При запросах с другого Origin (схема + хост + порт) с кастомными заголовками или <code>Content-Type: application/json</code> браузер сначала отправляет preflight <code>OPTIONS</code>. <strong>Никогда</strong> не сочетайте <code>AllowAnyOrigin()</code> с <code>AllowCredentials()</code> — стандарт это запрещает ради безопасности cookie.</li>
+  <li><strong>HTTP-кэширование:</strong><ul><li><code>Cache-Control: public, max-age=60, stale-while-revalidate=30</code> — для публичных каталогов.</li><li><code>Cache-Control: private, no-store</code> — для персональных и платёжных данных.</li><li><code>ETag: &quot;v42&quot;</code> + <code>If-None-Match: &quot;v42&quot;</code> → сервер возвращает <code>304 Not Modified</code> без тела (и тот же <code>If-Match</code> используется для Optimistic Concurrency в REST!).</li></ul></li>
+  <li><strong>RFC 9457 (<code>ProblemDetails</code>):</strong> единый JSON-формат ошибок (<code>type</code>, <code>title</code>, <code>status</code>, <code>detail</code>, <code>traceId</code>, <code>errors</code>), чтобы фронтенд и мобильные клиенты парсили ошибки предсказуемо и никогда не видели сырые stack trace.</li>
+</ul>
+
+<h2 id="sec-3"><span>3. <code>System.Text.Json</code> и <code>FluentValidation</code></span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><strong>Почему <code>System.Text.Json</code>, а не <code>Newtonsoft.Json</code>:</strong> встроен в .NET, работает поверх <code>ReadOnlySpan&lt;byte&gt;</code> / <code>Utf8JsonReader</code> прямо в UTF-8 без промежуточных строк UTF-16, аллоцирует в разы меньше памяти и поддерживает <strong>Source Generation</strong> (<code>[JsonSerializable]</code>) для AOT и минимального старта.</li>
+  <li><strong>Тонкости сериализации:</strong><ul><li>Всегда единая политика <code>JsonNamingPolicy.CamelCase</code>.</li><li>Деньги (<code>decimal</code>) — следите за точностью; в JSON иногда сериализуют как <code>decimal</code> или минорные единицы (<code>long</code>), но <strong>никогда</strong> <code>double</code>/<code>float</code>!</li><li><code>JsonSerializerOptions</code> нужно <strong>кэшировать</strong> (синглтон) — создание нового <code>new JsonSerializerOptions()</code> на каждый вызов перестраивает кеш метаданных и резко просаживает CPU/память.</li></ul></li>
+  <li><strong>Валидация на входе:</strong> <code>FluentValidation</code> отделяет правила валидации DTO/команд от самих моделей, легко тестируется юнит-тестами и проверяет инварианты до попадания в доменный слой.</li>
+</ul>
+
+<h2 id="sec-4"><span>4. Аутентификация: Session Cookie vs JWT</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Критерий</th><th>Session Cookie (BFF + Redis)</th><th>Stateless JWT (Bearer Token)</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Где хранится в браузере</td><td>Cookie <code>HttpOnly; Secure; SameSite=Lax</code> (недоступна JS)</td><td>В памяти SPA (в <code>localStorage</code> уязвима к XSS!)</td></tr>
+      <tr><td>Мгновенный отзыв (Logout / бан)</td><td><strong>Да</strong> — удалили ключ в Redis, и доступ закрыт</td><td><strong>Нет</strong> без чёрного списка — живёт до <code>exp</code></td></tr>
+      <tr><td>Защита от атак</td><td>Нужна защита от CSRF (<code>SameSite</code> + Antiforgery)</td><td>Не подвержена CSRF, но чувствительна к XSS и утечке токена</td></tr>
+      <tr><td>Где лучше применять</td><td>Браузерные приложения через BFF (<code>Storefront</code>)</td><td>Межсервисное взаимодействие (gRPC/HTTP), мобильные клиенты</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<ul>
+  <li><strong>Устройство JWT:</strong> <code>Header.Payload.Signature</code> в Base64Url. <strong>Важно:</strong> <code>Payload</code> <strong>не зашифрован</strong>, а только закодирован (Base64) и подписан криптографической подписью (<code>RS256</code> / <code>ES256</code>) — никогда не кладите в JWT пароли или секреты!</li>
+</ul>
+
+<h2 id="sec-5"><span>5. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Таблица <code>idempotency_keys</code> (PostgreSQL — как HTTP-заголовок <code>Idempotency-Key</code> делает <code>POST /checkout</code> безопасным при повторных сетевых запросах):</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>idempotency_key</th><th>user_id</th><th>request_hash</th><th>status_code</th><th>response_body</th><th>expires_at</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>idem-9a8b7c</code></td><td><code>usr-1042</code></td><td><code>sha256:e3b0…91a</code></td><td><code>202</code></td><td><code>{&quot;orderId&quot;:&quot;7c1a…01&quot;,&quot;status&quot;:&quot;Pending&quot;}</code></td><td><code>2026-04-03 10:15:00Z</code></td></tr>
+      <tr><td><code>idem-4d5e6f</code></td><td><code>usr-1087</code></td><td><code>sha256:8f14…2bc</code></td><td><code>202</code></td><td><code>{&quot;orderId&quot;:&quot;7c1a…02&quot;,&quot;status&quot;:&quot;Pending&quot;}</code></td><td><code>2026-04-03 10:18:22Z</code></td></tr>
+      <tr><td><code>idem-112233</code></td><td><code>usr-1042</code></td><td><code>sha256:a94a…77f</code></td><td><code>409</code></td><td><code>{&quot;title&quot;:&quot;Version conflict&quot;,&quot;status&quot;:409}</code></td><td><code>2026-04-03 10:20:05Z</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-6"><span>6. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Hardening/HttpCacheHeaders.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Observability/Hardening/HttpCacheHeaders.cs</code></a> — настройка заголовков HTTP-кэширования и <code>Cache-Control</code> на ответах API.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowWebHardeningExtensions.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowWebHardeningExtensions.cs</code></a> — конфигурация защитных заголовков, лимитов тела запроса и web hardening.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Validation/FluentValidationResultMapper.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Platform/Validation/FluentValidationResultMapper.cs</code></a> — преобразование ошибок <code>FluentValidation</code> в структурированные ошибки API.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffSessionStore.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffSessionStore.cs</code></a> — хранение браузерных сессий BFF в Redis вместо передачи JWT в JavaScript.</li>
+</ul>
+
+<h2 id="sec-7"><span>7. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="kb-summary-box">
+  <p><strong>1. Основы HTTP и семантика REST (~1 мин).</strong> «Проектирование веб-API начинается с уважения к семантике HTTP. Методы делятся по двум осям: безопасность и идемпотентность. <code>GET</code> безопасен и идемпотентен, <code>PUT</code> и <code>DELETE</code> меняют состояние, но идемпотентны, а <code>POST</code> по умолчанию не идемпотентен — поэтому для критичных операций вроде создания заказа или платежа мы требуем заголовок <code>Idempotency-Key</code> и сохраняем отпечаток запроса в БД. Статус-коды тоже несут точный контракт для клиентов и балансировщиков: <code>202 Accepted</code> для асинхронной саги, <code>401</code> когда нет аутентификации, <code>403</code> когда нет прав, <code>409 Conflict</code> при гонке версий, <code>429</code> с <code>Retry-After</code> при срабатывании Rate Limiter. Для единого формата ошибок используем <code>ProblemDetails</code> (RFC 9457) с <code>traceId</code>, никогда не отдавая наружу внутренние исключения».</p>
+  <p><strong>2. CORS и HTTP-кэширование (~1 мин).</strong> «Частая путаница на базовых собеседованиях — CORS. Это политика безопасности браузера, а не способ закрыть API от хакеров; сервер просто сообщает браузеру через заголовки <code>Access-Control-Allow-*</code>, каким origin-ам доверяет. Для снижения нагрузки на бэкенд используем стандартные механизмы HTTP-кэширования: <code>Cache-Control</code> (публичный для каталога, <code>private, no-store</code> для персональных данных — как в <code>HttpCacheHeaders.cs</code>) и условные запросы <code>ETag</code> / <code>If-None-Match</code> с ответом <code>304 Not Modified</code>, которые экономят полосу и время сериализации».</p>
+  <p><strong>3. JSON-сериализация и валидация (~1 мин).</strong> «В современном .NET стандарт де-факто — <code>System.Text.Json</code>, потому что он парсит UTF-8 напрямую поверх <code>Span&lt;byte&gt;</code> с минимальными аллокациями и умеет в source generation. Главные практические мелочи: обязательно кэшировать экземпляр <code>JsonSerializerOptions</code>, фиксировать <code>camelCase</code> и никогда не передавать деньги через <code>float</code>/<code>double</code>. Входную валидацию команд выносим в <code>FluentValidation</code>, а ошибки маппим через <code>FluentValidationResultMapper</code> в предсказуемый ответ до того, как данные дойдут до БД или доменного агрегата».</p>
+  <p><strong>4. Cookies vs JWT на практике (~1 мин).</strong> «Выбор между Cookie и JWT зависит от клиента. Для браузера хранить access/refresh JWT в <code>localStorage</code> небезопасно — любая XSS-уязвимость украдёт токен. Поэтому в ProductsFlow браузер общается со Storefront BFF по защищённой cookie (<code>HttpOnly; Secure; SameSite=Lax</code>), а сами токены и сессия лежат зашифрованными в Redis (<code>RedisBffSessionStore</code>). Это даёт мгновенный отзыв доступа при логауте или блокировке. А JWT как Bearer-токен идеально работает внутри периметра — для межсервисных вызовов после Keycloak Token Exchange, где важна stateless-проверка подписи по JWKS и короткий TTL».</p>
+  <p><strong>5. Эволюция API без поломок (~1 мин).</strong> «Чтобы клиенты не падали при релизах, мы соблюдаем обратную совместимость: добавлять новые опциональные поля можно в текущей версии, а удаление полей, смену типов или семантики выносим в новую версию (<code>/api/v2/...</code>) с плавным выводом старой версии из эксплуатации по метрикам трафика».</p>
+</div>
+
+<h2 id="sec-8"><span>8. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>401</code> vs <code>403</code></td><td>«Когда возвращать 404 вместо 403?»</td><td>Когда сам факт существования чужого ресурса — утечка (защита от перебора ID / BOLA). Подробнее → <a href="kb-security-cryptography-owasp-jwt-jwks.html"><code>security-cryptography-owasp-jwt-jwks.md</code></a>.</td></tr>
+      <tr><td><code>Idempotency-Key</code></td><td>«А что если клиент прислал тот же ключ, но с другим телом запроса?»</td><td>Сравниваем сохраненный <code>request_hash</code> (SHA-256/HMAC) с новым телом и возвращаем <code>409 Conflict</code> / <code>422</code>, не исполняя запрос повторно.</td></tr>
+      <tr><td><code>JWT</code></td><td>«Как проверить подпись JWT без похода в Keycloak на каждый запрос?»</td><td>Сервис кэширует публичные ключи JWKS (<code>/.well-known/jwks.json</code>) и проверяет подпись <code>RS256</code> локально, обновляя кэш по <code>kid</code>. Подробнее → <a href="kb-security-keycloak-token-exchange-middleware.html"><code>security-keycloak-token-exchange-middleware.md</code></a>.</td></tr>
+      <tr><td><code>CORS</code></td><td>«Когда браузер НЕ отправляет preflight <code>OPTIONS</code>?»</td><td>При так называемых «простых запросах» (<code>GET</code>/<code>HEAD</code>/<code>POST</code> с <code>text/plain</code> или <code>application/x-www-form-urlencoded</code> без кастомных заголовков вроде <code>Authorization</code>).</td></tr>
+      <tr><td><code>HTTP/1.1</code> vs <code>HTTP/2</code></td><td>«Зачем переходить на HTTP/2 и HTTP/3?»</td><td>HTTP/2 даёт бинарный фрейминг, мультиплексирование потоков в одном TCP и сжатие заголовков HPACK; HTTP/3 (QUIC поверх UDP) убирает TCP Head-of-Line Blocking. Подробнее → <a href="kb-networking-http-tls-grpc-contracts.html"><code>networking-http-tls-grpc-contracts.md</code></a>.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="kb-aspnet-core-di-middleware-rest-efcore.html">K16: ASP.NET Core: DI, Middleware, EF</a>
+                <a href="kb-networking-http-tls-grpc-contracts.html">K19: Сеть: TCP/TLS, HTTP/2/3, gRPC</a>
+                <a href="kb-security-keycloak-token-exchange-middleware.html">K9: Keycloak Token Exchange и Middleware</a>
+                <a href="kb-security-cryptography-owasp-jwt-jwks.html">K31: Безопасность, криптография и OWASP</a>
+                <a href="api-design-contracts.html">API Design и эволюция контрактов</a>
+              </aside>
+            </article>
+
+            <div class="chapter-footer"></div>
+          </div>
+
+          <aside class="kb-rail" aria-label="Навигация по конспекту">
+            <div class="kb-rail-card">
+              <div class="kb-rail-title">
+                <span>На этой странице</span>
+                <span class="tabular" id="kbProgressPct">0%</span>
+              </div>
+              <div class="kb-progress-mini" aria-hidden="true">
+                <div class="kb-progress-mini-fill" id="kbProgressFill"></div>
+              </div>
+              <ul class="kb-toc-list">
+                <li><a href="#sec-1">1. HTTP-методы: безопасность (Safe) и идем…</a></li>
+                <li><a href="#sec-2">2. CORS, кэширование (ETag / Cache-Control…</a></li>
+                <li><a href="#sec-3">3. System.Text.Json и FluentValidation</a></li>
+                <li><a href="#sec-4">4. Аутентификация: Session Cookie vs JWT</a></li>
+                <li><a href="#sec-5">5. Как это выглядит в БД (пример строк)</a></li>
+                <li><a href="#sec-6">6. Код в проекте ProductsFlow</a></li>
+                <li><a href="#sec-7">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                <li><a href="#sec-8">8. Куда может повести разговор интервьюер</a></li>
+              </ul>
+            </div>
+
+            <div class="kb-rail-card">
+              <div class="kb-rail-title"><span>Связанные главы</span></div>
+              <ul class="kb-rail-links">
+                <li><a href="kb-aspnet-core-di-middleware-rest-efcore.html">K16: ASP.NET Core: DI, Middleware, EF</a></li>
+                <li><a href="kb-networking-http-tls-grpc-contracts.html">K19: Сеть: TCP/TLS, HTTP/2/3, gRPC</a></li>
+                <li><a href="kb-security-keycloak-token-exchange-middleware.html">K9: Keycloak Token Exchange и Middleware</a></li>
+                <li><a href="kb-security-cryptography-owasp-jwt-jwks.html">K31: Безопасность, криптография и OWASP</a></li>
+                <li><a href="api-design-contracts.html">API Design и эволюция контрактов</a></li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script src="assets/knowledge-base.js"></script>
+</body>
+</html>

@@ -144,6 +144,36 @@ public class SafeAsyncCache
 | `sc-882` | LS-2026-0413 | `7728168971` | `NULL` | `TimedOut` | `2 001` | `2026-12-02 09:11Z` |
 | `sc-883` | LS-2026-0414 | `7810241502` | `91` | `CachedHit` | `1` | `2026-12-02 09:12Z` |
 
-## Краткий пересказ-ответ для интервью
+## 6. Код в проекте ProductsFlow
 
-> «**ThreadPool Starvation** возникает из-за Sync-over-Async (`.Result` / `.Wait()`): рабочий поток пула засыпает на ожидании, I/O завершается в ядре ОС (IOCP/epoll), но продолжение задачи требует свободный поток из того же пула, а Hill Climbing добавляет лишь 1–2 потока в 500 мс — в итоге сервис встаёт при низком CPU и растущей `ThreadPool Queue Length`. Внутри `lock` компилятор запрещает `await` (`CS1996`), потому что `Monitor` привязан к конкретному потоку ОС (Thread Affinity), а продолжение после `await` часто идёт на другом потоке. Для асинхронной критической секции берём **`SemaphoreSlim(1, 1)`**, вызывая `await _sem.WaitAsync(ct)` строго **до `try`**, чтобы отмена не вызвала лишний `Release()` (и помня, что семафор не реентерабелен). А **`ValueTask<T>`** оправдан на горячих путях с высокой долей синхронных попаданий (кэш/буферы), но его нельзя `await`-ить дважды и передавать напрямую в `Task.WhenAll` без `.AsTask()`».
+- [`backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs) — неблокирующий Single-Flight без `lock` поверх `await` и без ThreadPool Starvation.
+- [`backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs) — асинхронное ограничение параллелизма через `ConcurrencyLimiter` / `ValueTask`.
+- [`backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.IdentityClient/KeycloakIdentityTokenExchange.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.IdentityClient/KeycloakIdentityTokenExchange.cs) — потокобезопасное асинхронное кэширование и обмен токенов с учётом `CancellationToken`.
+- [`backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs) — перенос корреляционного контекста через `ExecutionContext` / `AsyncLocal` сквозь `await`.
+
+## 7. Развёрнутый рассказ для интервью (~5 минут)
+
+> **1. ThreadPool Starvation и почему `.Result` убивает сервис (~1 мин).**
+> «Самая разрушительная ошибка в асинхронном ASP.NET Core — Sync-over-Async (`.Result`, `.Wait()`, `.GetAwaiter().GetResult()`). Рабочий поток из `ThreadPool` засыпает и ничего не делает, ожидая I/O. Когда сетевой ответ приходит из ядра ОС (IOCP в Windows или `epoll` в Linux), продолжению `Task` нужен свободный поток из того же пула, а все потоки заняты блокирующим ожиданием. Алгоритм Hill Climbing впрыскивает новые потоки очень медленно — по 1–2 потока в секунду — поэтому сервис зависает при CPU 10–15% и растущей `ThreadPool Queue Length`».
+>
+> **2. Кто ждёт I/O, если поток ушёл в пул (~1 мин).**
+> «Если на интервью спрашивают «а кто же ждёт ответа от PostgreSQL?», точный ответ — **ни один поток .NET не ждёт**. Сетевой вызов регистрируется в ядре ОС (`epoll`/`IOCP`), поток возвращается в пул обрабатывать другие HTTP-запросы, а когда сетевая карта получает пакет, аппаратное прерывание будит ядро, I/O-диспетчер завершает `Task`, и любой свободный рабочий поток пула выполняет следующий шаг `MoveNext()`».
+>
+> **3. Почему нельзя `await` внутри `lock` и как правильно брать `SemaphoreSlim` (~1 мин).**
+> «`lock` (и новый `System.Threading.Lock` в .NET 9) обладает **Thread Affinity**: снять блокировку обязан ровно тот же поток ОС, который её взял. После `await` продолжение почти наверняка окажется на другом потоке пула, поэтому компилятор жёстко запрещает `await` внутри `lock` (`CS1996`). Для асинхронной критической секции я использую `SemaphoreSlim(1, 1)` с тремя обязательными мерами предосторожности: `await _sem.WaitAsync(ct)` всегда стоит **до `try`** (чтобы при отмене `ct` в `finally` не вылетел лишний `Release()` и `SemaphoreFullException`), никогда не вхожу в него повторно из вложенного метода (он не реентерабелен → самодедлок), и всегда ставлю таймаут на сетевые вызовы внутри».
+>
+> **4. Контексты и ловушки `async void` / eliding / `Task.Run` (~1 мин).**
+> «Важно чётко различать два контекста: `ExecutionContext` переносит `AsyncLocal<T>` и `traceparent` автоматически через все `await` (и `ConfigureAwait(false)` его **не ломает**), а `SynchronizationContext` отвечает за возврат в конкретный поток (в ASP.NET Core его нет, но в общих библиотеках `ConfigureAwait(false)` страхует UI-потребителей от дедлока). Ещё три антипаттерна, которые всегда ловлю на ревью: `async void` (непойманное исключение роняет процесс), слепой eliding `return repo.GetAsync()` внутри `using`/`try-catch` (ресурс закроется до конца задачи!) и `Task.Run` вокруг асинхронного I/O».
+>
+> **5. `Task<T>` vs `ValueTask<T>` (~1 мин).**
+> «По умолчанию в прикладном коде всегда возвращаю `Task<T>` — он простой, безопасный и многоразовый. На **`ValueTask<T>`** перехожу только после профилирования горячих путей с высокой долей синхронных завершений (95%+ кэш-хит, буферы `PipeReader`/`Channel`, `BffConcurrencyLimiter.cs`), жёстко соблюдая контракт: один `await`, никакого `.Result` до завершения и явный `.AsTask()` перед передачей в `Task.WhenAll`».
+
+## 8. Куда может повести разговор интервьюер
+
+| Если ты упомянул... | Что может спросить интервьюер | Вектор сильного ответа |
+| --- | --- | --- |
+| `ThreadPool.SetMinThreads` | «Можно ли просто поднять `SetMinThreads(500, 500)` и забыть про Starvation?» | Это костыль: он лишь маскирует проблему ценой сотен лишних стеков потоков (по ~1 МБ), context switching и давления на GC — чинить нужно саму причину (убирать sync-over-async и ставить Bulkhead). |
+| `System.Threading.Lock` (.NET 9) | «Чем новый `Lock` в .NET 9 лучше `lock (new object())`?» | Выделенный тип без оверхеда `SyncBlock` у `object`, более быстрый fast-path и удобный `using (_lock.EnterScope())`, но для `await` внутри он по-прежнему не подходит. |
+| `SemaphoreSlim` vs `Single-Flight` | «Почему для кэша по ключу один глобальный `SemaphoreSlim(1, 1)` плох?» | Он сериализует промахи по *разным* ключам! Правильнее либо `ConcurrentDictionary<TKey, Lazy<Task<T>>>` (Single-Flight, как `SearchSingleFlightCoordinator.cs`), либо полосатый (striped) массив семафоров. |
+| `TaskCreationOptions.RunContinuationsAsynchronously` | «Зачем передавать этот флаг в `TaskCompletionSource`?» | Без него `TrySetResult()` может синхронно выполнить тяжёлый код продолжения прямо на потоке, который вызвал `TrySetResult()` (например, на критичном I/O-потоке или внутри `lock` → риск дедлока!). |
+| `CancellationToken` | «Как проверить, что зависший вызов действительно отменяется по `CancellationToken`?» | Передавать `ct` вплоть до драйвера (`Npgsql`, `HttpClient`, `gRPC`), а в тестах пробрасывать отменённый токен или `CancelAfter(50ms)` и проверять `OperationCanceledException`. |

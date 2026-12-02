@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Алгоритмы, Big-O и структуры данных для Backend-интервью на C# — База знаний — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/knowledge-base.css" />
+</head>
+<body data-page="kb-algorithms">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">K28 · База знаний</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav" aria-label="Разделы сайта"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <div class="kb-article-shell" id="kbShell">
+          <div class="kb-main-col">
+            <article class="kb-reader" id="kbReader" data-kb-font="md">
+              <header class="hero">
+                <div class="kb-meta-strip">
+                  <span class="pill pill-purple">База знаний · K28</span>
+                  <span class="kb-meta-chip">Middle</span>
+                  <span class="kb-meta-chip">~10 мин чтения</span>
+                  <span class="kb-meta-chip">Алгоритмы &amp; Big-O</span>
+                </div>
+                <h1>Алгоритмы, Big-O и структуры данных для Backend-интервью на C#</h1>
+                <p class="hero-lead">Практический конспект уровня <strong>Middle → Senior</strong> по алгоритмам и структурам данных, которые действительно встречаются и на лайвкодинге, и в реальном продакшен-коде на C#: анализ Big-O, <code>LRU Cache O(1)</code>, Sliding Window (Rate Limiter), <code>PriorityQueue</code> (Top-K / планировщик таймаутов), Merge Intervals, графы (BFS/DFS + Topological Sort) и Keyset Pagination.</p>
+              </header>
+
+              <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Шрифт</span>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="sm" title="Компактный шрифт">A−</button>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-font-set="md" title="Стандартный шрифт">A</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="lg" title="Крупный шрифт">A+</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Ширина</span>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-width-set="reading">Комфортная</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-width-set="wide">Широкая</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <a class="kb-ctrl-btn" href="knowledge-base.html" style="text-decoration:none;">← Все конспекты</a>
+                  <a class="kb-ctrl-btn" href="knowledge-base/algorithms-data-structures-backend-csharp.md" target="_blank" rel="noopener" style="text-decoration:none;">Исходный .md ↗</a>
+                  <button type="button" class="kb-ctrl-btn" onclick="window.print()">Печать / PDF</button>
+                </div>
+              </div>
+
+              <details class="kb-mobile-toc">
+                <summary>Содержание конспекта</summary>
+                <ul class="kb-toc-list">
+                  <li><a href="#sec-1">1. Памятка Big-O по структурам данных в .NET</a></li>
+                  <li><a href="#sec-2">2. Пять классических паттернов задач на ла…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-3">2.1. LRU Cache за O(1) (Dictionary + двусв…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-4">2.2. Sliding Window (скользящее окно) — Ra…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-5">2.3. Top-K элементов и планировщик через P…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-6">2.4. Merge Intervals (слияние пересекающих…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-7">2.5. Графы: BFS, DFS и Topological Sort (а…</a></li>
+                  <li><a href="#sec-8">3. Пагинация как алгоритмическая задача: O…</a></li>
+                  <li><a href="#sec-9">4. Как это выглядит в БД (пример строк)</a></li>
+                  <li><a href="#sec-10">5. Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-11">6. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                  <li><a href="#sec-12">7. Куда может повести разговор интервьюер</a></li>
+                </ul>
+              </details>
+
+              <h2 id="sec-1"><span>1. Памятка Big-O по структурам данных в .NET</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Структура в .NET</th><th>Доступ / Поиск</th><th>Вставка / Удаление</th><th>Память</th><th>Где применяется в backend</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>T[]</code> / <code>List&lt;T&gt;</code></td><td><code>O(1)</code> по индексу, <code>O(N)</code> поиск</td><td><code>O(1)</code>* в конец, <code>O(N)</code> в середину</td><td>Непрерывная (дружелюбна к кэшу CPU!)</td><td>Буферы, батчи, отсортированный <code>BinarySearch</code> за <code>O(log N)</code>.</td></tr>
+      <tr><td><code>Dictionary&lt;K, V&gt;</code> / <code>HashSet&lt;T&gt;</code></td><td><code>O(1)</code> среднее, <code>O(N)</code> худшее</td><td><code>O(1)</code> среднее</td><td><code>O(N)</code></td><td>Индексы в памяти, дедупликация, подсчёт частот, кэши.</td></tr>
+      <tr><td><code>LinkedList&lt;T&gt;</code></td><td><code>O(N)</code> поиск</td><td><strong><code>O(1)</code></strong> при наличии ссылки на <code>LinkedListNode&lt;T&gt;</code></td><td>Дорогая (отдельный объект на узел)</td><td>Классическая пара с <code>Dictionary</code> для <code>LRU Cache</code>.</td></tr>
+      <tr><td><code>Queue&lt;T&gt;</code> / <code>Stack&lt;T&gt;</code></td><td><code>O(1)</code> голова/вершина</td><td><code>O(1)</code>*</td><td>Кольцевой буфер <code>T[]</code></td><td>BFS, скользящее окно отметок времени, парсинг выражений.</td></tr>
+      <tr><td><code>PriorityQueue&lt;T, P&gt;</code> (.NET 6+)</td><td><code>O(1)</code> минимум (<code>Peek</code>)</td><td><strong><code>O(log N)</code></strong> (<code>Enqueue</code>/<code>Dequeue</code>)</td><td>4-арная куча (массив)</td><td>Top-K элементы, планировщик таймеров/ретраев, Дейкстра.</td></tr>
+      <tr><td><code>SortedDictionary&lt;K, V&gt;</code></td><td><code>O(log N)</code> (красно-чёрное дерево)</td><td><code>O(log N)</code></td><td>Узлы в куче</td><td>Диапазонные запросы, Consistent Hashing Ring.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-2"><span>2. Пять классических паттернов задач на лайвкодинге (с привязкой к проду)</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h2>
+
+<h3 id="sec-3"><span>2.1. <code>LRU Cache</code> за <code>O(1)</code> (<code>Dictionary</code> + двусвязный список)</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li><strong>Идея:</strong> <code>Dictionary&lt;TKey, LinkedListNode&lt;(TKey Key, TValue Value)&gt;&gt;</code> даёт мгновенный поиск узла за <code>O(1)</code>, а <code>LinkedList</code> — мгновенный перенос узла в голову (<code>Remove</code> + <code>AddFirst</code>) и вытеснение самого старого с хвоста (<code>RemoveLast</code>) за <code>O(1)</code>.</li>
+  <li><strong>В продакшене:</strong> локальный L1-кэш прав/профилей с жёсткой границей памяти (плюс учёт потокобезопасности через <code>Lock</code> или сегментирование, чтобы не упереться в один глобальный лок).</li>
+</ul>
+
+<h3 id="sec-4"><span>2.2. Sliding Window (скользящее окно) — Rate Limiter &amp; Retry Budget</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li><strong>Идея:</strong> два указателя (<code>left</code>, <code>right</code>) или <code>Queue&lt;DateTimeOffset&gt;</code> хранят события только за последние <code>W</code> секунд. При новом запросе удаляем с головы всё, что старше <code>now - W</code>; если размер очереди <code>&lt; limit</code>, пропускаем.</li>
+  <li><strong>Сложность:</strong> каждый элемент заходит и выходит ровно один раз → <strong>амортизированное <code>O(1)</code></strong> на запрос.</li>
+  <li><strong>В продакшене:</strong> локальный и Redis-based Rate Limiter (<code>ProductsFlowRateLimitPolicies</code>), скользящий <code>BffRetryBudget</code> (доля ретраев ≤ 20% за окно).</li>
+</ul>
+
+<h3 id="sec-5"><span>2.3. Top-K элементов и планировщик через <code>PriorityQueue&lt;TElement, TPriority&gt;</code></span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li><strong>Идея:</strong> чтобы найти Топ-10 самых медленных эндпоинтов из 10 млн записей без полной сортировки <code>O(N log N)</code>, держим <strong>min-heap</strong> размера <code>K = 10</code>. Если новый элемент больше минимума в куче (<code>Peek</code>), вытесняем минимум (<code>EnqueueDequeue</code>).</li>
+  <li><strong>Сложность:</strong> время <strong><code>O(N log K)</code></strong>, память <strong><code>O(K)</code></strong>!</li>
+</ul>
+
+<h3 id="sec-6"><span>2.4. Merge Intervals (слияние пересекающихся интервалов)</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li><strong>Идея:</strong> сортируем интервалы по <code>Start</code> (<code>O(N log N)</code>), затем за один линейный проход <code>O(N)</code>: если <code>next.Start &lt;= current.End</code>, расширяем <code>current.End = Math.Max(current.End, next.End)</code>, иначе начинаем новый интервал.</li>
+  <li><strong>В продакшене:</strong> расчёт окон доступности аренды/лизинга техники, агрегация простоев (SLA/SLO uptime), слияние временных слотов бронирования.</li>
+</ul>
+
+<h3 id="sec-7"><span>2.5. Графы: BFS, DFS и Topological Sort (алгоритм Кана)</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li><strong>Идея:</strong> зависимости между модулями, DI-сервисами или шагами DAG-пайплайна образуют ориентированный граф. Считаем входящую степень <code>inDegree[v]</code>, кладём в <code>Queue</code> вершины с <code>inDegree == 0</code>, снимаем их и уменьшаем <code>inDegree</code> соседей.</li>
+  <li><strong>Сложность:</strong> <code>O(V + E)</code>. Если в итоге обработано меньше <code>V</code> вершин — в графе есть <strong>цикл</strong> (например, циклическая зависимость в DI или в цепочке миграций!).</li>
+</ul>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>csharp</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>// Фрагмент: обнаружение цикла и топологическая сортировка (Kahn&#x27;s Algorithm, O(V + E))
+var inDegree = new int[n];
+foreach (var (_, to) in edges) inDegree[to]++;
+var queue = new Queue&lt;int&gt;(Enumerable.Range(0, n).Where(v =&gt; inDegree[v] == 0));
+var order = new List&lt;int&gt;(n);
+while (queue.TryDequeue(out var u))
+{
+    order.Add(u);
+    foreach (var v in adj[u])
+        if (--inDegree[v] == 0) queue.Enqueue(v);
+}
+bool hasCycle = order.Count != n;</code></pre>
+</div>
+
+<h2 id="sec-8"><span>3. Пагинация как алгоритмическая задача: <code>OFFSET</code> vs Keyset (Cursor)</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><strong><code>OFFSET 100000 LIMIT 20</code>:</strong> база вынуждена прочитать и выбросить 100 000 строк — сложность <strong><code>O(Offset + Limit)</code></strong> (линейно деградирует на глубоких страницах + «прыгают» строки при вставках).</li>
+  <li><strong>Keyset / Cursor Pagination (<code>WHERE (created_at, id) &lt; (@cursor_ts, @cursor_id) ORDER BY created_at DESC, id DESC LIMIT 20</code>):</strong> мгновенный спуск по B-Tree индексу — сложность <strong><code>O(log N + Limit)</code></strong>, стабильная задержка даже на 5000-й странице.</li>
+</ul>
+
+<h2 id="sec-9"><span>4. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-9" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Таблица <code>catalog_products</code> (PostgreSQL — составной индекс <code>(created_at DESC, id DESC)</code> для <code>O(log N)</code> курсорной пагинации вместо <code>OFFSET</code>):</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>id</th><th>sku</th><th>title</th><th>price_minor</th><th>created_at</th><th>cursor_token</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>p-903</code></td><td><code>TRK-401</code></td><td>Тягач КамАЗ-54901</td><td><code>945000000</code></td><td><code>2026-04-02 09:50:00Z</code></td><td><code>eyJ0cyI6IjIwMjYtMDQtMDIiLCJpZCI6InAtOTAzIn0</code></td></tr>
+      <tr><td><code>p-902</code></td><td><code>TRK-398</code></td><td>Полуприцеп Schmitz</td><td><code>410000000</code></td><td><code>2026-04-02 09:45:00Z</code></td><td><code>eyJ0cyI6IjIwMjYtMDQtMDIiLCJpZCI6InAtOTAyIn0</code></td></tr>
+      <tr><td><code>p-901</code></td><td><code>EXV-112</code></td><td>Экскаватор SANY</td><td><code>1180000000</code></td><td><code>2026-04-02 09:40:00Z</code></td><td><code>eyJ0cyI6IjIwMjYtMDQtMDIiLCJpZCI6InAtOTAxIn0</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-10"><span>5. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-10" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Pagination/Cursor.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Platform/Pagination/Cursor.cs</code></a> — базовый примитив курсорной (Keyset) пагинации за <code>O(log N)</code>.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Pagination/CatalogCursorCodec.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Pagination/CatalogCursorCodec.cs</code></a> — кодирование и безопасная валидация курсоров каталога.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Resilience/BffRetryBudget.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Resilience/BffRetryBudget.cs</code></a> — скользящее временное окно (Sliding Window) для контроля доли ретраев.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowRateLimitPolicies.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowRateLimitPolicies.cs</code></a> — алгоритмы Token Bucket / Sliding Window Rate Limiting в ASP.NET Core.</li>
+</ul>
+
+<h2 id="sec-11"><span>6. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-11" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="kb-summary-box">
+  <p><strong>1. Как я подхожу к алгоритмическим задачам (~1 мин).</strong> «На лайвкодинге и в продакшене я всегда иду по одной схеме: сначала уточняю ограничения (объём данных <code>N</code>, дубликаты, пустой вход, требования по памяти и многопоточности), затем озвучиваю простое решение в лоб и его сложность Big-O, и только потом оптимизирую узкое место нужной структурой данных. Полезно всегда держать в голове не только теоретический Big-O, но и cache locality в .NET: плоский массив или <code>List&lt;T&gt;</code> при небольших размерах часто обгоняют <code>LinkedList&lt;T&gt;</code> с его разбросанными по куче узлами и давлением на GC».</p>
+  <p><strong>2. Хеш-таблицы и <code>LRU Cache</code> (~1 мин).</strong> «Самый популярный бэкенд-паттерн — комбинирование структур для достижения <code>O(1)</code>. Классический пример — <code>LRU Cache</code>: <code>Dictionary&lt;K, LinkedListNode&lt;...&gt;&gt;</code> даёт мгновенный доступ по ключу, а двусвязный список — перенос использованного элемента в голову и вытеснение самого старого с хвоста за <code>O(1)</code>. В реальных сервисах похожая идея лежит в кэшах сессий, прав и справочников, только поверх добавляются TTL, ограничение размера в байтах и аккуратная синхронизация».</p>
+  <p><strong>3. Скользящие окна и кучи (<code>PriorityQueue</code>) (~1 мин).</strong> «Второй столп бэкенда — алгоритмы потоковой обработки. Скользящее окно (Sliding Window) работает за амортизированное <code>O(1)</code> на событие и напрямую используется в Rate Limiter (<code>ProductsFlowRateLimitPolicies.cs</code>) и в скользящем <code>BffRetryBudget.cs</code>, который ограничивает долю ретраев, чтобы не устроить retry storm. А <code>PriorityQueue</code> (min/max-heap) решает задачи Top-K за <code>O(N log K)</code> по времени и <code>O(K)</code> по памяти, а также планирование ближайших таймаутов без сканирования всей таблицы».</p>
+  <p><strong>4. Интервалы, графы и обнаружение циклов (~1 мин).</strong> «Задачи на слияние интервалов (<code>O(N log N)</code> через сортировку по <code>Start</code>) регулярно встречаются в доменной логике бронирования и расчёте SLA. А обходы графов (BFS/DFS) и топологическая сортировка Кана за <code>O(V + E)</code> — это основа для разрешения зависимостей: от проверки циклических ссылок в DI-контейнере и архитектурных тестах до оркестрации шагов воркфлоу».</p>
+  <p><strong>5. Алгоритмика на уровне БД: Keyset Pagination (~1 мин).</strong> «Самый наглядный пример, где знание Big-O экономит железо в проде, — пагинация каталога. Наивный <code>OFFSET 100000</code> работает за <code>O(Offset)</code>, заставляя PostgreSQL вычитывать и выбрасывать сотни тысяч строк. В ProductsFlow мы используем Keyset-пагинацию (<code>Cursor.cs</code> и <code>CatalogCursorCodec.cs</code>) по составному индексу <code>(created_at, id)</code> — это честный спуск по B-Tree за <code>O(log N + Limit)</code> с предсказуемой задержкой на любой глубине».</p>
+</div>
+
+<h2 id="sec-12"><span>7. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-12" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>LRU Cache</code></td><td>«Как сделать <code>LRU Cache</code> устойчивым к одноразовому сканированию (Scan Resistance)?»</td><td>Перейти на <strong>LRU-K</strong>, <strong>2Q</strong> или <strong>W-TinyLFU</strong> (используется в Caffeine): новый ключ сначала попадает в probation/admission фильтр и не вытесняет горячий кэш после одного чтения.</td></tr>
+      <tr><td><code>Dictionary</code> <code>O(1)</code> худшее <code>O(N)</code></td><td>«Когда <code>Dictionary</code> деградирует до <code>O(N)</code> и как .NET от этого защищается?»</td><td>При Hash Flooding (массовых коллизиях хешей). В .NET для <code>string</code> используется рандомизированный хеш (<code>Marvin32</code>) на процесс, и при превышении порога цепочки таблица перехешируется.</td></tr>
+      <tr><td><code>Keyset Pagination</code></td><td>«В чём минус Keyset-пагинации по сравнению с <code>OFFSET</code>?»</td><td>Нельзя прыгнуть сразу на «страницу 47» — подходит для лент, «Показать ещё» и навигации «Вперёд/Назад», а не для классических номеров страниц.</td></tr>
+      <tr><td><code>PriorityQueue</code></td><td>«Почему в <code>PriorityQueue</code> в .NET 4-арная куча, а не классическая бинарная?»</td><td>4-арная куча ниже по высоте (<code>log_4 N</code> вместо <code>log_2 N</code>) и лучше ложится в 64-байтные кэш-линии CPU, ускоряя операции вставки/удаления на практике.</td></tr>
+      <tr><td><code>BFS</code> vs <code>DFS</code></td><td>«Когда выберешь BFS, а когда DFS?»</td><td>BFS находит кратчайший путь в невзвешенном графе (по числу рёбер), но тратит больше памяти на широкий фронт; DFS экономичнее по памяти на глубоких ветвях и естественен для поиска циклов и топологической сортировки.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="kb-csharp-oop-types-collections-linq.html">K15: C#: коллекции, List, Dictionary</a>
+                <a href="kb-sql-fundamentals-joins-indexes-transactions.html">K17: SQL индексы и EXPLAIN ANALYZE</a>
+                <a href="kb-system-design-distributed-rate-limiter-webhooks.html">K33: System Design: Rate Limiter &amp; Webhooks</a>
+                <a href="kb-system-design-highload-catalog-caching-search.html">K32: System Design: Каталог 10k RPS</a>
+              </aside>
+            </article>
+
+            <div class="chapter-footer"></div>
+          </div>
+
+          <aside class="kb-rail" aria-label="Навигация по конспекту">
+            <div class="kb-rail-card">
+              <div class="kb-rail-title">
+                <span>На этой странице</span>
+                <span class="tabular" id="kbProgressPct">0%</span>
+              </div>
+              <div class="kb-progress-mini" aria-hidden="true">
+                <div class="kb-progress-mini-fill" id="kbProgressFill"></div>
+              </div>
+              <ul class="kb-toc-list">
+                <li><a href="#sec-1">1. Памятка Big-O по структурам данных в .NET</a></li>
+                <li><a href="#sec-2">2. Пять классических паттернов задач на ла…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-3">2.1. LRU Cache за O(1) (Dictionary + двусв…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-4">2.2. Sliding Window (скользящее окно) — Ra…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-5">2.3. Top-K элементов и планировщик через P…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-6">2.4. Merge Intervals (слияние пересекающих…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-7">2.5. Графы: BFS, DFS и Topological Sort (а…</a></li>
+                <li><a href="#sec-8">3. Пагинация как алгоритмическая задача: O…</a></li>
+                <li><a href="#sec-9">4. Как это выглядит в БД (пример строк)</a></li>
+                <li><a href="#sec-10">5. Код в проекте ProductsFlow</a></li>
+                <li><a href="#sec-11">6. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                <li><a href="#sec-12">7. Куда может повести разговор интервьюер</a></li>
+              </ul>
+            </div>
+
+            <div class="kb-rail-card">
+              <div class="kb-rail-title"><span>Связанные главы</span></div>
+              <ul class="kb-rail-links">
+                <li><a href="kb-csharp-oop-types-collections-linq.html">K15: C#: коллекции, List, Dictionary</a></li>
+                <li><a href="kb-sql-fundamentals-joins-indexes-transactions.html">K17: SQL индексы и EXPLAIN ANALYZE</a></li>
+                <li><a href="kb-system-design-distributed-rate-limiter-webhooks.html">K33: System Design: Rate Limiter &amp; Webhooks</a></li>
+                <li><a href="kb-system-design-highload-catalog-caching-search.html">K32: System Design: Каталог 10k RPS</a></li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script src="assets/knowledge-base.js"></script>
+</body>
+</html>

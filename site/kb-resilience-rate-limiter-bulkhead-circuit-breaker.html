@@ -39,9 +39,9 @@
               <header class="hero">
                 <div class="kb-meta-strip">
                   <span class="pill pill-amber">База знаний · K3</span>
-                  <span class="kb-meta-chip">resilience-rate-limiter-bulkhead-circuit-breaker.md</span>
-                  <span class="kb-meta-chip">~9 мин чтения</span>
-                  <span class="kb-meta-chip">Оригинальный текст без изменений</span>
+                  <span class="kb-meta-chip">Senior</span>
+                  <span class="kb-meta-chip">~11 мин чтения</span>
+                  <span class="kb-meta-chip">Resilience &amp; Ops</span>
                 </div>
                 <h1>Rate Limiter, Bulkhead и Circuit Breaker в .NET</h1>
                 <p class="hero-lead">
@@ -85,8 +85,10 @@
                   <li class="kb-toc-sub"><a href="#sec-5-node">Что происходит при падении узла</a></li>
                   <li><a href="#sec-6">6. Как проверить реализацию</a></li>
                   <li><a href="#sec-7">7. Короткие ответы на собеседовании</a></li>
-                  <li><a href="#sec-db-sample">Как это выглядит в БД (пример строк)</a></li>
-                  <li><a href="#sec-summary">Краткий пересказ-ответ для интервью</a></li>
+                  <li><a href="#sec-db-sample">8. Как это выглядит в БД (пример строк)</a></li>
+                  <li><a href="#sec-code">9. Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-summary">10. Развёрнутый рассказ для интервью (~5 мин)</a></li>
+                  <li><a href="#sec-followups">11. Куда может повести разговор интервьюер</a></li>
                 </ul>
               </details>
 
@@ -676,11 +678,8 @@ public static class CatalogResilience
                 <a href="kb-async-await-dotnet9.html">← K2: async/await в .NET 9</a>
               </aside>
 
-              <!-- ===== Дополнение к конспекту (исходный .md не изменён) ===== -->
-              <section class="kb-appendix" aria-label="Примеры таблиц БД и краткий пересказ">
-                <span class="kb-appendix-badge">Дополнение к странице · Исходный .md без изменений</span>
-
-                <h2 id="sec-db-sample"><span>Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-db-sample" aria-label="Ссылка на пример таблиц БД">#</a></h2>
+              <!-- ===== 8. Как это выглядит в БД ===== -->
+              <h2 id="sec-db-sample"><span>8. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-db-sample" aria-label="Ссылка на пример таблиц БД">#</a></h2>
 
                 <p>Таблица <code>reservation_verifications</code> (PostgreSQL — журнал сверки мутации после таймаута провайдера, раздел 5):</p>
                 <div class="table-wrap">
@@ -728,11 +727,72 @@ public static class CatalogResilience
                   </table>
                 </div>
 
-                <h2 id="sec-summary"><span>Краткий пересказ-ответ для интервью</span><a class="kb-anchor" href="#sec-summary" aria-label="Ссылка на краткий пересказ">#</a></h2>
+                <h2 id="sec-code"><span>9. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-code" aria-label="Ссылка на код в проекте">#</a></h2>
+                <ul>
+                  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowRateLimitPolicies.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowRateLimitPolicies.cs</code></a> — политики входящего Rate Limiter с честным <code>429 Too Many Requests</code> и заголовком <code>Retry-After</code>.</li>
+                  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs</code></a> — Bulkhead-изоляция числа одновременных запросов к нижележащим сервисам.</li>
+                  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Resilience/ProductsFlowCircuitBreaker.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Platform/Resilience/ProductsFlowCircuitBreaker.cs</code></a> — реализация Circuit Breaker с состояниями <code>Closed</code> / <code>Open</code> / <code>HalfOpen</code> и безопасной обработкой проб.</li>
+                  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Resilience/CircuitBreakerState.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Platform/Resilience/CircuitBreakerState.cs</code></a> — модель состояний выключателя для метрик и наблюдаемости.</li>
+                  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Resilience/BffRetryBudget.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Resilience/BffRetryBudget.cs</code></a> — Retry Budget со скользящим окном против retry storm при деградации зависимости.</li>
+                </ul>
+
+                <h2 id="sec-summary"><span>10. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-summary" aria-label="Ссылка на рассказ для интервью">#</a></h2>
                 <div class="kb-summary-box">
-                  <p>«Эшелонированная защита разделяет три разные задачи: <strong>Rate Limiter</strong> режет входящий поток по квоте (<code>429</code>), <strong>Bulkhead</strong> ограничивает число одновременных операций к зависимости (защищает сокеты, память и очереди), а <strong>Circuit Breaker</strong> по статистике сбоев переходит в <code>Open</code> и даёт fail-fast (<code>503</code> / <code>Unavailable</code>) без сетевого вызова. В Polly v8 типичный порядок — <code>Retry → Bulkhead → Circuit Breaker → Timeout</code>: таймаут попытки стоит внутри breaker, чтобы выключатель видел <code>TimeoutRejectedException</code>, а Bulkhead снаружи не даёт локальному отказу вмешиваться в пробу Half-Open. В Polly 8.6.3 важно помнить про <code>OperationCanceledException</code>: при <code>ShouldHandle == false</code> ветка <code>OnUnhandledOutcomeAsync</code> в Half-Open может ошибочно закрыть контур, а блокирующий вызов — подвесить пробу. Повторы ограничиваем <strong>Retry Budget (например, 5%)</strong> и <strong>Full Jitter</strong> на одном уровне, не повторяем <code>BrokenCircuitException</code>, а при таймауте мутации (резерва) сначала сверяем статус по стабильному <code>OperationId</code> (<code>AwaitingVerification</code>), а не шлём новую команду с новым ключом».</p>
+                  <p><strong>1. Три разных барьера — три разные задачи (~1 мин).</strong><br>
+                  «Отказоустойчивость на периметре и между сервисами я всегда строю эшелонированно, чётко разделяя ответственность барьеров. <strong>Rate Limiter</strong> (<code>ProductsFlowRateLimitPolicies.cs</code>) защищает вход от перегрузки и нечестных клиентов по интенсивности (RPS/burst), возвращая <code>429 Too Many Requests</code> с <code>Retry-After</code>. <strong>Bulkhead</strong> (<code>BffConcurrencyLimiter.cs</code>) ограничивает число <em>одновременных</em> активных вызовов к каждой зависимости, чтобы тормозящий сервис не выел все сокеты, потоки и память. А <strong>Circuit Breaker</strong> (<code>ProductsFlowCircuitBreaker.cs</code>) по доле ошибок и таймаутов размыкает контур в <code>Open</code> и мгновенно делает fail-fast (<code>503</code> / <code>Unavailable</code>) без траты времени на сеть».</p>
+
+                  <p><strong>2. Порядок слоёв в Polly v8 и зачем он важен (~1 мин).</strong><br>
+                  «Порядок обёрток принципиален. В типовом read-only конвейере я ставлю <code>Общий Deadline → Retry → Bulkhead → Circuit Breaker → Attempt Timeout</code>. Таймаут одной попытки обязан стоять <em>внутри</em> Circuit Breaker, чтобы выключатель видел <code>TimeoutRejectedException</code> и учитывал деградацию. Bulkhead перед Breaker предотвращает ситуацию, когда в <code>Half-Open</code> проба упирается в локальный отказ Bulkhead и портит состояние выключателя (если же ставим Breaker снаружи ради экономии слотов, нужно явно различать локальный отказ и сетевой сбой)».</p>
+
+                  <p><strong>3. Тонкости <code>Half-Open</code> и баг отмены пробы (~1 мин).</strong><br>
+                  «Самое коварное место любого Circuit Breaker — состояние <code>Half-Open</code>, когда после <code>BreakDuration</code> пропускается пробный вызов. В Polly 8.6.3 при отмене пробы клиентом (<code>OperationCanceledException</code> с <code>ShouldHandle == false</code>) ветка <code>OnUnhandledOutcomeAsync</code> может ошибочно перевести контур в <code>Closed</code> без реального доказательства здоровья зависимости. А в кастомных breaker-ах проба без watchdog или без уважения <code>CancellationToken</code> может навсегда «подвесить» флаг пробы. Поэтому для неопределённого исхода (клиентская отмена, локальный Bulkhead) мы не считаем зависимость выздоровевшей и привязываем пробу к поколению/таймауту».</p>
+
+                  <p><strong>4. Retry Budget, Full Jitter и таймаут мутации (~1 мин).</strong><br>
+                  «Бездумные ретраи легко добивают падающий сервис (retry storm). Поэтому ретраим только на <em>одном</em> уровне архитектуры, добавляем экспоненциальный backoff с <strong>Full Jitter</strong> (размазывая повторную волну по времени), никогда не ретраим <code>BrokenCircuitException</code> и ставим <strong>Retry Budget</strong> (<code>BffRetryBudget.cs</code>, например, не более 5–10% повторов от общего трафика). А при таймауте <em>мутирующей</em> операции вроде резерва автомобиля нельзя вслепую слать новую команду с новым ключом — переводим в <code>AwaitingVerification</code> и сверяем фактический статус по стабильному <code>OperationId</code>».</p>
+
+                  <p><strong>5. Пробы Kubernetes, метрики и верификация (~1 мин).</strong><br>
+                  «В эксплуатации критично не завязывать <code>liveness</code>-пробу на необязательную внешнюю зависимость — иначе её сбой вызовет каскадные рестарты всех наших подов. В метриках и Grafana мы разделяем входные <code>429</code>, локальные отказы Bulkhead, срабатывания <code>BrokenCircuitException</code>, таймауты попытки и клиентские отмены, а сами политики покрываем тестами на конкурентный <code>Open</code>, одиночную пробу <code>Half-Open</code> и исчерпание Retry Budget».</p>
                 </div>
-              </section>
+
+                <h2 id="sec-followups"><span>11. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-followups" aria-label="Ссылка на ветки интервью">#</a></h2>
+                <div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Если ты упомянул...</th>
+                        <th>Что может спросить интервьюер</th>
+                        <th>Вектор сильного ответа</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td><code>Rate Limiter</code> на 10 подах</td>
+                        <td>«Локальный лимитер на каждом поде даст погрешность при 10 репликах — как сделать общий лимит?»</td>
+                        <td>Вынести счётчики в Redis с атомарным Lua-скриптом (Token Bucket / Sliding Window Counter) и fallback на локальный лимит (Fail-Open) при отказе Redis. Подробнее → <code>system-design-distributed-rate-limiter-webhooks.md</code>.</td>
+                      </tr>
+                      <tr>
+                        <td><code>Circuit Breaker</code> и <code>Retry</code></td>
+                        <td>«Почему нельзя ретраить на каждом слое (Browser → BFF → Order → Catalog)?»</td>
+                        <td>Экспоненциальное умножение трафика: по 3 попытки на 3 слоях превращают 1 сбой в <code>3³ = 27</code> запросов на базу. Ретраим строго на одном верхнем контролируемом уровне + Retry Budget.</td>
+                      </tr>
+                      <tr>
+                        <td><code>Hedging</code> (параллельные запросы)</td>
+                        <td>«Слышал про Request Hedging для снижения tail latency p99 — когда его можно применять?»</td>
+                        <td>Только для строго идемпотентных read-only операций, если первый запрос не ответил за p95, и обязательно с общим бюджетом (иначе удвоите нагрузку в момент деградации).</td>
+                      </tr>
+                      <tr>
+                        <td><code>Load Shedding</code></td>
+                        <td>«Чем Load Shedding отличается от Rate Limiting?»</td>
+                        <td>Rate Limiting ограничивает <em>клиента</em> по квоте независимо от состояния сервера, а Load Shedding сбрасывает низкоприоритетные запросы по <em>реальному</em> перегрузу самого сервера (глубина очереди, latency, CPU).</td>
+                      </tr>
+                      <tr>
+                        <td><code>Adaptive Concurrency</code></td>
+                        <td>«Как подобрать статический лимит Bulkhead (20 или 50 слотов)?»</td>
+                        <td>Через закон Литтла (<code>target RPS × target latency</code>) + нагрузочные тесты k6 (<code>loadtests/k6/catalog.js</code>), либо адаптивные алгоритмы (AIMD / Vegas / Gradient), сужающие окно при росте latency.</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
             </article>
 
             <div class="chapter-footer"></div>
@@ -763,8 +823,10 @@ public static class CatalogResilience
                 <li class="kb-toc-sub"><a href="#sec-5-node">Падение узла</a></li>
                 <li><a href="#sec-6">6. Как проверить реализацию</a></li>
                 <li><a href="#sec-7">7. Короткие ответы</a></li>
-                <li><a href="#sec-db-sample">Пример таблиц БД</a></li>
-                <li><a href="#sec-summary">Краткий пересказ-ответ</a></li>
+                <li><a href="#sec-db-sample">8. Пример таблиц БД</a></li>
+                <li><a href="#sec-code">9. Код в проекте</a></li>
+                <li><a href="#sec-summary">10. Рассказ для интервью (~5 мин)</a></li>
+                <li><a href="#sec-followups">11. Куда поведёт интервьюер</a></li>
               </ul>
             </div>
 

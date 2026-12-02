@@ -234,6 +234,37 @@ WHERE status = 'Active';
 | `asset_reservations` | `r-901` | `vin = 'XWE12345678900412'` · `deal_id = 7c1a…01` | `status = 'Active'`, `expires_at = '+24h'` |
 | `outbox_messages` | `ob-901` | `ReserveAssetCommand` · `LS-2026-0412` | `status = 'Processing'`, `lease_until = '+30s'` |
 
-## Краткий пересказ-ответ для интервью
+## Код в проекте ProductsFlow
 
-> «На технической и System Design секциях мы держим единую инженерную линию — **Суть → Механика → Кейс → Компромисс и отказ узла**: на уровне .NET экономим память и потоки (Server GC + DATAS, `Span<T>`/`ArrayPool`, сквозной `async/await` без `.Result`, `SemaphoreSlim` для async-секций, `ValueTask` только там, где есть высокий Fast-Path); на уровне данных применяем Polyglot Persistence (MongoDB для полиморфного каталога, PostgreSQL с частичным уникальным индексом `WHERE status = 'Active'` для эксклюзивной брони VIN, партиционированный Outbox с `FOR UPDATE SKIP LOCKED` против bloat); на уровне распределённого флоу разделяем RabbitMQ (команды MassTransit Saga с компенсациями до Pivot и 24h-таймером) и Kafka (публичный replay-лог для витрин и DWH); а периметр и прод защищаем связкой `ForwardedHeaders → RateLimiter`, Bulkhead + Circuit Breaker, корректными `readinessProbe` (без БД в `livenessProbe`) и сквозной трассировкой W3C `traceparent` в стеке Grafana».
+- [`backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs) — полный референс 3-фазного Checkout из System Design раунда.
+- [`backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaStateMachine.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaStateMachine.cs) — оркестрация саги с компенсациями и таймаутами.
+- [`backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Timeouts/OrderSagaTimeoutDispatcher.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Timeouts/OrderSagaTimeoutDispatcher.cs) — обработка истёкших броней и таймаутов, если пользователь бросил оплату.
+- [`backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderSagaOutboxIntegrationTests.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderSagaOutboxIntegrationTests.cs) — сквозной интеграционный тест связки Checkout + Outbox + Saga.
+- [`backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs) — Polyglot Read-Model на MongoDB рядом с транзакционным PostgreSQL.
+
+## Развёрнутый рассказ для интервью (~5 минут)
+
+> **1. Каркас ответа на любом раунде (~1 мин).**
+> «На техническом и System Design интервью я всегда держу единую структуру: **Суть и ограничения → Механика под капотом → Реальный кейс → Компромиссы и отказ узла**. Вместо того чтобы сразу рисовать микросервисы, начинаю с цифр (RPS, соотношение чтений/записей, размер данных, SLO и инварианты бизнеса: например, «1 VIN = 1 активный резерв», нулевые потери платежей и устойчивость к двойному клику)».
+>
+> **2. Слой .NET Runtime и защита периметра (~1 мин).**
+> «На уровне .NET-сервисов опираюсь на проверенные инженерные инварианты: в Kubernetes работает Server GC с DATAS против `OOMKill 137`, на горячем парсинге — `ReadOnlySpan` и `ArrayPool`, везде сквозной `async/await` без `.Result` (против ThreadPool Starvation), для асинхронных критических секций — `SemaphoreSlim` с `WaitAsync` до `try`, а на периметре — строгий порядок `UseForwardedHeaders(KnownNetworks, ForwardLimit=1)` → `UseRateLimiter()` → Bulkhead → Circuit Breaker с внутренним таймаутом попытки».
+>
+> **3. Данные: Polyglot Persistence и инвариант брони (~1 мин).**
+> «Хранилища выбираем по паттерну нагрузки: полиморфный каталог техники и денормализованные витрины удобно держать в MongoDB (`MongoInventoryReadModelStore.cs`) и OpenSearch, а транзакционное ядро сделок, платежей и резервов — в PostgreSQL. Инвариант «никакого овербукинга» обеспечивается не распределённым замком в Redis, а физически в БД владельца активов через частичный уникальный индекс `UNIQUE (vin) WHERE status = 'Active'`, а горячий Outbox защищён от bloat дневным партиционированием».
+>
+> **4. Сквозной Checkout: Outbox + RabbitMQ Saga + Kafka (~1 мин).**
+> «При `POST /checkout` (`CheckoutCommandHandler.cs`) мы проверяем `Idempotency-Key`, выносим сетевые запросы цен наружу и за 3–5 мс коммитим в одной ACID-транзакции статус сделки и запись в `outbox_messages`. Воркер забирает пачку через `FOR UPDATE SKIP LOCKED` с `lease_id` и шлёт команду в RabbitMQ; дальше `OrderSagaStateMachine.cs` ведёт процесс `Резерв VIN → Оплата → [Pivot] → Выдача`. До Pivot отказы компенсируются, брошенные оплаты закрывает 24-часовой таймер (`OrderSagaTimeoutDispatcher.cs`), а финальные доменные события уходят в Apache Kafka для независимых витрин, поиска и DWH».
+>
+> **5. Проверка на прочность: 3 сбоя и Observability (~1 мин).**
+> «В конце System Design я сам прогоняю архитектуру по трём авариям: 1) платёжный шлюз завис на 25 с → спасают Bulkhead (20 слотов) и Circuit Breaker (2 с таймаут попытки); 2) failover PostgreSQL на 15 с → БД проверяется только в `readinessProbe`, никогда в `livenessProbe`, а консьюмеры без `ACK` повторяют доставку после восстановления; 3) инцидент в проде → сквозной W3C `traceparent` связывает алерт в Prometheus, JSON-лог в Loki и водопад спанов в Tempo, а все компромиссы (сложность саги, eventual consistency витрин, два брокера) я честно проговариваю сам, не дожидаясь каверзных вопросов».
+
+## Куда может повести разговор интервьюер
+
+| Если ты упомянул... | Что может спросить интервьюер | Вектор сильного ответа |
+| --- | --- | --- |
+| «2 брокера: RabbitMQ и Kafka» | «А если команда из 4 человек — не слишком ли тяжело поддерживать и RabbitMQ, и Kafka?» | Честный компромисс! На маленькой команде на старте можно оставить **один** брокер (либо RabbitMQ, либо Kafka, либо вообще Postgres Outbox + MassTransit), а второй добавить только при реальном росте числа независимых аналитических потребителей. |
+| «Таймер 24 часа на бронь» | «Что если в БД накопилось 500 000 активных таймеров — не ляжет ли MassTransit/Quartz?» | Храним `expires_at` с частичным индексом `WHERE status = 'Active'`, а фоновый воркер (`OrderSagaTimeoutWorker`) пачками через `FOR UPDATE SKIP LOCKED` истекает просроченные брони без тысяч отложенных сообщений в памяти брокера. |
+| «Failover PostgreSQL 15 с» | «А что произойдёт с активными транзакциями и пулом Npgsql во время переключения Primary?» | Старые соединения получат сетевой разрыв (`NpgsqlException`), транзакции в полёте откатятся, клиент повторит запрос с тем же `Idempotency-Key`, а `Npgsql` переподключится к новому Primary после смены DNS/VIP. |
+| «Сначала уточню цифры» | «Какой объём трафика на самом деле требует микросервисов, а когда хватит модульного монолита?» | До ~500–1000 RPS и 1–2 команд модульный монолит с чёткими границами схем и Outbox часто быстрее в разработке и дешевле в эксплуатации; микросервисы оправданы разным профилем нагрузки, независимыми релизами и организационным масштабом команд. |
+| «Eventual Consistency витрины» | «Менеджер подтвердил сделку, обновил страницу через 100 мс и всё ещё видит статус `Draft` — как исправить?» | Паттерн **Read-Your-Own-Writes**: возвращаем новое состояние и `version` в ответе Checkout для оптимистического обновления UI, плюс подписываем клиента на WebSocket-уведомление об обновлении проекции. |

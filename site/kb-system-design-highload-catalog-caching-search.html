@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>System Design кейс: Витрина каталога на 10 000 RPS (CQRS, OpenSearch, S3 и кэш) — База знаний — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/knowledge-base.css" />
+</head>
+<body data-page="kb-sd-catalog">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">K32 · База знаний</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav" aria-label="Разделы сайта"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <div class="kb-article-shell" id="kbShell">
+          <div class="kb-main-col">
+            <article class="kb-reader" id="kbReader" data-kb-font="md">
+              <header class="hero">
+                <div class="kb-meta-strip">
+                  <span class="pill pill-cyan">База знаний · K32</span>
+                  <span class="kb-meta-chip">System Design</span>
+                  <span class="kb-meta-chip">~11 мин чтения</span>
+                  <span class="kb-meta-chip">System Design · Highload</span>
+                </div>
+                <h1>System Design кейс: Витрина каталога на 10 000 RPS (CQRS, OpenSearch, S3 и кэш)</h1>
+                <p class="hero-lead">Подробный разбор классического кейса <strong>System Design</strong> уровня Senior/Staff: как спроектировать высоконагруженную витрину каталога и поиска (10 000 RPS на чтение, 100 RPS на запись, p99 &lt; 80 мс) с многоуровневым кэшированием, CQRS-проекциями, поиском OpenSearch (BM25 + Zero-Downtime Alias Swap), хранением медиа в S3/MinIO и надёжной инвалидацией.</p>
+              </header>
+
+              <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Шрифт</span>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="sm" title="Компактный шрифт">A−</button>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-font-set="md" title="Стандартный шрифт">A</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="lg" title="Крупный шрифт">A+</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Ширина</span>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-width-set="reading">Комфортная</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-width-set="wide">Широкая</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <a class="kb-ctrl-btn" href="knowledge-base.html" style="text-decoration:none;">← Все конспекты</a>
+                  <a class="kb-ctrl-btn" href="knowledge-base/system-design-highload-catalog-caching-search.md" target="_blank" rel="noopener" style="text-decoration:none;">Исходный .md ↗</a>
+                  <button type="button" class="kb-ctrl-btn" onclick="window.print()">Печать / PDF</button>
+                </div>
+              </div>
+
+              <details class="kb-mobile-toc">
+                <summary>Содержание конспекта</summary>
+                <ul class="kb-toc-list">
+                  <li><a href="#sec-1">1. Требования и прикидка мощности (Back-of…</a></li>
+                  <li><a href="#sec-2">2. Архитектура потоков записи и чтения (CQ…</a></li>
+                  <li><a href="#sec-3">3. Поиск (OpenSearch) и Zero-Downtime пере…</a></li>
+                  <li><a href="#sec-4">4. Кэш-шторм, горячие ключи и инвалидация</a></li>
+                  <li><a href="#sec-5">5. Как это выглядит в БД (пример строк)</a></li>
+                  <li><a href="#sec-6">6. Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-7">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                  <li><a href="#sec-8">8. Куда может повести разговор интервьюер</a></li>
+                </ul>
+              </details>
+
+              <h2 id="sec-1"><span>1. Требования и прикидка мощности (Back-of-the-Envelope)</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Параметр</th><th>Значение / расчёт</th><th>Архитектурный вывод</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Read RPS (поиск + карточки + листинг)</td><td><code>10 000 RPS</code> (пики до <code>25 000 RPS</code>)</td><td>Write-БД столько не выдержит без кэша и Read-Model; нужен слой CDN/HTTP-кэш + Redis + OpenSearch.</td></tr>
+      <tr><td>Write RPS (изменение цен, остатков, карточек)</td><td><code>100 RPS</code> (пик при импорте прайсов <code>1 000 RPS</code>)</td><td>Асинхронная переиндексация через Outbox → Kafka → Batch Consumer (по 500 документов в OpenSearch <code>_bulk</code>).</td></tr>
+      <tr><td>Объём каталога</td><td><code>2 000 000</code> SKU × ~4 КБ метаданных ≈ <strong>8 ГБ</strong></td><td>Индекс OpenSearch легко помещается в RAM Page Cache на 3 дата-нодах; горячие 5% SKU (100k × 4 КБ ≈ 400 МБ) целиком живут в Redis.</td></tr>
+      <tr><td>Медиафайлы (фото/PDF)</td><td><code>2M SKU × 5 фото × 200 КБ</code> ≈ <strong>2 ТБ</strong></td><td>Никаких BLOB в PostgreSQL! Только <strong>S3 / MinIO + CDN</strong> + <strong>Presigned URLs</strong> (загрузка напрямую из браузера в S3, минуя RAM бэкенда).</td></tr>
+      <tr><td>Целевой SLO</td><td>p99 &lt; 80 мс (карточка), p99 &lt; 150 мс (поиск), Availability 99.95%</td><td>Строгая деградация: падение Redis → Fail-Open + Single-Flight; падение OpenSearch → fallback на PostgreSQL по категории.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-2"><span>2. Архитектура потоков записи и чтения (CQRS)</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>схема / текст</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>[Admin / ERP] --(Write)--&gt; [Catalog API] --(TX)--&gt; [MS SQL / PG + Outbox]
+                                                         |
+                                            [Outbox Worker -&gt; Kafka]
+                                              /                  \
+                                             v                    v
+                             [OpenSearch Indexer (_bulk)]   [Redis Cache Invalidator]
+                                             |                    |
+[Users 10k RPS] --&gt; [CDN / BFF] --&gt; [L1 Memory -&gt; L2 Redis (Single-Flight)] --&gt; [OpenSearch / Read DB]</code></pre>
+</div>
+
+<ul>
+  <li><strong>Разделение правды (Source of Truth):</strong> канонические цены, версии и история изменений живут в реляционной БД (MS SQL Event Store / PostgreSQL). OpenSearch и Redis — <strong>производные проекции</strong>, которые можно в любой момент полностью пересобрать из источника правды.</li>
+  <li><strong>Проверка цены на Checkout:</strong> витрина допускает eventual consistency ~0.5–2 сек, но на этапе оформления заказа <code>Order API</code> всегда делает синхронный батч-запрос <code>GetCheckoutQuotesBatch</code> в <code>Catalog API</code> по gRPC, чтобы взять актуальную цену и зафиксировать её в заказе.</li>
+</ul>
+
+<h2 id="sec-3"><span>3. Поиск (OpenSearch) и Zero-Downtime переиндексация</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><strong>Почему не <code>ILIKE &#x27;%тягач%&#x27;</code> в PostgreSQL:</strong> <code>LIKE &#x27;%...&#x27;</code> ломает B-Tree индекс (Full Table Scan), а встроенный полнотекстовый поиск PostgreSQL плохо масштабируется на фасетные фильтры (бренды, диапазоны цен, характеристики, опечатки, синонимы и ранжирование BM25).</li>
+  <li><strong>Zero-Downtime Alias Swap:</strong> в OpenSearch нельзя поменять тип поля или анализатор существующего индекса на месте. Приложение всегда читает и пишет через <strong>алиас</strong> <code>catalog_read</code>. При смене маппинга создаём новый индекс <code>catalog_v2</code>, прогоняем полную переиндексацию (плюс двойную запись/догонку из Kafka), проверяем число документов и атомарно переключаем алиас <code>catalog_v1 → catalog_v2</code> за миллисекунду без даунтайма.</li>
+</ul>
+
+<h2 id="sec-4"><span>4. Кэш-шторм, горячие ключи и инвалидация</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><strong>Cache Stampede (Thundering Herd):</strong> если протух ключ популярной категории на 5 000 RPS, все 5 000 запросов ринутся в OpenSearch/БД.<ul><li><strong>Защита 1 — Single-Flight (<code>SearchSingleFlightCoordinator</code>):</strong> в рамках пода схлопывает одинаковые промахи в 1 запрос.</li><li><strong>Защита 2 — Jitter TTL + Soft Expiration (<code>stale-while-revalidate</code>):</strong> добавляем случайный разброс ±15% к TTL, чтобы ключи не протухали пачкой, и обновляем горячий ключ в фоне, отдавая чуть устаревшее значение.</li></ul></li>
+  <li><strong>Инвалидация при смене цены/профиля:</strong><ul><li>Для L2 (Redis) — событийная инвалидация из Kafka (или <code>DEL</code> + версия в ключе <code>cat:v42:sku:123</code>).</li><li>Для L1 (in-memory кэш на каждом поде) — лёгкий бродкаст через <strong>Redis Pub/Sub</strong> или <strong>PostgreSQL <code>LISTEN/NOTIFY</code></strong> (как в <code>PostgresIdentityProfileInvalidationListener.cs</code>) + страховочный короткий TTL (30–60 с).</li></ul></li>
+  <li><strong>Работа с большими файлами в S3/MinIO:</strong> загрузка через <code>Presigned PUT URL</code> напрямую в MinIO/S3 (или потоковый <code>MultipartReader</code> без буферизации всего файла в <code>MemoryStream</code>/LOH), а скачивание — через CDN с <code>Cache-Control: public, max-age=31536000, immutable</code> по контент-хешу имени файла.</li>
+</ul>
+
+<h2 id="sec-5"><span>5. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Таблица <code>catalog_read_projections</code> (PostgreSQL / проекция рядом с OpenSearch — хранит <code>source_version</code>, чтобы защититься от out-of-order событий из Kafka):</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>product_id</th><th>sku</th><th>category_slug</th><th>price_minor</th><th>currency</th><th>in_stock</th><th>source_version</th><th>updated_at</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>p-903</code></td><td><code>TRK-401</code></td><td><code>trucks</code></td><td><code>945000000</code></td><td><code>RUB</code></td><td><code>true</code></td><td><code>18</code></td><td><code>2026-04-02 10:14:02Z</code></td></tr>
+      <tr><td><code>p-902</code></td><td><code>TRK-398</code></td><td><code>trailers</code></td><td><code>410000000</code></td><td><code>RUB</code></td><td><code>true</code></td><td><code>7</code></td><td><code>2026-04-02 10:14:15Z</code></td></tr>
+      <tr><td><code>p-901</code></td><td><code>EXV-112</code></td><td><code>excavators</code></td><td><code>1180000000</code></td><td><code>RUB</code></td><td><code>false</code></td><td><code>24</code></td><td><code>2026-04-02 10:14:40Z</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-6"><span>6. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs</code></a> — Single-Flight защита поиска от Cache Stampede при одновременных одинаковых запросах.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs</code></a> — публичный L2-кэш витрины в Redis с деградацией Fail-Open.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Products/Queries/GetCheckoutQuotesBatchQueryHandler.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Products/Queries/GetCheckoutQuotesBatchQueryHandler.cs</code></a> — батч-получение авторитетных цен у владельца каталога на этапе checkout.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Identity/src/Infrastructure/ProductsFlow.Identity.Infrastructure/Profile/PostgresIdentityProfileInvalidationListener.cs" target="_blank" rel="noopener"><code>backend/services/Identity/src/Infrastructure/ProductsFlow.Identity.Infrastructure/Profile/PostgresIdentityProfileInvalidationListener.cs</code></a> — паттерн мгновенной событийной инвалидации локального кэша через <code>LISTEN/NOTIFY</code>.</li>
+</ul>
+
+<h2 id="sec-7"><span>7. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="kb-summary-box">
+  <p><strong>1. Цифры, профиль нагрузки и разделение путей (~1 мин).</strong> «Когда проектируем витрину каталога на 10 000 RPS чтения и 100 RPS записи, первый вывод следует из соотношения 100:1 — мы обязаны отвязать чтение от транзакционной базы через CQRS. Каноническая модель, цены и аудит живут в реляционной БД (в ProductsFlow это Event Store / SQL-таблица), а наружу трафик обслуживают специализированные слои чтения: CDN для статики и медиа в S3/MinIO, L1/L2 кэш в Storefront BFF (<code>RedisBffPublicCache.cs</code>) и поисковый движок OpenSearch для полнотекстового поиска и фасетных фильтров».</p>
+  <p><strong>2. Как данные надёжно попадают в поиск без Dual-Write (~1 мин).</strong> «При изменении товара или прайса сервис Catalog в одной локальной транзакции сохраняет изменения и пишет событие в <code>Outbox</code>. Воркер отправляет событие в Kafka с ключом <code>product_id</code> (чтобы сохранить порядок изменений по одному товару), а индексатор пачками по 500 документов отправляет обновления в OpenSearch через <code>_bulk</code>, проверяя монотонный <code>source_version</code> против out-of-order. При необходимости поменять схему или анализаторы поиска мы не ломаем прод: создаём новый индекс, переиндексируем его и делаем атомарный Alias Swap за миллисекунду».</p>
+  <p><strong>3. Защита от Cache Stampede и работа с горячими ключами (~1 мин).</strong> «Главная опасность витрины с кэшем — эффект thundering herd, когда протухает популярная страница каталога и тысячи запросов одновременно бьют в OpenSearch или БД. Мы закрываем это тремя слоями: на уровне пода работает Single-Flight (<code>SearchSingleFlightCoordinator.cs</code>), схлопывающий одинаковые промахи в один запрос; TTL задаётся со случайным джиттером ±15%, чтобы не было волн протухания; а на уровне HTTP-ответов BFF выставляет <code>Cache-Control</code> с <code>stale-while-revalidate</code>. Если сам Redis временно недоступен — кэш деградирует в режиме Fail-Open, прикрытый Bulkhead-лимитом на нижележащие сервисы».</p>
+  <p><strong>4. Инвалидация кэша и честные цены на Checkout (~1 мин).</strong> «Событийная инвалидация по Kafka обновляет или сбрасывает ключи в Redis, а локальные L1-кэши на подах можно точечно сбрасывать через Pub/Sub или <code>LISTEN/NOTIFY</code> с коротким страховочным TTL. При этом мы честно принимаем, что витрина eventual consistent с лагом около секунды — но как только клиент нажимает «Оформить заказ», Order Service всегда делает синхронный батч-запрос <code>GetCheckoutQuotesBatch</code> напрямую к владельцу каталога, чтобы перепроверить авторитетную цену и доступность».</p>
+  <p><strong>5. Медиафайлы и пагинация (~1 мин).</strong> «Картинки и PDF-документы никогда не кладём в SQL-базу и не буферизуем целиком в памяти ASP.NET Core (чтобы не плодить LOH-массивы): загрузка идёт по Presigned URL напрямую в MinIO/S3 (или потоково), а раздача — через CDN. А листинг каталога вместо деградирующего <code>OFFSET</code> работает на Keyset/Cursor пагинации (<code>CatalogCursorCodec.cs</code>), обеспечивая стабильный p99 независимо от глубины прокрутки».</p>
+</div>
+
+<h2 id="sec-8"><span>8. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>OpenSearch</code> пагинация</td><td>«Как в OpenSearch сделать глубокую пагинацию на 500-ю страницу, если <code>from + size &gt; 10 000</code>?»</td><td>Использовать <strong><code>search_after</code></strong> с Point-in-Time (PIT) — аналог Keyset Pagination, не копящий гигантскую очередь сортировки на координаторе.</td></tr>
+      <tr><td><code>Cache Penetration</code></td><td>«Что если бот шлёт 10 000 RPS по несуществующим <code>product_id</code>, пробивая кэш насквозь в БД?»</td><td><strong>Negative Caching</strong> (кэшируем маркер <code>NOT_FOUND</code> на 30–60 с) + <strong>Bloom Filter</strong> перед БД + Rate Limiting по IP/ASN на периметре.</td></tr>
+      <tr><td><code>Hot Key</code> в Redis</td><td>«Что делать, если один ключ (главная страница распродажи) получает 50 000 RPS и кладёт один шард Redis?»</td><td>Поднимаем этот ключ в <strong>L1 in-memory кэш</strong> на каждом поде (TTL 5–10 с) или CDN, либо реплицируем ключ с суффиксами (<code>hot:1..10</code>) по разным шардам Redis.</td></tr>
+      <tr><td><code>Dual Write</code> при Alias Swap</td><td>«Как не потерять обновления товаров, которые случились <em>во время</em> 20-минутной переиндексации в <code>catalog_v2</code>?»</td><td>Вариант 1: запустить второй Consumer Group Kafka на <code>catalog_v2</code> с offset-а до начала снапшота; Вариант 2: после прогона снапшота догнать дельту по <code>updated_at &gt;= snapshot_start_ts</code> (с проверкой <code>source_version</code>).</td></tr>
+      <tr><td><code>Presigned URL</code></td><td>«Как защититься от загрузки вредоносных или гигантских 10 ГБ файлов через Presigned URL?»</td><td>Ограничиваем <code>content-length-range</code> и <code>Content-Type</code> прямо в политике подписи S3, даём короткий TTL ссылки (2–5 мин) и после события загрузки S3 прогоняем асинхронную проверку MIME/антивируса/ресайз.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="kb-system-design-capacity-patterns-tradeoffs.html">K20: System Design: каркас и расчёты</a>
+                <a href="kb-system-design-distributed-rate-limiter-webhooks.html">K33: SD: Rate Limiter &amp; Webhooks</a>
+                <a href="kb-mongodb-nosql-sharding-replication.html">K12: MongoDB, репликация и шардирование</a>
+                <a href="kb-algorithms-data-structures-backend-csharp.html">K28: Алгоритмы и Keyset Pagination</a>
+                <a href="nosql-search-storage.html">OpenSearch, MinIO S3 и матрица БД</a>
+              </aside>
+            </article>
+
+            <div class="chapter-footer"></div>
+          </div>
+
+          <aside class="kb-rail" aria-label="Навигация по конспекту">
+            <div class="kb-rail-card">
+              <div class="kb-rail-title">
+                <span>На этой странице</span>
+                <span class="tabular" id="kbProgressPct">0%</span>
+              </div>
+              <div class="kb-progress-mini" aria-hidden="true">
+                <div class="kb-progress-mini-fill" id="kbProgressFill"></div>
+              </div>
+              <ul class="kb-toc-list">
+                <li><a href="#sec-1">1. Требования и прикидка мощности (Back-of…</a></li>
+                <li><a href="#sec-2">2. Архитектура потоков записи и чтения (CQ…</a></li>
+                <li><a href="#sec-3">3. Поиск (OpenSearch) и Zero-Downtime пере…</a></li>
+                <li><a href="#sec-4">4. Кэш-шторм, горячие ключи и инвалидация</a></li>
+                <li><a href="#sec-5">5. Как это выглядит в БД (пример строк)</a></li>
+                <li><a href="#sec-6">6. Код в проекте ProductsFlow</a></li>
+                <li><a href="#sec-7">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                <li><a href="#sec-8">8. Куда может повести разговор интервьюер</a></li>
+              </ul>
+            </div>
+
+            <div class="kb-rail-card">
+              <div class="kb-rail-title"><span>Связанные главы</span></div>
+              <ul class="kb-rail-links">
+                <li><a href="kb-system-design-capacity-patterns-tradeoffs.html">K20: System Design: каркас и расчёты</a></li>
+                <li><a href="kb-system-design-distributed-rate-limiter-webhooks.html">K33: SD: Rate Limiter &amp; Webhooks</a></li>
+                <li><a href="kb-mongodb-nosql-sharding-replication.html">K12: MongoDB, репликация и шардирование</a></li>
+                <li><a href="kb-algorithms-data-structures-backend-csharp.html">K28: Алгоритмы и Keyset Pagination</a></li>
+                <li><a href="nosql-search-storage.html">OpenSearch, MinIO S3 и матрица БД</a></li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script src="assets/knowledge-base.js"></script>
+</body>
+</html>

@@ -39,9 +39,9 @@
               <header class="hero">
                 <div class="kb-meta-strip">
                   <span class="pill pill-blue">База знаний · K10</span>
-                  <span class="kb-meta-chip">outbox-inbox-idempotency-brokers.md</span>
-                  <span class="kb-meta-chip">~10 мин чтения</span>
-                  <span class="kb-meta-chip">Outbox/Inbox & Брокеры</span>
+                  <span class="kb-meta-chip">Senior</span>
+                  <span class="kb-meta-chip">~12 мин чтения</span>
+                  <span class="kb-meta-chip">Outbox/Inbox &amp; Брокеры</span>
                 </div>
                 <h1>Сообщения и надёжность: Kafka vs RabbitMQ, Leased Outbox (<code>SKIP LOCKED</code>), Inbox и <code>Idempotency-Key</code></h1>
                 <p class="hero-lead">Конспект по архитектуре надёжной доставки в распределённых системах на .NET: зачем в одном проекте используют RabbitMQ и Apache Kafka, настройка ручного коммита offset и защита от Poison Pill в Kafka, пошаговая реализация Leased Outbox с <code>FOR UPDATE SKIP LOCKED</code>, Transactional Inbox и сравнение Inbox с <code>Idempotency-Key</code> на HTTP-периметре.</p>
@@ -82,7 +82,9 @@
                   <li class="kb-toc-sub"><a href="#sec-11">Схема и оптимистичный INSERT без лишнего S…</a></li>
                   <li class="kb-toc-sub"><a href="#sec-12">В чём разница между Idempotency-Key (REST…</a></li>
                   <li><a href="#sec-13">5. Как это выглядит в БД (пример строк)</a></li>
-                  <li><a href="#sec-14">Краткий пересказ-ответ для интервью</a></li>
+                  <li><a href="#sec-14">6. Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-15">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                  <li><a href="#sec-16">8. Куда может повести разговор интервьюер</a></li>
                 </ul>
               </details>
 
@@ -373,20 +375,50 @@ await consumerContext.Ack(); // ACK строго ПОСЛЕ коммита БД<
   </table>
 </div>
 
-<h2 id="sec-14"><span>Краткий пересказ-ответ для интервью</span><a class="kb-anchor" href="#sec-14" aria-label="Ссылка на раздел">#</a></h2>
+<h2 id="sec-14"><span>6. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-14" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Outbox/ILeasedOutbox.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Platform/Outbox/ILeasedOutbox.cs</code></a> — интерфейс Leased Outbox с захватом пачки и fencing-подтверждением по <code>lease_id</code>.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxFactory.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxFactory.cs</code></a> — реализация <code>FOR UPDATE SKIP LOCKED</code> и аренды записей Outbox в PostgreSQL.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/EntityFramework/Configurations/CommandInboxRowConfiguration.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Persistence.Postgres/EntityFramework/Configurations/CommandInboxRowConfiguration.cs</code></a> — конфигурация таблицы Transactional Inbox с уникальным ключом <code>(message_id, consumer_name)</code>.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.Kafka/Producers/ConfluentKafkaProducer.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Messaging.Kafka/Producers/ConfluentKafkaProducer.cs</code></a> — продьюсер Apache Kafka с идемпотентностью и пробросом <code>traceparent</code>.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.RabbitMq/Consumers/RabbitMqCommandConsumer.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Messaging.RabbitMq/Consumers/RabbitMqCommandConsumer.cs</code></a> — консьюмер команд RabbitMQ с ручным <code>ACK</code>, retry и DLQ.</li>
+</ul>
+
+<h2 id="sec-15"><span>7. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-15" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="kb-summary-box">
-  <p>«<strong>RabbitMQ</strong> и <strong>Kafka</strong> решают разные задачи: RabbitMQ нужен для приватных команд саги с точечным retry и DLQ (удаляет сообщение после <code>ACK</code>), а Kafka — для публичного потока событий с хранением и <code>replay</code> для независимых Consumer Groups (доска, поиск, аналитика); в Kafka мы выключаем <code>EnableAutoCommit</code>, коммитим offset вручную строго после записи проекции и защищаемся от дублей версией события, а poison pills уводим в DLT. Проблему Dual-Write закрывает <strong>Leased Outbox</strong>: пишем сделку и событие в одной транзакции, воркеры берут пачки через <code>FOR UPDATE SKIP LOCKED</code> с <code>lease_id</code>, публикуют вне транзакции БД и закрывают строки с fencing-проверкой <code>lease_id</code>. Поскольку доставка <code>at-least-once</code>, на стороне консьюмера стоит <strong>Transactional Inbox</strong> (<code>ON CONFLICT DO NOTHING</code> в одной транзакции с эффектом), а на внешнем REST API — <strong><code>Idempotency-Key</code></strong> с HMAC-отпечатком тела и возвратом сохранённого HTTP-ответа».</p>
+  <p><strong>1. Разделение ролей: RabbitMQ vs Apache Kafka (~1 мин).</strong> «В распределённых системах я разделяю транспорт по смыслу сообщений. <strong>RabbitMQ</strong> (с MassTransit) идеально подходит для приватных <em>команд</em> оркестрации саги: брокер маршрутизирует сообщение по Exchange/Queue, удаляет его после <code>ACK</code> и из коробки поддерживает retry-лестницу и DLQ. <strong>Apache Kafka</strong> — это неизменяемый распределённый лог для публичных <em>событий</em>: сообщения хранятся по retention, партиционируются по ключу агрегата (<code>deal_id</code> / <code>order_id</code>, гарантируя порядок внутри одной сделки), и десятки независимых Consumer Groups (витрина доски, поиск OpenSearch, DWH) читают и переигрывают (<code>replay</code>) поток независимо друг от друга».</p>
+  <p><strong>2. Надёжный консьюмер Kafka и RabbitMQ (~1 мин).</strong> «Чтобы не терять сообщения и не ловить «перекос» коммитов, в Kafka мы отключаем <code>EnableAutoCommit</code> и коммитим offset вручную строго <strong>после</strong> фиксации результата в БД или проекции, а на продьюсере (<code>ConfluentKafkaProducer.cs</code>) включаем <code>EnableIdempotence = true</code> и <code>Acks.All</code>. В RabbitMQ (<code>RabbitMqCommandConsumer.cs</code>) включаем Publisher Confirms, ограничиваем <code>prefetch</code> и чётко различаем транзиентные сбои (retry с backoff + jitter) и poison pills (уводим в DLQ/DLT, чтобы одно битое сообщение не заморозило всю партицию)».</p>
+  <p><strong>3. Dual-Write и Leased Outbox с <code>SKIP LOCKED</code> (~1 мин).</strong> «Классический баг — сохранить заказ в БД и отдельно вызвать <code>broker.Publish()</code>: если сервис упадёт между двумя шагами или брокер недоступен, данные разъедутся (Dual-Write). Решаем через <strong>Transactional Outbox</strong> (<code>PostgresOutboxFactory.cs</code>): бизнес-сущность и запись события коммитятся в <strong>одной</strong> локальной ACID-транзакции. Чтобы масштабировать публикацию на несколько воркеров без удержания SQL-транзакции на время сетевого I/O, используем <strong>Leased Outbox</strong>: короткая транзакция берёт пачку через <code>SELECT ... FOR UPDATE SKIP LOCKED</code> и ставит <code>lease_id + lease_expires_at</code>, публикация в брокер идёт вне транзакции БД, а затем короткий батч-апдейт закрывает строки с fencing-проверкой <code>WHERE id = ANY(...) AND lease_id = @lease_id</code>».</p>
+  <p><strong>4. Transactional Inbox против <code>at-least-once</code> дублей (~1 мин).</strong> «Поскольку Outbox и брокеры дают гарантию <strong>at-least-once</strong> (воркер может упасть сразу после публикации до отметки <code>Sent</code>), потребитель обязан быть идемпотентным. На стороне консьюмера мы ставим <strong>Transactional Inbox</strong> (<code>CommandInboxRowConfiguration.cs</code>): в одной транзакции с бизнес-эффектом делаем оптимистичный <code>INSERT INTO inbox_messages ... ON CONFLICT (message_id, consumer_name) DO NOTHING</code>. Если <code>rowsAffected == 0</code> — это дубль, откатываемся и сразу шлём <code>ACK</code> в брокер; если <code>1</code> — применяем бизнес-эффект, коммитим БД и только потом отправляем <code>ACK</code>. Вместе Outbox + Inbox дают <strong>Effectively-Once</strong>».</p>
+  <p><strong>5. Чем <code>Inbox</code> отличается от <code>Idempotency-Key</code> в REST API (~1 мин).</strong> «На интервью часто просят сравнить <code>Inbox</code> и <code>Idempotency-Key</code>. Оба защищают от повторов, но на разных границах: <code>Inbox</code> стоит на асинхронном брокере (где payload неизменен, а реакция на дубль — тихий <code>ACK</code> и хранение 7–14 дней), а <code>Idempotency-Key</code> — на синхронном REST-периметре (где обязательно сверять HMAC-отпечаток тела запроса, чтобы отдать <code>422</code> при подмене payload, <code>409</code> если первый запрос ещё <code>Processing</code>, и сохранённый JSON-ответ при успешном повторе)».</p>
+</div>
+
+<h2 id="sec-16"><span>8. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-16" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>Leased Outbox</code> vs <code>Debezium CDC</code></td><td>«Когда вы бы всё-таки перешли с SQL-polling Outbox на Debezium CDC?»</td><td>При сверхвысоком потоке записи (&gt; 5–10k событий/с) или жёстком требовании к лагу &lt; 10–20 мс, когда polling начинает заметно грузить IOPS и autovacuum PostgreSQL.</td></tr>
+      <tr><td><code>Outbox</code> Table Bloat</td><td>«Как бороться с раздуванием таблицы <code>outbox_messages</code>, если через неё проходит 10 млн строк в день?»</td><td>Либо агрессивный <code>autovacuum</code> + пакетная очистка (<code>OutboxRetentionCleanupService</code>), либо дневное <code>RANGE</code>-партиционирование по <code>created_at</code> с мгновенным <code>DROP TABLE</code> старой партиции.</td></tr>
+      <tr><td><code>Kafka</code> Rebalancing</td><td>«Что происходит с консьюмерами при деплое нового пода и как снизить паузы ребалансировки?»</td><td>Используем <code>CooperativeStickyAssignor</code> (инкрементальная ребалансировка без полной остановки мира) и корректный <code>Graceful Shutdown</code> (закрытие консьюмера до <code>SIGKILL</code>).</td></tr>
+      <tr><td><code>Kafka</code> порядок событий</td><td>«Если у топика 12 партиций и нужно увеличить до 24 — что случится с порядком по <code>deal_id</code>?»</td><td>Хеш <code>murmur2(key) % N</code> изменится, и новые события того же ключа попадут в другую партицию — поэтому число партиций закладывают с запасом заранее или дренажат/мигрируют в новый топик <code>v2</code>.</td></tr>
+      <tr><td><code>Transactional Outbox</code> + Event Sourcing</td><td>«Нужен ли отдельный Outbox, если у нас уже есть Event Store?»</td><td>Event Store сам является append-only журналом (можно стримить из него по <code>global_position</code>), но явный Outbox часто удобнее, когда внешние интеграционные события отличаются от внутренних доменных событий.</td></tr>
+    </tbody>
+  </table>
 </div>
 
               <aside class="kb-related" aria-label="Связанные страницы справочника">
                 <span class="kb-related-label">См. также на сайте</span>
                 <a href="kb-saga-checkout-optimistic-concurrency.html">K1: Saga, 3-фазный Checkout и OCC</a>
-                <a href="messaging-sagas.html#outbox">Dual-Write, Transactional Outbox/Inbox и Saga</a>
+                <a href="kb-distributed-systems-ddia-quorums-consensus-fencing.html">K30: DDIA, кворумы и Fencing Token</a>
                 <a href="tc-messaging-sagas.html#leased-refactoring">TC-4: Leased Outbox, Kafka и RabbitMQ</a>
                 <a href="kafka-deep-dive.html">Apache Kafka: Offset, Партиции, DLT</a>
                 <a href="rabbitmq-deep-dive.html#t15-3">RabbitMQ 4.1: Confirms, Retry, DLQ</a>
-                <a href="storage-resilience.html#outbox-inbox">Стенд Outbox, Inbox и autovacuum</a>
               </aside>
             </article>
 
@@ -416,7 +448,9 @@ await consumerContext.Ack(); // ACK строго ПОСЛЕ коммита БД<
                 <li class="kb-toc-sub"><a href="#sec-11">Схема и оптимистичный INSERT без лишнего S…</a></li>
                 <li class="kb-toc-sub"><a href="#sec-12">В чём разница между Idempotency-Key (REST…</a></li>
                 <li><a href="#sec-13">5. Как это выглядит в БД (пример строк)</a></li>
-                <li><a href="#sec-14">Краткий пересказ-ответ для интервью</a></li>
+                <li><a href="#sec-14">6. Код в проекте ProductsFlow</a></li>
+                <li><a href="#sec-15">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                <li><a href="#sec-16">8. Куда может повести разговор интервьюер</a></li>
               </ul>
             </div>
 
@@ -424,11 +458,10 @@ await consumerContext.Ack(); // ACK строго ПОСЛЕ коммита БД<
               <div class="kb-rail-title"><span>Связанные главы</span></div>
               <ul class="kb-rail-links">
                 <li><a href="kb-saga-checkout-optimistic-concurrency.html">K1: Saga, 3-фазный Checkout и OCC</a></li>
-                <li><a href="messaging-sagas.html#outbox">Dual-Write, Transactional Outbox/Inbox и Saga</a></li>
+                <li><a href="kb-distributed-systems-ddia-quorums-consensus-fencing.html">K30: DDIA, кворумы и Fencing Token</a></li>
                 <li><a href="tc-messaging-sagas.html#leased-refactoring">TC-4: Leased Outbox, Kafka и RabbitMQ</a></li>
                 <li><a href="kafka-deep-dive.html">Apache Kafka: Offset, Партиции, DLT</a></li>
                 <li><a href="rabbitmq-deep-dive.html#t15-3">RabbitMQ 4.1: Confirms, Retry, DLQ</a></li>
-                <li><a href="storage-resilience.html#outbox-inbox">Стенд Outbox, Inbox и autovacuum</a></li>
               </ul>
             </div>
           </aside>

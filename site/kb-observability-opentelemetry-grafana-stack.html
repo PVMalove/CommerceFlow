@@ -39,9 +39,9 @@
               <header class="hero">
                 <div class="kb-meta-strip">
                   <span class="pill pill-amber">База знаний · K13</span>
-                  <span class="kb-meta-chip">observability-opentelemetry-grafana-stack.md</span>
-                  <span class="kb-meta-chip">~7 мин чтения</span>
-                  <span class="kb-meta-chip">Observability & Grafana</span>
+                  <span class="kb-meta-chip">Senior</span>
+                  <span class="kb-meta-chip">~9 мин чтения</span>
+                  <span class="kb-meta-chip">Observability &amp; Grafana</span>
                 </div>
                 <h1>Сквозная наблюдаемость (стек Grafana): OpenTelemetry, W3C <code>traceparent</code>, Loki, Tempo и Prometheus</h1>
                 <p class="hero-lead">Конспект на стыке SRE/Resilience и Observability: как связать срабатывания Circuit Breaker со сквозным трейсингом, пробросить W3C <code>traceparent</code> через OpenTelemetry в структурированные логи Grafana Loki, настроить переход в Grafana Tempo и защитить Prometheus от взрыва кардинальности (Cardinality Explosion).</p>
@@ -77,7 +77,9 @@
                   <li><a href="#sec-6">5. Кейс расследования инцидента в лизингов…</a></li>
                   <li><a href="#sec-7">6. Компромиссы и отказ узла</a></li>
                   <li><a href="#sec-8">7. Как это выглядит в данных мониторинга (…</a></li>
-                  <li><a href="#sec-9">Краткий пересказ-ответ для интервью</a></li>
+                  <li><a href="#sec-9">8. Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-10">9. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                  <li><a href="#sec-11">10. Куда может повести разговор интервьюер</a></li>
                 </ul>
               </details>
 
@@ -218,19 +220,50 @@ resilience_circuit_breaker_events_total{target_service=&quot;CatalogPricingServi
   </table>
 </div>
 
-<h2 id="sec-9"><span>Краткий пересказ-ответ для интервью</span><a class="kb-anchor" href="#sec-9" aria-label="Ссылка на раздел">#</a></h2>
+<h2 id="sec-9"><span>8. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-9" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Inject.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Observability/Inject.cs</code></a> — централизованная настройка OpenTelemetry (метрики, трейсинг, экспорт OTLP) и логирования для всех сервисов.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs</code></a> — проброс корреляции (<code>trace_id</code> / <code>correlation_id</code>) в скоупы логов и заголовки ответа.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Decorators/MetricsCommandHandlerDecorator.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Decorators/MetricsCommandHandlerDecorator.cs</code></a> — декоратор сбора RED-метрик и гистограмм времени выполнения команд без дублирования кода в хендлерах.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.Kafka/Diagnostics/KafkaDiagnostics.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Messaging.Kafka/Diagnostics/KafkaDiagnostics.cs</code></a> — инжекция и извлечение W3C <code>traceparent</code> в заголовках сообщений Kafka.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/observability/grafana/productsflow-highload-slo-dashboard.json" target="_blank" rel="noopener"><code>backend/observability/grafana/productsflow-highload-slo-dashboard.json</code></a> — готовый дашборд Grafana со SLO, перцентилями latency и состоянием защитных барьеров.</li>
+</ul>
+
+<h2 id="sec-10"><span>9. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-10" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="kb-summary-box">
-  <p>«Чтобы находить причину деградации за минуты, мы связываем три столпа стека <strong>Grafana</strong>: <strong>Prometheus</strong> сигналит об аномалии по агрегированным RED/USE-метрикам и состоянию Circuit Breaker строго на <strong>низкокардинальных лейблах</strong> (<code>target_service</code>, <code>state</code>, <code>reason</code> — никаких <code>deal_id</code>, <code>user_id</code> или <code>trace_id</code>, иначе TSDB упадёт по OOM от Cardinality Explosion). При переходе выключателя в <code>Open</code> мы фиксируем событие в текущем <code>Activity</code> (OpenTelemetry) и пишем структурированный JSON-лог в <strong>Loki</strong>, обогащённый <code>trace_id</code> из сквозного заголовка <strong>W3C <code>traceparent</code></strong> (который летит через HTTP, gRPC, RabbitMQ и Kafka). Через правило <strong>Derived Fields</strong> дежурный в один клик переходит из ошибки в Loki в граф спанов <strong>Tempo</strong>, а стоимость хранения на высоком RPS держим под контролем через <strong>Tail-based Sampling</strong> (1% быстрых успешных, 100% ошибок и срабатываний Circuit Breaker)».</p>
+  <p><strong>1. Три столпа Observability и зачем они связаны (~1 мин).</strong> «Мониторинг — это ответ на вопрос «жив ли сервис», а <strong>Observability</strong> — способность понять <em>почему</em> система ведёт себя странно, не выкатывая новый релиз с дополнительными логами. Мы строим её на OpenTelemetry (<code>ProductsFlow.Observability/Inject.cs</code>) и стеке <strong>Grafana</strong>: <strong>Prometheus</strong> (метрики RED/USE — говорят, <em>что</em> сломалось и когда сработал алерт), <strong>Loki</strong> (структурированные JSON-логи — объясняют детали и бизнес-контекст) и <strong>Tempo</strong> (распределённые трейсы — показывают точный водопад вызовов между микросервисами, БД и брокерами)».</p>
+  <p><strong>2. Prometheus и смертельный грех Cardinality Explosion (~1 мин).</strong> «В Prometheus главная ошибка — класть в лейблы (tags) значения с высокой кардинальностью: <code>deal_id</code>, <code>user_id</code>, <code>vin</code>, <code>trace_id</code> или сырой URL с параметрами. Каждая уникальная комбинация лейблов создаёт новый временной ряд (time series) в памяти TSDB, и при росте трафика Prometheus падает по OOM. Поэтому в метриках (как в <code>MetricsCommandHandlerDecorator.cs</code> и дашборде <code>productsflow-highload-slo-dashboard.json</code>) мы используем строго ограниченные словари лейблов: <code>service</code>, <code>command_name</code>, <code>status</code>, <code>reason</code>, <code>target_service</code> — а все конкретные ID уходят в логи Loki и теги спанов Tempo».</p>
+  <p><strong>3. Сквозной W3C <code>traceparent</code> через HTTP, gRPC, RabbitMQ и Kafka (~1 мин).</strong> «Самая большая магия для скорости расследования — единый <code>trace_id</code> через всю цепочку. Для HTTP и gRPC OpenTelemetry пробрасывает заголовок W3C <code>traceparent</code> автоматически, а для асинхронных брокеров (RabbitMQ и Kafka, см. <code>KafkaDiagnostics.cs</code>) мы явно инжектим контекст <code>Activity.Current</code> в headers сообщения при записи в Outbox и извлекаем на стороне консьюмера. Тогда один клик по <code>trace_id</code> из лога Loki через <strong>Derived Fields</strong> открывает в Tempo всю картину от клика в BFF до коммита в PostgreSQL и шага MassTransit Saga».</p>
+  <p><strong>4. Живой кейс расследования инцидента за 3 минуты (~1 мин).</strong> «Как это работает в бою: когда внешний шлюз поставщика начал отдавать <code>504</code>, в Prometheus мгновенно загорелся алерт <code>resilience_circuit_breaker_state == 1</code>. Дежурный открыл дашборд, увидел всплеск fail-fast <code>503</code> без роста времени ответа наших БД, открыл лог перехода Circuit Breaker в Loki, кликнул по <code>trace_id</code> и в Tempo за секунду увидел: наши сервисы отработали за 3 мс, а спан <code>SupplierApi.GetQuoteAsync</code> упёрся в 2000 мс таймаута, после чего выключатель спас пул потоков».</p>
+  <p><strong>5. Экономика трейсинга и надёжность экспорта (~1 мин).</strong> «На высоком RPS хранить 100% трейсов слишком дорого, поэтому на уровне OpenTelemetry Collector настраиваем <strong>Tail-based Sampling</strong>: быстрые успешные запросы пишем с вероятностью 1–5%, а все ошибки, медленный хвост &gt; p99 и срабатывания Circuit Breaker сохраняем со <strong>100% вероятностью</strong>. При этом критичные ошибки всегда дублируем в <code>ILogger</code>, чтобы при внезапном <code>OOMKill</code>/<code>SIGKILL</code> не потерять информацию из невыгруженного буфера <code>BatchActivityExportProcessor</code>».</p>
+</div>
+
+<h2 id="sec-11"><span>10. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-11" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>Tail-based Sampling</code></td><td>«Чем Tail-based Sampling сложнее Head-based в инфраструктуре OpenTelemetry Collector?»</td><td>Чтобы решить, оставлять ли трейс в конце, все спаны одного <code>trace_id</code> от всех подов должны прийти на <em>один и тот же</em> инстанс OTel Collector → нужен load-balancing exporter по <code>trace_id</code> и запас RAM под буфер активных трейсов.</td></tr>
+      <tr><td><code>Histogram</code> vs <code>Summary</code> в Prometheus</td><td>«Почему для расчёта p95/p99 в кластере из 10 подов нельзя использовать <code>Summary</code>, а нужна <code>Histogram</code>?»</td><td>Перцентили нельзя усреднять между подами! <code>Histogram</code> отдаёт бакеты (<code>le</code>), которые честно суммируются по всем подам через <code>histogram_quantile(0.99, sum(rate(...)) by (le))</code> (или современные Native Histograms).</td></tr>
+      <tr><td><code>RED</code> vs <code>USE</code></td><td>«В чём разница между методологиями RED и USE?»</td><td><strong>RED</strong> (Rate, Errors, Duration) — для сервисов и API (взгляд пользователя); <strong>USE</strong> (Utilization, Saturation, Errors) — для ресурсов железа/инфры (CPU, RAM, диск, пул БД, ThreadPool).</td></tr>
+      <tr><td><code>Exemplars</code></td><td>«Как перейти прямо с графика всплеска p99 в Prometheus сразу к конкретному трейсу в Tempo?»</td><td>Через <strong>Prometheus Exemplars</strong>: OpenTelemetry прикрепляет к сэмплу гистограммы конкретный <code>trace_id</code> медленного запроса, и Grafana рисует кликабельную точку прямо на графике!</td></tr>
+      <tr><td><code>Loki</code> лейблы</td><td>«Почему в Loki тоже нельзя добавлять <code>trace_id</code> или <code>order_id</code> в индексные <em>labels</em>, хотя там хранятся логи?»</td><td>Loki индексирует только stream labels (как Prometheus): высококардинальные labels разобьют логи на миллионы микропотоков и убьют производительность. ID кладём в <em>JSON-тело</em> лога (Structured Metadata и JSON-парсер LogQL).</td></tr>
+    </tbody>
+  </table>
 </div>
 
               <aside class="kb-related" aria-label="Связанные страницы справочника">
                 <span class="kb-related-label">См. также на сайте</span>
-                <a href="observability-devops.html#otel">Observability: OTel, RED/USE, High Cardinality, SLO</a>
+                <a href="observability-devops.html#otel">Observability: OTel, RED/USE, High Cardinality</a>
                 <a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html">K3: Rate Limiter, Bulkhead и Circuit Breaker</a>
+                <a href="kb-aspnet-configuration-options-logging-background-services.html">K27: Options, BackgroundService, [LoggerMessage]</a>
+                <a href="kb-profiling-diagnostics-dotnet-linux-k8s.html">K29: Профилирование .NET в Linux/K8s</a>
                 <a href="tc-resilience-security.html#observability-k6">TC-5: Observability и инцидент k6</a>
-                <a href="profiling-diagnostics.html">Профилирование и диагностика .NET</a>
-                <a href="k6-load-testing.html">Практика нагрузочных тестов k6</a>
               </aside>
             </article>
 
@@ -255,18 +288,20 @@ resilience_circuit_breaker_events_total{target_service=&quot;CatalogPricingServi
                 <li><a href="#sec-6">5. Кейс расследования инцидента в лизингов…</a></li>
                 <li><a href="#sec-7">6. Компромиссы и отказ узла</a></li>
                 <li><a href="#sec-8">7. Как это выглядит в данных мониторинга (…</a></li>
-                <li><a href="#sec-9">Краткий пересказ-ответ для интервью</a></li>
+                <li><a href="#sec-9">8. Код в проекте ProductsFlow</a></li>
+                <li><a href="#sec-10">9. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                <li><a href="#sec-11">10. Куда может повести разговор интервьюер</a></li>
               </ul>
             </div>
 
             <div class="kb-rail-card">
               <div class="kb-rail-title"><span>Связанные главы</span></div>
               <ul class="kb-rail-links">
-                <li><a href="observability-devops.html#otel">Observability: OTel, RED/USE, High Cardinality, SLO</a></li>
+                <li><a href="observability-devops.html#otel">Observability: OTel, RED/USE, High Cardinality</a></li>
                 <li><a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html">K3: Rate Limiter, Bulkhead и Circuit Breaker</a></li>
+                <li><a href="kb-aspnet-configuration-options-logging-background-services.html">K27: Options, BackgroundService, [LoggerMessage]</a></li>
+                <li><a href="kb-profiling-diagnostics-dotnet-linux-k8s.html">K29: Профилирование .NET в Linux/K8s</a></li>
                 <li><a href="tc-resilience-security.html#observability-k6">TC-5: Observability и инцидент k6</a></li>
-                <li><a href="profiling-diagnostics.html">Профилирование и диагностика .NET</a></li>
-                <li><a href="k6-load-testing.html">Практика нагрузочных тестов k6</a></li>
               </ul>
             </div>
           </aside>

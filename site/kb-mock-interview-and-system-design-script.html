@@ -39,9 +39,9 @@
               <header class="hero">
                 <div class="kb-meta-strip">
                   <span class="pill pill-blue">База знаний · K14</span>
-                  <span class="kb-meta-chip">mock-interview-and-system-design-script.md</span>
-                  <span class="kb-meta-chip">~15 мин чтения</span>
-                  <span class="kb-meta-chip">Симуляция & System Design</span>
+                  <span class="kb-meta-chip">System Design</span>
+                  <span class="kb-meta-chip">~16 мин чтения</span>
+                  <span class="kb-meta-chip">Симуляция &amp; System Design</span>
                 </div>
                 <h1>Полные сценарии собеседований: 14 технических вопросов + System Design (Checkout Service)</h1>
                 <p class="hero-lead">Два сквозных сценария собеседований уровня Senior .NET / Solutions Architect в формате живого диалога (интервьюер + кандидат по формуле <strong>Суть → Механика → Практический кейс → Компромиссы</strong>).</p>
@@ -84,7 +84,9 @@
                   <li class="kb-toc-sub"><a href="#sec-27">Этап 5. Сквозная наблюдаемость (42–48 мин)</a></li>
                   <li class="kb-toc-sub"><a href="#sec-28">Этап 6. Архитектурные компромиссы (48–50 м…</a></li>
                   <li><a href="#sec-29">Как это выглядит в БД в момент Checkout (п…</a></li>
-                  <li><a href="#sec-30">Краткий пересказ-ответ для интервью</a></li>
+                  <li><a href="#sec-30">Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-31">Развёрнутый рассказ для интервью (~5 минут)</a></li>
+                  <li><a href="#sec-32">Куда может повести разговор интервьюер</a></li>
                 </ul>
               </details>
 
@@ -365,19 +367,50 @@ WHERE status = &#x27;Active&#x27;;</code></pre>
   </table>
 </div>
 
-<h2 id="sec-30"><span>Краткий пересказ-ответ для интервью</span><a class="kb-anchor" href="#sec-30" aria-label="Ссылка на раздел">#</a></h2>
+<h2 id="sec-30"><span>Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-30" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs</code></a> — полный референс 3-фазного Checkout из System Design раунда.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaStateMachine.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaStateMachine.cs</code></a> — оркестрация саги с компенсациями и таймаутами.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Timeouts/OrderSagaTimeoutDispatcher.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Timeouts/OrderSagaTimeoutDispatcher.cs</code></a> — обработка истёкших броней и таймаутов, если пользователь бросил оплату.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderSagaOutboxIntegrationTests.cs" target="_blank" rel="noopener"><code>backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderSagaOutboxIntegrationTests.cs</code></a> — сквозной интеграционный тест связки Checkout + Outbox + Saga.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs" target="_blank" rel="noopener"><code>backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs</code></a> — Polyglot Read-Model на MongoDB рядом с транзакционным PostgreSQL.</li>
+</ul>
+
+<h2 id="sec-31"><span>Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-31" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="kb-summary-box">
-  <p>«На технической и System Design секциях мы держим единую инженерную линию — <strong>Суть → Механика → Кейс → Компромисс и отказ узла</strong>: на уровне .NET экономим память и потоки (Server GC + DATAS, <code>Span&lt;T&gt;</code>/<code>ArrayPool</code>, сквозной <code>async/await</code> без <code>.Result</code>, <code>SemaphoreSlim</code> для async-секций, <code>ValueTask</code> только там, где есть высокий Fast-Path); на уровне данных применяем Polyglot Persistence (MongoDB для полиморфного каталога, PostgreSQL с частичным уникальным индексом <code>WHERE status = &#x27;Active&#x27;</code> для эксклюзивной брони VIN, партиционированный Outbox с <code>FOR UPDATE SKIP LOCKED</code> против bloat); на уровне распределённого флоу разделяем RabbitMQ (команды MassTransit Saga с компенсациями до Pivot и 24h-таймером) и Kafka (публичный replay-лог для витрин и DWH); а периметр и прод защищаем связкой <code>ForwardedHeaders → RateLimiter</code>, Bulkhead + Circuit Breaker, корректными <code>readinessProbe</code> (без БД в <code>livenessProbe</code>) и сквозной трассировкой W3C <code>traceparent</code> в стеке Grafana».</p>
+  <p><strong>1. Каркас ответа на любом раунде (~1 мин).</strong> «На техническом и System Design интервью я всегда держу единую структуру: <strong>Суть и ограничения → Механика под капотом → Реальный кейс → Компромиссы и отказ узла</strong>. Вместо того чтобы сразу рисовать микросервисы, начинаю с цифр (RPS, соотношение чтений/записей, размер данных, SLO и инварианты бизнеса: например, «1 VIN = 1 активный резерв», нулевые потери платежей и устойчивость к двойному клику)».</p>
+  <p><strong>2. Слой .NET Runtime и защита периметра (~1 мин).</strong> «На уровне .NET-сервисов опираюсь на проверенные инженерные инварианты: в Kubernetes работает Server GC с DATAS против <code>OOMKill 137</code>, на горячем парсинге — <code>ReadOnlySpan</code> и <code>ArrayPool</code>, везде сквозной <code>async/await</code> без <code>.Result</code> (против ThreadPool Starvation), для асинхронных критических секций — <code>SemaphoreSlim</code> с <code>WaitAsync</code> до <code>try</code>, а на периметре — строгий порядок <code>UseForwardedHeaders(KnownNetworks, ForwardLimit=1)</code> → <code>UseRateLimiter()</code> → Bulkhead → Circuit Breaker с внутренним таймаутом попытки».</p>
+  <p><strong>3. Данные: Polyglot Persistence и инвариант брони (~1 мин).</strong> «Хранилища выбираем по паттерну нагрузки: полиморфный каталог техники и денормализованные витрины удобно держать в MongoDB (<code>MongoInventoryReadModelStore.cs</code>) и OpenSearch, а транзакционное ядро сделок, платежей и резервов — в PostgreSQL. Инвариант «никакого овербукинга» обеспечивается не распределённым замком в Redis, а физически в БД владельца активов через частичный уникальный индекс <code>UNIQUE (vin) WHERE status = &#x27;Active&#x27;</code>, а горячий Outbox защищён от bloat дневным партиционированием».</p>
+  <p><strong>4. Сквозной Checkout: Outbox + RabbitMQ Saga + Kafka (~1 мин).</strong> «При <code>POST /checkout</code> (<code>CheckoutCommandHandler.cs</code>) мы проверяем <code>Idempotency-Key</code>, выносим сетевые запросы цен наружу и за 3–5 мс коммитим в одной ACID-транзакции статус сделки и запись в <code>outbox_messages</code>. Воркер забирает пачку через <code>FOR UPDATE SKIP LOCKED</code> с <code>lease_id</code> и шлёт команду в RabbitMQ; дальше <code>OrderSagaStateMachine.cs</code> ведёт процесс <code>Резерв VIN → Оплата → [Pivot] → Выдача</code>. До Pivot отказы компенсируются, брошенные оплаты закрывает 24-часовой таймер (<code>OrderSagaTimeoutDispatcher.cs</code>), а финальные доменные события уходят в Apache Kafka для независимых витрин, поиска и DWH».</p>
+  <p><strong>5. Проверка на прочность: 3 сбоя и Observability (~1 мин).</strong> «В конце System Design я сам прогоняю архитектуру по трём авариям: 1) платёжный шлюз завис на 25 с → спасают Bulkhead (20 слотов) и Circuit Breaker (2 с таймаут попытки); 2) failover PostgreSQL на 15 с → БД проверяется только в <code>readinessProbe</code>, никогда в <code>livenessProbe</code>, а консьюмеры без <code>ACK</code> повторяют доставку после восстановления; 3) инцидент в проде → сквозной W3C <code>traceparent</code> связывает алерт в Prometheus, JSON-лог в Loki и водопад спанов в Tempo, а все компромиссы (сложность саги, eventual consistency витрин, два брокера) я честно проговариваю сам, не дожидаясь каверзных вопросов».</p>
+</div>
+
+<h2 id="sec-32"><span>Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-32" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>«2 брокера: RabbitMQ и Kafka»</td><td>«А если команда из 4 человек — не слишком ли тяжело поддерживать и RabbitMQ, и Kafka?»</td><td>Честный компромисс! На маленькой команде на старте можно оставить <strong>один</strong> брокер (либо RabbitMQ, либо Kafka, либо вообще Postgres Outbox + MassTransit), а второй добавить только при реальном росте числа независимых аналитических потребителей.</td></tr>
+      <tr><td>«Таймер 24 часа на бронь»</td><td>«Что если в БД накопилось 500 000 активных таймеров — не ляжет ли MassTransit/Quartz?»</td><td>Храним <code>expires_at</code> с частичным индексом <code>WHERE status = &#x27;Active&#x27;</code>, а фоновый воркер (<code>OrderSagaTimeoutWorker</code>) пачками через <code>FOR UPDATE SKIP LOCKED</code> истекает просроченные брони без тысяч отложенных сообщений в памяти брокера.</td></tr>
+      <tr><td>«Failover PostgreSQL 15 с»</td><td>«А что произойдёт с активными транзакциями и пулом Npgsql во время переключения Primary?»</td><td>Старые соединения получат сетевой разрыв (<code>NpgsqlException</code>), транзакции в полёте откатятся, клиент повторит запрос с тем же <code>Idempotency-Key</code>, а <code>Npgsql</code> переподключится к новому Primary после смены DNS/VIP.</td></tr>
+      <tr><td>«Сначала уточню цифры»</td><td>«Какой объём трафика на самом деле требует микросервисов, а когда хватит модульного монолита?»</td><td>До ~500–1000 RPS и 1–2 команд модульный монолит с чёткими границами схем и Outbox часто быстрее в разработке и дешевле в эксплуатации; микросервисы оправданы разным профилем нагрузки, независимыми релизами и организационным масштабом команд.</td></tr>
+      <tr><td>«Eventual Consistency витрины»</td><td>«Менеджер подтвердил сделку, обновил страницу через 100 мс и всё ещё видит статус <code>Draft</code> — как исправить?»</td><td>Паттерн <strong>Read-Your-Own-Writes</strong>: возвращаем новое состояние и <code>version</code> в ответе Checkout для оптимистического обновления UI, плюс подписываем клиента на WebSocket-уведомление об обновлении проекции.</td></tr>
+    </tbody>
+  </table>
 </div>
 
               <aside class="kb-related" aria-label="Связанные страницы справочника">
                 <span class="kb-related-label">См. также на сайте</span>
+                <a href="kb-system-design-capacity-patterns-tradeoffs.html">K20: System Design: расчёты и паттерны</a>
+                <a href="kb-system-design-highload-catalog-caching-search.html">K32: System Design: Каталог 10k RPS</a>
+                <a href="kb-system-design-distributed-rate-limiter-webhooks.html">K33: System Design: Rate Limiter &amp; Webhooks</a>
+                <a href="kb-system-design-behavioral-staff-rfc-postmortem.html">K34: Staff / Behavioral (STAR, RFC)</a>
                 <a href="interview-simulator.html">Симулятор 45-мин собеседования</a>
-                <a href="interview-system-design.html">System Design и Pitch проекта</a>
-                <a href="sd-calculator.html">Калькулятор System Design (Литтл)</a>
-                <a href="interview-qa.html">Банк вопросов (48 Q&amp;A)</a>
-                <a href="kb-leasing-pitch-and-hooks.html">K4: Питч лизинга и 15 крючков</a>
                 <a href="kb-saga-checkout-optimistic-concurrency.html">K1: Saga, 3-фазный Checkout и OCC</a>
               </aside>
             </article>
@@ -410,18 +443,20 @@ WHERE status = &#x27;Active&#x27;;</code></pre>
                 <li class="kb-toc-sub"><a href="#sec-27">Этап 5. Сквозная наблюдаемость (42–48 мин)</a></li>
                 <li class="kb-toc-sub"><a href="#sec-28">Этап 6. Архитектурные компромиссы (48–50 м…</a></li>
                 <li><a href="#sec-29">Как это выглядит в БД в момент Checkout (п…</a></li>
-                <li><a href="#sec-30">Краткий пересказ-ответ для интервью</a></li>
+                <li><a href="#sec-30">Код в проекте ProductsFlow</a></li>
+                <li><a href="#sec-31">Развёрнутый рассказ для интервью (~5 минут)</a></li>
+                <li><a href="#sec-32">Куда может повести разговор интервьюер</a></li>
               </ul>
             </div>
 
             <div class="kb-rail-card">
               <div class="kb-rail-title"><span>Связанные главы</span></div>
               <ul class="kb-rail-links">
+                <li><a href="kb-system-design-capacity-patterns-tradeoffs.html">K20: System Design: расчёты и паттерны</a></li>
+                <li><a href="kb-system-design-highload-catalog-caching-search.html">K32: System Design: Каталог 10k RPS</a></li>
+                <li><a href="kb-system-design-distributed-rate-limiter-webhooks.html">K33: System Design: Rate Limiter &amp; Webhooks</a></li>
+                <li><a href="kb-system-design-behavioral-staff-rfc-postmortem.html">K34: Staff / Behavioral (STAR, RFC)</a></li>
                 <li><a href="interview-simulator.html">Симулятор 45-мин собеседования</a></li>
-                <li><a href="interview-system-design.html">System Design и Pitch проекта</a></li>
-                <li><a href="sd-calculator.html">Калькулятор System Design (Литтл)</a></li>
-                <li><a href="interview-qa.html">Банк вопросов (48 Q&amp;A)</a></li>
-                <li><a href="kb-leasing-pitch-and-hooks.html">K4: Питч лизинга и 15 крючков</a></li>
                 <li><a href="kb-saga-checkout-optimistic-concurrency.html">K1: Saga, 3-фазный Checkout и OCC</a></li>
               </ul>
             </div>

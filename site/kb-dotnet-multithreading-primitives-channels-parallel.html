@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Многопоточность в .NET: Memory Model, Interlocked, ConcurrentDictionary, Channels и Parallel — База знаний — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/knowledge-base.css" />
+</head>
+<body data-page="kb-multithreading">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">K26 · База знаний</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav" aria-label="Разделы сайта"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <div class="kb-article-shell" id="kbShell">
+          <div class="kb-main-col">
+            <article class="kb-reader" id="kbReader" data-kb-font="md">
+              <header class="hero">
+                <div class="kb-meta-strip">
+                  <span class="pill pill-green">База знаний · K26</span>
+                  <span class="kb-meta-chip">Middle</span>
+                  <span class="kb-meta-chip">~10 мин чтения</span>
+                  <span class="kb-meta-chip">Многопоточность &amp; Channels</span>
+                </div>
+                <h1>Многопоточность в .NET: Memory Model, <code>Interlocked</code>, <code>ConcurrentDictionary</code>, <code>Channels</code> и <code>Parallel</code></h1>
+                <p class="hero-lead">Конспект уровня <strong>Middle → Senior</strong> по многопоточному программированию на C#: почему гонка данных возникает даже на одном <code>int</code>, что гарантирует <code>volatile</code> и <code>Interlocked</code> CAS, скрытые ловушки <code>ConcurrentDictionary</code>, когда выбирать <code>Parallel.ForEachAsync</code> и как строить конвейеры с Backpressure на <code>System.Threading.Channels</code>.</p>
+              </header>
+
+              <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Шрифт</span>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="sm" title="Компактный шрифт">A−</button>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-font-set="md" title="Стандартный шрифт">A</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="lg" title="Крупный шрифт">A+</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Ширина</span>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-width-set="reading">Комфортная</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-width-set="wide">Широкая</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <a class="kb-ctrl-btn" href="knowledge-base.html" style="text-decoration:none;">← Все конспекты</a>
+                  <a class="kb-ctrl-btn" href="knowledge-base/dotnet-multithreading-primitives-channels-parallel.md" target="_blank" rel="noopener" style="text-decoration:none;">Исходный .md ↗</a>
+                  <button type="button" class="kb-ctrl-btn" onclick="window.print()">Печать / PDF</button>
+                </div>
+              </div>
+
+              <details class="kb-mobile-toc">
+                <summary>Содержание конспекта</summary>
+                <ul class="kb-toc-list">
+                  <li><a href="#sec-1">1. Memory Model, переупорядочивание инстру…</a></li>
+                  <li><a href="#sec-2">2. Interlocked, CAS (Compare-And-Swap) и L…</a></li>
+                  <li><a href="#sec-3">3. ConcurrentDictionary и его главная лову…</a></li>
+                  <li><a href="#sec-4">4. System.Threading.Channels (Producer-Con…</a></li>
+                  <li><a href="#sec-5">5. Как это выглядит в БД (пример строк)</a></li>
+                  <li><a href="#sec-6">6. Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-7">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                  <li><a href="#sec-8">8. Куда может повести разговор интервьюер</a></li>
+                </ul>
+              </details>
+
+              <h2 id="sec-1"><span>1. Memory Model, переупорядочивание инструкций и <code>volatile</code></span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><strong>Почему простой <code>bool _stop;</code> в двух потоках может зависнуть навсегда:</strong></li>
+</ul>
+
+<ol>
+  <li><strong>JIT-компилятор</strong> в Release-сборке может вынести чтение <code>_stop</code> из цикла <code>while (!_stop) {}</code> в регистр CPU (<code>if (!_stop) while (true) {}</code>).</li>
+  <li><strong>Процессор (CPU Store Buffer / Out-of-Order Execution)</strong> может переупорядочить операции чтения и записи относительно других ядер (особенно на ARM64, где модель памяти слабее x86-64).</li>
+</ol>
+
+<ul>
+  <li><strong>Что делает <code>volatile</code>:</strong> запрещает кэшировать поле в регистре и добавляет барьеры памяти (<strong>Acquire-семантика</strong> на чтение — операции после не уедут вверх; <strong>Release-семантика</strong> на запись — операции до не уедут вниз).</li>
+  <li><strong>Чего <code>volatile</code> НЕ делает:</strong> он <strong>не делает составные операции атомарными</strong>! <code>volatile int _count; _count++;</code> — это 3 операции (Read → Add → Write), и два потока потеряют инкременты. Для атомарных счётчиков нужен <code>Interlocked</code>.</li>
+</ul>
+
+<h2 id="sec-2"><span>2. <code>Interlocked</code>, CAS (Compare-And-Swap) и Lock-Free</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>csharp</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>// Атомарный потокобезопасный апдейт максимума без lock (CAS-цикл)
+public static void UpdateMax(ref long currentMax, long candidate)
+{
+    long initial, computed;
+    do
+    {
+        initial = Volatile.Read(ref currentMax);
+        if (candidate &lt;= initial) return;
+        computed = candidate;
+    }
+    while (Interlocked.CompareExchange(ref currentMax, computed, initial) != initial);
+}</code></pre>
+</div>
+
+<ul>
+  <li><strong>Как работает <code>Interlocked.CompareExchange(ref loc, newVal, comparand)</code>:</strong> на уровне CPU выполняется атомарная инструкция (<code>LOCK CMPXCHG</code> на x86 / <code>LDXR+STXR</code> на ARM). Если <code>loc == comparand</code>, записывается <code>newVal</code>, иначе возвращается актуальное значение, и цикл повторяется.</li>
+  <li><strong>Где уместен Lock-Free:</strong> счётчики метрик, скользящие окна Retry Budget (<code>BffRetryBudget</code>), переходы состояний Circuit Breaker (<code>Closed → Open → HalfOpen</code>), генерация sequence ID.</li>
+  <li><strong>Где НЕ нужен Lock-Free:</strong> сложная бизнес-логика с несколькими инвариантами (ошибки ABA и memory ordering отлаживаются неделями — там проще и надёжнее <code>Lock</code> (.NET 9) / <code>SemaphoreSlim</code> / <code>Channel</code>).</li>
+</ul>
+
+<h2 id="sec-3"><span>3. <code>ConcurrentDictionary</code> и его главная ловушка</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Операция</th><th>Потокобезопасна?</th><th>Важный нюанс на собеседовании</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>TryGetValue</code></td><td>Да (lock-free на чтение!)</td><td>Чтение в <code>ConcurrentDictionary</code> не берёт блокировок — очень быстрое.</td></tr>
+      <tr><td><code>GetOrAdd(key, factory)</code></td><td>Запись в таблицу — да; <strong>вызов <code>factory</code> — НЕТ!</strong></td><td>Два потока с одним новым ключом могут <strong>оба</strong> запустить <code>factory</code> (например, два раза сходить в БД/Keycloak), хотя в словарь попадёт только один результат!</td></tr>
+      <tr><td><code>Count</code> / <code>Keys</code> / <code>ToArray()</code></td><td>Да, но <strong>дорогие</strong></td><td>Берут блокировку <strong>всех</strong> бакетов словаря одновременно (stop-the-world для писателей)!</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<ul>
+  <li><strong>Как исправить двойной вызов <code>factory</code> (Single-Flight):</strong> кладите в словарь <code>Lazy&lt;Task&lt;T&gt;&gt;</code> с <code>LazyThreadSafetyMode.ExecutionAndPublication</code> (или удаляйте упавшую <code>Task</code> из словаря при ошибке, чтобы не закэшировать навсегда <code>Faulted Task</code>!).</li>
+</ul>
+
+<h2 id="sec-4"><span>4. <code>System.Threading.Channels</code> (Producer-Consumer с Backpressure) и <code>Parallel</code></span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>csharp</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>// Bounded Channel ограничивает очередь в памяти — защищает от OOM при всплеске событий
+var channel = Channel.CreateBounded&lt;AuditEvent&gt;(new BoundedChannelOptions(capacity: 1000)
+{
+    FullMode = BoundedChannelFullMode.Wait, // Backpressure (или DropOldest для телеметрии)
+    SingleReader = false,
+    SingleWriter = false
+});
+
+// Consumer: await foreach без блокировки потоков ThreadPool
+await foreach (var evt in channel.Reader.ReadAllAsync(ct))
+{
+    await WriteBatchAsync(evt, ct);
+}</code></pre>
+</div>
+
+<ul>
+  <li><strong>Почему <code>Channel&lt;T&gt;</code>, а не <code>BlockingCollection&lt;T&gt;</code>:</strong> <code>BlockingCollection</code> <strong>блокирует поток ThreadPool</strong> при ожидании (вызывает ThreadPool Starvation), а <code>Channel&lt;T&gt;</code> полностью асинхронный (<code>ValueTask</code>-based), почти без аллокаций и с гибкими стратегиями переполнения (<code>Wait</code>, <code>DropWrite</code>, <code>DropOldest</code>).</li>
+  <li><strong><code>Parallel.ForEach</code> vs <code>Parallel.ForEachAsync</code> (.NET 6+):</strong><ul><li><code>Parallel.ForEach</code> — только для <strong>CPU-bound</strong> синхронных вычислений (разбивает работу по ядрам через <code>Partitioner</code>). Никогда не передавайте туда <code>async</code> лямбду (получится <code>async void</code>!).</li><li><code>Parallel.ForEachAsync</code> — для <strong>I/O-bound</strong> параллельных задач с обязательным ограничением степени параллелизма <code>MaxDegreeOfParallelism</code>, чтобы не положить БД или внешний API шквалом из 500 одновременных запросов.</li></ul></li>
+</ul>
+
+<h2 id="sec-5"><span>5. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Таблица <code>outbox_messages</code> (PostgreSQL — многопоточная обработка несколькими воркерами с <code>lease_id</code> без гонок благодаря <code>SKIP LOCKED</code>):</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>message_id</th><th>event_type</th><th>status</th><th>lease_id</th><th>leased_until</th><th>attempt_count</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>msg-801</code></td><td><code>OrderConfirmed</code></td><td><code>Processing</code></td><td><code>worker-pod-1#a4f</code></td><td><code>2026-04-02 10:25:30Z</code></td><td><code>1</code></td></tr>
+      <tr><td><code>msg-802</code></td><td><code>OrderConfirmed</code></td><td><code>Processing</code></td><td><code>worker-pod-2#b9c</code></td><td><code>2026-04-02 10:25:30Z</code></td><td><code>1</code></td></tr>
+      <tr><td><code>msg-803</code></td><td><code>InventoryReserved</code></td><td><code>Pending</code></td><td><code>NULL</code></td><td><code>NULL</code></td><td><code>0</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-6"><span>6. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs</code></a> — координатор Single-Flight: схлопывает десятки одновременных одинаковых поисковых запросов в один вызов.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Resilience/BffRetryBudget.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Resilience/BffRetryBudget.cs</code></a> — потокобезопасный расчёт бюджета ретраев в конкурентной среде.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Resilience/ProductsFlowCircuitBreaker.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Platform/Resilience/ProductsFlowCircuitBreaker.cs</code></a> — конкурентный конечный автомат Circuit Breaker (<code>Closed</code> / <code>Open</code> / <code>HalfOpen</code>).</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs</code></a> — ограничение параллельных запросов (Bulkhead) без блокировки потоков ThreadPool.</li>
+</ul>
+
+<h2 id="sec-7"><span>7. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="kb-summary-box">
+  <p><strong>1. Memory Model и <code>volatile</code> (~1 мин).</strong> «Многопоточность в .NET часто ломается не из-за сложных алгоритмов, а из-за непонимания Memory Model. Даже простой булевый флаг остановки между двумя потоками без синхронизации может зависнуть в Release-сборке: JIT вынесет его чтение в регистр CPU, а процессор переупорядочит записи в буферах кэша. Ключевое слово <code>volatile</code> решает проблему видимости и задаёт Acquire/Release барьеры, но не даёт атомарности для составных операций вроде <code>count++</code>. Для атомарных счётчиков, флагов и переходов состояний я использую <code>Interlocked</code> (<code>Increment</code>, <code>Exchange</code>, <code>CompareExchange</code> — CAS-цикл)».</p>
+  <p><strong>2. Ловушки <code>ConcurrentDictionary</code> и Single-Flight (~1 мин).</strong> «Из стандартных потокобезопасных коллекций чаще всего спотыкаются о <code>ConcurrentDictionary.GetOrAdd(key, factory)</code>. Чтение в нём lock-free и очень быстрое, но фабрика значения вызывается вне блокировки — значит при холодном кэше два потока с одним ключом запустят тяжёлый поход в БД или Keycloak одновременно. В ProductsFlow для таких мест мы используем паттерн Single-Flight (например, <code>SearchSingleFlightCoordinator.cs</code> и обмен токенов в <code>KeycloakIdentityTokenExchange.cs</code>): складываем в словарь общую <code>Task</code>/<code>Lazy&lt;Task&gt;</code> и обязательно чистим запись при исключении, чтобы не закэшировать упавшую задачу. Ещё одна мелочь — не дёргать <code>.Count</code> у <code>ConcurrentDictionary</code> на горячем пути, потому что он лочит все бакеты».</p>
+  <p><strong>3. Асинхронные очереди <code>System.Threading.Channels</code> (~1 мин).</strong> «Для сценариев Producer-Consumer (буферизация логов, аудит, фоновые батчи) в современном .NET я использую <code>System.Threading.Channels</code>, а не устаревший <code>BlockingCollection</code>. <code>Channel</code> полностью асинхронный, работает на <code>ValueTask</code> с минимальными аллокациями и не блокирует потоки <code>ThreadPool</code>. И критически важно использовать <code>CreateBounded</code> с разумной ёмкостью, а не <code>CreateUnbounded</code> — иначе при медленном потребителе очередь молча вырастет до OOMKill (137). Политика <code>BoundedChannelFullMode.Wait</code> даёт честный backpressure, а <code>DropOldest</code> подходит для некритичной телеметрии».</p>
+  <p><strong>4. <code>Parallel.ForEachAsync</code> против <code>Parallel.ForEach</code> (~1 мин).</strong> «Чётко разделяю CPU-bound и I/O-bound параллелизм. Для чисто вычислительных задач (сжатие, криптография, расчёт графиков) подходит <code>Parallel.ForEach</code>, который делит данные между ядрами. Но для параллельных сетевых или БД-запросов использую <code>Parallel.ForEachAsync</code> (или <code>SemaphoreSlim</code> Bulkhead, как в <code>BffConcurrencyLimiter.cs</code>) с жёстким <code>MaxDegreeOfParallelism</code>: без ограничения можно мгновенно исчерпать пул соединений PostgreSQL или получить <code>429</code> от внешнего сервиса».</p>
+  <p><strong>5. Выбор примитива синхронизации (~1 мин).</strong> «Мой чеклист выбора прост: внутри короткой синхронной критической секции — новый <code>System.Threading.Lock</code> (.NET 9), если внутри секции нужен <code>await</code> — <code>SemaphoreSlim(1, 1)</code> с таймаутом и <code>CancellationToken</code>, для простых счётчиков и переходов состояния (как в <code>BffRetryBudget</code> и <code>ProductsFlowCircuitBreaker</code>) — <code>Interlocked</code>, а для обмена данными между потоками — ограниченный <code>Channel&lt;T&gt;</code>».</p>
+</div>
+
+<h2 id="sec-8"><span>8. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>Interlocked.CompareExchange</code></td><td>«Что такое ABA-проблема в lock-free структурах?»</td><td>Поток 1 прочитал <code>A</code>, уснул; Поток 2 поменял <code>A → B → A</code>; Поток 1 проснулся, увидел <code>A</code> и решил, что ничего не менялось (опасно в lock-free стеках/узлах, лечится версионированным счётчиком).</td></tr>
+      <tr><td><code>SemaphoreSlim</code> vs <code>lock</code></td><td>«Почему нельзя делать <code>await</code> внутри <code>lock</code>?»</td><td><code>Monitor</code>/<code>Lock</code> привязаны к конкретному <code>ManagedThreadId</code> потока, а после <code>await</code> продолжение выполнится на другом потоке ThreadPool → <code>SynchronizationLockException</code> (компилятор запрещает это статически). Подробнее → <a href="kb-dotnet-concurrency-starvation-lock-valuetask.html"><code>dotnet-concurrency-starvation-lock-valuetask.md</code></a>.</td></tr>
+      <tr><td><code>Bounded Channel</code></td><td>«Как корректно завершить <code>Channel</code> при Graceful Shutdown?»</td><td>Производитель вызывает <code>channel.Writer.Complete()</code>, а воркер дочитывает оставшиеся элементы в <code>await foreach (var x in channel.Reader.ReadAllAsync(ct))</code> и чисто завершается.</td></tr>
+      <tr><td><code>False Sharing</code></td><td>«Слышал про False Sharing в многопоточном коде на C#?»</td><td>Два независимых поля, модифицируемых разными ядрами, лежат в одной 64-байтной кэш-линии CPU → постоянный пинг-понг кэша (MESI). Лечится паддингом (<code>[StructLayout(LayoutKind.Explicit)]</code> на 64 байта) на сверхгорячих счётчиках.</td></tr>
+      <tr><td><code>Task.Run</code> в ASP.NET Core</td><td>«Когда <code>Task.Run</code> внутри контроллера вреден, а когда оправдан?»</td><td>Для I/O-операций вреден — просто перекидывает работу на другой поток того же ThreadPool, тратя переключение контекста. Оправдан редко — только для тяжёлой CPU-задачи с контролем степени параллелизма (или лучше вынести в фонового воркера).</td></tr>
+    </tbody>
+  </table>
+</div>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="kb-dotnet-concurrency-starvation-lock-valuetask.html">K7: ThreadPool, lock vs SemaphoreSlim</a>
+                <a href="kb-async-await-dotnet9.html">K2: Как работает async/await в .NET 9</a>
+                <a href="kb-algorithms-data-structures-backend-csharp.html">K28: Алгоритмы и Big-O на C#</a>
+                <a href="concurrency-multithreading-dotnet.html">Многопоточность и Lock-Free</a>
+                <a href="tc-async-concurrency.html#s5-channels">TC-2: Channels и параллелизм</a>
+              </aside>
+            </article>
+
+            <div class="chapter-footer"></div>
+          </div>
+
+          <aside class="kb-rail" aria-label="Навигация по конспекту">
+            <div class="kb-rail-card">
+              <div class="kb-rail-title">
+                <span>На этой странице</span>
+                <span class="tabular" id="kbProgressPct">0%</span>
+              </div>
+              <div class="kb-progress-mini" aria-hidden="true">
+                <div class="kb-progress-mini-fill" id="kbProgressFill"></div>
+              </div>
+              <ul class="kb-toc-list">
+                <li><a href="#sec-1">1. Memory Model, переупорядочивание инстру…</a></li>
+                <li><a href="#sec-2">2. Interlocked, CAS (Compare-And-Swap) и L…</a></li>
+                <li><a href="#sec-3">3. ConcurrentDictionary и его главная лову…</a></li>
+                <li><a href="#sec-4">4. System.Threading.Channels (Producer-Con…</a></li>
+                <li><a href="#sec-5">5. Как это выглядит в БД (пример строк)</a></li>
+                <li><a href="#sec-6">6. Код в проекте ProductsFlow</a></li>
+                <li><a href="#sec-7">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                <li><a href="#sec-8">8. Куда может повести разговор интервьюер</a></li>
+              </ul>
+            </div>
+
+            <div class="kb-rail-card">
+              <div class="kb-rail-title"><span>Связанные главы</span></div>
+              <ul class="kb-rail-links">
+                <li><a href="kb-dotnet-concurrency-starvation-lock-valuetask.html">K7: ThreadPool, lock vs SemaphoreSlim</a></li>
+                <li><a href="kb-async-await-dotnet9.html">K2: Как работает async/await в .NET 9</a></li>
+                <li><a href="kb-algorithms-data-structures-backend-csharp.html">K28: Алгоритмы и Big-O на C#</a></li>
+                <li><a href="concurrency-multithreading-dotnet.html">Многопоточность и Lock-Free</a></li>
+                <li><a href="tc-async-concurrency.html#s5-channels">TC-2: Channels и параллелизм</a></li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script src="assets/knowledge-base.js"></script>
+</body>
+</html>

@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>System Design с нуля: Back-of-the-Envelope расчёты, паттерны масштабирования и Trade-offs — База знаний — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/knowledge-base.css" />
+</head>
+<body data-page="kb-sd-capacity">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">K20 · База знаний</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav" aria-label="Разделы сайта"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <div class="kb-article-shell" id="kbShell">
+          <div class="kb-main-col">
+            <article class="kb-reader" id="kbReader" data-kb-font="md">
+              <header class="hero">
+                <div class="kb-meta-strip">
+                  <span class="pill pill-purple">База знаний · K20</span>
+                  <span class="kb-meta-chip">System Design</span>
+                  <span class="kb-meta-chip">~11 мин чтения</span>
+                  <span class="kb-meta-chip">System Design Методология</span>
+                </div>
+                <h1>System Design с нуля: Back-of-the-Envelope расчёты, паттерны масштабирования и Trade-offs</h1>
+                <p class="hero-lead">Конспект уровня <strong>Senior → Staff / System Design</strong> по прохождению 45–60 минутной архитектурной секции: 6-шаговый фреймворк ответа, инженерная математика «на салфетке» (RPS, закон Литтла, пулы БД, полоса, диск с <code>RF=3</code>, Redis 80/20, партиции Kafka), матрица типовых паттернов масштабирования и честные trade-offs.</p>
+              </header>
+
+              <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Шрифт</span>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="sm" title="Компактный шрифт">A−</button>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-font-set="md" title="Стандартный шрифт">A</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="lg" title="Крупный шрифт">A+</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Ширина</span>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-width-set="reading">Комфортная</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-width-set="wide">Широкая</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <a class="kb-ctrl-btn" href="knowledge-base.html" style="text-decoration:none;">← Все конспекты</a>
+                  <a class="kb-ctrl-btn" href="knowledge-base/system-design-capacity-patterns-tradeoffs.md" target="_blank" rel="noopener" style="text-decoration:none;">Исходный .md ↗</a>
+                  <button type="button" class="kb-ctrl-btn" onclick="window.print()">Печать / PDF</button>
+                </div>
+              </div>
+
+              <details class="kb-mobile-toc">
+                <summary>Содержание конспекта</summary>
+                <ul class="kb-toc-list">
+                  <li><a href="#sec-1">1. 6-шаговый фреймворк System Design (45 м…</a></li>
+                  <li><a href="#sec-2">2. Математика «на салфетке» (Back-of-the-E…</a></li>
+                  <li><a href="#sec-3">3. Паттерны масштабирования: какую задачу…</a></li>
+                  <li><a href="#sec-4">4. Как это выглядит в БД (пример расчётной…</a></li>
+                  <li><a href="#sec-5">5. Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-6">6. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                  <li><a href="#sec-7">7. Куда может повести разговор интервьюер</a></li>
+                </ul>
+              </details>
+
+              <h2 id="sec-1"><span>1. 6-шаговый фреймворк System Design (45 минут)</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Этап</th><th>Время</th><th>Что фиксируем у доски</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>1. Требования и SLO</td><td>0–6 мин</td><td>Функциональные сценарии (MVP из 3–4 фич) + нефункциональные: DAU/RPS, Read/Write ratio, p95/p99 latency, Availability (99.9% / 99.95%), где нужна Strong vs Eventual Consistency.</td></tr>
+      <tr><td>2. Capacity Estimation</td><td>6–12 мин</td><td>Пиковый RPS, Concurrency (закон Литтла), пул БД, трафик, объём диска за N лет, RAM кэша, число партиций Kafka.</td></tr>
+      <tr><td>3. API и границы (DDD)</td><td>12–18 мин</td><td>Контракты REST/gRPC, идемпотентность (<code>Idempotency-Key</code>), разделение сервисов (Bounded Contexts) и Database-per-Service.</td></tr>
+      <tr><td>4. High-Level схема</td><td>18–26 мин</td><td>Клиенты → Edge/CDN → BFF/Gateway → сервисы → БД (Polyglot Persistence) → брокеры (Outbox/Saga) → кэш/поиск.</td></tr>
+      <tr><td>5. Deep Dive (2–3 узла)</td><td>26–38 мин</td><td>То, о чём спрашивает интервьюер: анти-овербукинг (частичный индекс / CAS), 3-фазный Checkout, Cache Stampede, шардирование или Webhooks.</td></tr>
+      <tr><td>6. Отказы и Trade-offs</td><td>38–45 мин</td><td>Что при падении БД / Redis / брокера / провайдера, деградация (Fail-Open / Fail-Fast), Observability (RED/USE, traceparent) и цена выбранных решений.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-2"><span>2. Математика «на салфетке» (Back-of-the-Envelope)</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Метрика</th><th>Формула</th><th>Пример расчёта (Checkout + Витрина)</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>Средний RPS</strong></td><td><code>(DAU × req_per_user) / 86 400</code> <em>(удобно делить на <code>10^5</code>)</em></td><td><code>1 000 000 × 20 / 86 400 ≈ 230 RPS</code></td></tr>
+      <tr><td><strong>Пиковый RPS</strong></td><td><code>Avg RPS × Peak Factor (3–5×)</code></td><td><code>230 × 4 ≈ 920 RPS</code> (пусть 15% запись = ~140 Write RPS)</td></tr>
+      <tr><td><strong>Concurrency (Литтл)</strong></td><td><code>L = Peak RPS × Latency_sec</code></td><td><code>500 RPS × 0.08 с = 40</code> одновременных запросов; пул PG <code>≈ 40 × 1.4 ≈ 60</code></td></tr>
+      <tr><td><strong>Полоса сети</strong></td><td><code>Peak RPS × Payload_KB / 1024</code> (МБ/с; <code>× 8</code> для Мбит/с)</td><td><code>10 000 RPS × 10 КБ / 1024 ≈ 98 МБ/с</code> (~780 Мбит/с)</td></tr>
+      <tr><td><strong>Диск за N лет</strong></td><td><code>Writes/day × Payload × 365 × Years × 1.4 (индексы) × RF(3)</code></td><td><code>1M writes/day × 4 КБ × 365 × 3 × 1.4 × 3 ≈ 18.4 ТБ</code></td></tr>
+      <tr><td><strong>RAM для Redis (80/20)</strong></td><td><code>Daily Read Payload × 0.20 × 1.3 (оверхед + COW fork)</code></td><td><code>20% горячих карточек + 30% запас под структуры и RDB fork()</code></td></tr>
+      <tr><td><strong>Партиции Kafka</strong></td><td><code>ceil(Peak Write msg/s / 1 000)</code> <em>(с запасом под рост реплик)</em></td><td><code>500 Write msg/s → 6–12 партиций</code> (для параллелизма подов)</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-3"><span>3. Паттерны масштабирования: какую задачу какой механизм решает</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Узкое место</th><th>Инженерное решение</th><th>Честный Trade-off (цена)</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>10 000+ RPS чтения витрины</strong></td><td>CDN + HTTP <code>ETag 304</code> → L1 <code>MemoryCache</code> (TTL + jitter) → L2 Redis (Single-Flight + Fail-Open) → Read-Replicas.</td><td>Eventual consistency (секунды лага), нужна кросс-под инвалидация (<code>LISTEN/NOTIFY</code> или события брокера).</td></tr>
+      <tr><td><strong>Исчерпание пула БД на записи</strong></td><td>3-фазный Checkout (весь сетевой I/O вне SQL-транзакции) + PgBouncer (Transaction mode).</td><td>Усложнение кода, обработка <code>409 Conflict</code> при гонке версий; в Transaction mode PgBouncer нельзя полагаться на session-level state.</td></tr>
+      <tr><td><strong>Двойные списания и овербукинг</strong></td><td><code>Idempotency-Key</code> (HMAC) + частичный уникальный индекс <code>WHERE status = &#x27;Active&#x27;</code> + Outbox/Inbox + Saga.</td><td>Eventual consistency статуса, фоновая очистка (retention) таблиц <code>idempotency_keys</code> / <code>outbox</code> / <code>inbox</code>.</td></tr>
+      <tr><td><strong>Каскадный отказ внешней зависимости</strong></td><td>Bulkhead (<code>SemaphoreSlim</code>/<code>ConcurrencyLimiter</code>) + Circuit Breaker + 5% Retry Budget + Full Jitter.</td><td>В <code>Open</code> часть легитимных запросов получает <code>503</code> (Fail-Fast ради выживания платформы).</td></tr>
+      <tr><td><strong>Приёмник Webhooks (всплески)</strong></td><td>Быстрый приёмник: HMAC (<code>FixedTimeEquals</code>) → <code>INSERT INTO webhook_inbox ON CONFLICT DO NOTHING</code> → <code>200 OK</code> (&lt;50 мс) → пул воркеров (<code>SKIP LOCKED</code>).</td><td>Обработка становится асинхронной; требуется DLQ и мониторинг глубины очереди.</td></tr>
+      <tr><td><strong>Рост БД &gt; 1 сервера</strong></td><td>Сначала вертикальный рост + Read-Replicas + партиционирование (<code>RANGE</code>), и только затем шардирование по <code>tenant_id</code>/<code>sku</code>.</td><td>Кросс-шардовые запросы превращаются в fan-out / Scatter-Gather, усложняются миграции и 2PC.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-4"><span>4. Как это выглядит в БД (пример расчётной матрицы capacity)</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Таблица <code>capacity_estimates</code> (пример фиксации расчётов System Design для 3 контуров ProductsFlow):</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>service_contour</th><th>peak_rps</th><th>p95_target_ms</th><th>concurrency_littles_law</th><th>storage_engine</th><th>scaling_strategy</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>Catalog Storefront</code></td><td><code>10 000</code> (read)</td><td><code>25</code></td><td><code>250</code> in-flight</td><td>PG Read-Replica + Redis + OpenSearch</td><td>L1/L2 Cache + Single-Flight + ETag</td></tr>
+      <tr><td><code>Order Checkout</code></td><td><code>500</code> (write)</td><td><code>300</code></td><td><code>50</code> (PG pool ~60–80)</td><td>PG Primary + Kafka + RabbitMQ</td><td>3-фазный Checkout + Outbox + Saga</td></tr>
+      <tr><td><code>Support Webhooks</code></td><td><code>2 000</code> (burst)</td><td><code>50</code> (ingest)</td><td><code>100</code> in-flight</td><td>PG <code>webhook_inbox</code></td><td><code>SKIP LOCKED</code> воркеры + DLQ</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-5"><span>5. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs</code></a> — эталонная реализация 3-фазного Checkout.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs</code></a> — fail-open кэш витрины в Redis.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Resilience/BffRetryBudget.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Resilience/BffRetryBudget.cs</code></a> — реализация 5% Retry Budget против Retry Storm.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs</code></a> — Single-Flight координатор против Cache Stampede.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/loadtests/k6/catalog.js" target="_blank" rel="noopener"><code>backend/loadtests/k6/catalog.js</code></a> — нагрузочный профиль k6 для проверки SLO.</li>
+</ul>
+
+<h2 id="sec-6"><span>6. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="kb-summary-box">
+  <p><strong>1. С чего начинаю System Design (~1 мин).</strong> «На архитектурной секции я никогда не начинаю сразу рисовать квадратики баз данных. Первые 5–6 минут уходят на фиксацию рамок: какие 3–4 бизнес-сценария входят в MVP и какие у них целевые SLO — DAU, пиковый RPS отдельно на чтение и запись, p95/p99 задержки, целевая доступность и главное — где требуется строгая консистентность (деньги, эксклюзивная бронь актива), а где допустима итоговая (витрина каталога, поиск, аналитика)».</p>
+  <p><strong>2. Цифры «на салфетке» (~1 мин).</strong> «Затем за 5 минут прикидываю порядок величин: от DAU и числа запросов перехожу к среднему и пиковому RPS (обычно <code>×4</code>), по <strong>закону Литтла</strong> (<code>L = λ × W</code>) оцениваю одновременное число запросов в полёте и размер пула соединений БД (например, 500 RPS × 0.08 с = 40 in-flight → пул 60–80 соединений или PgBouncer). Считаю пиковую полосу сети, объём диска на 3–5 лет с коэффициентом <code>×1.4</code> на индексы и фактором репликации <code>RF=3</code>, объём горячего кэша Redis по правилу 80/20 с запасом на <code>fork()</code> COW и минимальное число партиций Kafka. Эти цифры сразу показывают, нужен ли вообще шардинг или достаточно одного мощного PostgreSQL с Read-репликами».</p>
+  <p><strong>3. Разделение контуров и Polyglot Persistence (~1.5 мин).</strong> «Дальше я рисую архитектуру по границам доменов: внешний трафик заходит через CDN и BFF/Gateway (который держит Auth, CSRF, Rate Limit и изоляцию каналов Web/iOS), а внутри сервисы общаются синхронно по gRPC только там, где нужен немедленный ответ (например, актуальная котировка), и асинхронно через брокеры — везде, где допустима развязка. Для каждого контекста выбираю своё хранилище: PostgreSQL — для ACID-сделок, идемпотентности, частичных уникальных индексов и Outbox; MongoDB или OpenSearch — для полиморфных карточек и быстрого поиска; Redis — для сессий и L2-кэша витрины».</p>
+  <p><strong>4. Проверка на прочность и честные Trade-offs (~1.5 мин).</strong> «Самая важная часть секции — разбор отказов и компромиссов. Я прогоняю дизайн через 4 аварии: что будет при двойном клике пользователя (<code>Idempotency-Key</code> + HMAC), при падении брокера между записью и публикацией (Transactional Outbox + Inbox), при замедлении внешней зависимости (3-фазный Checkout вне транзакции БД + Bulkhead + Circuit Breaker + 5% Retry Budget) и при падении Redis (витрина деградирует в Fail-Open под защитой Single-Flight, а checkout вообще не верит кэшу). И в финале честно называю цену решения: eventual consistency на витринах (лаг 100–300 мс), операционные расходы на эксплуатацию брокеров и необходимость retention-очистки таблиц Outbox/Inbox».</p>
+</div>
+
+<h2 id="sec-7"><span>7. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>«Хватит одного PostgreSQL + реплики»</td><td>«А на каком объёме ты всё-таки пойдёшь в шардирование?»</td><td>Когда упираемся в потолок записи (IOPS/WAL/CPU Primary) или размер рабочего набора/бэкапов на одном узле; сначала режем нагрузку кэшем, R/W-сплитом и партиционированием, затем шардируем по <code>tenant_id</code> или <code>sku</code>. Подробнее → <a href="kb-databases-postgresql-vacuum-sharding-mssql.html"><code>databases-postgresql-vacuum-sharding-mssql.md</code></a>.</td></tr>
+      <tr><td>«L1 MemoryCache + L2 Redis»</td><td>«Как синхронизировать L1-кэш на 20 подах при изменении цены?»</td><td>Короткий TTL с jitter на L1 + кросс-под инвалидация через Redis Pub/Sub, RabbitMQ или PostgreSQL <code>LISTEN/NOTIFY</code> (как в <code>Identity</code> ProductsFlow).</td></tr>
+      <tr><td>«PgBouncer в Transaction mode»</td><td>«Что сломается при переходе на Transaction Pooling?»</td><td>Всё, что привязано к сессии: <code>LISTEN/NOTIFY</code>, временные таблицы, session-level <code>SET</code>, и классические серверные <code>PREPARE</code> (в свежем PgBouncer ≥ 1.21 / Npgsql нужна совместимая конфигурация).</td></tr>
+      <tr><td>«Приёмник Webhooks через <code>SKIP LOCKED</code>»</td><td>«А если вебхуки придут не по порядку (сначала <code>Paid</code>, потом <code>Created</code>)?»</td><td>Хранить монотонную версию/статусную машину или watermark: старое событие не откатывает более свежее финальное состояние, а конфликт фиксируется для сверки.</td></tr>
+      <tr><td>«5% Retry Budget»</td><td>«Почему обычных 3 ретраев на каждом сервисе недостаточно?»</td><td>На 3 слоях <code>3 × 3 × 3 = 27×</code> усиление трафика (<strong>Retry Storm</strong>) добивает деградирующую зависимость; Retry Budget жёстко ограничивает долю повторов от живого трафика. Подробнее → <a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html"><code>resilience-rate-limiter-bulkhead-circuit-breaker.md</code></a>.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="kb-system-design-highload-catalog-caching-search.html">K32: System Design: Каталог 10k RPS</a>
+                <a href="kb-system-design-distributed-rate-limiter-webhooks.html">K33: System Design: Rate Limiter &amp; Webhooks</a>
+                <a href="kb-mock-interview-and-system-design-script.html">K14: Сценарии: 14 Q&amp;A + System Design</a>
+                <a href="kb-distributed-systems-ddia-quorums-consensus-fencing.html">K30: DDIA: CAP/PACELC, Raft, Fencing</a>
+                <a href="sd-calculator.html">Калькулятор System Design (Литтл)</a>
+              </aside>
+            </article>
+
+            <div class="chapter-footer"></div>
+          </div>
+
+          <aside class="kb-rail" aria-label="Навигация по конспекту">
+            <div class="kb-rail-card">
+              <div class="kb-rail-title">
+                <span>На этой странице</span>
+                <span class="tabular" id="kbProgressPct">0%</span>
+              </div>
+              <div class="kb-progress-mini" aria-hidden="true">
+                <div class="kb-progress-mini-fill" id="kbProgressFill"></div>
+              </div>
+              <ul class="kb-toc-list">
+                <li><a href="#sec-1">1. 6-шаговый фреймворк System Design (45 м…</a></li>
+                <li><a href="#sec-2">2. Математика «на салфетке» (Back-of-the-E…</a></li>
+                <li><a href="#sec-3">3. Паттерны масштабирования: какую задачу…</a></li>
+                <li><a href="#sec-4">4. Как это выглядит в БД (пример расчётной…</a></li>
+                <li><a href="#sec-5">5. Код в проекте ProductsFlow</a></li>
+                <li><a href="#sec-6">6. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                <li><a href="#sec-7">7. Куда может повести разговор интервьюер</a></li>
+              </ul>
+            </div>
+
+            <div class="kb-rail-card">
+              <div class="kb-rail-title"><span>Связанные главы</span></div>
+              <ul class="kb-rail-links">
+                <li><a href="kb-system-design-highload-catalog-caching-search.html">K32: System Design: Каталог 10k RPS</a></li>
+                <li><a href="kb-system-design-distributed-rate-limiter-webhooks.html">K33: System Design: Rate Limiter &amp; Webhooks</a></li>
+                <li><a href="kb-mock-interview-and-system-design-script.html">K14: Сценарии: 14 Q&amp;A + System Design</a></li>
+                <li><a href="kb-distributed-systems-ddia-quorums-consensus-fencing.html">K30: DDIA: CAP/PACELC, Raft, Fencing</a></li>
+                <li><a href="sd-calculator.html">Калькулятор System Design (Литтл)</a></li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script src="assets/knowledge-base.js"></script>
+</body>
+</html>

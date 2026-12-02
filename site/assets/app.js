@@ -69,8 +69,8 @@
     { id: "tc-resilience-security", num: "T5", href: "tc-resilience-security.html", group: "techcertify", title: "Redis, Resilience, gRPC, Security" },
     { id: "tc-ops-testing-project", num: "T6", href: "tc-ops-testing-project.html", group: "techcertify", title: "Тесты, K8s, Big-O и Аудит" },
 
-    // Group 7: Knowledge Base (База знаний)
-    { id: "knowledge-base", num: "KB", href: "knowledge-base.html", group: "knowledge", title: "База знаний: все конспекты (14)" },
+    // Group 7: Knowledge Base (База знаний — 34 конспекта от Junior до System Design)
+    { id: "knowledge-base", num: "KB", href: "knowledge-base.html", group: "knowledge", title: "База знаний: все конспекты (34)" },
     { id: "kb-saga-checkout", num: "K1", href: "kb-saga-checkout-optimistic-concurrency.html", group: "knowledge", title: "Saga, 3-фазный Checkout и OCC" },
     { id: "kb-async-dotnet9", num: "K2", href: "kb-async-await-dotnet9.html", group: "knowledge", title: "async/await в .NET 9" },
     { id: "kb-resilience", num: "K3", href: "kb-resilience-rate-limiter-bulkhead-circuit-breaker.html", group: "knowledge", title: "Rate Limiter, Bulkhead, Circuit Breaker" },
@@ -84,7 +84,27 @@
     { id: "kb-sql-dbs", num: "K11", href: "kb-databases-postgresql-vacuum-sharding-mssql.html", group: "knowledge", title: "PG VACUUM/Партиции и MS SQL N+1/ES" },
     { id: "kb-mongodb", num: "K12", href: "kb-mongodb-nosql-sharding-replication.html", group: "knowledge", title: "MongoDB: BSON, WiredTiger, Sharding" },
     { id: "kb-observability", num: "K13", href: "kb-observability-opentelemetry-grafana-stack.html", group: "knowledge", title: "OpenTelemetry, Loki, Tempo, Prometheus" },
-    { id: "kb-mock-interview", num: "K14", href: "kb-mock-interview-and-system-design-script.html", group: "knowledge", title: "Сценарии: 14 Q&A + System Design" }
+    { id: "kb-mock-interview", num: "K14", href: "kb-mock-interview-and-system-design-script.html", group: "knowledge", title: "Сценарии: 14 Q&A + System Design" },
+    { id: "kb-csharp-basics", num: "K15", href: "kb-csharp-oop-types-collections-linq.html", group: "knowledge", title: "C#: типы, ООП, коллекции, LINQ" },
+    { id: "kb-aspnet-basics", num: "K16", href: "kb-aspnet-core-di-middleware-rest-efcore.html", group: "knowledge", title: "ASP.NET Core: DI, Middleware, EF" },
+    { id: "kb-sql-fundamentals", num: "K17", href: "kb-sql-fundamentals-joins-indexes-transactions.html", group: "knowledge", title: "SQL: JOIN, B-Tree, ACID, EXPLAIN" },
+    { id: "kb-patterns-solid", num: "K18", href: "kb-patterns-solid-testing-git-basics.html", group: "knowledge", title: "SOLID, GoF-паттерны, xUnit, Testcontainers" },
+    { id: "kb-networking-grpc", num: "K19", href: "kb-networking-http-tls-grpc-contracts.html", group: "knowledge", title: "TCP/TLS, HTTP/2/3, gRPC и контракты" },
+    { id: "kb-sd-capacity", num: "K20", href: "kb-system-design-capacity-patterns-tradeoffs.html", group: "knowledge", title: "System Design: каркас, расчёты, паттерны" },
+    { id: "kb-csharp-strings-gc", num: "K21", href: "kb-csharp-strings-exceptions-idisposable-gc-basics.html", group: "knowledge", title: "Строки, исключения, IDisposable, GC" },
+    { id: "kb-csharp-delegates", num: "K22", href: "kb-csharp-delegates-events-lambdas-yield-patterns.html", group: "knowledge", title: "Делегаты, event, yield, NRT, Patterns" },
+    { id: "kb-http-rest-basics", num: "K23", href: "kb-http-rest-json-auth-basics.html", group: "knowledge", title: "HTTP/REST, JSON, CORS, Cookies vs JWT" },
+    { id: "kb-git-docker-linux", num: "K24", href: "kb-git-docker-linux-cli-basics.html", group: "knowledge", title: "Git, Multi-Stage Docker, Linux CLI" },
+    { id: "kb-efcore-deep", num: "K25", href: "kb-efcore-deep-dive-migrations-concurrency-dapper.html", group: "knowledge", title: "EF Core: трекинг, миграции, OCC, Dapper" },
+    { id: "kb-multithreading", num: "K26", href: "kb-dotnet-multithreading-primitives-channels-parallel.html", group: "knowledge", title: "Memory Model, Interlocked, Channels" },
+    { id: "kb-aspnet-ops", num: "K27", href: "kb-aspnet-configuration-options-logging-background-services.html", group: "knowledge", title: "Options, BackgroundService, HttpClient" },
+    { id: "kb-algorithms", num: "K28", href: "kb-algorithms-data-structures-backend-csharp.html", group: "knowledge", title: "Алгоритмы Backend C#: LRU, Heap, Keyset" },
+    { id: "kb-profiling", num: "K29", href: "kb-profiling-diagnostics-dotnet-linux-k8s.html", group: "knowledge", title: "dotnet-trace/dump, cgroups v2, OOM 137" },
+    { id: "kb-ddia", num: "K30", href: "kb-distributed-systems-ddia-quorums-consensus-fencing.html", group: "knowledge", title: "DDIA: CAP/PACELC, Raft, Fencing Token" },
+    { id: "kb-security-crypto", num: "K31", href: "kb-security-cryptography-owasp-jwt-jwks.html", group: "knowledge", title: "AES-GCM, HMAC, JWT/JWKS, OWASP Top-10" },
+    { id: "kb-sd-catalog", num: "K32", href: "kb-system-design-highload-catalog-caching-search.html", group: "knowledge", title: "SD: Витрина каталога на 10 000 RPS" },
+    { id: "kb-sd-ratelimit-webhooks", num: "K33", href: "kb-system-design-distributed-rate-limiter-webhooks.html", group: "knowledge", title: "SD: Rate Limiter (20 подов) & Webhooks" },
+    { id: "kb-sd-staff-behavioral", num: "K34", href: "kb-system-design-behavioral-staff-rfc-postmortem.html", group: "knowledge", title: "Staff: Behavioral STAR, RFC/ADR, Postmortem" }
   ];
 
   const NAV_GROUPS = [
@@ -98,7 +118,7 @@
   ];
 
   const SEARCH_INDEX = [
-    { title: "База знаний — все конспекты Senior .NET", href: "knowledge-base.html", desc: "Отдельная вкладка с конспектами для удобного чтения: Saga/Checkout/OCC, async/await в .NET 9 и Rate Limiter/Bulkhead/Circuit Breaker" },
+    { title: "База знаний — все 34 конспекта от Junior до System Design", href: "knowledge-base.html", desc: "34 конспекта C#/.NET от Junior до System Design & Staff: таблицы БД, реальный код ProductsFlow, 5-минутные ответы и ветки интервью" },
     { title: "K1. Saga, трёхфазный Checkout и оптимистическая конкуренция", href: "kb-saga-checkout-optimistic-concurrency.html", desc: "Pivot СЭД, 3-фазный Checkout, закон Литтла, Idempotency-Key, PostgreSQL xmin, частичный индекс VIN, SQL Server rowversion, RCSI, Event Sourcing, MassTransit, Outbox/Inbox" },
     { title: "K1. Оптимистическая конкуренция: PostgreSQL xmin, SQL Server rowversion и Event Sourcing", href: "kb-saga-checkout-optimistic-concurrency.html#sec-3", desc: "READ COMMITTED, RCSI, IsRowVersion, DbUpdateConcurrencyException, частичный уникальный индекс VIN 23505, expected_version потока" },
     { title: "K1. Отказ VIN в MassTransit и таймаут при прохождении Pivot", href: "kb-saga-checkout-optimistic-concurrency.html#sec-5", desc: "ReserveAssetCommand, AssetReservationFailed, AwaitingManualResolution, сверка по OperationId, RefundRequestId, CompensationVersion" },
@@ -119,6 +139,26 @@
     { title: "K12. MongoDB и NoSQL: BSON, WiredTiger, репликация и шардирование", href: "kb-mongodb-nosql-sharding-replication.html", desc: "SQL vs NoSQL, Polyglot Persistence, 16MB limit, Replica Set majority, mongos, CSRS, Ranged vs Hashed Shard Key, Jumbo Chunks" },
     { title: "K13. Сквозная наблюдаемость: OpenTelemetry, W3C traceparent, Loki, Tempo, Prometheus", href: "kb-observability-opentelemetry-grafana-stack.html", desc: "Circuit Breaker OnOpened, Derived Fields, Cardinality Explosion, RED/USE, Tail-based Sampling" },
     { title: "K14. Полные сценарии собеседований: 14 Q&A + System Design (Checkout Service)", href: "kb-mock-interview-and-system-design-script.html", desc: "Диалог интервьюера и кандидата: 6 блоков вопросов Senior .NET + 6 этапов System Design на 5000/500 RPS" },
+    { title: "K15. C# фундамент: типы, ООП, коллекции, Generics, IEnumerable vs IQueryable и LINQ", href: "kb-csharp-oop-types-collections-linq.html", desc: "Junior → Middle: struct, record, class, boxing, sealed, override vs new, Equals/GetHashCode, List, Dictionary, FrozenDictionary, замыкания" },
+    { title: "K16. ASP.NET Core: DI Lifetimes, Captive Dependency, Middleware, REST и EF Core", href: "kb-aspnet-core-di-middleware-rest-efcore.html", desc: "Junior → Middle: Singleton/Scoped/Transient, ValidateOnBuild, конвейер Middleware, ProblemDetails, AsNoTracking, N+1" },
+    { title: "K17. SQL фундамент: JOIN, B-Tree индексы, ACID, уровни изоляции и EXPLAIN ANALYZE", href: "kb-sql-fundamentals-joins-indexes-transactions.html", desc: "Middle: INNER/LEFT JOIN, SARGable, составные индексы, Read Committed, Repeatable Read, Serializable, Write Skew, Deadlock" },
+    { title: "K18. SOLID, паттерны GoF, архитектура и тестирование в .NET (xUnit, Testcontainers)", href: "kb-patterns-solid-testing-git-basics.html", desc: "Middle: SRP/OCP/LSP/ISP/DIP, Decorator, Strategy, Adapter, Repository, Unit vs Integration Tests, FakeTimeProvider, NetArchTest" },
+    { title: "K19. Сети для бэкенда: TCP/TLS, HTTP/1.1 vs HTTP/2 vs HTTP/3, gRPC и контракты", href: "kb-networking-http-tls-grpc-contracts.html", desc: "Senior: TCP handshake, TIME_WAIT, TLS 1.3, HOL Blocking, QUIC, Protobuf wire format, reserved поля, L4 vs L7 балансировка" },
+    { title: "K20. System Design: методология 45 мин, Back-of-the-Envelope расчёты и паттерны", href: "kb-system-design-capacity-patterns-tradeoffs.html", desc: "System Design: требования, расчёт RPS/памяти/дисков, закон Литтла, Cache-Aside, шардирование, очереди, SLO и компромиссы" },
+    { title: "K21. Строки, исключения, IDisposable и основы GC в C#", href: "kb-csharp-strings-exceptions-idisposable-gc-basics.html", desc: "Junior → Middle: string immutability, StringBuilder, interning, throw vs throw ex, Result, IAsyncDisposable, SafeHandle, Gen0/1/2, LOH" },
+    { title: "K22. Делегаты, event, замыкания, yield return, NRT и Pattern Matching в C#", href: "kb-csharp-delegates-events-lambdas-yield-patterns.html", desc: "Junior → Middle: Action/Func, утечки event, DisplayClass, IAsyncEnumerable, Nullable Reference Types, switch-выражения" },
+    { title: "K23. HTTP, REST, JSON, валидация и базовые схемы аутентификации", href: "kb-http-rest-json-auth-basics.html", desc: "Junior → Middle: Safe/Idempotent методы, статус-коды, CORS, ETag/Cache-Control, System.Text.Json, FluentValidation, Cookies vs JWT" },
+    { title: "K24. Git, Docker и базовый Linux для .NET-разработчика", href: "kb-git-docker-linux-cli-basics.html", desc: "Junior → Middle: fetch/pull/rebase/cherry-pick/bisect, multi-stage Dockerfile, chiseled non-root, PID 1 SIGTERM vs SIGKILL, ss, ulimit" },
+    { title: "K25. EF Core глубоко: Change Tracker, миграции, конкурентность, N+1 и Dapper", href: "kb-efcore-deep-dive-migrations-concurrency-dapper.html", desc: "Middle: DbContextFactory, AsSplitQuery, ExecuteUpdate/ExecuteDelete, TPH/TPT/TPC, Expand-and-Contract миграции, EF vs Dapper" },
+    { title: "K26. Многопоточность в .NET: Memory Model, Interlocked, ConcurrentDictionary, Channels", href: "kb-dotnet-multithreading-primitives-channels-parallel.html", desc: "Middle: volatile, Acquire/Release, CAS, GetOrAdd Single-Flight, BoundedChannel Backpressure, Parallel.ForEachAsync, False Sharing" },
+    { title: "K27. ASP.NET Core на практике: Options, BackgroundService, [LoggerMessage] и HttpClientFactory", href: "kb-aspnet-configuration-options-logging-background-services.html", desc: "Middle: IOptions/Snapshot/Monitor, ValidateOnStart, PeriodicTimer, StopHost, Source-Gen Logging, SocketsHttpHandler, DNS rotation" },
+    { title: "K28. Алгоритмы, Big-O и структуры данных для Backend-интервью на C#", href: "kb-algorithms-data-structures-backend-csharp.html", desc: "Middle: LRU Cache O(1), Sliding Window, PriorityQueue Top-K, Merge Intervals, Topological Sort Kahn, Keyset Cursor Pagination" },
+    { title: "K29. Профилирование и диагностика .NET в Linux и Kubernetes", href: "kb-profiling-diagnostics-dotnet-linux-k8s.html", desc: "Senior: dotnet-counters, dotnet-trace Flamegraph, dotnet-gcdump, dotnet-dump, BenchmarkDotNet, cgroups v2 CFS Throttling, OOMKill 137" },
+    { title: "K30. Теория распределённых систем (DDIA): CAP/PACELC, кворумы, Raft, Fencing Token", href: "kb-distributed-systems-ddia-quorums-consensus-fencing.html", desc: "Senior: W+R>N, Split-Brain, Redlock vs Fencing Token, Consistent Hashing vnodes, Clock Skew NTP, Read-Your-Own-Writes, Linearizability" },
+    { title: "K31. Безопасность, криптография и OWASP API Top-10 в .NET", href: "kb-security-cryptography-owasp-jwt-jwks.html", desc: "Senior: AES-256-GCM, HMAC FixedTimeEquals, RS256/JWKS, alg:none, Argon2id, BOLA/IDOR, Mass Assignment, SSRF, __Host- cookie" },
+    { title: "K32. System Design кейс: Витрина каталога на 10 000 RPS (CQRS, OpenSearch, S3, кэш)", href: "kb-system-design-highload-catalog-caching-search.html", desc: "System Design: Back-of-the-Envelope, BM25, Zero-Downtime Alias Swap, Presigned URLs MinIO, Cache Stampede, LISTEN/NOTIFY инвалидация" },
+    { title: "K33. System Design кейсы: Распределённый Rate Limiter и приёмник Webhooks", href: "kb-system-design-distributed-rate-limiter-webhooks.html", desc: "System Design: Redis Lua Token Bucket / Sliding Window, Fail-Open, Local Quota Batching, HMAC webhook_inbox, SKIP LOCKED, Replay & SSRF" },
+    { title: "K34. Staff / Tech Lead раунд: Behavioral (STAR), RFC/ADR, Postmortem и культура команды", href: "kb-system-design-behavioral-staff-rfc-postmortem.html", desc: "System Design / Staff: STAR-истории, One-Way vs Two-Way Doors, Blameless Postmortem, Error Budget, техдолг vs бизнес, Code Review" },
     { title: "Технологии из питча: теория и SVG-схемы", href: "interview-theory.html", desc: "Лизинг, .NET Framework, REST API, gRPC, DDD, SOLID, CQRS, Event Sourcing, SQL Server, PostgreSQL, Kafka, Redis, observability и CI/CD" },
     { title: "Гарантии доставки: Kafka, RabbitMQ и MassTransit", href: "interview-theory.html#brokers", desc: "Партиции, consumer groups, offsets, ACK, retry, DLQ и Transactional Outbox/Inbox" },
     { title: "Observability и поставка: OpenTelemetry, Prometheus, Grafana, Jenkins", href: "interview-theory.html#telemetry", desc: "Метрики, логи, трейсы, xUnit, Testcontainers, k6, Kubernetes, GitOps и CI/CD" },

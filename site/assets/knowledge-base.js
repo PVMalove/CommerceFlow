@@ -81,18 +81,21 @@
     const search = document.getElementById("kbHubSearch");
     const cards = Array.from(document.querySelectorAll(".kb-doc-card"));
     const catBtns = Array.from(document.querySelectorAll("[data-kb-cat]"));
+    const levelBtns = Array.from(document.querySelectorAll("[data-kb-level]"));
     const countEl = document.getElementById("kbHubCount");
     if (!cards.length) return;
 
     let activeCat = "all";
+    let activeLevel = "all";
 
     const apply = () => {
       const q = (search ? search.value : "").trim().toLowerCase();
       let visible = 0;
       cards.forEach((card) => {
         const catOk = activeCat === "all" || card.dataset.kbCategory === activeCat;
+        const levelOk = activeLevel === "all" || card.dataset.kbLevel === activeLevel;
         const textOk = !q || card.textContent.toLowerCase().includes(q);
-        const match = catOk && textOk;
+        const match = catOk && levelOk && textOk;
         card.classList.toggle("hidden-by-filter", !match);
         if (match) visible++;
       });
@@ -106,6 +109,15 @@
         catBtns.forEach((b) => b.classList.remove("active"));
         btn.classList.add("active");
         activeCat = btn.dataset.kbCat || "all";
+        apply();
+      });
+    });
+
+    levelBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        levelBtns.forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        activeLevel = btn.dataset.kbLevel || "all";
         apply();
       });
     });

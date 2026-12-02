@@ -39,9 +39,9 @@
               <header class="hero">
                 <div class="kb-meta-strip">
                   <span class="pill pill-blue">База знаний · K8</span>
-                  <span class="kb-meta-chip">ddd-grpc-redis-testing-cicd.md</span>
-                  <span class="kb-meta-chip">~9 мин чтения</span>
-                  <span class="kb-meta-chip">DDD, gRPC, Redis & CI/CD</span>
+                  <span class="kb-meta-chip">Senior</span>
+                  <span class="kb-meta-chip">~11 мин чтения</span>
+                  <span class="kb-meta-chip">DDD, gRPC, Redis &amp; CI/CD</span>
                 </div>
                 <h1>Архитектура, gRPC, Redis и поставка: DDD, HTTP/2 в K8s, Single-Flight и Testcontainers</h1>
                 <p class="hero-lead">Конспект по четырём платформенным опорам микросервисов на .NET: границы агрегатов в DDD и Clean Architecture, особенности балансировки gRPC/HTTP/2 в Kubernetes, защита от Cache Stampede и realtime в Redis, а также тестирование (Testcontainers, <code>TimeProvider</code>, k6) и Zero-Downtime поставка в Kubernetes / ArgoCD.</p>
@@ -82,7 +82,9 @@
                   <li class="kb-toc-sub"><a href="#sec-11">Тестирование</a></li>
                   <li class="kb-toc-sub"><a href="#sec-12">Kubernetes Probes, Graceful Shutdown и миг…</a></li>
                   <li><a href="#sec-13">5. Как это выглядит в БД и кэше (пример ст…</a></li>
-                  <li><a href="#sec-14">Краткий пересказ-ответ для интервью</a></li>
+                  <li><a href="#sec-14">6. Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-15">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                  <li><a href="#sec-16">8. Куда может повести разговор интервьюер</a></li>
                 </ul>
               </details>
 
@@ -195,20 +197,50 @@
   </table>
 </div>
 
-<h2 id="sec-14"><span>Краткий пересказ-ответ для интервью</span><a class="kb-anchor" href="#sec-14" aria-label="Ссылка на раздел">#</a></h2>
+<h2 id="sec-14"><span>6. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-14" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Domain/Abstractions/EventSourcedAggregate.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Domain/Abstractions/EventSourcedAggregate.cs</code></a> — базовый агрегат DDD с доменными событиями и проверкой инвариантов.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Contracts/Grpc/catalog_read.proto" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Core/ProductsFlow.Catalog.Contracts/Grpc/catalog_read.proto</code></a> — Protobuf-контракт gRPC с жёсткой схемой и батч-запросами котировок.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs</code></a> — кэширование витрины в Redis с политикой Fail-Open.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/tests/ProductsFlow.Order.Infrastructure.Tests/OrderArchitectureTests.cs" target="_blank" rel="noopener"><code>backend/services/Order/tests/ProductsFlow.Order.Infrastructure.Tests/OrderArchitectureTests.cs</code></a> — архитектурные тесты, проверяющие направление зависимостей Clean Architecture в CI.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderDependencyInjectionIntegrationTests.cs" target="_blank" rel="noopener"><code>backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderDependencyInjectionIntegrationTests.cs</code></a> — проверка графа DI (<code>ValidateOnBuild</code> / <code>ValidateScopes</code>) в автотестах.</li>
+</ul>
+
+<h2 id="sec-15"><span>7. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-15" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="kb-summary-box">
-  <p>«В архитектуре мы опираемся на четыре правила: 1) в <strong>DDD</strong> один агрегат равен одной локальной ACID-транзакции (поэтому Сделка и Резерв VIN разделены), зависимости идут внутрь (<code>Clean Architecture</code>), DI проверяется через <code>ValidateOnBuild</code>, а штатные отказы возвращаются через <code>Result</code>; 2) <strong>gRPC поверх HTTP/2</strong> в Kubernetes залипает на одном Pod за L4 <code>ClusterIP</code>, поэтому балансируем его либо через L7 (Envoy), либо клиентским Round-Robin поверх Headless Service (<code>clusterIP: None</code>), а удалённые поля <code>.proto</code> помечаем <code>reserved</code>; 3) в <strong>Redis</strong> гасим Cache Stampede через Single-Flight с обязательным <code>.WaitAsync(callerCt)</code> и TTL Jitter, витрину держим в Fail-Open, а WebSocket поверх Pub/Sub страхуем добором по REST; 4) тестируем гонки и миграции на реальных <strong>Testcontainers</strong> (не EF InMemory) с <code>FakeTimeProvider</code>, в K8s не кладём БД в <code>livenessProbe</code>, делаем <code>preStop: sleep 5</code> и выкатываем схемы через <strong>Expand &amp; Contract</strong> в PreSync Job ArgoCD».</p>
+  <p><strong>1. DDD, границы агрегатов и Clean Architecture (~1 мин).</strong> «В проектировании сервисов я отталкиваюсь от прагматичного DDD: <strong>один агрегат равен границе одной локальной ACID-транзакции</strong>. Именно поэтому в лизинге и в ProductsFlow мы разделили Сделку/Заказ и Резерв актива (VIN/склад) — иначе при нагрузке они блокировали бы друг друга, а так каждый агрегат отвечает за свои инварианты, а междоменная согласованность идёт через сагу. Внутри сервиса слои подчиняются Clean Architecture (<code>Infrastructure → Application → Domain</code>), направление зависимостей проверяется автоматически в <code>OrderArchitectureTests.cs</code>, DI валидируется на старте против Captive Dependency, а ожидаемые бизнес-отказы возвращаются через <code>Result</code>/<code>DomainError</code>, не раскручивая стек исключениями».</p>
+  <p><strong>2. gRPC, Protobuf и балансировка в Kubernetes (~1 мин).</strong> «Для синхронных межсервисных вызовов (например, <code>GetCheckoutQuotesBatch</code> в <code>catalog_read.proto</code>) мы используем gRPC поверх HTTP/2: строгая схема, компактный бинарный Protobuf и сквозной <code>Deadline</code>. Главный подвох gRPC в Kubernetes — <strong>L4 ClusterIP не балансирует HTTP/2</strong>: первое долгоживущее TCP-соединение залипает на одном поде, и при скейлинге с 2 до 10 подов трафик продолжает идти на старые 2. Решаем либо L7-балансировкой (Envoy / Service Mesh), либо клиентским Round-Robin поверх Headless Service (<code>clusterIP: None</code>). В эволюции <code>.proto</code> никогда не переиспользуем номера удалённых полей — обязательно объявляем их как <code>reserved</code>».</p>
+  <p><strong>3. Redis: Cache Stampede, Fail-Open и Pub/Sub (~1 мин).</strong> «Redis у нас закрывает три роли с разными политиками отказа: кэш каталога (<code>RedisBffPublicCache.cs</code> с <code>allkeys-lru</code> и Fail-Open при падении Redis), зашифрованные веб-сессии BFF (<code>noeviction</code>) и лёгкую доставку обновлений доски через Pub/Sub → WebSocket. Чтобы при протухании горячего ключа не устроить Cache Stampede, добавляем случайный jitter к TTL и ставим Single-Flight (<code>SearchSingleFlightCoordinator.cs</code>) с обязательным <code>.WaitAsync(callerCt)</code> — чтобы отмена одного нетерпеливого клиента не оборвала общий запрос в БД для остальных 50 ожидающих. А для WebSocket поверх Pub/Sub помним, что Pub/Sub — fire-and-forget, поэтому после реконнекта клиент всегда добирает дельту по REST».</p>
+  <p><strong>4. Тестирование на Testcontainers и <code>TimeProvider</code> (~1 мин).</strong> «Я принципиально не использую EF Core InMemory для проверки репозиториев и транзакций: он не проверяет частичные уникальные индексы, <code>FOR UPDATE SKIP LOCKED</code>, изоляцию MVCC и реальный SQL. Пирамиду тестов строим так: быстрые юнит-тесты на xUnit + абстракция <code>TimeProvider</code>/<code>FakeTimeProvider</code> для детерминированных таймаутов, архитектурные и DI-тесты, а для БД, Outbox и MassTransit Saga — интеграционные тесты на <strong>Testcontainers</strong> в Docker + нагрузочные сценарии <strong>k6</strong> перед релизом».</p>
+  <p><strong>5. Kubernetes и Zero-Downtime CI/CD (~1 мин).</strong> «В поставке держим три железных правила: никогда не проверять доступность БД в <code>livenessProbe</code> (только в <code>readinessProbe</code>, иначе кратковременный failover БД уронит весь кластер в <code>CrashLoopBackOff</code>), добавлять <code>preStop: sleep 5</code> для чистого дренажа трафика перед <code>SIGTERM</code> и катить миграции БД строго по паттерну <strong>Expand &amp; Contract</strong> отдельным PreSync-шагом GitOps/ArgoCD».</p>
+</div>
+
+<h2 id="sec-16"><span>8. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-16" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>Single-Flight</code> + <code>CancellationToken</code></td><td>«Что будет, если первый клиент, запустивший общую задачу в Single-Flight, отменил свой HTTP-запрос?»</td><td>Фоновый запрос в БД/поиск должен использовать собственный токен с таймаутом (или отменяться, только когда отменились <em>все</em> подписчики), а каждый клиент ждёт через <code>sharedTask.WaitAsync(callerCt)</code>.</td></tr>
+      <tr><td><code>gRPC</code> Headless Service</td><td>«Если клиент делает Round-Robin через DNS Headless Service, как он узнает о новых подах при автоскейлинге?»</td><td>В .NET gRPC настраиваем <code>DnsResolverFactory</code> с периодическим refresh интервалом (например, 30 с) или переходим на xDS / Envoy L7-прокси.</td></tr>
+      <tr><td><code>Redis</code> <code>noeviction</code> vs <code>allkeys-lru</code></td><td>«Зачем разделять инстансы/политики Redis для кэша и для сессий?»</td><td>Если сессии и кэш лежат в одном инстансе с <code>allkeys-lru</code>, наплыв кэша начнёт молча выкидывать активные сессии пользователей (массовый разлогин!).</td></tr>
+      <tr><td><code>Testcontainers</code> в CI</td><td>«Не слишком ли медленно крутить Testcontainers на каждом PR?»</td><td>Контейнер PostgreSQL/RabbitMQ поднимается один раз на тестовый класс/коллекцию через <code>ICollectionFixture</code> + <code>Respawn</code> для мгновенной очистки таблиц между тестами — весь прогон занимает секунды.</td></tr>
+      <tr><td><code>Expand &amp; Contract</code></td><td>«Приведи конкретный пример переименования колонки без даунтайма»</td><td>Релиз 1: добавить новую колонку + писать в обе + бэкфилл старых строк. Релиз 2: переключить чтение на новую и перестать писать в старую. Релиз 3: удалить старую колонку.</td></tr>
+    </tbody>
+  </table>
 </div>
 
               <aside class="kb-related" aria-label="Связанные страницы справочника">
                 <span class="kb-related-label">См. также на сайте</span>
                 <a href="ddd-cqrs-es.html#ddd">DDD, CQRS без MediatR и Event Sourcing</a>
-                <a href="networking-protocols-grpc.html#t17-5">gRPC HTTP/2 и L4 vs L7 в K8s</a>
-                <a href="redis-deep-dive.html">Redis 8.2: Stampede, Single-Flight, Fail-Open</a>
-                <a href="cicd-k8s-gitops.html#t12-2">Docker, K8s Probes, Helm, ArgoCD</a>
-                <a href="testing-practice.html">Тестирование: xUnit и Testcontainers</a>
-                <a href="tc-ops-testing-project.html">TC-6: Ops, Тесты и аудит</a>
+                <a href="kb-patterns-solid-testing-git-basics.html">K18: SOLID, паттерны и тестирование</a>
+                <a href="kb-networking-http-tls-grpc-contracts.html">K19: Сеть, HTTP/2, TLS и gRPC</a>
+                <a href="kb-git-docker-linux-cli-basics.html">K24: Git, Docker и Linux CLI</a>
+                <a href="kb-system-design-highload-catalog-caching-search.html">K32: Витрина каталога и кэш 10k RPS</a>
               </aside>
             </article>
 
@@ -238,7 +270,9 @@
                 <li class="kb-toc-sub"><a href="#sec-11">Тестирование</a></li>
                 <li class="kb-toc-sub"><a href="#sec-12">Kubernetes Probes, Graceful Shutdown и миг…</a></li>
                 <li><a href="#sec-13">5. Как это выглядит в БД и кэше (пример ст…</a></li>
-                <li><a href="#sec-14">Краткий пересказ-ответ для интервью</a></li>
+                <li><a href="#sec-14">6. Код в проекте ProductsFlow</a></li>
+                <li><a href="#sec-15">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                <li><a href="#sec-16">8. Куда может повести разговор интервьюер</a></li>
               </ul>
             </div>
 
@@ -246,11 +280,10 @@
               <div class="kb-rail-title"><span>Связанные главы</span></div>
               <ul class="kb-rail-links">
                 <li><a href="ddd-cqrs-es.html#ddd">DDD, CQRS без MediatR и Event Sourcing</a></li>
-                <li><a href="networking-protocols-grpc.html#t17-5">gRPC HTTP/2 и L4 vs L7 в K8s</a></li>
-                <li><a href="redis-deep-dive.html">Redis 8.2: Stampede, Single-Flight, Fail-Open</a></li>
-                <li><a href="cicd-k8s-gitops.html#t12-2">Docker, K8s Probes, Helm, ArgoCD</a></li>
-                <li><a href="testing-practice.html">Тестирование: xUnit и Testcontainers</a></li>
-                <li><a href="tc-ops-testing-project.html">TC-6: Ops, Тесты и аудит</a></li>
+                <li><a href="kb-patterns-solid-testing-git-basics.html">K18: SOLID, паттерны и тестирование</a></li>
+                <li><a href="kb-networking-http-tls-grpc-contracts.html">K19: Сеть, HTTP/2, TLS и gRPC</a></li>
+                <li><a href="kb-git-docker-linux-cli-basics.html">K24: Git, Docker и Linux CLI</a></li>
+                <li><a href="kb-system-design-highload-catalog-caching-search.html">K32: Витрина каталога и кэш 10k RPS</a></li>
               </ul>
             </div>
           </aside>

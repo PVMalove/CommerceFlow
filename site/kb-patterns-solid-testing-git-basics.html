@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>SOLID, GoF-паттерны в .NET, пирамида тестирования (Test Doubles) и Git/CI — База знаний — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/knowledge-base.css" />
+</head>
+<body data-page="kb-patterns-solid">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">K18 · База знаний</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav" aria-label="Разделы сайта"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <div class="kb-article-shell" id="kbShell">
+          <div class="kb-main-col">
+            <article class="kb-reader" id="kbReader" data-kb-font="md">
+              <header class="hero">
+                <div class="kb-meta-strip">
+                  <span class="pill pill-purple">База знаний · K18</span>
+                  <span class="kb-meta-chip">Middle</span>
+                  <span class="kb-meta-chip">~10 мин чтения</span>
+                  <span class="kb-meta-chip">SOLID, Паттерны &amp; Тесты</span>
+                </div>
+                <h1>SOLID, GoF-паттерны в .NET, пирамида тестирования (Test Doubles) и Git/CI</h1>
+                <p class="hero-lead">Конспект уровня <strong>Middle → Senior</strong> по проектированию поддерживаемого кода: принципы SOLID на примерах из .NET, практические GoF-паттерны (Decorator через Scrutor, Strategy, Factory, Adapter, Repository/UoW), антипаттерны (Service Locator, Anemic Domain), классификация Test Doubles (Dummy, Stub, Spy, Fake, Mock), Architecture Guardrails и процессы Git/CI.</p>
+              </header>
+
+              <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Шрифт</span>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="sm" title="Компактный шрифт">A−</button>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-font-set="md" title="Стандартный шрифт">A</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="lg" title="Крупный шрифт">A+</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Ширина</span>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-width-set="reading">Комфортная</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-width-set="wide">Широкая</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <a class="kb-ctrl-btn" href="knowledge-base.html" style="text-decoration:none;">← Все конспекты</a>
+                  <a class="kb-ctrl-btn" href="knowledge-base/patterns-solid-testing-git-basics.md" target="_blank" rel="noopener" style="text-decoration:none;">Исходный .md ↗</a>
+                  <button type="button" class="kb-ctrl-btn" onclick="window.print()">Печать / PDF</button>
+                </div>
+              </div>
+
+              <details class="kb-mobile-toc">
+                <summary>Содержание конспекта</summary>
+                <ul class="kb-toc-list">
+                  <li><a href="#sec-1">1. SOLID в реальных .NET-проектах</a></li>
+                  <li><a href="#sec-2">2. GoF-паттерны в .NET (без избыточного ов…</a></li>
+                  <li><a href="#sec-3">3. Пирамида тестирования и 5 видов Test Do…</a></li>
+                  <li><a href="#sec-4">4. Git-процессы и Shift-Left CI/CD</a></li>
+                  <li><a href="#sec-5">5. Как это выглядит в БД (пример строк)</a></li>
+                  <li><a href="#sec-6">6. Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-7">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                  <li><a href="#sec-8">8. Куда может повести разговор интервьюер</a></li>
+                </ul>
+              </details>
+
+              <h2 id="sec-1"><span>1. SOLID в реальных .NET-проектах</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Принцип</th><th>Суть</th><th>Практический пример в ProductsFlow / лизинге</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>S — Single Responsibility</strong></td><td>У класса одна ось изменений (одна зона ответственности).</td><td>Разделение <code>CheckoutCommandHandler</code> (оркестрация) и <code>GetCheckoutQuotesBatchQueryHandler</code> (котировки); вынос логирования и метрик в декораторы.</td></tr>
+      <tr><td><strong>O — Open/Closed</strong></td><td>Расширяем поведение добавлением кода, а не правкой существующих <code>switch</code>.</td><td>Новые графики лизинговых платежей (аннуитет, убывающий, сезонный) подключаются как реализации <code>IScheduleStrategy</code>.</td></tr>
+      <tr><td><strong>L — Liskov Substitution</strong></td><td>Наследник/реализация не нарушает контракт и постусловия базового типа.</td><td><code>PostgresProductRepository</code> и <code>SqlServerProductRepository</code> соблюдают одинаковую семантику <code>IProductRepository</code> и кодов ошибок.</td></tr>
+      <tr><td><strong>I — Interface Segregation</strong></td><td>Тонкие целевые интерфейсы вместо «божественных» на 20 методов.</td><td>Раздельные <code>ICommandHandler&lt;T&gt;</code> и <code>IQueryHandler&lt;T, R&gt;</code>, узкие порты <code>IBffSessionStore</code> / <code>IBffTokenExchangeClient</code>.</td></tr>
+      <tr><td><strong>D — Dependency Inversion</strong></td><td>Верхние слои зависят от абстракций (портов), а инфраструктура их реализует.</td><td><code>Domain</code>/<code>Application</code> определяют <code>IEventStore</code>, <code>IOutboxTransactionFactory</code>; <code>Persistence.Postgres</code> и <code>SqlServer</code> их реализуют.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-2"><span>2. GoF-паттерны в .NET (без избыточного оверинжиниринга)</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><strong>Decorator (через <code>Scrutor</code>):</strong> оборачивает <code>ICommandHandler</code> / <code>IQueryHandler</code> конвейером сквозной логики (валидация → логирование → метрики → обработчик) без MediatR и без скрытой рефлексии на каждом вызове.</li>
+  <li><strong>Strategy:</strong> инкапсулирует взаимозаменяемый алгоритм (расчёт графика платежей, выбор адаптера PSP, политика retry).</li>
+  <li><strong>Adapter / Facade:</strong> изолирует внешний контракт (Keycloak Admin API, платёжный шлюз, COM-модуль VB6) за стабильным доменным интерфейсом.</li>
+  <li><strong>Repository + Unit of Work:</strong> репозиторий скрывает детали SQL/ORM за коллекцией агрегатов, а <code>IUnitOfWork</code> фиксирует границу одной локальной транзакции вместе с Outbox.</li>
+  <li><strong>Антипаттерны, которые ловят на ревью:</strong><ul><li><em>Service Locator</em> (передача <code>IServiceProvider</code> в бизнес-сервис и скрытый <code>GetRequiredService</code> вместо конструктора);</li><li><em>Anemic Domain</em> (все инварианты размазаны по сервисам, а сущности — пустые наборы <code>public set</code>);</li><li><em>God Object / Fat Controller</em> (бизнес-логика, SQL и маппинг свалены в один HTTP-контроллер).</li></ul></li>
+</ul>
+
+<h2 id="sec-3"><span>3. Пирамида тестирования и 5 видов Test Doubles</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>схема / текст</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>           /\          E2E / k6 (мало: критичные сквозные пути и SLO)
+          /  \
+         /----\        Integration (Testcontainers: реальные PG/MSSQL/Redis/RabbitMQ)
+        /      \
+       /--------\      Unit + Contract + Architecture Tests (сотни быстрых тестов без Docker)</code></pre>
+</div>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Test Double</th><th>Что делает</th><th>Пример в C#</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>Dummy</strong></td><td>Заглушка для компиляции сигнатуры, реально не вызывается.</td><td><code>NullLogger&lt;T&gt;.Instance</code>, <code>CancellationToken.None</code>.</td></tr>
+      <tr><td><strong>Stub</strong></td><td>Возвращает заранее заданный ответ на вызов (проверяем состояние/результат).</td><td>Фейковый <code>ICatalogQuoteClient</code>, всегда возвращающий цену 9 450 000 ₽.</td></tr>
+      <tr><td><strong>Spy</strong></td><td>Запоминает факты вызовов (сколько раз и с какими аргументами вызвали).</td><td><code>OutboxAppendFailureProbe</code>, записывающий перехваченные команды.</td></tr>
+      <tr><td><strong>Fake</strong></td><td>Рабочая упрощённая реализация в памяти.</td><td><code>FakeTimeProvider</code> (.NET 8+), <code>InventoryTestClock</code>, <code>MockPspAdapter</code>.</td></tr>
+      <tr><td><strong>Mock</strong></td><td>Строго проверяет ожидания вызовов (<code>Verify</code>), привязывает тест к деталям реализации.</td><td>Использовать аккуратно: избыточные моки делают тесты хрупкими при рефакторинге.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<ul>
+  <li><strong>Architecture Guardrails (ArchUnit / NetArchTest):</strong> автоматические тесты, запрещающие <code>Domain</code> ссылаться на <code>Infrastructure</code>/<code>EntityFrameworkCore</code>, проверяющие, что доменные классы <code>sealed</code>, а DI-контейнер строится без Captive Dependency.</li>
+</ul>
+
+<h2 id="sec-4"><span>4. Git-процессы и Shift-Left CI/CD</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><strong><code>git fetch</code> vs <code>git pull</code> vs <code>git rebase</code>:</strong> <code>fetch</code> безопасно забирает метаданные без изменения рабочей ветки; <code>pull</code> = <code>fetch</code> + <code>merge</code> (или <code>rebase</code>); <code>rebase</code> переписывает историю поверх свежего <code>main</code> (никогда не делать <code>rebase</code> общей ветки с чужими коммитами).</li>
+  <li><strong>Trunk-Based Development (TBD):</strong> короткоживущие ветки (1–2 дня), feature flags для недоделанных фич, обязательные Shift-Left гейты в CI (<code>dotnet build -warnaserror</code>, 490+ быстрых тестов без Docker, затем интеграционные на Testcontainers и нагрузочный k6 SLO Gate).</li>
+</ul>
+
+<h2 id="sec-5"><span>5. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Таблица <code>architecture_guardrails</code> (пример сводки проверок качества в CI/CD пайплайне ProductsFlow):</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>check_name</th><th>layer / scope</th><th>test_double / engine</th><th>duration_ms</th><th>gate_policy</th><th>status</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>OrderArchitectureTests</code></td><td><code>Domain ↛ Infrastructure</code></td><td>Reflection / NetArchTest</td><td><code>180</code></td><td>Block PR</td><td><code>Passed</code></td></tr>
+      <tr><td><code>CheckoutCommandHandlerTests</code></td><td><code>Order.Application</code></td><td>Stub + <code>FakeTimeProvider</code></td><td><code>95</code></td><td>Block PR</td><td><code>Passed</code></td></tr>
+      <tr><td><code>OrderSagaOutboxIntegrationTests</code></td><td><code>PG + MassTransit</code></td><td>Testcontainers Docker</td><td><code>4 620</code></td><td>Block Merge</td><td><code>Passed</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-6"><span>6. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Decorators/MetricsCommandHandlerDecorator.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Decorators/MetricsCommandHandlerDecorator.cs</code></a> — паттерн Decorator для CQRS-обработчиков.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Support/src/Core/ProductsFlow.Support.Application/Decorators/SupportCqrsDecorators.cs" target="_blank" rel="noopener"><code>backend/services/Support/src/Core/ProductsFlow.Support.Application/Decorators/SupportCqrsDecorators.cs</code></a> — регистрация конвейера декораторов через Scrutor.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/tests/ProductsFlow.Order.Infrastructure.Tests/OrderArchitectureTests.cs" target="_blank" rel="noopener"><code>backend/services/Order/tests/ProductsFlow.Order.Infrastructure.Tests/OrderArchitectureTests.cs</code></a> — архитектурные guardrail-тесты границ слоёв.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/tests/ProductsFlow.Order.Application.Tests/CheckoutCommandHandlerTests.cs" target="_blank" rel="noopener"><code>backend/services/Order/tests/ProductsFlow.Order.Application.Tests/CheckoutCommandHandlerTests.cs</code></a> — модульные тесты бизнес-логики Checkout.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OutboxEndToEndTests.cs" target="_blank" rel="noopener"><code>backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OutboxEndToEndTests.cs</code></a> — интеграционные тесты на реальных контейнерах.</li>
+</ul>
+
+<h2 id="sec-7"><span>7. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="kb-summary-box">
+  <p><strong>1. SOLID без догматизма (~1 мин).</strong> «Для меня SOLID — это не абстрактные лозунги, а способ не бояться менять код через год. Самые полезные принципы в ежедневной .NET-разработке — это SRP, OCP и DIP. Благодаря Dependency Inversion ядро домена и прикладной слой определяют тонкие порты (<code>IEventStore</code>, <code>IProductRepository</code>, <code>IOutboxTransactionFactory</code>), а PostgreSQL, MS SQL или Keycloak подключаются снаружи как адаптеры. В лизинге Open/Closed и Strategy позволяли добавлять новые схемы расчёта графиков платежей без переписывания ядра, а Interface Segregation не давал раздувать репозитории до комбайнов на 30 методов».</p>
+  <p><strong>2. Практические паттерны в ProductsFlow (~1.5 мин).</strong> «Вместо того чтобы тянуть тяжёлые медиаторы со скрытой рефлексией, в ProductsFlow мы реализовали CQRS через тонкие интерфейсы <code>ICommandHandler</code> / <code>IQueryHandler</code> и паттерн <strong>Decorator</strong> с регистрацией через <code>Scrutor</code>. Логирование, метрики OpenTelemetry и валидация <code>FluentValidation</code> оборачивают обработчик снаружи — стек вызовов остаётся явным, дебажится за секунду и не мешает AOT. Внешние зависимости вроде платёжных шлюзов или legacy-модулей прячем за <strong>Adapter</strong>, а штатные бизнес-отказы возвращаем через типизированный <code>Result</code> вместо исключений».</p>
+  <p><strong>3. Пирамида тестов и почему не EF InMemory (~1.5 мин).</strong> «В тестировании я строю пирамиду так, чтобы большая часть проверок (490+ юнит-, контрактных и архитектурных тестов) проходила за секунды без Docker. Для домена и прикладного слоя использую чистые Stub/Fake — в том числе <code>FakeTimeProvider</code> из .NET 8+, чтобы мгновенно проверять истечение 24-часового резерва без <code>Task.Delay</code>. Избыточных <code>Mock.Verify</code> стараюсь избегать, потому что они цементируют внутреннюю реализацию и ломаются при любом рефакторинге. Всё, что касается SQL, блокировок <code>FOR UPDATE SKIP LOCKED</code>, частичных уникальных индексов и миграций, тестируем строго на <strong>Testcontainers</strong> — <code>UseInMemoryDatabase()</code> создаёт ложное чувство безопасности, потому что не воспроизводит реальную СУБД».</p>
+  <p><strong>4. Механические гарантии в CI/CD (~1 мин).</strong> «Главная идея зрелой инженерии — заменять устные договорённости в команде механическими проверками. В ProductsFlow границы Clean Architecture, отсутствие ссылок из Domain на EF Core, корректность DI-графа и сборка без предупреждений (<code>-warnaserror</code>) закреплены автотестами <code>ArchitectureTests</code> и запускаются как Shift-Left гейт на каждый PR в рамках Trunk-Based Development. Тяжёлые Testcontainers и нагрузочный k6 SLO Gate прогоняются перед выкаткой в прод, не давая регрессиям доехать до пользователей».</p>
+</div>
+
+<h2 id="sec-8"><span>8. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>CQRS без MediatR + Scrutor</td><td>«Чем такой подход реально лучше MediatR и в чём его минус?»</td><td>Плюсы: явный стек вызовов, нет runtime-диспетчеризации/рефлексии, проще отладка и AOT. Минус: нужно один раз написать регистрацию декораторов в <code>Inject.cs</code> и нет встроенного pub/sub in-process уведомлений (для них всё равно нужен Outbox).</td></tr>
+      <tr><td>Test Doubles (Mock vs Stub)</td><td>«Почему тест на <code>Mock.Verify</code> называют хрупким?»</td><td>Он проверяет <em>как</em> (порядок и число внутренних вызовов), а не <em>что</em> (наблюдаемый бизнес-результат и состояние). При безопасном рефакторинге тест краснеет.</td></tr>
+      <tr><td><code>FakeTimeProvider</code></td><td>«Как протестировать фоновый воркер или таймаут без <code>Thread.Sleep</code>?»</td><td>Инжектировать <code>TimeProvider</code>, передавать его в <code>PeriodicTimer</code>/таймеры и сдвигать время методом <code>fakeTime.Advance(...)</code> в тесте.</td></tr>
+      <tr><td>Architecture Guardrails</td><td>«Какие именно правила стоит проверять автотестами архитектуры?»</td><td>Направление зависимостей (<code>Domain ↛ Infrastructure</code>), <code>sealed</code> на обработчиках, отсутствие <code>DateTime.Now</code>, валидация DI (<code>ValidateOnBuild</code>), запрет публичных сеттеров на агрегатах.</td></tr>
+      <tr><td>Trunk-Based Development</td><td>«Как мержить недоделанную большую фичу в <code>main</code>?»</td><td>Через <strong>Feature Flags</strong> (тёмный запуск, включение на тестовый филиал) и совместимые миграции БД (<strong>Expand &amp; Contract</strong>). Подробнее → <a href="kb-ddd-grpc-redis-testing-cicd.html"><code>ddd-grpc-redis-testing-cicd.md</code></a>.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="kb-ddd-grpc-redis-testing-cicd.html">K8: DDD, gRPC, Redis и CI/CD</a>
+                <a href="kb-git-docker-linux-cli-basics.html">K24: Git, Docker и Linux CLI</a>
+                <a href="kb-system-design-behavioral-staff-rfc-postmortem.html">K34: Staff / Behavioral, RFC и Code Review</a>
+                <a href="testing-practice.html">Тестирование: xUnit и Testcontainers</a>
+                <a href="architecture.html">Чистая архитектура и Bulkhead</a>
+              </aside>
+            </article>
+
+            <div class="chapter-footer"></div>
+          </div>
+
+          <aside class="kb-rail" aria-label="Навигация по конспекту">
+            <div class="kb-rail-card">
+              <div class="kb-rail-title">
+                <span>На этой странице</span>
+                <span class="tabular" id="kbProgressPct">0%</span>
+              </div>
+              <div class="kb-progress-mini" aria-hidden="true">
+                <div class="kb-progress-mini-fill" id="kbProgressFill"></div>
+              </div>
+              <ul class="kb-toc-list">
+                <li><a href="#sec-1">1. SOLID в реальных .NET-проектах</a></li>
+                <li><a href="#sec-2">2. GoF-паттерны в .NET (без избыточного ов…</a></li>
+                <li><a href="#sec-3">3. Пирамида тестирования и 5 видов Test Do…</a></li>
+                <li><a href="#sec-4">4. Git-процессы и Shift-Left CI/CD</a></li>
+                <li><a href="#sec-5">5. Как это выглядит в БД (пример строк)</a></li>
+                <li><a href="#sec-6">6. Код в проекте ProductsFlow</a></li>
+                <li><a href="#sec-7">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                <li><a href="#sec-8">8. Куда может повести разговор интервьюер</a></li>
+              </ul>
+            </div>
+
+            <div class="kb-rail-card">
+              <div class="kb-rail-title"><span>Связанные главы</span></div>
+              <ul class="kb-rail-links">
+                <li><a href="kb-ddd-grpc-redis-testing-cicd.html">K8: DDD, gRPC, Redis и CI/CD</a></li>
+                <li><a href="kb-git-docker-linux-cli-basics.html">K24: Git, Docker и Linux CLI</a></li>
+                <li><a href="kb-system-design-behavioral-staff-rfc-postmortem.html">K34: Staff / Behavioral, RFC и Code Review</a></li>
+                <li><a href="testing-practice.html">Тестирование: xUnit и Testcontainers</a></li>
+                <li><a href="architecture.html">Чистая архитектура и Bulkhead</a></li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script src="assets/knowledge-base.js"></script>
+</body>
+</html>

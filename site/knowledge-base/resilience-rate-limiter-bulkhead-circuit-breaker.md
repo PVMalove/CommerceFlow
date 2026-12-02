@@ -196,3 +196,49 @@ Readiness управляет допуском трафика, liveness — пе�
 **Почему нужны и таймаут, и breaker?** Таймаут ограничивает время одной попытки. Breaker по серии наблюдений прекращает отправлять новые вызовы и тем самым сохраняет ресурсы во время деградации. Таймаут попытки ставлю внутри breaker, чтобы он видел `TimeoutRejectedException`.
 
 **Можно повторить резерв после таймаута?** Сначала устанавливаю исход по клиентскому ключу операции. Повтор с тем же ключом допустим при подтверждённой идемпотентности провайдера. Без неё оставляю бронь на сверке.
+
+
+## 8. Как это выглядит в БД (пример строк)
+
+Таблица `reservation_verifications` (PostgreSQL — журнал сверки мутации после таймаута провайдера, раздел 5):
+
+| operation_id | deal_no | vin | provider_reservation_id | status | attempt_count | next_check_at |
+| --- | --- | --- | --- | --- | --- | --- |
+| `op-7741a` | LS-2026-0412 | `XWE12345678900412` | `NULL` | `AwaitingVerification` | `2` | `2026-12-02 12:05Z` |
+| `op-7738c` | LS-2026-0410 | `Z94CB41BBNR018291` | `PRV-992104` | `Confirmed` | `1` | `NULL` |
+| `op-7719f` | LS-2026-0404 | `XW8ZZZ5NZMG004512` | `NULL` | `ManualReview` | `5` | `NULL` |
+
+## 9. Код в проекте ProductsFlow
+
+- [`backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowRateLimitPolicies.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowRateLimitPolicies.cs) — политики входящего Rate Limiter с честным `429 Too Many Requests` и заголовком `Retry-After`.
+- [`backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs) — Bulkhead-изоляция числа одновременных запросов к нижележащим сервисам.
+- [`backend/libs/ProductsFlow.Kernel.Platform/Resilience/ProductsFlowCircuitBreaker.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Resilience/ProductsFlowCircuitBreaker.cs) — реализация Circuit Breaker с состояниями `Closed` / `Open` / `HalfOpen` и безопасной обработкой проб.
+- [`backend/libs/ProductsFlow.Kernel.Platform/Resilience/CircuitBreakerState.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Resilience/CircuitBreakerState.cs) — модель состояний выключателя для метрик и наблюдаемости.
+- [`backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Resilience/BffRetryBudget.cs`](https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Resilience/BffRetryBudget.cs) — Retry Budget со скользящим окном против retry storm при деградации зависимости.
+
+## 10. Развёрнутый рассказ для интервью (~5 минут)
+
+> **1. Три разных барьера — три разные задачи (~1 мин).**
+> «Отказоустойчивость на периметре и между сервисами я всегда строю эшелонированно, чётко разделяя ответственность барьеров. **Rate Limiter** (`ProductsFlowRateLimitPolicies.cs`) защищает вход от перегрузки и нечестных клиентов по интенсивности (RPS/burst), возвращая `429 Too Many Requests` с `Retry-After`. **Bulkhead** (`BffConcurrencyLimiter.cs`) ограничивает число *одновременных* активных вызовов к каждой зависимости, чтобы тормозящий сервис не выел все сокеты, потоки и память. А **Circuit Breaker** (`ProductsFlowCircuitBreaker.cs`) по доле ошибок и таймаутов размыкает контур в `Open` и мгновенно делает fail-fast (`503` / `Unavailable`) без траты времени на сеть».
+>
+> **2. Порядок слоёв в Polly v8 и зачем он важен (~1 мин).**
+> «Порядок обёрток принципиален. В типовом read-only конвейере я ставлю `Общий Deadline → Retry → Bulkhead → Circuit Breaker → Attempt Timeout`. Таймаут одной попытки обязан стоять *внутри* Circuit Breaker, чтобы выключатель видел `TimeoutRejectedException` и учитывал деградацию. Bulkhead перед Breaker предотвращает ситуацию, когда в `Half-Open` проба упирается в локальный отказ Bulkhead и портит состояние выключателя (если же ставим Breaker снаружи ради экономии слотов, нужно явно различать локальный отказ и сетевой сбой)».
+>
+> **3. Тонкости `Half-Open` и баг отмены пробы (~1 мин).**
+> «Самое коварное место любого Circuit Breaker — состояние `Half-Open`, когда после `BreakDuration` пропускается пробный вызов. В Polly 8.6.3 при отмене пробы клиентом (`OperationCanceledException` с `ShouldHandle == false`) ветка `OnUnhandledOutcomeAsync` может ошибочно перевести контур в `Closed` без реального доказательства здоровья зависимости. А в кастомных breaker-ах проба без watchdog или без уважения `CancellationToken` может навсегда «подвесить» флаг пробы. Поэтому для неопределённого исхода (клиентская отмена, локальный Bulkhead) мы не считаем зависимость выздоровевшей и привязываем пробу к поколению/таймауту».
+>
+> **4. Retry Budget, Full Jitter и таймаут мутации (~1 мин).**
+> «Бездумные ретраи легко добивают падающий сервис (retry storm). Поэтому ретраим только на *одном* уровне архитектуры, добавляем экспоненциальный backoff с **Full Jitter** (размазывая повторную волну по времени), никогда не ретраим `BrokenCircuitException` и ставим **Retry Budget** (`BffRetryBudget.cs`, например, не более 5–10% повторов от общего трафика). А при таймауте *мутирующей* операции вроде резерва автомобиля нельзя вслепую слать новую команду с новым ключом — переводим в `AwaitingVerification` и сверяем фактический статус по стабильному `OperationId`».
+>
+> **5. Пробы Kubernetes, метрики и верификация (~1 мин).**
+> «В эксплуатации критично не завязывать `liveness`-пробу на необязательную внешнюю зависимость — иначе её сбой вызовет каскадные рестарты всех наших подов. В метриках и Grafana мы разделяем входные `429`, локальные отказы Bulkhead, срабатывания `BrokenCircuitException`, таймауты попытки и клиентские отмены, а сами политики покрываем тестами на конкурентный `Open`, одиночную пробу `Half-Open` и исчерпание Retry Budget».
+
+## 11. Куда может повести разговор интервьюер
+
+| Если ты упомянул... | Что может спросить интервьюер | Вектор сильного ответа |
+| --- | --- | --- |
+| `Rate Limiter` на 10 подах | «Локальный лимитер на каждом поде даст погрешность при 10 репликах — как сделать общий лимит?» | Вынести счётчики в Redis с атомарным Lua-скриптом (Token Bucket / Sliding Window Counter) и fallback на локальный лимит (Fail-Open) при отказе Redis. Подробнее → `system-design-distributed-rate-limiter-webhooks.md`. |
+| `Circuit Breaker` и `Retry` | «Почему нельзя ретраить на каждом слое (Browser → BFF → Order → Catalog)?» | Экспоненциальное умножение трафика: по 3 попытки на 3 слоях превращают 1 сбой в `3³ = 27` запросов на базу. Ретраим строго на одном верхнем контролируемом уровне + Retry Budget. |
+| `Hedging` (параллельные запросы) | «Слышал про Request Hedging для снижения tail latency p99 — когда его можно применять?» | Только для строго идемпотентных read-only операций, если первый запрос не ответил за p95, и обязательно с общим бюджетом (иначе удвоите нагрузку в момент деградации). |
+| `Load Shedding` | «Чем Load Shedding отличается от Rate Limiting?» | Rate Limiting ограничивает *клиента* по квоте независимо от состояния сервера, а Load Shedding сбрасывает низкоприоритетные запросы по *реальному* перегрузу самого сервера (глубина очереди, latency, CPU). |
+| `Adaptive Concurrency` | «Как подобрать статический лимит Bulkhead (20 или 50 слотов)?» | Через закон Литтла (`target RPS × target latency`) + нагрузочные тесты k6 (`loadtests/k6/catalog.js`), либо адаптивные алгоритмы (AIMD / Vegas / Gradient), сужающие окно при росте latency. |

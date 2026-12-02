@@ -39,9 +39,9 @@
               <header class="hero">
                 <div class="kb-meta-strip">
                   <span class="pill pill-green">База знаний · K6</span>
-                  <span class="kb-meta-chip">dotnet-gc-datas-loh-poh-span.md</span>
-                  <span class="kb-meta-chip">~8 мин чтения</span>
-                  <span class="kb-meta-chip">.NET Runtime & Память</span>
+                  <span class="kb-meta-chip">Senior</span>
+                  <span class="kb-meta-chip">~10 мин чтения</span>
+                  <span class="kb-meta-chip">.NET Runtime &amp; Память</span>
                 </div>
                 <h1>Память и рантайм .NET: Server GC, DATAS, LOH, POH и <code>Span&lt;T&gt;</code></h1>
                 <p class="hero-lead">Конспект по управлению памятью в современном .NET (CoreCLR / .NET 8–10): Server GC vs Workstation GC, адаптация DATAS в Kubernetes, сегменты LOH и POH, zero-allocation структуры <code>Span&lt;T&gt;</code> / <code>Memory&lt;T&gt;</code>, <code>ArrayPool&lt;T&gt;</code> и блиц-ответы по фундаменту CLR.</p>
@@ -81,7 +81,9 @@
                   <li class="kb-toc-sub"><a href="#sec-10">Компромиссы ArrayPool&lt;T&gt; и stackalloc</a></li>
                   <li><a href="#sec-11">3. Блиц по фундаменту C# / .NET</a></li>
                   <li><a href="#sec-12">4. Как это выглядит в БД (пример строк)</a></li>
-                  <li><a href="#sec-13">Краткий пересказ-ответ для интервью</a></li>
+                  <li><a href="#sec-13">5. Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-14">6. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                  <li><a href="#sec-15">7. Куда может повести разговор интервьюер</a></li>
                 </ul>
               </details>
 
@@ -219,19 +221,48 @@ finally
   </table>
 </div>
 
-<h2 id="sec-13"><span>Краткий пересказ-ответ для интервью</span><a class="kb-anchor" href="#sec-13" aria-label="Ссылка на раздел">#</a></h2>
+<h2 id="sec-13"><span>5. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-13" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/BffSessionCipher.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/BffSessionCipher.cs</code></a> — работа со срезами <code>Span&lt;byte&gt;</code> / <code>ReadOnlySpan&lt;byte&gt;</code> при шифровании и расшифровке сессий без лишних копий массивов.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Pagination/CatalogCursorCodec.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Pagination/CatalogCursorCodec.cs</code></a> — компактное кодирование/декодирование курсоров без раздувания строк на горячем пути каталога.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Domain/ValueObjects/Money.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Core/ProductsFlow.Order.Domain/ValueObjects/Money.cs</code></a> — неизменяемый Value Object на стеке без аллокаций в куче.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/Dockerfile" target="_blank" rel="noopener"><code>backend/services/Catalog/Dockerfile</code></a> — контейнерная сборка .NET-сервиса для работы под лимитами cgroups v2 в Kubernetes.</li>
+</ul>
+
+<h2 id="sec-14"><span>6. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-14" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="kb-summary-box">
-  <p>«Классический <strong>Server GC</strong> создаёт кучу и поток GC на каждое логическое ядро — на многоядерных нодах Kubernetes с жёстким лимитом RAM это раздувало Working Set и приводило к <code>OOMKilled (Exit 137)</code>. В .NET 8–10 механизм <strong>DATAS</strong> динамически подстраивает число куч и размеры поколений под реальный объём живых данных, экономя 20–40% памяти ценой небольшого роста числа коротких сборок. Для снижения давления на GC важно помнить три зоны: <strong>LOH</strong> (объекты ≥ 85 КБ, собирается в Gen2 и не уплотняется по умолчанию → переиспользуем буферы через <code>ArrayPool&lt;T&gt;.Shared</code> с <code>Return</code> в <code>finally</code>), <strong>POH</strong> (отдельная куча для pinned-буферов сокетов/I/O) и <code>ref struct</code> <strong><code>Span&lt;T&gt;</code></strong> на стеке для парсинга без аллокаций (а через <code>await</code> передаём <strong><code>Memory&lt;T&gt;</code></strong>). На уровне C#/.NET фундамент дополняют <code>SafeHandle</code> вместо финализаторов, <code>Channel&lt;T&gt;</code> с backpressure и <code>IHttpClientFactory</code> против Socket Exhaustion».</p>
+  <p><strong>1. Server GC, Kubernetes и DATAS (~1 мин).</strong> «Классический <strong>Server GC</strong> в .NET создаёт отдельную кучу и поток сборщика на каждое логическое ядро. На сервере без контейнеров это отлично масштабирует пропускную способность, но на 32-ядерной ноде Kubernetes, где нашему поду выдали 512–1024 МБ RAM, статический Server GC раздувал Working Set и регулярно упирался в <code>OOMKilled (Exit 137)</code>. В .NET 8–10 появился и стал стандартом <strong>DATAS (Dynamic Adaptation To Application Sizes)</strong>: рантайм динамически подстраивает число куч и пороги поколений под реальный объём живых данных, срезая потребление памяти на 20–40% ценой небольшого роста частых и коротких сборок Gen0».</p>
+  <p><strong>2. LOH, POH и борьба с фрагментацией (~1 мин).</strong> «Под высокой нагрузкой нужно помнить про две специальные кучи. В <strong>LOH (Large Object Heap)</strong> попадают объекты от <strong>85 000 байт</strong> (крупные массивы <code>byte[]</code>, огромные JSON-строки, буферы файлов). LOH собирается только вместе с дорогим <code>Gen2</code> и по умолчанию не компактифицируется, что ведёт к фрагментации и росту RSS. Вторая зона — <strong>POH (Pinned Object Heap)</strong>, созданная специально для закреплённых буферов сокетов и нативного I/O, чтобы пиннинг не мешал GC уплотнять обычные поколения. Вместо выделения новых больших массивов на каждый запрос мы арендуем буферы через <strong><code>ArrayPool&lt;byte&gt;.Shared</code></strong> и гарантированно возвращаем их в <code>finally</code> (с <code>clearArray: true</code> для токенов и секретов)».</p>
+  <p><strong>3. <code>Span&lt;T&gt;</code>, <code>Memory&lt;T&gt;</code> и <code>stackalloc</code> (~1 мин).</strong> «Для парсинга больших прайс-листов, заголовков, курсоров или криптографии (как в <code>BffSessionCipher.cs</code>) настоящим прорывом стало семейство <code>Span&lt;T&gt;</code> / <code>ReadOnlySpan&lt;T&gt;</code>. Это <code>ref struct</code>, живущий строго на стеке и позволяющий делать <code>.Slice()</code> поверх массива, строки или <code>stackalloc</code>-буфера вообще без аллокаций в куче. У него есть жёсткое ограничение: <code>ref struct</code> нельзя положить в поле обычного класса и нельзя пронести через <code>await</code> (потому что машина состояний <code>async</code> переезжает в кучу). Если буфер нужен через границу <code>await</code> — используем <strong><code>Memory&lt;T&gt;</code></strong> и уже внутри синхронной фазы берём <code>.Span</code>».</p>
+  <p><strong>4. Безопасный паттерн <code>stackalloc</code> + <code>ArrayPool</code> и эффект в цифрах (~1 мин).</strong> «На практике для мелких буферов до ~1 КБ мы используем <code>stackalloc</code>, а для всего крупнее — <code>ArrayPool&lt;T&gt;.Shared.Rent(size)</code>, защищаясь от <code>StackOverflowException</code> и не забывая про два риска пула: забытый <code>Return()</code> (утечка) и Use-After-Free (запись после возврата). В нашем кейсе импорта прайса поставщика на 185 тысяч строк перевод парсера со <code>string.Split</code> на <code>ReadOnlySpan&lt;char&gt;</code> + <code>ArrayPool</code> сократил время разбора с ~12 секунд и 14 сборок Gen2 до ~1.8 секунды и <strong>0 сборок Gen2</strong>».</p>
+  <p><strong>5. Фундамент ресурсов и примитивов (~1 мин).</strong> «Помимо GC, на интервью всегда держу рядом три базовые опоры рантайма: для неуправляемых дескрипторов — <code>IDisposable</code> и <code>SafeHandle</code> вместо ручных финализаторов (которые продлевают жизнь объектам до Gen1/Gen2); для асинхронных очередей с backpressure — <code>BoundedChannel&lt;T&gt;</code>; и для исходящего HTTP — <code>IHttpClientFactory</code> / <code>SocketsHttpHandler</code> с ротацией пула, чтобы не ловить <code>TIME_WAIT</code> Socket Exhaustion и устаревший DNS».</p>
+</div>
+
+<h2 id="sec-15"><span>7. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-15" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>DATAS</code></td><td>«Когда DATAS может ухудшить ситуацию и его стоит выключить?»</td><td>На сервисах с экстремальными требованиями к максимальному throughput и запасом RAM (где не нужны частые мелкие сборки при пиках), но для большинства K8s-микросервисов DATAS выигрывает.</td></tr>
+      <tr><td><code>Span&lt;T&gt;</code> и <code>async</code></td><td>«Почему в C# 13 стало можно использовать <code>ref struct</code> в <code>async</code>-методе?»</td><td>Можно только если переменная <code>Span&lt;T&gt;</code> <em>не пересекает</em> границу <code>await</code> (используется до <code>await</code> или после него, но не живёт между ними в полях State Machine).</td></tr>
+      <tr><td><code>LOH</code> компактификация</td><td>«Можно ли принудительно уплотнить LOH и стоит ли делать это по таймеру?»</td><td>Через <code>GCSettings.LargeObjectHeapCompactionMode = CompactOnce</code> + <code>GC.Collect()</code>, но в проде это вызывает огромную паузу STW — правильно изначально не мусорить в LOH (использовать <code>ArrayPool</code> и стриминг).</td></tr>
+      <tr><td><code>ArrayPool&lt;T&gt;.Shared</code></td><td>«Что вернёт <code>ArrayPool&lt;byte&gt;.Shared.Rent(100)</code>?»</td><td>Массив длиной <strong>не меньше</strong> 100 (обычно степень двойки, например 128 байт) с мусором от предыдущего владельца — всегда работаем через <code>.AsSpan(0, 100)</code>!</td></tr>
+      <tr><td><code>GC.SuppressFinalize</code></td><td>«Зачем вызывать <code>GC.SuppressFinalize(this)</code> в <code>Dispose()</code>?»</td><td>Чтобы убрать объект из Finalization Queue: иначе даже уже закрытый ресурс переживёт сборку Gen0 и попадёт в очередь финализации (<code>f-reachable</code>), зря нагружая GC.</td></tr>
+    </tbody>
+  </table>
 </div>
 
               <aside class="kb-related" aria-label="Связанные страницы справочника">
                 <span class="kb-related-label">См. также на сайте</span>
                 <a href="dotnet-runtime-async.html#t3-5">CLR, Память, GC DATAS и 0x4B</a>
                 <a href="tc-dotnet-clr.html">TC-1: C#, CLR, GC, struct и Span</a>
-                <a href="csharp-fundamentals.html">C# 13/14 и типовая система</a>
-                <a href="linux-os-internals.html#tl-2">Linux cgroups v2, OOMKill 137 и ArrayPool</a>
-                <a href="profiling-diagnostics.html">Профилирование и поиск утечек</a>
+                <a href="kb-csharp-strings-exceptions-idisposable-gc-basics.html">K21: Строки, IDisposable и базовый GC</a>
+                <a href="kb-profiling-diagnostics-dotnet-linux-k8s.html">K29: Профилирование и OOMKill 137</a>
                 <a href="kb-dotnet-concurrency-starvation-lock-valuetask.html">K7: ThreadPool, lock и ValueTask</a>
               </aside>
             </article>
@@ -261,7 +292,9 @@ finally
                 <li class="kb-toc-sub"><a href="#sec-10">Компромиссы ArrayPool&lt;T&gt; и stackalloc</a></li>
                 <li><a href="#sec-11">3. Блиц по фундаменту C# / .NET</a></li>
                 <li><a href="#sec-12">4. Как это выглядит в БД (пример строк)</a></li>
-                <li><a href="#sec-13">Краткий пересказ-ответ для интервью</a></li>
+                <li><a href="#sec-13">5. Код в проекте ProductsFlow</a></li>
+                <li><a href="#sec-14">6. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                <li><a href="#sec-15">7. Куда может повести разговор интервьюер</a></li>
               </ul>
             </div>
 
@@ -270,9 +303,8 @@ finally
               <ul class="kb-rail-links">
                 <li><a href="dotnet-runtime-async.html#t3-5">CLR, Память, GC DATAS и 0x4B</a></li>
                 <li><a href="tc-dotnet-clr.html">TC-1: C#, CLR, GC, struct и Span</a></li>
-                <li><a href="csharp-fundamentals.html">C# 13/14 и типовая система</a></li>
-                <li><a href="linux-os-internals.html#tl-2">Linux cgroups v2, OOMKill 137 и ArrayPool</a></li>
-                <li><a href="profiling-diagnostics.html">Профилирование и поиск утечек</a></li>
+                <li><a href="kb-csharp-strings-exceptions-idisposable-gc-basics.html">K21: Строки, IDisposable и базовый GC</a></li>
+                <li><a href="kb-profiling-diagnostics-dotnet-linux-k8s.html">K29: Профилирование и OOMKill 137</a></li>
                 <li><a href="kb-dotnet-concurrency-starvation-lock-valuetask.html">K7: ThreadPool, lock и ValueTask</a></li>
               </ul>
             </div>
