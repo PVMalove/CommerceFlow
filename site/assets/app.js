@@ -1845,6 +1845,17 @@
     document.head.append(script);
   }
 
+  function loadChapterStories() {
+    const page = document.body.dataset.page;
+    if (!page || page === "404") return;
+    const chapter = CHAPTERS.find(({ id }) => id === page);
+    if (chapter?.group === "knowledge") return;
+
+    const script = document.createElement("script");
+    script.src = new URL("chapter-stories.js", siteAssets).href;
+    document.head.append(script);
+  }
+
   function syncChapterMeta() {
     const currentId = document.body.dataset.page || "index";
     const idx = CHAPTERS.findIndex((c) => c.id === currentId);
@@ -1875,6 +1886,7 @@
     syncChapterMeta();
     renderInterviewExamples();
     loadChapterTheory();
+    loadChapterStories();
     initTopbar();
     initCommandPalette();
     linkifyCodeHeaders();
