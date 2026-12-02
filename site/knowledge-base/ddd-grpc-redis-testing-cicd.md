@@ -71,3 +71,18 @@
 - **Правило Probes:** проверку внешней БД или брокера **категорически нельзя** помещать в `livenessProbe`! Кратковременный сбой БД вызовет массовый `CrashLoopBackOff` всех подов и шторм рестартов. Зависимости проверяются в `readinessProbe` (убирает под с балансировки трафика).
 - **Graceful Shutdown:** хук `preStop: sleep 5` даёт Ingress/kube-proxy время исключить Pod из Endpoints до того, как Kestrel получит `SIGTERM` и закроет сокеты.
 - **Миграции Expand & Contract:** БД не меняется ломающим скриптом при старте пода. Сначала **Expand** (добавляем nullable-колонку, пишем в обе), затем **Transition** (бэкфилл), и только в следующем релизе **Contract** (удаление старой). Выполняется отдельным `PreSync` Job в ArgoCD до обновления подов.
+
+## 5. Как это выглядит в БД и кэше (пример строк)
+
+Разделённые агрегаты в PostgreSQL (`deals` + `asset_reservations`) и ключи в Redis:
+
+| Хранилище / Сущность | Ключ / ID | Доменные поля | Технические поля |
+| --- | --- | --- | --- |
+| PG `deals` | `7c1a…01` | `LS-2026-0412` · 9 450 000 ₽ · `Annuity` | `status = 'Confirmed'`, `version = 4` |
+| PG `asset_reservations` | `r-901` | `vin = 'XWE12345678900412'` · КАМАЗ-54901 | `status = 'Active'`, `expires_at = '+24h'` |
+| Redis (кэш каталога) | `catalog:asset:XWE…412` | `{ model, price, specs }` | `TTL = 574s` (600s + jitter), `allkeys-lru` |
+| Redis (Web-сессия) | `session:9f4b…c2` | `employee = 'a.ivanov'`, `branch = 'MSK-01'` | `AES-256-GCM` ciphertext, `noeviction` |
+
+## Краткий пересказ-ответ для интервью
+
+> «В архитектуре мы опираемся на четыре правила: 1) в **DDD** один агрегат равен одной локальной ACID-транзакции (поэтому Сделка и Резерв VIN разделены), зависимости идут внутрь (`Clean Architecture`), DI проверяется через `ValidateOnBuild`, а штатные отказы возвращаются через `Result`; 2) **gRPC поверх HTTP/2** в Kubernetes залипает на одном Pod за L4 `ClusterIP`, поэтому балансируем его либо через L7 (Envoy), либо клиентским Round-Robin поверх Headless Service (`clusterIP: None`), а удалённые поля `.proto` помечаем `reserved`; 3) в **Redis** гасим Cache Stampede через Single-Flight с обязательным `.WaitAsync(callerCt)` и TTL Jitter, витрину держим в Fail-Open, а WebSocket поверх Pub/Sub страхуем добором по REST; 4) тестируем гонки и миграции на реальных **Testcontainers** (не EF InMemory) с `FakeTimeProvider`, в K8s не кладём БД в `livenessProbe`, делаем `preStop: sleep 5` и выкатываем схемы через **Expand & Contract** в PreSync Job ArgoCD».

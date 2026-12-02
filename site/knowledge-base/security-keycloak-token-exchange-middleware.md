@@ -92,3 +92,17 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 ```
 
 Параметр `ForwardLimit` (по умолчанию `1`) ограничивает число хопов, учитываемых справа в цепочке `X-Forwarded-For: fake_client, real_client, proxy`, защищая от подмены IP в начале заголовка.
+
+## 3. Как это выглядит в БД (пример строк)
+
+Таблица `user_permissions` (PostgreSQL — источник RBAC и источник событий `LISTEN/NOTIFY` при отзыве прав сотрудника):
+
+| subject_id | employee_name | branch_id | role | is_active | permissions_version | revoked_at |
+| --- | --- | --- | --- | --- | --- | --- |
+| `sub-1042` | Иванов Алексей | `MSK-01` | `DealManager` | `true` | `3` | `NULL` |
+| `sub-1087` | Петрова Елена | `SPB-02` | `RiskOfficer` | `true` | `7` | `NULL` |
+| `sub-0914` | Сидоров Дмитрий | `KZN-01` | `DealManager` | `false` | `4` | `2026-12-01 16:45Z` |
+
+## Краткий пересказ-ответ для интервью
+
+> «На внешнем периметре Web-клиент ходит через **BFF**: авторизация идёт по OIDC Authorization Code + PKCE, сессия шифруется `AES-256-GCM` в Redis, а браузер получает только `HttpOnly; Secure; SameSite=Lax` cookie — JWT вообще не попадает в JavaScript. Внутри кластера между сервисами работает **Keycloak Token Exchange (RFC 8693)**: на каждом хопе входящий токен обменивается на новый с узкой аудиторией (`aud = catalog-service`), что закрывает атаку Confused Deputy; чтобы не положить Keycloak, обмены кэшируются через Single-Flight по `SHA-256(token)+aud`, а при увольнении права сбрасываются через Redis + PostgreSQL `LISTEN/NOTIFY`. В конвейере ASP.NET Core **`UseForwardedHeaders()` обязан стоять строго до `UseRateLimiter()`**, иначе за Ingress все клиенты делят один IP прокси и один спамер вызовет `429` для всех; от IP-спуфинга защищают явно заданные `KnownNetworks` и `ForwardLimit = 1`».

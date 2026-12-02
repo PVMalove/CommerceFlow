@@ -85,6 +85,8 @@
                   <li class="kb-toc-sub"><a href="#sec-14">Компромиссы</a></li>
                   <li><a href="#sec-15">5. Event Sourcing в MS SQL Server</a></li>
                   <li class="kb-toc-sub"><a href="#sec-16">Схема Event Store + Snapshots и оптимистич…</a></li>
+                  <li><a href="#sec-17">6. Как это выглядит в БД (пример строк)</a></li>
+                  <li><a href="#sec-18">Краткий пересказ-ответ для интервью</a></li>
                 </ul>
               </details>
 
@@ -310,6 +312,43 @@ VALUES (@streamId, @expectedVersion + 1, @eventType, @payloadJson);</code></pre>
   <li><strong>Компромиссы:</strong> eventual consistency витрин, необходимость <strong>Upcasting</strong> (преобразования старых версий JSON-событий v1 → v2 при чтении) и включение RCSI для неблокирующего фонового чтения проекций.</li>
 </ul>
 
+<h2 id="sec-17"><span>6. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-17" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Таблица <code>dbo.vehicle_prices</code> (MS SQL Server — покрывающий индекс <code>INCLUDE (price, vat, effective_date)</code> против <code>Key Lookup</code>):</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>vehicle_id</th><th>asset_model</th><th>status</th><th>price</th><th>vat</th><th>effective_date</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>veh-101</code></td><td>КАМАЗ-54901 (6×4)</td><td><code>Active</code></td><td><code>9 450 000.00</code></td><td><code>20%</code></td><td><code>2026-11-15</code></td></tr>
+      <tr><td><code>veh-102</code></td><td>SHACMAN X3000</td><td><code>Active</code></td><td><code>7 820 000.00</code></td><td><code>20%</code></td><td><code>2026-11-20</code></td></tr>
+      <tr><td><code>veh-101</code></td><td>КАМАЗ-54901 (6×4)</td><td><code>Archived</code></td><td><code>9 100 000.00</code></td><td><code>20%</code></td><td><code>2026-09-01</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>Таблица <code>dbo.catalog_events</code> (MS SQL Server Event Store — составной <code>PRIMARY KEY CLUSTERED (stream_id, version)</code>):</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>stream_id</th><th>version</th><th>event_type</th><th>payload (сокращённо)</th><th>created_at</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>veh-101</code></td><td><code>1</code></td><td><code>VehicleRegistered</code></td><td><code>{&quot;model&quot;:&quot;КАМАЗ-54901&quot;,&quot;vin&quot;:&quot;XWE…412&quot;}</code></td><td><code>2026-09-01 08:00Z</code></td></tr>
+      <tr><td><code>veh-101</code></td><td><code>2</code></td><td><code>PriceChanged</code></td><td><code>{&quot;old&quot;:9100000,&quot;new&quot;:9450000,&quot;currency&quot;:&quot;RUB&quot;}</code></td><td><code>2026-11-15 10:30Z</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-18"><span>Краткий пересказ-ответ для интервью</span><a class="kb-anchor" href="#sec-18" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="kb-summary-box">
+  <p>«В реляционных БД главные точки деградации — удержание SQL-транзакций на сетевом I/O (по закону Литтла при 200 RPS переход с 3 мс до 150 мс забивает пул в 50 раз быстрее → выносим I/O наружу и используем Outbox) и раздувание таблиц в PostgreSQL из-за MVCC. Обычный <strong><code>VACUUM</code></strong> освобождает место внутри страниц (FSM), обновляет Visibility Map для <code>Index-Only Scan</code> и защищает от <strong>XID Wraparound</strong>, а <strong><code>VACUUM FULL</code></strong> запрещён под нагрузкой из-за <code>AccessExclusiveLock</code> (для горячего Outbox лучше дневное партиционирование <code>RANGE</code> и мгновенный <code>DROP TABLE</code>, а для горизонтального масштабирования — Citus). В <strong>MS SQL Server</strong> проблему N+1 на парке из 30–40 машин мы убрали пакетным <code>WHERE id IN (...)</code> и покрывающим индексом с <code>INCLUDE</code> (устраняет <code>Key Lookup</code>), включив RCSI для неблокирующих чтений, а историю цен и комплектаций хранили в <strong>Event Store</strong> с <code>PK (stream_id, version)</code>, снимками (Snapshots) и Upcasting».</p>
+</div>
+
               <aside class="kb-related" aria-label="Связанные страницы справочника">
                 <span class="kb-related-label">См. также на сайте</span>
                 <a href="databases-sql.html#t5-1">PostgreSQL: MVCC, SKIP LOCKED, пулы и Литтл</a>
@@ -350,6 +389,8 @@ VALUES (@streamId, @expectedVersion + 1, @eventType, @payloadJson);</code></pre>
                 <li class="kb-toc-sub"><a href="#sec-14">Компромиссы</a></li>
                 <li><a href="#sec-15">5. Event Sourcing в MS SQL Server</a></li>
                 <li class="kb-toc-sub"><a href="#sec-16">Схема Event Store + Snapshots и оптимистич…</a></li>
+                <li><a href="#sec-17">6. Как это выглядит в БД (пример строк)</a></li>
+                <li><a href="#sec-18">Краткий пересказ-ответ для интервью</a></li>
               </ul>
             </div>
 

@@ -87,6 +87,8 @@
                   <li class="kb-toc-sub"><a href="#sec-16">3.13. Отказоустойчивость: Rate Limiter, Bu…</a></li>
                   <li class="kb-toc-sub"><a href="#sec-17">3.14. Стек Grafana: OpenTelemetry, Prometh…</a></li>
                   <li class="kb-toc-sub"><a href="#sec-18">3.15. Качество и поставка: xUnit, Testcont…</a></li>
+                  <li><a href="#sec-19">4. Как это выглядит в БД (пример строк)</a></li>
+                  <li><a href="#sec-20">Краткий пересказ-ответ для интервью</a></li>
                 </ul>
               </details>
 
@@ -248,6 +250,29 @@
   <li><strong>Компромисс / отказ.</strong> Testcontainers требуют Docker на CI и идут дольше юнит-тестов, но защищают от реальных багов блокировок, индексов и миграций.</li>
 </ul>
 
+<h2 id="sec-19"><span>4. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-19" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Таблица <code>deals</code> (PostgreSQL — ключевые технические и доменные поля лизинговой сделки):</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>id</th><th>deal_no</th><th>lessee_name</th><th>vin</th><th>total_amount</th><th>status</th><th>version</th><th>updated_at</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>7c1a…01</code></td><td>LS-2026-0412</td><td>ООО «ТрансЛогистик»</td><td><code>XWE12345678900412</code></td><td>9 450 000 ₽</td><td><code>Confirmed</code></td><td><code>5</code></td><td><code>2026-12-02 10:15Z</code></td></tr>
+      <tr><td><code>7c1a…02</code></td><td>LS-2026-0413</td><td>ООО «СтройПарк»</td><td><code>Z94CB41BBNR018291</code></td><td>6 200 000 ₽</td><td><code>AwaitingAdvance</code></td><td><code>3</code></td><td><code>2026-12-02 10:22Z</code></td></tr>
+      <tr><td><code>7c1a…03</code></td><td>LS-2026-0414</td><td>ИП Соколов А.В.</td><td><code>XW8ZZZ5NZMG004512</code></td><td>4 800 000 ₽</td><td><code>Draft</code></td><td><code>1</code></td><td><code>2026-12-02 10:30Z</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-20"><span>Краткий пересказ-ответ для интервью</span><a class="kb-anchor" href="#sec-20" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="kb-summary-box">
+  <p>«В лизинговой ERP я развивал бэкенд договоров и проверок контрагентов и поэтапно переносил расчёты из legacy VB6 в ASP.NET Core (DDD, Clean Architecture, CQRS) через Strangler Fig и shadow-сверку до копейки. Внешний кабинет менеджера работал через BFF, REST и Redis (сессии + кэш + Pub/Sub для доски), внутренние сервисы общались по gRPC с Keycloak Token Exchange и барьерами устойчивости (Rate Limiting, Bulkhead, Circuit Breaker). Команды саги оформления шли через RabbitMQ + MassTransit, публичные события для витрин и аналитики — через Kafka. Главные инженерные опоры — 3-фазный Checkout с Outbox/Inbox и частичным уникальным индексом VIN в PostgreSQL, Event Sourcing цен и устранение N+1 в MS SQL Server, сквозной стек Grafana (OpenTelemetry, Prometheus, Loki, Tempo) и интеграционные тесты на Testcontainers».</p>
+</div>
+
               <aside class="kb-related" aria-label="Связанные страницы справочника">
                 <span class="kb-related-label">См. также на сайте</span>
                 <a href="interview-leasing.html">Мой опыт и лизинговый кейс</a>
@@ -290,6 +315,8 @@
                 <li class="kb-toc-sub"><a href="#sec-16">3.13. Отказоустойчивость: Rate Limiter, Bu…</a></li>
                 <li class="kb-toc-sub"><a href="#sec-17">3.14. Стек Grafana: OpenTelemetry, Prometh…</a></li>
                 <li class="kb-toc-sub"><a href="#sec-18">3.15. Качество и поставка: xUnit, Testcont…</a></li>
+                <li><a href="#sec-19">4. Как это выглядит в БД (пример строк)</a></li>
+                <li><a href="#sec-20">Краткий пересказ-ответ для интервью</a></li>
               </ul>
             </div>
 

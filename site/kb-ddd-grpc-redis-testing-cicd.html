@@ -81,6 +81,8 @@
                   <li><a href="#sec-10">4. Качество и поставка: xUnit, Testcontain…</a></li>
                   <li class="kb-toc-sub"><a href="#sec-11">Тестирование</a></li>
                   <li class="kb-toc-sub"><a href="#sec-12">Kubernetes Probes, Graceful Shutdown и миг…</a></li>
+                  <li><a href="#sec-13">5. Как это выглядит в БД и кэше (пример ст…</a></li>
+                  <li><a href="#sec-14">Краткий пересказ-ответ для интервью</a></li>
                 </ul>
               </details>
 
@@ -175,6 +177,30 @@
   <li><strong>Миграции Expand &amp; Contract:</strong> БД не меняется ломающим скриптом при старте пода. Сначала <strong>Expand</strong> (добавляем nullable-колонку, пишем в обе), затем <strong>Transition</strong> (бэкфилл), и только в следующем релизе <strong>Contract</strong> (удаление старой). Выполняется отдельным <code>PreSync</code> Job в ArgoCD до обновления подов.</li>
 </ul>
 
+<h2 id="sec-13"><span>5. Как это выглядит в БД и кэше (пример строк)</span><a class="kb-anchor" href="#sec-13" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Разделённые агрегаты в PostgreSQL (<code>deals</code> + <code>asset_reservations</code>) и ключи в Redis:</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Хранилище / Сущность</th><th>Ключ / ID</th><th>Доменные поля</th><th>Технические поля</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>PG <code>deals</code></td><td><code>7c1a…01</code></td><td><code>LS-2026-0412</code> · 9 450 000 ₽ · <code>Annuity</code></td><td><code>status = &#x27;Confirmed&#x27;</code>, <code>version = 4</code></td></tr>
+      <tr><td>PG <code>asset_reservations</code></td><td><code>r-901</code></td><td><code>vin = &#x27;XWE12345678900412&#x27;</code> · КАМАЗ-54901</td><td><code>status = &#x27;Active&#x27;</code>, <code>expires_at = &#x27;+24h&#x27;</code></td></tr>
+      <tr><td>Redis (кэш каталога)</td><td><code>catalog:asset:XWE…412</code></td><td><code>{ model, price, specs }</code></td><td><code>TTL = 574s</code> (600s + jitter), <code>allkeys-lru</code></td></tr>
+      <tr><td>Redis (Web-сессия)</td><td><code>session:9f4b…c2</code></td><td><code>employee = &#x27;a.ivanov&#x27;</code>, <code>branch = &#x27;MSK-01&#x27;</code></td><td><code>AES-256-GCM</code> ciphertext, <code>noeviction</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-14"><span>Краткий пересказ-ответ для интервью</span><a class="kb-anchor" href="#sec-14" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="kb-summary-box">
+  <p>«В архитектуре мы опираемся на четыре правила: 1) в <strong>DDD</strong> один агрегат равен одной локальной ACID-транзакции (поэтому Сделка и Резерв VIN разделены), зависимости идут внутрь (<code>Clean Architecture</code>), DI проверяется через <code>ValidateOnBuild</code>, а штатные отказы возвращаются через <code>Result</code>; 2) <strong>gRPC поверх HTTP/2</strong> в Kubernetes залипает на одном Pod за L4 <code>ClusterIP</code>, поэтому балансируем его либо через L7 (Envoy), либо клиентским Round-Robin поверх Headless Service (<code>clusterIP: None</code>), а удалённые поля <code>.proto</code> помечаем <code>reserved</code>; 3) в <strong>Redis</strong> гасим Cache Stampede через Single-Flight с обязательным <code>.WaitAsync(callerCt)</code> и TTL Jitter, витрину держим в Fail-Open, а WebSocket поверх Pub/Sub страхуем добором по REST; 4) тестируем гонки и миграции на реальных <strong>Testcontainers</strong> (не EF InMemory) с <code>FakeTimeProvider</code>, в K8s не кладём БД в <code>livenessProbe</code>, делаем <code>preStop: sleep 5</code> и выкатываем схемы через <strong>Expand &amp; Contract</strong> в PreSync Job ArgoCD».</p>
+</div>
+
               <aside class="kb-related" aria-label="Связанные страницы справочника">
                 <span class="kb-related-label">См. также на сайте</span>
                 <a href="ddd-cqrs-es.html#ddd">DDD, CQRS без MediatR и Event Sourcing</a>
@@ -211,6 +237,8 @@
                 <li><a href="#sec-10">4. Качество и поставка: xUnit, Testcontain…</a></li>
                 <li class="kb-toc-sub"><a href="#sec-11">Тестирование</a></li>
                 <li class="kb-toc-sub"><a href="#sec-12">Kubernetes Probes, Graceful Shutdown и миг…</a></li>
+                <li><a href="#sec-13">5. Как это выглядит в БД и кэше (пример ст…</a></li>
+                <li><a href="#sec-14">Краткий пересказ-ответ для интервью</a></li>
               </ul>
             </div>
 

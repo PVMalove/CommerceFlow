@@ -80,6 +80,8 @@
                   <li class="kb-toc-sub"><a href="#sec-9">2.4. Практика и защита от StackOverflowExc…</a></li>
                   <li class="kb-toc-sub"><a href="#sec-10">Компромиссы ArrayPool&lt;T&gt; и stackalloc</a></li>
                   <li><a href="#sec-11">3. Блиц по фундаменту C# / .NET</a></li>
+                  <li><a href="#sec-12">4. Как это выглядит в БД (пример строк)</a></li>
+                  <li><a href="#sec-13">Краткий пересказ-ответ для интервью</a></li>
                 </ul>
               </details>
 
@@ -200,6 +202,29 @@ finally
   <li><strong><code>IHttpClientFactory</code> и пулы сокетов.</strong> <code>new HttpClient()</code> на запрос ведёт к Socket Exhaustion (<code>TIME_WAIT</code>), а вечный singleton <code>HttpClient</code> игнорирует изменения DNS. <code>IHttpClientFactory</code> управляет пулом <code>HttpMessageHandler</code> с ротацией (по умолчанию 2 минуты).</li>
 </ul>
 
+<h2 id="sec-12"><span>4. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-12" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Таблица <code>supplier_price_imports</code> (PostgreSQL — журнал импорта прайсов поставщиков до и после перевода парсера на <code>ReadOnlySpan&lt;char&gt;</code> и <code>ArrayPool&lt;byte&gt;</code>):</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>batch_id</th><th>supplier_name</th><th>file_size_kb</th><th>rows_parsed</th><th>duration_ms</th><th>gc_gen2_count</th><th>parser_mode</th><th>status</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>imp-301</code></td><td>ООО «КамАЗ-Дилер»</td><td><code>42 800</code></td><td><code>185 000</code></td><td><code>12 140</code></td><td><code>14</code></td><td><code>string.Split</code></td><td><code>Completed</code></td></tr>
+      <tr><td><code>imp-302</code></td><td>ООО «КамАЗ-Дилер»</td><td><code>43 100</code></td><td><code>186 200</code></td><td><code>1 820</code></td><td><code>0</code></td><td><code>ReadOnlySpan+Pool</code></td><td><code>Completed</code></td></tr>
+      <tr><td><code>imp-303</code></td><td>АО «СпецТехника»</td><td><code>18 450</code></td><td><code>74 500</code></td><td><code>640</code></td><td><code>0</code></td><td><code>ReadOnlySpan+Pool</code></td><td><code>Completed</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-13"><span>Краткий пересказ-ответ для интервью</span><a class="kb-anchor" href="#sec-13" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="kb-summary-box">
+  <p>«Классический <strong>Server GC</strong> создаёт кучу и поток GC на каждое логическое ядро — на многоядерных нодах Kubernetes с жёстким лимитом RAM это раздувало Working Set и приводило к <code>OOMKilled (Exit 137)</code>. В .NET 8–10 механизм <strong>DATAS</strong> динамически подстраивает число куч и размеры поколений под реальный объём живых данных, экономя 20–40% памяти ценой небольшого роста числа коротких сборок. Для снижения давления на GC важно помнить три зоны: <strong>LOH</strong> (объекты ≥ 85 КБ, собирается в Gen2 и не уплотняется по умолчанию → переиспользуем буферы через <code>ArrayPool&lt;T&gt;.Shared</code> с <code>Return</code> в <code>finally</code>), <strong>POH</strong> (отдельная куча для pinned-буферов сокетов/I/O) и <code>ref struct</code> <strong><code>Span&lt;T&gt;</code></strong> на стеке для парсинга без аллокаций (а через <code>await</code> передаём <strong><code>Memory&lt;T&gt;</code></strong>). На уровне C#/.NET фундамент дополняют <code>SafeHandle</code> вместо финализаторов, <code>Channel&lt;T&gt;</code> с backpressure и <code>IHttpClientFactory</code> против Socket Exhaustion».</p>
+</div>
+
               <aside class="kb-related" aria-label="Связанные страницы справочника">
                 <span class="kb-related-label">См. также на сайте</span>
                 <a href="dotnet-runtime-async.html#t3-5">CLR, Память, GC DATAS и 0x4B</a>
@@ -235,6 +260,8 @@ finally
                 <li class="kb-toc-sub"><a href="#sec-9">2.4. Практика и защита от StackOverflowExc…</a></li>
                 <li class="kb-toc-sub"><a href="#sec-10">Компромиссы ArrayPool&lt;T&gt; и stackalloc</a></li>
                 <li><a href="#sec-11">3. Блиц по фундаменту C# / .NET</a></li>
+                <li><a href="#sec-12">4. Как это выглядит в БД (пример строк)</a></li>
+                <li><a href="#sec-13">Краткий пересказ-ответ для интервью</a></li>
               </ul>
             </div>
 

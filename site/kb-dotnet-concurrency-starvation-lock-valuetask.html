@@ -83,6 +83,8 @@
                   <li class="kb-toc-sub"><a href="#sec-12">Частые ошибки в асинхронном коде</a></li>
                   <li><a href="#sec-13">4. Task&lt;T&gt; vs ValueTask&lt;T&gt;: когда оправдан…</a></li>
                   <li class="kb-toc-sub"><a href="#sec-14">Критические запреты для ValueTask&lt;T&gt;</a></li>
+                  <li><a href="#sec-15">5. Как это выглядит в БД (пример строк)</a></li>
+                  <li><a href="#sec-16">Краткий пересказ-ответ для интервью</a></li>
                 </ul>
               </details>
 
@@ -253,6 +255,29 @@ finally
   <li><strong>Нельзя сохранять в поле класса</strong> для параллельного ожидания несколькими потребителями.</li>
 </ol>
 
+<h2 id="sec-15"><span>5. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-15" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Таблица <code>deal_scoring_requests</code> (PostgreSQL — журнал внешних запросов скоринга, где устраняли <code>.Result</code> и оборачивали вызов в <code>SemaphoreSlim</code> / Single-Flight):</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>request_id</th><th>deal_no</th><th>counterparty_inn</th><th>score_value</th><th>status</th><th>latency_ms</th><th>created_at</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>sc-881</code></td><td>LS-2026-0412</td><td><code>7707083893</code></td><td><code>84</code></td><td><code>Completed</code></td><td><code>185</code></td><td><code>2026-12-02 09:10Z</code></td></tr>
+      <tr><td><code>sc-882</code></td><td>LS-2026-0413</td><td><code>7728168971</code></td><td><code>NULL</code></td><td><code>TimedOut</code></td><td><code>2 001</code></td><td><code>2026-12-02 09:11Z</code></td></tr>
+      <tr><td><code>sc-883</code></td><td>LS-2026-0414</td><td><code>7810241502</code></td><td><code>91</code></td><td><code>CachedHit</code></td><td><code>1</code></td><td><code>2026-12-02 09:12Z</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-16"><span>Краткий пересказ-ответ для интервью</span><a class="kb-anchor" href="#sec-16" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="kb-summary-box">
+  <p>«<strong>ThreadPool Starvation</strong> возникает из-за Sync-over-Async (<code>.Result</code> / <code>.Wait()</code>): рабочий поток пула засыпает на ожидании, I/O завершается в ядре ОС (IOCP/epoll), но продолжение задачи требует свободный поток из того же пула, а Hill Climbing добавляет лишь 1–2 потока в 500 мс — в итоге сервис встаёт при низком CPU и растущей <code>ThreadPool Queue Length</code>. Внутри <code>lock</code> компилятор запрещает <code>await</code> (<code>CS1996</code>), потому что <code>Monitor</code> привязан к конкретному потоку ОС (Thread Affinity), а продолжение после <code>await</code> часто идёт на другом потоке. Для асинхронной критической секции берём <strong><code>SemaphoreSlim(1, 1)</code></strong>, вызывая <code>await _sem.WaitAsync(ct)</code> строго <strong>до <code>try</code></strong>, чтобы отмена не вызвала лишний <code>Release()</code> (и помня, что семафор не реентерабелен). А <strong><code>ValueTask&lt;T&gt;</code></strong> оправдан на горячих путях с высокой долей синхронных попаданий (кэш/буферы), но его нельзя <code>await</code>-ить дважды и передавать напрямую в <code>Task.WhenAll</code> без <code>.AsTask()</code>».</p>
+</div>
+
               <aside class="kb-related" aria-label="Связанные страницы справочника">
                 <span class="kb-related-label">См. также на сайте</span>
                 <a href="kb-async-await-dotnet9.html">K2: Как работает async/await в .NET 9</a>
@@ -291,6 +316,8 @@ finally
                 <li class="kb-toc-sub"><a href="#sec-12">Частые ошибки в асинхронном коде</a></li>
                 <li><a href="#sec-13">4. Task&lt;T&gt; vs ValueTask&lt;T&gt;: когда оправдан…</a></li>
                 <li class="kb-toc-sub"><a href="#sec-14">Критические запреты для ValueTask&lt;T&gt;</a></li>
+                <li><a href="#sec-15">5. Как это выглядит в БД (пример строк)</a></li>
+                <li><a href="#sec-16">Краткий пересказ-ответ для интервью</a></li>
               </ul>
             </div>
 

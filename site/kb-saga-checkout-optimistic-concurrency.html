@@ -84,6 +84,8 @@
                   <li><a href="#sec-5">5. Отказ или таймаут при прохождении Pivot</a></li>
                   <li><a href="#sec-6">6. Как связаны версии, Outbox и повторная доставка</a></li>
                   <li><a href="#sec-7">7. Короткие ответы для собеседования</a></li>
+                  <li><a href="#sec-db-sample">Как это выглядит в БД (пример строк)</a></li>
+                  <li><a href="#sec-summary">Краткий пересказ-ответ для интервью</a></li>
                 </ul>
               </details>
 
@@ -938,6 +940,98 @@ During(ReservationRejected, Ignore(AssetReservationFailed));</code></pre>
                 <a href="interview-leasing.html">Мой опыт и лизинговый кейс</a>
                 <a href="kb-async-await-dotnet9.html">Следующий конспект: async/await в .NET 9 →</a>
               </aside>
+
+              <!-- ===== Дополнение к конспекту (исходный .md не изменён) ===== -->
+              <section class="kb-appendix" aria-label="Примеры таблиц БД и краткий пересказ">
+                <span class="kb-appendix-badge">Дополнение к странице · Исходный .md без изменений</span>
+
+                <h2 id="sec-db-sample"><span>Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-db-sample" aria-label="Ссылка на пример таблиц БД">#</a></h2>
+
+                <p>Таблица <code>deals</code> (PostgreSQL — оптимистическая версия <code>version</code> + системный <code>xmin</code> и доменные поля сделки):</p>
+                <div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>id</th>
+                        <th>deal_no</th>
+                        <th>lessee_name</th>
+                        <th>total_amount</th>
+                        <th>status</th>
+                        <th>version</th>
+                        <th>xmin</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td><code>7c1a…01</code></td>
+                        <td>LS-2026-0412</td>
+                        <td>ООО «ТрансЛогистик»</td>
+                        <td>9 450 000 ₽</td>
+                        <td><code>CheckoutInitiated</code></td>
+                        <td><code>4</code></td>
+                        <td><code>814209</code></td>
+                      </tr>
+                      <tr>
+                        <td><code>7c1a…02</code></td>
+                        <td>LS-2026-0413</td>
+                        <td>ООО «СтройПарк»</td>
+                        <td>6 200 000 ₽</td>
+                        <td><code>Draft</code></td>
+                        <td><code>1</code></td>
+                        <td><code>814215</code></td>
+                      </tr>
+                      <tr>
+                        <td><code>7c1a…03</code></td>
+                        <td>LS-2026-0409</td>
+                        <td>ИП Соколов А.В.</td>
+                        <td>4 800 000 ₽</td>
+                        <td><code>ReservationRejected</code></td>
+                        <td><code>5</code></td>
+                        <td><code>814190</code></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <p>Таблица <code>asset_reservations</code> (инвариант <code>UNIQUE (vin) WHERE status = 'Active'</code>):</p>
+                <div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>id</th>
+                        <th>vin</th>
+                        <th>asset_model</th>
+                        <th>deal_id</th>
+                        <th>status</th>
+                        <th>expires_at</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td><code>r-901</code></td>
+                        <td><code>XWE12345678900412</code></td>
+                        <td>КАМАЗ-54901 (6×4)</td>
+                        <td><code>7c1a…01</code></td>
+                        <td><code>Active</code></td>
+                        <td><code>2026-12-03 14:00Z</code></td>
+                      </tr>
+                      <tr>
+                        <td><code>r-884</code></td>
+                        <td><code>XWE12345678900412</code></td>
+                        <td>КАМАЗ-54901 (6×4)</td>
+                        <td><code>7c1a…03</code></td>
+                        <td><code>Released</code></td>
+                        <td><code>2026-12-01 18:30Z</code></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <h2 id="sec-summary"><span>Краткий пересказ-ответ для интервью</span><a class="kb-anchor" href="#sec-summary" aria-label="Ссылка на краткий пересказ">#</a></h2>
+                <div class="kb-summary-box">
+                  <p>«Чтобы подтверждение сделки не вешало пул БД и не плодило дубли, мы делим Checkout на три фазы: быстро читаем черновик и <code>expected_version</code>, ходим за котировками по gRPC <strong>вне транзакции БД</strong> (закон Литтла: аренда коннекта падает с ~125 мс до ~5 мс), и в короткой ACID-транзакции атомарно занимаем <code>Idempotency-Key</code> (с HMAC-отпечатком), делаем условный <code>UPDATE ... WHERE version = @expected_version</code> и пишем команду запуска саги в Outbox. Гонку за одну машину между разными сделками закрывает частичный уникальный индекс по VIN (<code>WHERE status = 'Active'</code>) в БД владельца актива, а различие PostgreSQL <code>xmin</code> / SQL Server <code>rowversion</code> vs RCSI в том, что RCSI отвечает за видимость чтений, а токен — за обнаружение конкурентной записи. Дальше MassTransit Saga ведёт шаги вокруг точки <strong>Pivot</strong> (регистрация договора в СЭД): до Pivot при подтверждённом отказе выполняем идемпотентные компенсации (отмена холда/возврат по стабильному <code>RefundRequestId</code> и освобождение конкретной брони), при таймауте на Pivot сначала сверяем исход по <code>OperationId</code>, а после Pivot — только forward-ретраи или ручная сверка».</p>
+                </div>
+              </section>
             </article>
 
             <div class="chapter-footer"></div>
@@ -967,6 +1061,8 @@ During(ReservationRejected, Ignore(AssetReservationFailed));</code></pre>
                 <li><a href="#sec-5">5. Таймаут при Pivot</a></li>
                 <li><a href="#sec-6">6. Версии, Outbox и Inbox</a></li>
                 <li><a href="#sec-7">7. Короткие ответы</a></li>
+                <li><a href="#sec-db-sample">Пример таблиц БД</a></li>
+                <li><a href="#sec-summary">Краткий пересказ-ответ</a></li>
               </ul>
             </div>
 

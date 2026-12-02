@@ -78,6 +78,8 @@
                   <li class="kb-toc-sub"><a href="#sec-7">Сравнение порядка в конвейере</a></li>
                   <li class="kb-toc-sub"><a href="#sec-8">Последствия неправильного порядка (Self-in…</a></li>
                   <li class="kb-toc-sub"><a href="#sec-9">Защита от IP-спуфинга (KnownNetworks и For…</a></li>
+                  <li><a href="#sec-10">3. Как это выглядит в БД (пример строк)</a></li>
+                  <li><a href="#sec-11">Краткий пересказ-ответ для интервью</a></li>
                 </ul>
               </details>
 
@@ -194,6 +196,29 @@ grant_type=urn:ietf:params:oauth:grant-type:token-exchange
 
 <p>Параметр <code>ForwardLimit</code> (по умолчанию <code>1</code>) ограничивает число хопов, учитываемых справа в цепочке <code>X-Forwarded-For: fake_client, real_client, proxy</code>, защищая от подмены IP в начале заголовка.</p>
 
+<h2 id="sec-10"><span>3. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-10" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Таблица <code>user_permissions</code> (PostgreSQL — источник RBAC и источник событий <code>LISTEN/NOTIFY</code> при отзыве прав сотрудника):</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>subject_id</th><th>employee_name</th><th>branch_id</th><th>role</th><th>is_active</th><th>permissions_version</th><th>revoked_at</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>sub-1042</code></td><td>Иванов Алексей</td><td><code>MSK-01</code></td><td><code>DealManager</code></td><td><code>true</code></td><td><code>3</code></td><td><code>NULL</code></td></tr>
+      <tr><td><code>sub-1087</code></td><td>Петрова Елена</td><td><code>SPB-02</code></td><td><code>RiskOfficer</code></td><td><code>true</code></td><td><code>7</code></td><td><code>NULL</code></td></tr>
+      <tr><td><code>sub-0914</code></td><td>Сидоров Дмитрий</td><td><code>KZN-01</code></td><td><code>DealManager</code></td><td><code>false</code></td><td><code>4</code></td><td><code>2026-12-01 16:45Z</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-11"><span>Краткий пересказ-ответ для интервью</span><a class="kb-anchor" href="#sec-11" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="kb-summary-box">
+  <p>«На внешнем периметре Web-клиент ходит через <strong>BFF</strong>: авторизация идёт по OIDC Authorization Code + PKCE, сессия шифруется <code>AES-256-GCM</code> в Redis, а браузер получает только <code>HttpOnly; Secure; SameSite=Lax</code> cookie — JWT вообще не попадает в JavaScript. Внутри кластера между сервисами работает <strong>Keycloak Token Exchange (RFC 8693)</strong>: на каждом хопе входящий токен обменивается на новый с узкой аудиторией (<code>aud = catalog-service</code>), что закрывает атаку Confused Deputy; чтобы не положить Keycloak, обмены кэшируются через Single-Flight по <code>SHA-256(token)+aud</code>, а при увольнении права сбрасываются через Redis + PostgreSQL <code>LISTEN/NOTIFY</code>. В конвейере ASP.NET Core <strong><code>UseForwardedHeaders()</code> обязан стоять строго до <code>UseRateLimiter()</code></strong>, иначе за Ingress все клиенты делят один IP прокси и один спамер вызовет <code>429</code> для всех; от IP-спуфинга защищают явно заданные <code>KnownNetworks</code> и <code>ForwardLimit = 1</code>».</p>
+</div>
+
               <aside class="kb-related" aria-label="Связанные страницы справочника">
                 <span class="kb-related-label">См. также на сайте</span>
                 <a href="storefront-auth.html#token-exchange">Storefront BFF, OIDC PKCE и Token Exchange</a>
@@ -227,6 +252,8 @@ grant_type=urn:ietf:params:oauth:grant-type:token-exchange
                 <li class="kb-toc-sub"><a href="#sec-7">Сравнение порядка в конвейере</a></li>
                 <li class="kb-toc-sub"><a href="#sec-8">Последствия неправильного порядка (Self-in…</a></li>
                 <li class="kb-toc-sub"><a href="#sec-9">Защита от IP-спуфинга (KnownNetworks и For…</a></li>
+                <li><a href="#sec-10">3. Как это выглядит в БД (пример строк)</a></li>
+                <li><a href="#sec-11">Краткий пересказ-ответ для интервью</a></li>
               </ul>
             </div>
 

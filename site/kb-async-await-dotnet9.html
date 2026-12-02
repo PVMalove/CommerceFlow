@@ -86,6 +86,8 @@
                   <li class="kb-toc-sub"><a href="#sec-6-savings">Где видна экономия</a></li>
                   <li><a href="#sec-7">7. Как ответить на собеседовании</a></li>
                   <li><a href="#sec-sources">Источники по реализации</a></li>
+                  <li><a href="#sec-db-sample">Как это выглядит в БД (пример строк)</a></li>
+                  <li><a href="#sec-summary">Краткий пересказ-ответ для интервью</a></li>
                 </ul>
               </details>
 
@@ -943,6 +945,86 @@ int second = await sharedRead;</code></pre>
                 <a href="kb-saga-checkout-optimistic-concurrency.html">← Предыдущий конспект: Saga, Checkout и OCC</a>
                 <a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html">Следующий конспект: Rate Limiter, Bulkhead, CB →</a>
               </aside>
+
+              <!-- ===== Дополнение к конспекту (исходный .md не изменён) ===== -->
+              <section class="kb-appendix" aria-label="Примеры данных и краткий пересказ">
+                <span class="kb-appendix-badge">Дополнение к странице · Исходный .md без изменений</span>
+
+                <h2 id="sec-db-sample"><span>Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-db-sample" aria-label="Ссылка на пример таблиц БД">#</a></h2>
+
+                <p>Таблица <code>users</code> (PostgreSQL — источник для примера <code>GetUserAsync(int id)</code> с кэшированием и <code>ValueTask&lt;User&gt;</code> из раздела 2.3):</p>
+                <div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>id</th>
+                        <th>email</th>
+                        <th>full_name</th>
+                        <th>role</th>
+                        <th>branch_code</th>
+                        <th>updated_at</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td><code>1042</code></td>
+                        <td>a.ivanov@lease.ru</td>
+                        <td>Иванов Алексей</td>
+                        <td><code>DealManager</code></td>
+                        <td>MSK-01</td>
+                        <td><code>2026-12-01 09:15Z</code></td>
+                      </tr>
+                      <tr>
+                        <td><code>1087</code></td>
+                        <td>e.petrova@lease.ru</td>
+                        <td>Петрова Елена</td>
+                        <td><code>RiskOfficer</code></td>
+                        <td>SPB-02</td>
+                        <td><code>2026-12-02 07:40Z</code></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <p>Таблица <code>orders</code> (к примеру <code>ProcessOrderAsync(Guid orderId)</code> с двумя <code>await</code> из раздела 2):</p>
+                <div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>id</th>
+                        <th>order_no</th>
+                        <th>customer_name</th>
+                        <th>amount</th>
+                        <th>payment_status</th>
+                        <th>updated_at</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td><code>5f8c…11</code></td>
+                        <td>ORD-2026-8841</td>
+                        <td>ООО «ТрансЛогистик»</td>
+                        <td>125 000 ₽</td>
+                        <td><code>Paid</code></td>
+                        <td><code>2026-12-02 11:02Z</code></td>
+                      </tr>
+                      <tr>
+                        <td><code>5f8c…12</code></td>
+                        <td>ORD-2026-8842</td>
+                        <td>ООО «Вектор»</td>
+                        <td>84 500 ₽</td>
+                        <td><code>PendingPayment</code></td>
+                        <td><code>2026-12-02 11:04Z</code></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <h2 id="sec-summary"><span>Краткий пересказ-ответ для интервью</span><a class="kb-anchor" href="#sec-summary" aria-label="Ссылка на краткий пересказ">#</a></h2>
+                <div class="kb-summary-box">
+                  <p>«В Release компилятор превращает <code>async</code>-метод в <code>struct</code>-машину состояний (<code>IAsyncStateMachine</code>), а первый <code>MoveNext()</code> запускается синхронно. На каждом <code>await</code> путь решает <code>awaiter.IsCompleted</code>: если <code>true</code> (Fast-Path) — сразу вызываем <code>GetResult()</code> без аллокаций и переключений; если <code>false</code> (Slow-Path) — билдер выделяет один <code>AsyncStateMachineBox&lt;T&gt;</code> (он же возвращаемый <code>Task</code>), <strong>до копирования</strong> записывает ссылку на него в <code>m_task</code>, копирует структуру в поле <code>box.StateMachine</code> и регистрирует продолжение через <code>AwaitUnsafeOnCompleted</code>. Поэтому даже 10 приостановок в одном вызове создают один box этой машины. Суффикс <code>Unsafe</code> означает лишь то, что <code>ExecutionContext</code> (включая <code>AsyncLocal&lt;T&gt;</code>) переносит сам билдер, а не awaiter — при <code>ConfigureAwait(false)</code> <code>AsyncLocal</code> не теряется. Чтобы убрать аллокацию задачи на горячих синхронных путях или I/O, используют <code>ValueTask&lt;T&gt;</code> с переиспользуемым <code>IValueTaskSource&lt;T&gt;</code> и версией <code>short token</code>, соблюдая контракт однократного потребления».</p>
+                </div>
+              </section>
             </article>
 
             <div class="chapter-footer"></div>
@@ -974,6 +1056,8 @@ int second = await sharedRead;</code></pre>
                 <li class="kb-toc-sub"><a href="#sec-6-savings">Где видна экономия</a></li>
                 <li><a href="#sec-7">7. Как ответить</a></li>
                 <li><a href="#sec-sources">Источники по реализации</a></li>
+                <li><a href="#sec-db-sample">Пример таблиц БД</a></li>
+                <li><a href="#sec-summary">Краткий пересказ-ответ</a></li>
               </ul>
             </div>
 

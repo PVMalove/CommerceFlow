@@ -85,6 +85,8 @@
                   <li class="kb-toc-sub"><a href="#sec-5-node">Что происходит при падении узла</a></li>
                   <li><a href="#sec-6">6. Как проверить реализацию</a></li>
                   <li><a href="#sec-7">7. Короткие ответы на собеседовании</a></li>
+                  <li><a href="#sec-db-sample">Как это выглядит в БД (пример строк)</a></li>
+                  <li><a href="#sec-summary">Краткий пересказ-ответ для интервью</a></li>
                 </ul>
               </details>
 
@@ -673,6 +675,64 @@ public static class CatalogResilience
                 <a href="kb-saga-checkout-optimistic-concurrency.html">← K1: Saga, Checkout и OCC</a>
                 <a href="kb-async-await-dotnet9.html">← K2: async/await в .NET 9</a>
               </aside>
+
+              <!-- ===== Дополнение к конспекту (исходный .md не изменён) ===== -->
+              <section class="kb-appendix" aria-label="Примеры таблиц БД и краткий пересказ">
+                <span class="kb-appendix-badge">Дополнение к странице · Исходный .md без изменений</span>
+
+                <h2 id="sec-db-sample"><span>Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-db-sample" aria-label="Ссылка на пример таблиц БД">#</a></h2>
+
+                <p>Таблица <code>reservation_verifications</code> (PostgreSQL — журнал сверки мутации после таймаута провайдера, раздел 5):</p>
+                <div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>operation_id</th>
+                        <th>deal_no</th>
+                        <th>vin</th>
+                        <th>provider_reservation_id</th>
+                        <th>status</th>
+                        <th>attempt_count</th>
+                        <th>next_check_at</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td><code>op-7741a</code></td>
+                        <td>LS-2026-0412</td>
+                        <td><code>XWE12345678900412</code></td>
+                        <td><code>NULL</code></td>
+                        <td><code>AwaitingVerification</code></td>
+                        <td><code>2</code></td>
+                        <td><code>2026-12-02 12:05Z</code></td>
+                      </tr>
+                      <tr>
+                        <td><code>op-7738c</code></td>
+                        <td>LS-2026-0410</td>
+                        <td><code>Z94CB41BBNR018291</code></td>
+                        <td><code>PRV-992104</code></td>
+                        <td><code>Confirmed</code></td>
+                        <td><code>1</code></td>
+                        <td><code>NULL</code></td>
+                      </tr>
+                      <tr>
+                        <td><code>op-7719f</code></td>
+                        <td>LS-2026-0404</td>
+                        <td><code>XW8ZZZ5NZMG004512</code></td>
+                        <td><code>NULL</code></td>
+                        <td><code>ManualReview</code></td>
+                        <td><code>5</code></td>
+                        <td><code>NULL</code></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <h2 id="sec-summary"><span>Краткий пересказ-ответ для интервью</span><a class="kb-anchor" href="#sec-summary" aria-label="Ссылка на краткий пересказ">#</a></h2>
+                <div class="kb-summary-box">
+                  <p>«Эшелонированная защита разделяет три разные задачи: <strong>Rate Limiter</strong> режет входящий поток по квоте (<code>429</code>), <strong>Bulkhead</strong> ограничивает число одновременных операций к зависимости (защищает сокеты, память и очереди), а <strong>Circuit Breaker</strong> по статистике сбоев переходит в <code>Open</code> и даёт fail-fast (<code>503</code> / <code>Unavailable</code>) без сетевого вызова. В Polly v8 типичный порядок — <code>Retry → Bulkhead → Circuit Breaker → Timeout</code>: таймаут попытки стоит внутри breaker, чтобы выключатель видел <code>TimeoutRejectedException</code>, а Bulkhead снаружи не даёт локальному отказу вмешиваться в пробу Half-Open. В Polly 8.6.3 важно помнить про <code>OperationCanceledException</code>: при <code>ShouldHandle == false</code> ветка <code>OnUnhandledOutcomeAsync</code> в Half-Open может ошибочно закрыть контур, а блокирующий вызов — подвесить пробу. Повторы ограничиваем <strong>Retry Budget (например, 5%)</strong> и <strong>Full Jitter</strong> на одном уровне, не повторяем <code>BrokenCircuitException</code>, а при таймауте мутации (резерва) сначала сверяем статус по стабильному <code>OperationId</code> (<code>AwaitingVerification</code>), а не шлём новую команду с новым ключом».</p>
+                </div>
+              </section>
             </article>
 
             <div class="chapter-footer"></div>
@@ -703,6 +763,8 @@ public static class CatalogResilience
                 <li class="kb-toc-sub"><a href="#sec-5-node">Падение узла</a></li>
                 <li><a href="#sec-6">6. Как проверить реализацию</a></li>
                 <li><a href="#sec-7">7. Короткие ответы</a></li>
+                <li><a href="#sec-db-sample">Пример таблиц БД</a></li>
+                <li><a href="#sec-summary">Краткий пересказ-ответ</a></li>
               </ul>
             </div>
 

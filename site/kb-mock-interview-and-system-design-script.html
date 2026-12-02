@@ -83,6 +83,8 @@
                   <li class="kb-toc-sub"><a href="#sec-26">Этап 4. Проверка на прочность: 3 аварийных…</a></li>
                   <li class="kb-toc-sub"><a href="#sec-27">Этап 5. Сквозная наблюдаемость (42–48 мин)</a></li>
                   <li class="kb-toc-sub"><a href="#sec-28">Этап 6. Архитектурные компромиссы (48–50 м…</a></li>
+                  <li><a href="#sec-29">Как это выглядит в БД в момент Checkout (п…</a></li>
+                  <li><a href="#sec-30">Краткий пересказ-ответ для интервью</a></li>
                 </ul>
               </details>
 
@@ -344,6 +346,31 @@ WHERE status = &#x27;Active&#x27;;</code></pre>
   <li><strong>Два брокера (RabbitMQ + Kafka):</strong> выше стоимость эксплуатации, зато каждый брокер решает свою задачу (точечные команды саги vs масштабируемый replay-лог событий).</li>
 </ul>
 
+<hr />
+
+<h2 id="sec-29"><span>Как это выглядит в БД в момент Checkout (пример строк)</span><a class="kb-anchor" href="#sec-29" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Связанное состояние трёх таблиц PostgreSQL для сделки <code>LS-2026-0412</code> (Этапы 2–3 System Design):</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Таблица</th><th>Ключ</th><th>Доменные поля</th><th>Технические поля</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>deals</code></td><td><code>7c1a…01</code></td><td><code>LS-2026-0412</code> · ООО «ТрансЛогистик» · 9 450 000 ₽</td><td><code>status = &#x27;CheckoutInitiated&#x27;</code>, <code>version = 4</code></td></tr>
+      <tr><td><code>asset_reservations</code></td><td><code>r-901</code></td><td><code>vin = &#x27;XWE12345678900412&#x27;</code> · <code>deal_id = 7c1a…01</code></td><td><code>status = &#x27;Active&#x27;</code>, <code>expires_at = &#x27;+24h&#x27;</code></td></tr>
+      <tr><td><code>outbox_messages</code></td><td><code>ob-901</code></td><td><code>ReserveAssetCommand</code> · <code>LS-2026-0412</code></td><td><code>status = &#x27;Processing&#x27;</code>, <code>lease_until = &#x27;+30s&#x27;</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-30"><span>Краткий пересказ-ответ для интервью</span><a class="kb-anchor" href="#sec-30" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="kb-summary-box">
+  <p>«На технической и System Design секциях мы держим единую инженерную линию — <strong>Суть → Механика → Кейс → Компромисс и отказ узла</strong>: на уровне .NET экономим память и потоки (Server GC + DATAS, <code>Span&lt;T&gt;</code>/<code>ArrayPool</code>, сквозной <code>async/await</code> без <code>.Result</code>, <code>SemaphoreSlim</code> для async-секций, <code>ValueTask</code> только там, где есть высокий Fast-Path); на уровне данных применяем Polyglot Persistence (MongoDB для полиморфного каталога, PostgreSQL с частичным уникальным индексом <code>WHERE status = &#x27;Active&#x27;</code> для эксклюзивной брони VIN, партиционированный Outbox с <code>FOR UPDATE SKIP LOCKED</code> против bloat); на уровне распределённого флоу разделяем RabbitMQ (команды MassTransit Saga с компенсациями до Pivot и 24h-таймером) и Kafka (публичный replay-лог для витрин и DWH); а периметр и прод защищаем связкой <code>ForwardedHeaders → RateLimiter</code>, Bulkhead + Circuit Breaker, корректными <code>readinessProbe</code> (без БД в <code>livenessProbe</code>) и сквозной трассировкой W3C <code>traceparent</code> в стеке Grafana».</p>
+</div>
+
               <aside class="kb-related" aria-label="Связанные страницы справочника">
                 <span class="kb-related-label">См. также на сайте</span>
                 <a href="interview-simulator.html">Симулятор 45-мин собеседования</a>
@@ -382,6 +409,8 @@ WHERE status = &#x27;Active&#x27;;</code></pre>
                 <li class="kb-toc-sub"><a href="#sec-26">Этап 4. Проверка на прочность: 3 аварийных…</a></li>
                 <li class="kb-toc-sub"><a href="#sec-27">Этап 5. Сквозная наблюдаемость (42–48 мин)</a></li>
                 <li class="kb-toc-sub"><a href="#sec-28">Этап 6. Архитектурные компромиссы (48–50 м…</a></li>
+                <li><a href="#sec-29">Как это выглядит в БД в момент Checkout (п…</a></li>
+                <li><a href="#sec-30">Краткий пересказ-ответ для интервью</a></li>
               </ul>
             </div>
 

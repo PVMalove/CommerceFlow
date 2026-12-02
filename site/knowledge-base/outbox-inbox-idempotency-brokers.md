@@ -201,3 +201,24 @@ await consumerContext.Ack(); // ACK строго ПОСЛЕ коммита БД
 | Реакция на дубль | Возврат сохранённого HTTP-ответа (`200`/`202`), `409` если `Processing`, `422` если изменилось тело. | Подавление бизнес-логики, откат транзакции и отправка `ACK` в брокер. |
 | Проверка подмены payload | Обязательна сверка HMAC/SHA-256 тела запроса. | Не требуется: у сообщения в брокере неизменяемый `message_id` и payload. |
 | Окно хранения (TTL) | Короткое (обычно 24–48 ч или по окну клиентских повторов). | Длиннее (7–14 дней, с учётом retry и восстановления DLQ). |
+
+## 5. Как это выглядит в БД (пример строк)
+
+Таблица `outbox_messages` (PostgreSQL — Leased Outbox с арендой воркера):
+
+| id | event_type | deal_no | status | lease_id | lease_expires_at | retry_count |
+| --- | --- | --- | --- | --- | --- | --- |
+| `ob-901` | `ReserveAssetCommand` | LS-2026-0412 | `Processing` | `wrk-a17c` | `2026-12-02 10:15:15Z` | `1` |
+| `ob-902` | `DealConfirmedEvent` | LS-2026-0410 | `Sent` | `NULL` | `NULL` | `1` |
+| `ob-903` | `ReserveAssetCommand` | LS-2026-0413 | `Pending` | `NULL` | `NULL` | `0` |
+
+Таблица `inbox_messages` (дедупликация на стороне потребителя) и `idempotency_keys` (HTTP REST периметр):
+
+| Таблица | Ключ | Контекст / домен | Технический статус / отпечаток | processed_at |
+| --- | --- | --- | --- | --- |
+| `inbox_messages` | `msg-4410` + `asset-reserver` | LS-2026-0412 · `XWE…412` | Вставлено (`ON CONFLICT DO NOTHING`) | `2026-12-02 10:15:02Z` |
+| `idempotency_keys` | `idem-8f31…9a` | LS-2026-0412 · 9 450 000 ₽ | `Completed` · `HTTP 202` · `hmac: 9a4f…` | `2026-12-02 10:15:01Z` |
+
+## Краткий пересказ-ответ для интервью
+
+> «**RabbitMQ** и **Kafka** решают разные задачи: RabbitMQ нужен для приватных команд саги с точечным retry и DLQ (удаляет сообщение после `ACK`), а Kafka — для публичного потока событий с хранением и `replay` для независимых Consumer Groups (доска, поиск, аналитика); в Kafka мы выключаем `EnableAutoCommit`, коммитим offset вручную строго после записи проекции и защищаемся от дублей версией события, а poison pills уводим в DLT. Проблему Dual-Write закрывает **Leased Outbox**: пишем сделку и событие в одной транзакции, воркеры берут пачки через `FOR UPDATE SKIP LOCKED` с `lease_id`, публикуют вне транзакции БД и закрывают строки с fencing-проверкой `lease_id`. Поскольку доставка `at-least-once`, на стороне консьюмера стоит **Transactional Inbox** (`ON CONFLICT DO NOTHING` в одной транзакции с эффектом), а на внешнем REST API — **`Idempotency-Key`** с HMAC-отпечатком тела и возвратом сохранённого HTTP-ответа».

@@ -76,6 +76,8 @@
                   <li><a href="#sec-5">4. Защита Prometheus от Cardinality Explos…</a></li>
                   <li><a href="#sec-6">5. Кейс расследования инцидента в лизингов…</a></li>
                   <li><a href="#sec-7">6. Компромиссы и отказ узла</a></li>
+                  <li><a href="#sec-8">7. Как это выглядит в данных мониторинга (…</a></li>
+                  <li><a href="#sec-9">Краткий пересказ-ответ для интервью</a></li>
                 </ul>
               </details>
 
@@ -199,6 +201,29 @@ resilience_circuit_breaker_events_total{target_service=&quot;CatalogPricingServi
   <li><strong>Микроаллокации контекста:</strong> используйте переиспользуемый <code>ActivitySource</code> и избегайте тяжёлых вычислений в тегах, если <code>!activity.IsAllDataRequested</code>.</li>
 </ul>
 
+<h2 id="sec-8"><span>7. Как это выглядит в данных мониторинга (пример корреляции одного инцидента)</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Связка трёх сигналов по одному сбою <code>SupplierApi</code> для сделки <code>LS-2026-0412</code>:</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Столп / Хранилище</th><th>Запись / Метрика</th><th>Низкая vs высокая кардинальность</th><th>Ключевые поля</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>Prometheus</strong> (TSDB)</td><td><code>resilience_circuit_breaker_state</code></td><td>Низкая (только сервис и статус)</td><td><code>target_service=&quot;SupplierApi&quot;</code>, <code>state=&quot;open&quot;</code> → <code>1</code></td></tr>
+      <tr><td><strong>Loki</strong> (JSON-лог)</td><td><code>Circuit breaker открылся</code></td><td>Высокая (индексируется только <code>app/env</code>)</td><td><code>trace_id=&quot;4bf92f…&quot;</code>, <code>deal_no=&quot;LS-2026-0412&quot;</code>, <code>reason=&quot;504&quot;</code></td></tr>
+      <tr><td><strong>Tempo</strong> (Span)</td><td><code>SupplierApi.GetQuoteAsync</code></td><td>Высокая (дерево вызовов по <code>traceparent</code>)</td><td><code>trace_id=&quot;4bf92f…&quot;</code>, <code>duration_ms=2001</code>, <code>status=&quot;Error&quot;</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-9"><span>Краткий пересказ-ответ для интервью</span><a class="kb-anchor" href="#sec-9" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="kb-summary-box">
+  <p>«Чтобы находить причину деградации за минуты, мы связываем три столпа стека <strong>Grafana</strong>: <strong>Prometheus</strong> сигналит об аномалии по агрегированным RED/USE-метрикам и состоянию Circuit Breaker строго на <strong>низкокардинальных лейблах</strong> (<code>target_service</code>, <code>state</code>, <code>reason</code> — никаких <code>deal_id</code>, <code>user_id</code> или <code>trace_id</code>, иначе TSDB упадёт по OOM от Cardinality Explosion). При переходе выключателя в <code>Open</code> мы фиксируем событие в текущем <code>Activity</code> (OpenTelemetry) и пишем структурированный JSON-лог в <strong>Loki</strong>, обогащённый <code>trace_id</code> из сквозного заголовка <strong>W3C <code>traceparent</code></strong> (который летит через HTTP, gRPC, RabbitMQ и Kafka). Через правило <strong>Derived Fields</strong> дежурный в один клик переходит из ошибки в Loki в граф спанов <strong>Tempo</strong>, а стоимость хранения на высоком RPS держим под контролем через <strong>Tail-based Sampling</strong> (1% быстрых успешных, 100% ошибок и срабатываний Circuit Breaker)».</p>
+</div>
+
               <aside class="kb-related" aria-label="Связанные страницы справочника">
                 <span class="kb-related-label">См. также на сайте</span>
                 <a href="observability-devops.html#otel">Observability: OTel, RED/USE, High Cardinality, SLO</a>
@@ -229,6 +254,8 @@ resilience_circuit_breaker_events_total{target_service=&quot;CatalogPricingServi
                 <li><a href="#sec-5">4. Защита Prometheus от Cardinality Explos…</a></li>
                 <li><a href="#sec-6">5. Кейс расследования инцидента в лизингов…</a></li>
                 <li><a href="#sec-7">6. Компромиссы и отказ узла</a></li>
+                <li><a href="#sec-8">7. Как это выглядит в данных мониторинга (…</a></li>
+                <li><a href="#sec-9">Краткий пересказ-ответ для интервью</a></li>
               </ul>
             </div>
 

@@ -133,3 +133,17 @@
 - **Механика под капотом.** Юнит-тесты на xUnit + `TimeProvider`/`FakeTimeProvider`. Интеграционные тесты на **Testcontainers** (реальные PostgreSQL, MS SQL, RabbitMQ, Redis в Docker вместо EF InMemory). Нагрузочные тесты на **k6**. Деплой через GitOps (ArgoCD), миграции **Expand & Contract** в PreSync-джобе, отсутствие проверки БД в `livenessProbe`.
 - **Как применялось в лизинге.** Автотесты конкурентного резерва (`1 машина = 1 активный резерв`), k6-профили для checkout и zero-downtime релизы.
 - **Компромисс / отказ.** Testcontainers требуют Docker на CI и идут дольше юнит-тестов, но защищают от реальных багов блокировок, индексов и миграций.
+
+## 4. Как это выглядит в БД (пример строк)
+
+Таблица `deals` (PostgreSQL — ключевые технические и доменные поля лизинговой сделки):
+
+| id | deal_no | lessee_name | vin | total_amount | status | version | updated_at |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `7c1a…01` | LS-2026-0412 | ООО «ТрансЛогистик» | `XWE12345678900412` | 9 450 000 ₽ | `Confirmed` | `5` | `2026-12-02 10:15Z` |
+| `7c1a…02` | LS-2026-0413 | ООО «СтройПарк» | `Z94CB41BBNR018291` | 6 200 000 ₽ | `AwaitingAdvance` | `3` | `2026-12-02 10:22Z` |
+| `7c1a…03` | LS-2026-0414 | ИП Соколов А.В. | `XW8ZZZ5NZMG004512` | 4 800 000 ₽ | `Draft` | `1` | `2026-12-02 10:30Z` |
+
+## Краткий пересказ-ответ для интервью
+
+> «В лизинговой ERP я развивал бэкенд договоров и проверок контрагентов и поэтапно переносил расчёты из legacy VB6 в ASP.NET Core (DDD, Clean Architecture, CQRS) через Strangler Fig и shadow-сверку до копейки. Внешний кабинет менеджера работал через BFF, REST и Redis (сессии + кэш + Pub/Sub для доски), внутренние сервисы общались по gRPC с Keycloak Token Exchange и барьерами устойчивости (Rate Limiting, Bulkhead, Circuit Breaker). Команды саги оформления шли через RabbitMQ + MassTransit, публичные события для витрин и аналитики — через Kafka. Главные инженерные опоры — 3-фазный Checkout с Outbox/Inbox и частичным уникальным индексом VIN в PostgreSQL, Event Sourcing цен и устранение N+1 в MS SQL Server, сквозной стек Grafana (OpenTelemetry, Prometheus, Loki, Tempo) и интеграционные тесты на Testcontainers».

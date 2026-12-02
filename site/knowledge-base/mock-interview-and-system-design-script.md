@@ -221,3 +221,19 @@ WHERE status = 'Active';
 - **Сложность кода vs надёжность:** Outbox и сага сложнее монолитного вызова, но исключают потерю событий и овербукинг.
 - **Eventual consistency витрин:** задержка обновления дашборда 100–300 мс ради изоляции транзакционной БД от чтений.
 - **Два брокера (RabbitMQ + Kafka):** выше стоимость эксплуатации, зато каждый брокер решает свою задачу (точечные команды саги vs масштабируемый replay-лог событий).
+
+---
+
+## Как это выглядит в БД в момент Checkout (пример строк)
+
+Связанное состояние трёх таблиц PostgreSQL для сделки `LS-2026-0412` (Этапы 2–3 System Design):
+
+| Таблица | Ключ | Доменные поля | Технические поля |
+| --- | --- | --- | --- |
+| `deals` | `7c1a…01` | `LS-2026-0412` · ООО «ТрансЛогистик» · 9 450 000 ₽ | `status = 'CheckoutInitiated'`, `version = 4` |
+| `asset_reservations` | `r-901` | `vin = 'XWE12345678900412'` · `deal_id = 7c1a…01` | `status = 'Active'`, `expires_at = '+24h'` |
+| `outbox_messages` | `ob-901` | `ReserveAssetCommand` · `LS-2026-0412` | `status = 'Processing'`, `lease_until = '+30s'` |
+
+## Краткий пересказ-ответ для интервью
+
+> «На технической и System Design секциях мы держим единую инженерную линию — **Суть → Механика → Кейс → Компромисс и отказ узла**: на уровне .NET экономим память и потоки (Server GC + DATAS, `Span<T>`/`ArrayPool`, сквозной `async/await` без `.Result`, `SemaphoreSlim` для async-секций, `ValueTask` только там, где есть высокий Fast-Path); на уровне данных применяем Polyglot Persistence (MongoDB для полиморфного каталога, PostgreSQL с частичным уникальным индексом `WHERE status = 'Active'` для эксклюзивной брони VIN, партиционированный Outbox с `FOR UPDATE SKIP LOCKED` против bloat); на уровне распределённого флоу разделяем RabbitMQ (команды MassTransit Saga с компенсациями до Pivot и 24h-таймером) и Kafka (публичный replay-лог для витрин и DWH); а периметр и прод защищаем связкой `ForwardedHeaders → RateLimiter`, Bulkhead + Circuit Breaker, корректными `readinessProbe` (без БД в `livenessProbe`) и сквозной трассировкой W3C `traceparent` в стеке Grafana».

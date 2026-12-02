@@ -167,3 +167,24 @@ VALUES (@streamId, @expectedVersion + 1, @eventType, @payloadJson);
 - **Snapshots:** каждые 50–100 событий сохраняется снимок; при гидратации загружается снимок и дочитываются только события с `version > snapshot.version`.
 - **CQRS Read Models:** из Event Store события асинхронно уходят в проекции PostgreSQL (доска/каталог) и OpenSearch (поиск), а при подтверждении сделки актуальная цена перепроверяется у владельца каталога.
 - **Компромиссы:** eventual consistency витрин, необходимость **Upcasting** (преобразования старых версий JSON-событий v1 → v2 при чтении) и включение RCSI для неблокирующего фонового чтения проекций.
+
+## 6. Как это выглядит в БД (пример строк)
+
+Таблица `dbo.vehicle_prices` (MS SQL Server — покрывающий индекс `INCLUDE (price, vat, effective_date)` против `Key Lookup`):
+
+| vehicle_id | asset_model | status | price | vat | effective_date |
+| --- | --- | --- | --- | --- | --- |
+| `veh-101` | КАМАЗ-54901 (6×4) | `Active` | `9 450 000.00` | `20%` | `2026-11-15` |
+| `veh-102` | SHACMAN X3000 | `Active` | `7 820 000.00` | `20%` | `2026-11-20` |
+| `veh-101` | КАМАЗ-54901 (6×4) | `Archived` | `9 100 000.00` | `20%` | `2026-09-01` |
+
+Таблица `dbo.catalog_events` (MS SQL Server Event Store — составной `PRIMARY KEY CLUSTERED (stream_id, version)`):
+
+| stream_id | version | event_type | payload (сокращённо) | created_at |
+| --- | --- | --- | --- | --- |
+| `veh-101` | `1` | `VehicleRegistered` | `{"model":"КАМАЗ-54901","vin":"XWE…412"}` | `2026-09-01 08:00Z` |
+| `veh-101` | `2` | `PriceChanged` | `{"old":9100000,"new":9450000,"currency":"RUB"}` | `2026-11-15 10:30Z` |
+
+## Краткий пересказ-ответ для интервью
+
+> «В реляционных БД главные точки деградации — удержание SQL-транзакций на сетевом I/O (по закону Литтла при 200 RPS переход с 3 мс до 150 мс забивает пул в 50 раз быстрее → выносим I/O наружу и используем Outbox) и раздувание таблиц в PostgreSQL из-за MVCC. Обычный **`VACUUM`** освобождает место внутри страниц (FSM), обновляет Visibility Map для `Index-Only Scan` и защищает от **XID Wraparound**, а **`VACUUM FULL`** запрещён под нагрузкой из-за `AccessExclusiveLock` (для горячего Outbox лучше дневное партиционирование `RANGE` и мгновенный `DROP TABLE`, а для горизонтального масштабирования — Citus). В **MS SQL Server** проблему N+1 на парке из 30–40 машин мы убрали пакетным `WHERE id IN (...)` и покрывающим индексом с `INCLUDE` (устраняет `Key Lookup`), включив RCSI для неблокирующих чтений, а историю цен и комплектаций хранили в **Event Store** с `PK (stream_id, version)`, снимками (Snapshots) и Upcasting».

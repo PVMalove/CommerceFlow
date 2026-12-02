@@ -92,3 +92,17 @@ finally
 - **`System.Threading.Channels` (`Channel<T>`).** Потокобезопасная асинхронная очередь Producer-Consumer с поддержкой backpressure: в `BoundedChannel` метод `WriteAsync` асинхронно приостанавливает продюсера без блокировки потока ThreadPool.
 - **Примитивы синхронизации.** `Interlocked.Increment` / `CompareExchange` — lock-free CPU CAS без блокировки потока; `System.Threading.Lock` (C# 13 / .NET 9) — специализированная лёгкая блокировка вместо `Monitor` на `object`; `AsyncLocal<T>` — перенос логического контекста (`TraceId`, метаданные) через границы `await`.
 - **`IHttpClientFactory` и пулы сокетов.** `new HttpClient()` на запрос ведёт к Socket Exhaustion (`TIME_WAIT`), а вечный singleton `HttpClient` игнорирует изменения DNS. `IHttpClientFactory` управляет пулом `HttpMessageHandler` с ротацией (по умолчанию 2 минуты).
+
+## 4. Как это выглядит в БД (пример строк)
+
+Таблица `supplier_price_imports` (PostgreSQL — журнал импорта прайсов поставщиков до и после перевода парсера на `ReadOnlySpan<char>` и `ArrayPool<byte>`):
+
+| batch_id | supplier_name | file_size_kb | rows_parsed | duration_ms | gc_gen2_count | parser_mode | status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `imp-301` | ООО «КамАЗ-Дилер» | `42 800` | `185 000` | `12 140` | `14` | `string.Split` | `Completed` |
+| `imp-302` | ООО «КамАЗ-Дилер» | `43 100` | `186 200` | `1 820` | `0` | `ReadOnlySpan+Pool` | `Completed` |
+| `imp-303` | АО «СпецТехника» | `18 450` | `74 500` | `640` | `0` | `ReadOnlySpan+Pool` | `Completed` |
+
+## Краткий пересказ-ответ для интервью
+
+> «Классический **Server GC** создаёт кучу и поток GC на каждое логическое ядро — на многоядерных нодах Kubernetes с жёстким лимитом RAM это раздувало Working Set и приводило к `OOMKilled (Exit 137)`. В .NET 8–10 механизм **DATAS** динамически подстраивает число куч и размеры поколений под реальный объём живых данных, экономя 20–40% памяти ценой небольшого роста числа коротких сборок. Для снижения давления на GC важно помнить три зоны: **LOH** (объекты ≥ 85 КБ, собирается в Gen2 и не уплотняется по умолчанию → переиспользуем буферы через `ArrayPool<T>.Shared` с `Return` в `finally`), **POH** (отдельная куча для pinned-буферов сокетов/I/O) и `ref struct` **`Span<T>`** на стеке для парсинга без аллокаций (а через `await` передаём **`Memory<T>`**). На уровне C#/.NET фундамент дополняют `SafeHandle` вместо финализаторов, `Channel<T>` с backpressure и `IHttpClientFactory` против Socket Exhaustion».

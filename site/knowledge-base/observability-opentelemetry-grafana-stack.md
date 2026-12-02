@@ -94,3 +94,17 @@ resilience_circuit_breaker_events_total{target_service="CatalogPricingService", 
 - **Сэмплирование трейсов (Tail-based Sampling):** на 10 000+ RPS сохранять 100% трейсов слишком дорого. Быстрые успешные запросы сохраняют с вероятностью 1%, а все запросы с `ActivityStatusCode.Error`, высоким p99 или срабатыванием Circuit Breaker — со **100%** вероятностью.
 - **Асинхронный `BatchActivityExportProcessor`:** при внезапном `OOMKilled` / `SIGKILL` последние буферизованные спаны могут не успеть уйти в коллектор — критичные ошибки обязательно дублируются в `ILogger`.
 - **Микроаллокации контекста:** используйте переиспользуемый `ActivitySource` и избегайте тяжёлых вычислений в тегах, если `!activity.IsAllDataRequested`.
+
+## 7. Как это выглядит в данных мониторинга (пример корреляции одного инцидента)
+
+Связка трёх сигналов по одному сбою `SupplierApi` для сделки `LS-2026-0412`:
+
+| Столп / Хранилище | Запись / Метрика | Низкая vs высокая кардинальность | Ключевые поля |
+| --- | --- | --- | --- |
+| **Prometheus** (TSDB) | `resilience_circuit_breaker_state` | Низкая (только сервис и статус) | `target_service="SupplierApi"`, `state="open"` → `1` |
+| **Loki** (JSON-лог) | `Circuit breaker открылся` | Высокая (индексируется только `app/env`) | `trace_id="4bf92f…"`, `deal_no="LS-2026-0412"`, `reason="504"` |
+| **Tempo** (Span) | `SupplierApi.GetQuoteAsync` | Высокая (дерево вызовов по `traceparent`) | `trace_id="4bf92f…"`, `duration_ms=2001`, `status="Error"` |
+
+## Краткий пересказ-ответ для интервью
+
+> «Чтобы находить причину деградации за минуты, мы связываем три столпа стека **Grafana**: **Prometheus** сигналит об аномалии по агрегированным RED/USE-метрикам и состоянию Circuit Breaker строго на **низкокардинальных лейблах** (`target_service`, `state`, `reason` — никаких `deal_id`, `user_id` или `trace_id`, иначе TSDB упадёт по OOM от Cardinality Explosion). При переходе выключателя в `Open` мы фиксируем событие в текущем `Activity` (OpenTelemetry) и пишем структурированный JSON-лог в **Loki**, обогащённый `trace_id` из сквозного заголовка **W3C `traceparent`** (который летит через HTTP, gRPC, RabbitMQ и Kafka). Через правило **Derived Fields** дежурный в один клик переходит из ошибки в Loki в граф спанов **Tempo**, а стоимость хранения на высоком RPS держим под контролем через **Tail-based Sampling** (1% быстрых успешных, 100% ошибок и срабатываний Circuit Breaker)».

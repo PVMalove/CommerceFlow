@@ -78,6 +78,8 @@
                   <li class="kb-toc-sub"><a href="#sec-7">Устройство Diff Engine</a></li>
                   <li><a href="#sec-8">3. Лизинговые грабли и edge cases при сверке</a></li>
                   <li><a href="#sec-9">4. Безопасность и защита продакшена во вре…</a></li>
+                  <li><a href="#sec-10">5. Как это выглядит в БД (пример строк)</a></li>
+                  <li><a href="#sec-11">Краткий пересказ-ответ для интервью</a></li>
                 </ul>
               </details>
 
@@ -173,6 +175,29 @@
   <li><strong>Экономия хранилища.</strong> При совпадении инкрементируется только счётчик Prometheus; полные JSON-пейлоады сохраняются на диск исключительно при обнаружении расхождения.</li>
 </ul>
 
+<h2 id="sec-10"><span>5. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-10" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Таблица <code>shadow_diffs</code> (PostgreSQL — журнал расхождений Diff Engine при параллельном прогоне VB6 и .NET):</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>id</th><th>deal_no</th><th>schedule_type</th><th>legacy_total</th><th>modern_total</th><th>diff_path</th><th>reason</th><th>checked_at</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>4011</code></td><td>LS-2026-0188</td><td><code>Annuity</code></td><td>9 450 012.40</td><td>9 450 012.38</td><td><code>schedule[3].interestAmount</code></td><td><code>rounding</code></td><td><code>2026-11-12 08:14Z</code></td></tr>
+      <tr><td><code>4012</code></td><td>LS-2026-0191</td><td><code>Seasonal</code></td><td>6 120 500.00</td><td>6 121 040.00</td><td><code>schedule[14].dueDate</code></td><td><code>date_logic</code></td><td><code>2026-11-12 08:19Z</code></td></tr>
+      <tr><td><code>4099</code></td><td>LS-2026-0305</td><td><code>Annuity</code></td><td>11 200 000.00</td><td>11 200 000.00</td><td><code>NULL</code></td><td><code>match</code></td><td><code>2026-11-28 11:05Z</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-11"><span>Краткий пересказ-ответ для интервью</span><a class="kb-anchor" href="#sec-11" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="kb-summary-box">
+  <p>«Legacy-модули на VB6 мы переносили без Big Bang Rewrite по паттерну <strong>Strangler Fig</strong>: поставили фасад, зафиксировали контракты и запустили <strong>Shadow Run</strong> — боевой ответ отдавал старый VB6, а асинхронная копия шла в новый .NET-сервис под изоляцией (таймаут, Bulkhead, строго read-only без side effects). Автоматический <strong>Diff Engine</strong> нормализовал оба ответа, инкрементировал метрики Prometheus и сохранял payload только при расхождениях. Главные грабли, которые ловили на лизинговых графиках — банковское округление <code>MidpointRounding.ToEven</code> vs арифметическое <code>AwayFromZero</code>, расчёт високосных годов и производственный календарь праздников. После нескольких недель с нулевыми расхождениями переключили трафик канареечно (1% → 50% → 100%) и удалили временный COM-адаптер».</p>
+</div>
+
               <aside class="kb-related" aria-label="Связанные страницы справочника">
                 <span class="kb-related-label">См. также на сайте</span>
                 <a href="interview-leasing.html#work-stories">Лизинговый кейс: миграция VB6 → C#</a>
@@ -206,6 +231,8 @@
                 <li class="kb-toc-sub"><a href="#sec-7">Устройство Diff Engine</a></li>
                 <li><a href="#sec-8">3. Лизинговые грабли и edge cases при сверке</a></li>
                 <li><a href="#sec-9">4. Безопасность и защита продакшена во вре…</a></li>
+                <li><a href="#sec-10">5. Как это выглядит в БД (пример строк)</a></li>
+                <li><a href="#sec-11">Краткий пересказ-ответ для интервью</a></li>
               </ul>
             </div>
 

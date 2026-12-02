@@ -81,6 +81,8 @@
                   <li><a href="#sec-10">4. Transactional Inbox и сравнение с Idemp…</a></li>
                   <li class="kb-toc-sub"><a href="#sec-11">Схема и оптимистичный INSERT без лишнего S…</a></li>
                   <li class="kb-toc-sub"><a href="#sec-12">В чём разница между Idempotency-Key (REST…</a></li>
+                  <li><a href="#sec-13">5. Как это выглядит в БД (пример строк)</a></li>
+                  <li><a href="#sec-14">Краткий пересказ-ответ для интервью</a></li>
                 </ul>
               </details>
 
@@ -340,6 +342,43 @@ await consumerContext.Ack(); // ACK строго ПОСЛЕ коммита БД<
   </table>
 </div>
 
+<h2 id="sec-13"><span>5. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-13" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Таблица <code>outbox_messages</code> (PostgreSQL — Leased Outbox с арендой воркера):</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>id</th><th>event_type</th><th>deal_no</th><th>status</th><th>lease_id</th><th>lease_expires_at</th><th>retry_count</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>ob-901</code></td><td><code>ReserveAssetCommand</code></td><td>LS-2026-0412</td><td><code>Processing</code></td><td><code>wrk-a17c</code></td><td><code>2026-12-02 10:15:15Z</code></td><td><code>1</code></td></tr>
+      <tr><td><code>ob-902</code></td><td><code>DealConfirmedEvent</code></td><td>LS-2026-0410</td><td><code>Sent</code></td><td><code>NULL</code></td><td><code>NULL</code></td><td><code>1</code></td></tr>
+      <tr><td><code>ob-903</code></td><td><code>ReserveAssetCommand</code></td><td>LS-2026-0413</td><td><code>Pending</code></td><td><code>NULL</code></td><td><code>NULL</code></td><td><code>0</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>Таблица <code>inbox_messages</code> (дедупликация на стороне потребителя) и <code>idempotency_keys</code> (HTTP REST периметр):</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Таблица</th><th>Ключ</th><th>Контекст / домен</th><th>Технический статус / отпечаток</th><th>processed_at</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>inbox_messages</code></td><td><code>msg-4410</code> + <code>asset-reserver</code></td><td>LS-2026-0412 · <code>XWE…412</code></td><td>Вставлено (<code>ON CONFLICT DO NOTHING</code>)</td><td><code>2026-12-02 10:15:02Z</code></td></tr>
+      <tr><td><code>idempotency_keys</code></td><td><code>idem-8f31…9a</code></td><td>LS-2026-0412 · 9 450 000 ₽</td><td><code>Completed</code> · <code>HTTP 202</code> · <code>hmac: 9a4f…</code></td><td><code>2026-12-02 10:15:01Z</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="sec-14"><span>Краткий пересказ-ответ для интервью</span><a class="kb-anchor" href="#sec-14" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="kb-summary-box">
+  <p>«<strong>RabbitMQ</strong> и <strong>Kafka</strong> решают разные задачи: RabbitMQ нужен для приватных команд саги с точечным retry и DLQ (удаляет сообщение после <code>ACK</code>), а Kafka — для публичного потока событий с хранением и <code>replay</code> для независимых Consumer Groups (доска, поиск, аналитика); в Kafka мы выключаем <code>EnableAutoCommit</code>, коммитим offset вручную строго после записи проекции и защищаемся от дублей версией события, а poison pills уводим в DLT. Проблему Dual-Write закрывает <strong>Leased Outbox</strong>: пишем сделку и событие в одной транзакции, воркеры берут пачки через <code>FOR UPDATE SKIP LOCKED</code> с <code>lease_id</code>, публикуют вне транзакции БД и закрывают строки с fencing-проверкой <code>lease_id</code>. Поскольку доставка <code>at-least-once</code>, на стороне консьюмера стоит <strong>Transactional Inbox</strong> (<code>ON CONFLICT DO NOTHING</code> в одной транзакции с эффектом), а на внешнем REST API — <strong><code>Idempotency-Key</code></strong> с HMAC-отпечатком тела и возвратом сохранённого HTTP-ответа».</p>
+</div>
+
               <aside class="kb-related" aria-label="Связанные страницы справочника">
                 <span class="kb-related-label">См. также на сайте</span>
                 <a href="kb-saga-checkout-optimistic-concurrency.html">K1: Saga, 3-фазный Checkout и OCC</a>
@@ -376,6 +415,8 @@ await consumerContext.Ack(); // ACK строго ПОСЛЕ коммита БД<
                 <li><a href="#sec-10">4. Transactional Inbox и сравнение с Idemp…</a></li>
                 <li class="kb-toc-sub"><a href="#sec-11">Схема и оптимистичный INSERT без лишнего S…</a></li>
                 <li class="kb-toc-sub"><a href="#sec-12">В чём разница между Idempotency-Key (REST…</a></li>
+                <li><a href="#sec-13">5. Как это выглядит в БД (пример строк)</a></li>
+                <li><a href="#sec-14">Краткий пересказ-ответ для интервью</a></li>
               </ul>
             </div>
 
