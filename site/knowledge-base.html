@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="dark light" />
-  <title>База знаний — 34 конспектов от Junior до System Design — ProductsFlow</title>
+  <title>База знаний — 34 конспектов от простого к сложному (K1–K34) — ProductsFlow</title>
   <link rel="stylesheet" href="assets/styles.css" />
   <link rel="stylesheet" href="assets/knowledge-base.css" />
 </head>
@@ -34,29 +34,33 @@
     <main class="main" id="main-content">
       <div class="content">
         <section class="hero">
-          <div class="hero-eyebrow">Отдельный раздел · 34 конспектов от Junior до System Design · Код ProductsFlow + 5-мин ответы + ветки интервью</div>
+          <div class="hero-eyebrow">От лёгкого к сложному · K1 → K34 · Пошаговый маршрут без необходимости гуглить термины</div>
           <h1>База знаний</h1>
           <p class="hero-lead">
-            Полная программа подготовки C# / .NET-инженера от базового уровня <strong>Junior → Middle</strong> до <strong>Senior</strong> и <strong>System Design / Staff</strong>.
-            Все 34 конспектов приведены к единому формату: теория под капотом (в <code>K1–K3</code> с 12 векторными SVG-схемами), примеры строк таблиц в БД, кликабельные ссылки на реальный код проекта <code>ProductsFlow</code>,
-            развёрнутый рассказ для интервью на ~5 минут и карта «куда может повести разговор интервьюер».
+            Все 34 конспектов выстроены в <strong>строгом учебном порядке по зависимостям тем</strong>:
+            <code>K1–K6</code> (база C#, HTTP, ASP.NET Core, Docker/Linux) →
+            <code>K7–K12</code> (SQL, EF Core, SOLID/тесты, многопоточность, алгоритмы) →
+            <code>K13–K21</code> (Server GC/Span, <code>async/await</code>, профилирование, TCP/gRPC, криптография/Keycloak, PostgreSQL/MSSQL/MongoDB) →
+            <code>K22–K28</code> (DDIA/Raft, Outbox/Kafka/RabbitMQ, Saga Checkout, Resilience/Polly, Grafana, DDD/CI-CD, Strangler Fig) →
+            <code>K29–K34</code> (System Design, Highload-кейсы, питч лизинга, симуляция интервью и Staff-раунд).
+            Читай подряд кнопкой «Следующая глава» — каждая тема опирается только на уже разобранное выше.
           </p>
           <div class="hero-actions">
-            <a class="btn btn-primary" href="kb-csharp-oop-types-collections-linq.html">Старт Junior → Middle (K15) →</a>
-            <a class="btn btn-primary" href="kb-saga-checkout-optimistic-concurrency.html">K1: Saga &amp; Checkout →</a>
-            <a class="btn btn-primary" href="kb-async-await-dotnet9.html">K2: async/await .NET 9 →</a>
-            <a class="btn" href="kb-system-design-capacity-patterns-tradeoffs.html">K20: System Design</a>
-            <a class="btn" href="kb-mock-interview-and-system-design-script.html">K14: Симуляция</a>
+            <a class="btn btn-primary" href="kb-csharp-oop-types-collections-linq.html">Начать с K1: C# фундамент →</a>
+            <a class="btn" href="kb-sql-fundamentals-joins-indexes-transactions.html">Этап Middle (K7: SQL)</a>
+            <a class="btn" href="kb-dotnet-gc-datas-loh-poh-span.html">Этап Senior (K13: GC &amp; Span)</a>
+            <a class="btn" href="kb-distributed-systems-ddia-quorums-consensus-fencing.html">Распределённые (K22: DDIA)</a>
+            <a class="btn" href="kb-system-design-capacity-patterns-tradeoffs.html">System Design (K29)</a>
           </div>
         </section>
 
         <div class="filter-bar" role="region" aria-label="Фильтр по уровню собеседования">
           <span class="filter-label">Уровень:</span>
-          <button type="button" class="filter-btn active" data-kb-level="all">Все уровни (34)</button>
-          <button type="button" class="filter-btn" data-kb-level="junior">Junior → Middle (6)</button>
-          <button type="button" class="filter-btn" data-kb-level="middle">Middle (6)</button>
-          <button type="button" class="filter-btn" data-kb-level="senior">Senior (17)</button>
-          <button type="button" class="filter-btn" data-kb-level="system-design">System Design &amp; Staff (5)</button>
+          <button type="button" class="filter-btn active" data-kb-level="all">Все по порядку (34)</button>
+          <button type="button" class="filter-btn" data-kb-level="junior">1. Junior → Middle (K1–K6 · 6)</button>
+          <button type="button" class="filter-btn" data-kb-level="middle">2. Middle (K7–K12 · 6)</button>
+          <button type="button" class="filter-btn" data-kb-level="senior">3. Senior (K13–K28 · 16)</button>
+          <button type="button" class="filter-btn" data-kb-level="system-design">4. System Design &amp; Staff (K29–K34 · 6)</button>
         </div>
 
         <div class="filter-bar" role="region" aria-label="Фильтр по категориям базы знаний">
@@ -83,317 +87,9 @@
 
         <section class="kb-doc-grid" aria-label="Материалы базы знаний">
           <!-- K1 -->
-          <article class="kb-doc-card" data-kb-category="messaging" data-kb-level="senior">
-            <div class="kb-meta-strip">
-              <span class="pill pill-blue">K1 · Senior</span>
-              <span class="kb-meta-chip">Саги &amp; Брокеры</span>
-              <span class="kb-meta-chip">4 SVG · ~12 мин</span>
-            </div>
-            <h2><a href="kb-saga-checkout-optimistic-concurrency.html">Saga, трёхфазный Checkout и оптимистическая конкуренция</a></h2>
-            <p class="muted">
-              Лизинговая сделка: границы Saga и Pivot (СЭД), 3-фазный Checkout и закон Литтла, сравнение PostgreSQL (<code>xmin</code>, частичный индекс VIN) и SQL Server (<code>rowversion</code>, RCSI, Event Sourcing), MassTransit, таймауты на Pivot и Outbox/Inbox.
-            </p>
-            <div class="kb-doc-sections">
-              <a href="kb-saga-checkout-optimistic-concurrency.html#sec-1">1. Saga и Pivot</a>
-              <a href="kb-saga-checkout-optimistic-concurrency.html#sec-2">2. 3-фазный Checkout</a>
-              <a href="kb-saga-checkout-optimistic-concurrency.html#sec-3">3. OCC: PG &amp; MSSQL</a>
-              <a href="kb-saga-checkout-optimistic-concurrency.html#sec-5">5. Таймаут Pivot</a>
-            </div>
-            <div class="kb-doc-foot">
-              <a class="btn btn-primary" href="kb-saga-checkout-optimistic-concurrency.html">Читать конспект →</a>
-              <a class="kb-doc-source" href="knowledge-base/saga-checkout-optimistic-concurrency.md" target="_blank" rel="noopener">.md ↗</a>
-            </div>
-          </article>
-          <!-- K2 -->
-          <article class="kb-doc-card" data-kb-category="dotnet" data-kb-level="senior">
-            <div class="kb-meta-strip">
-              <span class="pill pill-green">K2 · Senior</span>
-              <span class="kb-meta-chip">.NET &amp; Async</span>
-              <span class="kb-meta-chip">5 SVG · ~12 мин</span>
-            </div>
-            <h2><a href="kb-async-await-dotnet9.html">Как работает <code>async</code>/<code>await</code> в .NET 9</a></h2>
-            <p class="muted">
-              Release-машина состояний <code>struct</code>, <code>MoveNext()</code>, Fast/Slow-Path по <code>IsCompleted</code>, один <code>AsyncStateMachineBox</code> на несколько <code>await</code>, <code>AwaitUnsafeOnCompleted</code>, <code>ExecutionContext</code> и пулинг <code>ValueTask</code> / <code>IValueTaskSource</code>.
-            </p>
-            <div class="kb-doc-sections">
-              <a href="kb-async-await-dotnet9.html#sec-2">2. MoveNext()</a>
-              <a href="kb-async-await-dotnet9.html#sec-3">3. Один box</a>
-              <a href="kb-async-await-dotnet9.html#sec-4">4. ExecutionContext</a>
-              <a href="kb-async-await-dotnet9.html#sec-6">6. IValueTaskSource</a>
-            </div>
-            <div class="kb-doc-foot">
-              <a class="btn btn-primary" href="kb-async-await-dotnet9.html">Читать конспект →</a>
-              <a class="kb-doc-source" href="knowledge-base/async-await-dotnet9.md" target="_blank" rel="noopener">.md ↗</a>
-            </div>
-          </article>
-          <!-- K3 -->
-          <article class="kb-doc-card" data-kb-category="resilience" data-kb-level="senior">
-            <div class="kb-meta-strip">
-              <span class="pill pill-amber">K3 · Senior</span>
-              <span class="kb-meta-chip">Resilience &amp; Ops</span>
-              <span class="kb-meta-chip">3 SVG · ~11 мин</span>
-            </div>
-            <h2><a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html">Rate Limiter, Bulkhead и Circuit Breaker в .NET</a></h2>
-            <p class="muted">
-              Порядок барьеров, зависание и <code>OnUnhandledOutcomeAsync</code> в Half-Open по исходникам <strong>Polly.Core 8.6.3</strong>, пример <code>ResiliencePipelineBuilder</code>, Retry Budget 5%, Full Jitter, таймаут мутации и падение узлов K8s.
-            </p>
-            <div class="kb-doc-sections">
-              <a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html#sec-2">2. Порядок барьеров</a>
-              <a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html#sec-3">3. Half-Open Polly 8.6.3</a>
-              <a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html#sec-4">4. Код Polly v8</a>
-              <a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html#sec-5">5. Retry &amp; узлы</a>
-            </div>
-            <div class="kb-doc-foot">
-              <a class="btn btn-primary" href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html">Читать конспект →</a>
-              <a class="kb-doc-source" href="knowledge-base/resilience-rate-limiter-bulkhead-circuit-breaker.md" target="_blank" rel="noopener">.md ↗</a>
-            </div>
-          </article>
-          <!-- K4 -->
-          <article class="kb-doc-card" data-kb-category="interview" data-kb-level="senior">
-            <div class="kb-meta-strip">
-              <span class="pill pill-blue">K4 · Senior</span>
-              <span class="kb-meta-chip">Собеседование &amp; Питч</span>
-              <span class="kb-meta-chip">~14 мин</span>
-            </div>
-            <h2><a href="kb-leasing-pitch-and-hooks.html">Питч о работе в лизинговой ERP и 15 слов-крючков</a></h2>
-            <p class="muted">
-              Готовый рассказ о коммерческом опыте в лизинговой компании, карта из 15 технических крючков и структурированный разбор каждого крючка по схеме <strong>механика под капотом → кейс в лизинге → компромисс / отказ узла</strong>.
-            </p>
-            <div class="kb-doc-sections">
-              <a href="kb-leasing-pitch-and-hooks.html#sec-1">1. Рассказ о работе в ли…</a>
-              <a href="kb-leasing-pitch-and-hooks.html#sec-2">2. Карта 15 слов-крючков</a>
-              <a href="kb-leasing-pitch-and-hooks.html#sec-3">3. Теоретический разбор…</a>
-              <a href="kb-leasing-pitch-and-hooks.html#sec-21">Рассказ ~5 мин</a>
-            </div>
-            <div class="kb-doc-foot">
-              <a class="btn btn-primary" href="kb-leasing-pitch-and-hooks.html">Читать конспект →</a>
-              <a class="kb-doc-source" href="knowledge-base/leasing-pitch-and-hooks.md" target="_blank" rel="noopener">.md ↗</a>
-            </div>
-          </article>
-          <!-- K5 -->
-          <article class="kb-doc-card" data-kb-category="arch" data-kb-level="senior">
-            <div class="kb-meta-strip">
-              <span class="pill pill-purple">K5 · Senior</span>
-              <span class="kb-meta-chip">Архитектура &amp; Миграция</span>
-              <span class="kb-meta-chip">~9 мин</span>
-            </div>
-            <h2><a href="kb-migration-strangler-fig-shadow-run.html">Миграция с VB6 на .NET: Strangler Fig и Shadow-сверка</a></h2>
-            <p class="muted">
-              Конспект по безопасной поэтапной миграции legacy-монолита (VB6) в современный стек ASP.NET Core без простоя и финансовых расхождений: паттерн Strangler Fig, архитектура Shadow Run, устройство Diff Engine и реальные расчётные грабли лизинга.
-            </p>
-            <div class="kb-doc-sections">
-              <a href="kb-migration-strangler-fig-shadow-run.html#sec-1">1. Паттерн Strangler Fig…</a>
-              <a href="kb-migration-strangler-fig-shadow-run.html#sec-5">2. Как настроить Shadow-…</a>
-              <a href="kb-migration-strangler-fig-shadow-run.html#sec-8">3. Лизинговые грабли и e…</a>
-              <a href="kb-migration-strangler-fig-shadow-run.html#sec-12">Рассказ ~5 мин</a>
-            </div>
-            <div class="kb-doc-foot">
-              <a class="btn btn-primary" href="kb-migration-strangler-fig-shadow-run.html">Читать конспект →</a>
-              <a class="kb-doc-source" href="knowledge-base/migration-strangler-fig-shadow-run.md" target="_blank" rel="noopener">.md ↗</a>
-            </div>
-          </article>
-          <!-- K6 -->
-          <article class="kb-doc-card" data-kb-category="dotnet" data-kb-level="senior">
-            <div class="kb-meta-strip">
-              <span class="pill pill-green">K6 · Senior</span>
-              <span class="kb-meta-chip">.NET Runtime &amp; Память</span>
-              <span class="kb-meta-chip">~10 мин</span>
-            </div>
-            <h2><a href="kb-dotnet-gc-datas-loh-poh-span.html">Память и рантайм .NET: Server GC, DATAS, LOH, POH и <code>Span&lt;T&gt;</code></a></h2>
-            <p class="muted">
-              Конспект по управлению памятью в современном .NET (CoreCLR / .NET 8–10): Server GC vs Workstation GC, адаптация DATAS в Kubernetes, сегменты LOH и POH, zero-allocation структуры <code>Span&lt;T&gt;</code> / <code>Memory&lt;T&gt;</code>, <code>ArrayPool&lt;T&gt;</code> и блиц-ответы по фундаменту CLR.
-            </p>
-            <div class="kb-doc-sections">
-              <a href="kb-dotnet-gc-datas-loh-poh-span.html#sec-1">1. Server GC и DATAS в .…</a>
-              <a href="kb-dotnet-gc-datas-loh-poh-span.html#sec-5">2. LOH, POH, Span&lt;T&gt; и M…</a>
-              <a href="kb-dotnet-gc-datas-loh-poh-span.html#sec-11">3. Блиц по фундаменту C#…</a>
-              <a href="kb-dotnet-gc-datas-loh-poh-span.html#sec-14">Рассказ ~5 мин</a>
-            </div>
-            <div class="kb-doc-foot">
-              <a class="btn btn-primary" href="kb-dotnet-gc-datas-loh-poh-span.html">Читать конспект →</a>
-              <a class="kb-doc-source" href="knowledge-base/dotnet-gc-datas-loh-poh-span.md" target="_blank" rel="noopener">.md ↗</a>
-            </div>
-          </article>
-          <!-- K7 -->
-          <article class="kb-doc-card" data-kb-category="dotnet" data-kb-level="senior">
-            <div class="kb-meta-strip">
-              <span class="pill pill-green">K7 · Senior</span>
-              <span class="kb-meta-chip">.NET Runtime &amp; Concurrency</span>
-              <span class="kb-meta-chip">~11 мин</span>
-            </div>
-            <h2><a href="kb-dotnet-concurrency-starvation-lock-valuetask.html">Многопоточность в .NET: ThreadPool Starvation, <code>lock</code> vs <code>SemaphoreSlim</code> и <code>Task</code> vs <code>ValueTask</code></a></h2>
-            <p class="muted">
-              Конспект по внутренностям многопоточности и асинхронности в C#/.NET: голодание пула потоков (Sync-over-Async), дедлоки, диагностика дампов, запрет <code>await</code> внутри <code>lock</code>, асинхронные критические секции на <code>SemaphoreSlim</code>, неблокирующий I/O (IOCP/epoll) и выбор между <code>Task</code> и <code>ValueTask</code>.
-            </p>
-            <div class="kb-doc-sections">
-              <a href="kb-dotnet-concurrency-starvation-lock-valuetask.html#sec-1">1. ThreadPool Starvation…</a>
-              <a href="kb-dotnet-concurrency-starvation-lock-valuetask.html#sec-6">2. Почему нельзя await в…</a>
-              <a href="kb-dotnet-concurrency-starvation-lock-valuetask.html#sec-9">3. Неблокирующий I/O, ко…</a>
-              <a href="kb-dotnet-concurrency-starvation-lock-valuetask.html#sec-17">Рассказ ~5 мин</a>
-            </div>
-            <div class="kb-doc-foot">
-              <a class="btn btn-primary" href="kb-dotnet-concurrency-starvation-lock-valuetask.html">Читать конспект →</a>
-              <a class="kb-doc-source" href="knowledge-base/dotnet-concurrency-starvation-lock-valuetask.md" target="_blank" rel="noopener">.md ↗</a>
-            </div>
-          </article>
-          <!-- K8 -->
-          <article class="kb-doc-card" data-kb-category="arch" data-kb-level="senior">
-            <div class="kb-meta-strip">
-              <span class="pill pill-blue">K8 · Senior</span>
-              <span class="kb-meta-chip">DDD, gRPC, Redis &amp; CI/CD</span>
-              <span class="kb-meta-chip">~11 мин</span>
-            </div>
-            <h2><a href="kb-ddd-grpc-redis-testing-cicd.html">Архитектура, gRPC, Redis и поставка: DDD, HTTP/2 в K8s, Single-Flight и Testcontainers</a></h2>
-            <p class="muted">
-              Конспект по четырём платформенным опорам микросервисов на .NET: границы агрегатов в DDD и Clean Architecture, особенности балансировки gRPC/HTTP/2 в Kubernetes, защита от Cache Stampede и realtime в Redis, а также тестирование (Testcontainers, <code>TimeProvider</code>, k6) и Zero-Downtime поставка в Kubernetes / ArgoCD.
-            </p>
-            <div class="kb-doc-sections">
-              <a href="kb-ddd-grpc-redis-testing-cicd.html#sec-1">1. DDD, Clean Architectu…</a>
-              <a href="kb-ddd-grpc-redis-testing-cicd.html#sec-4">2. gRPC, Protobuf и Serv…</a>
-              <a href="kb-ddd-grpc-redis-testing-cicd.html#sec-7">3. Redis: Cache-Aside, S…</a>
-              <a href="kb-ddd-grpc-redis-testing-cicd.html#sec-15">Рассказ ~5 мин</a>
-            </div>
-            <div class="kb-doc-foot">
-              <a class="btn btn-primary" href="kb-ddd-grpc-redis-testing-cicd.html">Читать конспект →</a>
-              <a class="kb-doc-source" href="knowledge-base/ddd-grpc-redis-testing-cicd.md" target="_blank" rel="noopener">.md ↗</a>
-            </div>
-          </article>
-          <!-- K9 -->
-          <article class="kb-doc-card" data-kb-category="resilience" data-kb-level="senior">
-            <div class="kb-meta-strip">
-              <span class="pill pill-red">K9 · Senior</span>
-              <span class="kb-meta-chip">Безопасность &amp; Периметр</span>
-              <span class="kb-meta-chip">~9 мин</span>
-            </div>
-            <h2><a href="kb-security-keycloak-token-exchange-middleware.html">Безопасность и периметр API: Keycloak Token Exchange (RFC 8693) и порядок Middleware</a></h2>
-            <p class="muted">
-              Конспект по защите внешнего и внутреннего периметра микросервисов на ASP.NET Core: обмен токенов по спецификации RFC 8693, изоляция Web-сессий через BFF и Redis (<code>AES-256-GCM</code>), порядок <code>UseForwardedHeaders</code> строго до <code>UseRateLimiter</code> и защита от DDoS / IP-спуфинга.
-            </p>
-            <div class="kb-doc-sections">
-              <a href="kb-security-keycloak-token-exchange-middleware.html#sec-1">1. Keycloak Token Exchan…</a>
-              <a href="kb-security-keycloak-token-exchange-middleware.html#sec-6">2. Порядок Middleware: F…</a>
-              <a href="kb-security-keycloak-token-exchange-middleware.html#sec-12">5. Развёрнутый рассказ д…</a>
-              <a href="kb-security-keycloak-token-exchange-middleware.html#sec-12">Рассказ ~5 мин</a>
-            </div>
-            <div class="kb-doc-foot">
-              <a class="btn btn-primary" href="kb-security-keycloak-token-exchange-middleware.html">Читать конспект →</a>
-              <a class="kb-doc-source" href="knowledge-base/security-keycloak-token-exchange-middleware.md" target="_blank" rel="noopener">.md ↗</a>
-            </div>
-          </article>
-          <!-- K10 -->
-          <article class="kb-doc-card" data-kb-category="messaging" data-kb-level="senior">
-            <div class="kb-meta-strip">
-              <span class="pill pill-blue">K10 · Senior</span>
-              <span class="kb-meta-chip">Outbox/Inbox &amp; Брокеры</span>
-              <span class="kb-meta-chip">~12 мин</span>
-            </div>
-            <h2><a href="kb-outbox-inbox-idempotency-brokers.html">Сообщения и надёжность: Kafka vs RabbitMQ, Leased Outbox (<code>SKIP LOCKED</code>), Inbox и <code>Idempotency-Key</code></a></h2>
-            <p class="muted">
-              Конспект по архитектуре надёжной доставки в распределённых системах на .NET: зачем в одном проекте используют RabbitMQ и Apache Kafka, настройка ручного коммита offset и защита от Poison Pill в Kafka, пошаговая реализация Leased Outbox с <code>FOR UPDATE SKIP LOCKED</code>, Transactional Inbox и сравнение Inbox с <code>Idempotency-Key</code> на HTTP-периметре.
-            </p>
-            <div class="kb-doc-sections">
-              <a href="kb-outbox-inbox-idempotency-brokers.html#sec-1">1. Apache Kafka vs Rabbi…</a>
-              <a href="kb-outbox-inbox-idempotency-brokers.html#sec-3">2. Ручной коммит Offset…</a>
-              <a href="kb-outbox-inbox-idempotency-brokers.html#sec-6">3. Leased Outbox с FOR U…</a>
-              <a href="kb-outbox-inbox-idempotency-brokers.html#sec-15">Рассказ ~5 мин</a>
-            </div>
-            <div class="kb-doc-foot">
-              <a class="btn btn-primary" href="kb-outbox-inbox-idempotency-brokers.html">Читать конспект →</a>
-              <a class="kb-doc-source" href="knowledge-base/outbox-inbox-idempotency-brokers.md" target="_blank" rel="noopener">.md ↗</a>
-            </div>
-          </article>
-          <!-- K11 -->
-          <article class="kb-doc-card" data-kb-category="databases" data-kb-level="senior">
-            <div class="kb-meta-strip">
-              <span class="pill pill-cyan">K11 · Senior</span>
-              <span class="kb-meta-chip">PostgreSQL &amp; MS SQL Server</span>
-              <span class="kb-meta-chip">~12 мин</span>
-            </div>
-            <h2><a href="kb-databases-postgresql-vacuum-sharding-mssql.html">Реляционные БД: PostgreSQL (<code>VACUUM</code>, партиции, пул) и MS SQL Server (N+1, <code>INCLUDE</code>, Event Sourcing)</a></h2>
-            <p class="muted">
-              Конспект по эксплуатации и оптимизации реляционных СУБД под высокой нагрузкой: почему сетевой I/O внутри SQL-транзакции убивает пул по закону Литтла, устройство <code>VACUUM</code> и борьба с bloat в PostgreSQL, партиционирование vs шардирование, устранение N+1 и <code>Key Lookup</code> в MS SQL Server, а также реализация Event Sourcing в MS SQL.
-            </p>
-            <div class="kb-doc-sections">
-              <a href="kb-databases-postgresql-vacuum-sharding-mssql.html#sec-1">1. Почему сетевой I/O вн…</a>
-              <a href="kb-databases-postgresql-vacuum-sharding-mssql.html#sec-5">2. VACUUM, MVCC, Table B…</a>
-              <a href="kb-databases-postgresql-vacuum-sharding-mssql.html#sec-8">3. Партиционирование и ш…</a>
-              <a href="kb-databases-postgresql-vacuum-sharding-mssql.html#sec-19">Рассказ ~5 мин</a>
-            </div>
-            <div class="kb-doc-foot">
-              <a class="btn btn-primary" href="kb-databases-postgresql-vacuum-sharding-mssql.html">Читать конспект →</a>
-              <a class="kb-doc-source" href="knowledge-base/databases-postgresql-vacuum-sharding-mssql.md" target="_blank" rel="noopener">.md ↗</a>
-            </div>
-          </article>
-          <!-- K12 -->
-          <article class="kb-doc-card" data-kb-category="databases" data-kb-level="senior">
-            <div class="kb-meta-strip">
-              <span class="pill pill-cyan">K12 · Senior</span>
-              <span class="kb-meta-chip">NoSQL &amp; MongoDB</span>
-              <span class="kb-meta-chip">~11 мин</span>
-            </div>
-            <h2><a href="kb-mongodb-nosql-sharding-replication.html">MongoDB и NoSQL: BSON, WiredTiger, репликация и шардирование</a></h2>
-            <p class="muted">
-              Конспект по документоориентированным СУБД в архитектуре микросервисов .NET: когда выбирать реляционную БД, а когда MongoDB (Polyglot Persistence), внутреннее устройство BSON и WiredTiger, атомарный <code>Upsert</code>, отказоустойчивость Replica Set (<code>WriteConcern</code>/<code>ReadConcern</code>, выборы лидера) и горизонтальное масштабирование Sharded Cluster (выбор Shard Key, Ranged vs Hashed, Jumbo Chunks).
-            </p>
-            <div class="kb-doc-sections">
-              <a href="kb-mongodb-nosql-sharding-replication.html#sec-1">1. Реляционные СУБД vs N…</a>
-              <a href="kb-mongodb-nosql-sharding-replication.html#sec-3">2. Внутреннее устройство…</a>
-              <a href="kb-mongodb-nosql-sharding-replication.html#sec-4">3. Репликация: Replica S…</a>
-              <a href="kb-mongodb-nosql-sharding-replication.html#sec-11">Рассказ ~5 мин</a>
-            </div>
-            <div class="kb-doc-foot">
-              <a class="btn btn-primary" href="kb-mongodb-nosql-sharding-replication.html">Читать конспект →</a>
-              <a class="kb-doc-source" href="knowledge-base/mongodb-nosql-sharding-replication.md" target="_blank" rel="noopener">.md ↗</a>
-            </div>
-          </article>
-          <!-- K13 -->
-          <article class="kb-doc-card" data-kb-category="resilience" data-kb-level="senior">
-            <div class="kb-meta-strip">
-              <span class="pill pill-amber">K13 · Senior</span>
-              <span class="kb-meta-chip">Observability &amp; Grafana</span>
-              <span class="kb-meta-chip">~9 мин</span>
-            </div>
-            <h2><a href="kb-observability-opentelemetry-grafana-stack.html">Сквозная наблюдаемость (стек Grafana): OpenTelemetry, W3C <code>traceparent</code>, Loki, Tempo и Prometheus</a></h2>
-            <p class="muted">
-              Конспект на стыке SRE/Resilience и Observability: как связать срабатывания Circuit Breaker со сквозным трейсингом, пробросить W3C <code>traceparent</code> через OpenTelemetry в структурированные логи Grafana Loki, настроить переход в Grafana Tempo и защитить Prometheus от взрыва кардинальности (Cardinality Explosion).
-            </p>
-            <div class="kb-doc-sections">
-              <a href="kb-observability-opentelemetry-grafana-stack.html#sec-1">1. Суть: три столпа набл…</a>
-              <a href="kb-observability-opentelemetry-grafana-stack.html#sec-2">2. W3C Trace Context и п…</a>
-              <a href="kb-observability-opentelemetry-grafana-stack.html#sec-3">3. Связка Polly v8 Circu…</a>
-              <a href="kb-observability-opentelemetry-grafana-stack.html#sec-10">Рассказ ~5 мин</a>
-            </div>
-            <div class="kb-doc-foot">
-              <a class="btn btn-primary" href="kb-observability-opentelemetry-grafana-stack.html">Читать конспект →</a>
-              <a class="kb-doc-source" href="knowledge-base/observability-opentelemetry-grafana-stack.md" target="_blank" rel="noopener">.md ↗</a>
-            </div>
-          </article>
-          <!-- K14 -->
-          <article class="kb-doc-card" data-kb-category="interview" data-kb-level="system-design">
-            <div class="kb-meta-strip">
-              <span class="pill pill-blue">K14 · System Design</span>
-              <span class="kb-meta-chip">Симуляция &amp; System Design</span>
-              <span class="kb-meta-chip">~16 мин</span>
-            </div>
-            <h2><a href="kb-mock-interview-and-system-design-script.html">Полные сценарии собеседований: 14 технических вопросов + System Design (Checkout Service)</a></h2>
-            <p class="muted">
-              Два сквозных сценария собеседований уровня Senior .NET / Solutions Architect в формате живого диалога (интервьюер + кандидат по формуле <strong>Суть → Механика → Практический кейс → Компромиссы</strong>).
-            </p>
-            <div class="kb-doc-sections">
-              <a href="kb-mock-interview-and-system-design-script.html#sec-1">Часть 1. Техническое соб…</a>
-              <a href="kb-mock-interview-and-system-design-script.html#sec-22">Часть 2. System Design:…</a>
-              <a href="kb-mock-interview-and-system-design-script.html#sec-31">Развёрнутый рассказ для…</a>
-              <a href="kb-mock-interview-and-system-design-script.html#sec-31">Рассказ ~5 мин</a>
-            </div>
-            <div class="kb-doc-foot">
-              <a class="btn btn-primary" href="kb-mock-interview-and-system-design-script.html">Читать конспект →</a>
-              <a class="kb-doc-source" href="knowledge-base/mock-interview-and-system-design-script.md" target="_blank" rel="noopener">.md ↗</a>
-            </div>
-          </article>
-          <!-- K15 -->
           <article class="kb-doc-card" data-kb-category="dotnet" data-kb-level="junior">
             <div class="kb-meta-strip">
-              <span class="pill pill-green">K15 · Junior → Middle</span>
+              <span class="pill pill-green">K1 · Junior → Middle</span>
               <span class="kb-meta-chip">C# Фундамент</span>
               <span class="kb-meta-chip">~9 мин</span>
             </div>
@@ -412,120 +108,10 @@
               <a class="kb-doc-source" href="knowledge-base/csharp-oop-types-collections-linq.md" target="_blank" rel="noopener">.md ↗</a>
             </div>
           </article>
-          <!-- K16 -->
+          <!-- K2 -->
           <article class="kb-doc-card" data-kb-category="dotnet" data-kb-level="junior">
             <div class="kb-meta-strip">
-              <span class="pill pill-blue">K16 · Junior → Middle</span>
-              <span class="kb-meta-chip">ASP.NET Core &amp; DI</span>
-              <span class="kb-meta-chip">~9 мин</span>
-            </div>
-            <h2><a href="kb-aspnet-core-di-middleware-rest-efcore.html">ASP.NET Core &amp; EF Core база: DI, Middleware, REST/ProblemDetails и трекинг EF Core</a></h2>
-            <p class="muted">
-              Базовый конспект уровня <strong>Junior → Middle</strong> по веб-фреймворку ASP.NET Core и ORM Entity Framework Core: жизненные циклы DI (<code>Transient</code>, <code>Scoped</code>, <code>Singleton</code>), ловушка Captive Dependency, конвейер Middleware и фильтры, REST-коды и RFC 9457 <code>ProblemDetails</code>, а также Change Tracker в EF Core (<code>AsNoTracking</code>, <code>SaveChanges</code>, миграции).
-            </p>
-            <div class="kb-doc-sections">
-              <a href="kb-aspnet-core-di-middleware-rest-efcore.html#sec-1">1. Dependency Injection:…</a>
-              <a href="kb-aspnet-core-di-middleware-rest-efcore.html#sec-2">2. Конвейер Middleware v…</a>
-              <a href="kb-aspnet-core-di-middleware-rest-efcore.html#sec-3">3. REST API, статусы и R…</a>
-              <a href="kb-aspnet-core-di-middleware-rest-efcore.html#sec-7">Рассказ ~5 мин</a>
-            </div>
-            <div class="kb-doc-foot">
-              <a class="btn btn-primary" href="kb-aspnet-core-di-middleware-rest-efcore.html">Читать конспект →</a>
-              <a class="kb-doc-source" href="knowledge-base/aspnet-core-di-middleware-rest-efcore.md" target="_blank" rel="noopener">.md ↗</a>
-            </div>
-          </article>
-          <!-- K17 -->
-          <article class="kb-doc-card" data-kb-category="databases" data-kb-level="middle">
-            <div class="kb-meta-strip">
-              <span class="pill pill-cyan">K17 · Middle</span>
-              <span class="kb-meta-chip">SQL Фундамент</span>
-              <span class="kb-meta-chip">~10 мин</span>
-            </div>
-            <h2><a href="kb-sql-fundamentals-joins-indexes-transactions.html">SQL фундамент: <code>JOIN</code>, оконные функции, B-Tree индексы, Keyset и уровни изоляции</a></h2>
-            <p class="muted">
-              Конспект уровня <strong>Middle</strong> по SQL и реляционным СУБД (PostgreSQL / MS SQL): типы соединений и группировок, оконные функции (<code>ROW_NUMBER</code>, <code>RANK</code>, <code>SUM OVER</code>), устройство B-Tree индексов (правило левого префикса, покрывающие и частичные индексы), курсорная (Keyset) пагинация против <code>OFFSET</code>, ACID и уровни изоляции транзакций.
-            </p>
-            <div class="kb-doc-sections">
-              <a href="kb-sql-fundamentals-joins-indexes-transactions.html#sec-1">1. Порядок логического в…</a>
-              <a href="kb-sql-fundamentals-joins-indexes-transactions.html#sec-2">2. Оконные функции (Wind…</a>
-              <a href="kb-sql-fundamentals-joins-indexes-transactions.html#sec-3">3. Индексы B-Tree: прави…</a>
-              <a href="kb-sql-fundamentals-joins-indexes-transactions.html#sec-8">Рассказ ~5 мин</a>
-            </div>
-            <div class="kb-doc-foot">
-              <a class="btn btn-primary" href="kb-sql-fundamentals-joins-indexes-transactions.html">Читать конспект →</a>
-              <a class="kb-doc-source" href="knowledge-base/sql-fundamentals-joins-indexes-transactions.md" target="_blank" rel="noopener">.md ↗</a>
-            </div>
-          </article>
-          <!-- K18 -->
-          <article class="kb-doc-card" data-kb-category="arch" data-kb-level="middle">
-            <div class="kb-meta-strip">
-              <span class="pill pill-purple">K18 · Middle</span>
-              <span class="kb-meta-chip">SOLID, Паттерны &amp; Тесты</span>
-              <span class="kb-meta-chip">~10 мин</span>
-            </div>
-            <h2><a href="kb-patterns-solid-testing-git-basics.html">SOLID, GoF-паттерны в .NET, пирамида тестирования (Test Doubles) и Git/CI</a></h2>
-            <p class="muted">
-              Конспект уровня <strong>Middle → Senior</strong> по проектированию поддерживаемого кода: принципы SOLID на примерах из .NET, практические GoF-паттерны (Decorator через Scrutor, Strategy, Factory, Adapter, Repository/UoW), антипаттерны (Service Locator, Anemic Domain), классификация Test Doubles (Dummy, Stub, Spy, Fake, Mock), Architecture Guardrails и процессы Git/CI.
-            </p>
-            <div class="kb-doc-sections">
-              <a href="kb-patterns-solid-testing-git-basics.html#sec-1">1. SOLID в реальных .NET…</a>
-              <a href="kb-patterns-solid-testing-git-basics.html#sec-2">2. GoF-паттерны в .NET (…</a>
-              <a href="kb-patterns-solid-testing-git-basics.html#sec-3">3. Пирамида тестирования…</a>
-              <a href="kb-patterns-solid-testing-git-basics.html#sec-7">Рассказ ~5 мин</a>
-            </div>
-            <div class="kb-doc-foot">
-              <a class="btn btn-primary" href="kb-patterns-solid-testing-git-basics.html">Читать конспект →</a>
-              <a class="kb-doc-source" href="knowledge-base/patterns-solid-testing-git-basics.md" target="_blank" rel="noopener">.md ↗</a>
-            </div>
-          </article>
-          <!-- K19 -->
-          <article class="kb-doc-card" data-kb-category="arch" data-kb-level="senior">
-            <div class="kb-meta-strip">
-              <span class="pill pill-blue">K19 · Senior</span>
-              <span class="kb-meta-chip">Сети, HTTP/2 &amp; gRPC</span>
-              <span class="kb-meta-chip">~10 мин</span>
-            </div>
-            <h2><a href="kb-networking-http-tls-grpc-contracts.html">Сети, протоколы и эволюция контрактов: TCP/TLS 1.3, HTTP/2–3, Protobuf, gRPC и API Versioning</a></h2>
-            <p class="muted">
-              Конспект уровня <strong>Senior</strong> по сетевому стеку и проектированию устойчивых контрактов: TCP 3-way handshake и <code>TIME_WAIT</code>, TLS 1.3 (1-RTT), сравнение HTTP/1.1 vs HTTP/2 vs HTTP/3 (QUIC), бинарный формат Protobuf (TLV, Varint, ZigZag, <code>reserved</code>), gRPC Deadlines и Rich Errors (<code>google.rpc.Status</code>), а также эволюция REST/gRPC/Event-контрактов без синхронного релиза клиентов.
-            </p>
-            <div class="kb-doc-sections">
-              <a href="kb-networking-http-tls-grpc-contracts.html#sec-1">1. TCP, TLS 1.3 и эволюц…</a>
-              <a href="kb-networking-http-tls-grpc-contracts.html#sec-2">2. Protobuf Wire Format…</a>
-              <a href="kb-networking-http-tls-grpc-contracts.html#sec-3">3. Эволюция API и контра…</a>
-              <a href="kb-networking-http-tls-grpc-contracts.html#sec-6">Рассказ ~5 мин</a>
-            </div>
-            <div class="kb-doc-foot">
-              <a class="btn btn-primary" href="kb-networking-http-tls-grpc-contracts.html">Читать конспект →</a>
-              <a class="kb-doc-source" href="knowledge-base/networking-http-tls-grpc-contracts.md" target="_blank" rel="noopener">.md ↗</a>
-            </div>
-          </article>
-          <!-- K20 -->
-          <article class="kb-doc-card" data-kb-category="interview" data-kb-level="system-design">
-            <div class="kb-meta-strip">
-              <span class="pill pill-purple">K20 · System Design</span>
-              <span class="kb-meta-chip">System Design Методология</span>
-              <span class="kb-meta-chip">~11 мин</span>
-            </div>
-            <h2><a href="kb-system-design-capacity-patterns-tradeoffs.html">System Design с нуля: Back-of-the-Envelope расчёты, паттерны масштабирования и Trade-offs</a></h2>
-            <p class="muted">
-              Конспект уровня <strong>Senior → Staff / System Design</strong> по прохождению 45–60 минутной архитектурной секции: 6-шаговый фреймворк ответа, инженерная математика «на салфетке» (RPS, закон Литтла, пулы БД, полоса, диск с <code>RF=3</code>, Redis 80/20, партиции Kafka), матрица типовых паттернов масштабирования и честные trade-offs.
-            </p>
-            <div class="kb-doc-sections">
-              <a href="kb-system-design-capacity-patterns-tradeoffs.html#sec-1">1. 6-шаговый фреймворк S…</a>
-              <a href="kb-system-design-capacity-patterns-tradeoffs.html#sec-2">2. Математика «на салфет…</a>
-              <a href="kb-system-design-capacity-patterns-tradeoffs.html#sec-3">3. Паттерны масштабирова…</a>
-              <a href="kb-system-design-capacity-patterns-tradeoffs.html#sec-6">Рассказ ~5 мин</a>
-            </div>
-            <div class="kb-doc-foot">
-              <a class="btn btn-primary" href="kb-system-design-capacity-patterns-tradeoffs.html">Читать конспект →</a>
-              <a class="kb-doc-source" href="knowledge-base/system-design-capacity-patterns-tradeoffs.md" target="_blank" rel="noopener">.md ↗</a>
-            </div>
-          </article>
-          <!-- K21 -->
-          <article class="kb-doc-card" data-kb-category="dotnet" data-kb-level="junior">
-            <div class="kb-meta-strip">
-              <span class="pill pill-green">K21 · Junior → Middle</span>
+              <span class="pill pill-green">K2 · Junior → Middle</span>
               <span class="kb-meta-chip">C# Память &amp; Ресурсы</span>
               <span class="kb-meta-chip">~9 мин</span>
             </div>
@@ -544,10 +130,10 @@
               <a class="kb-doc-source" href="knowledge-base/csharp-strings-exceptions-idisposable-gc-basics.md" target="_blank" rel="noopener">.md ↗</a>
             </div>
           </article>
-          <!-- K22 -->
+          <!-- K3 -->
           <article class="kb-doc-card" data-kb-category="dotnet" data-kb-level="junior">
             <div class="kb-meta-strip">
-              <span class="pill pill-green">K22 · Junior → Middle</span>
+              <span class="pill pill-green">K3 · Junior → Middle</span>
               <span class="kb-meta-chip">C# Идиомы &amp; Язык</span>
               <span class="kb-meta-chip">~9 мин</span>
             </div>
@@ -566,10 +152,10 @@
               <a class="kb-doc-source" href="knowledge-base/csharp-delegates-events-lambdas-yield-patterns.md" target="_blank" rel="noopener">.md ↗</a>
             </div>
           </article>
-          <!-- K23 -->
+          <!-- K4 -->
           <article class="kb-doc-card" data-kb-category="arch" data-kb-level="junior">
             <div class="kb-meta-strip">
-              <span class="pill pill-blue">K23 · Junior → Middle</span>
+              <span class="pill pill-blue">K4 · Junior → Middle</span>
               <span class="kb-meta-chip">HTTP, REST &amp; Auth</span>
               <span class="kb-meta-chip">~9 мин</span>
             </div>
@@ -588,10 +174,32 @@
               <a class="kb-doc-source" href="knowledge-base/http-rest-json-auth-basics.md" target="_blank" rel="noopener">.md ↗</a>
             </div>
           </article>
-          <!-- K24 -->
+          <!-- K5 -->
+          <article class="kb-doc-card" data-kb-category="dotnet" data-kb-level="junior">
+            <div class="kb-meta-strip">
+              <span class="pill pill-blue">K5 · Junior → Middle</span>
+              <span class="kb-meta-chip">ASP.NET Core &amp; DI</span>
+              <span class="kb-meta-chip">~9 мин</span>
+            </div>
+            <h2><a href="kb-aspnet-core-di-middleware-rest-efcore.html">ASP.NET Core &amp; EF Core база: DI, Middleware, REST/ProblemDetails и трекинг EF Core</a></h2>
+            <p class="muted">
+              Базовый конспект уровня <strong>Junior → Middle</strong> по веб-фреймворку ASP.NET Core и ORM Entity Framework Core: жизненные циклы DI (<code>Transient</code>, <code>Scoped</code>, <code>Singleton</code>), ловушка Captive Dependency, конвейер Middleware и фильтры, REST-коды и RFC 9457 <code>ProblemDetails</code>, а также Change Tracker в EF Core (<code>AsNoTracking</code>, <code>SaveChanges</code>, миграции).
+            </p>
+            <div class="kb-doc-sections">
+              <a href="kb-aspnet-core-di-middleware-rest-efcore.html#sec-1">1. Dependency Injection:…</a>
+              <a href="kb-aspnet-core-di-middleware-rest-efcore.html#sec-2">2. Конвейер Middleware v…</a>
+              <a href="kb-aspnet-core-di-middleware-rest-efcore.html#sec-3">3. REST API, статусы и R…</a>
+              <a href="kb-aspnet-core-di-middleware-rest-efcore.html#sec-7">Рассказ ~5 мин</a>
+            </div>
+            <div class="kb-doc-foot">
+              <a class="btn btn-primary" href="kb-aspnet-core-di-middleware-rest-efcore.html">Читать конспект →</a>
+              <a class="kb-doc-source" href="knowledge-base/aspnet-core-di-middleware-rest-efcore.md" target="_blank" rel="noopener">.md ↗</a>
+            </div>
+          </article>
+          <!-- K6 -->
           <article class="kb-doc-card" data-kb-category="resilience" data-kb-level="junior">
             <div class="kb-meta-strip">
-              <span class="pill pill-amber">K24 · Junior → Middle</span>
+              <span class="pill pill-amber">K6 · Junior → Middle</span>
               <span class="kb-meta-chip">Git, Docker &amp; Linux</span>
               <span class="kb-meta-chip">~9 мин</span>
             </div>
@@ -610,10 +218,32 @@
               <a class="kb-doc-source" href="knowledge-base/git-docker-linux-cli-basics.md" target="_blank" rel="noopener">.md ↗</a>
             </div>
           </article>
-          <!-- K25 -->
+          <!-- K7 -->
           <article class="kb-doc-card" data-kb-category="databases" data-kb-level="middle">
             <div class="kb-meta-strip">
-              <span class="pill pill-cyan">K25 · Middle</span>
+              <span class="pill pill-cyan">K7 · Middle</span>
+              <span class="kb-meta-chip">SQL Фундамент</span>
+              <span class="kb-meta-chip">~10 мин</span>
+            </div>
+            <h2><a href="kb-sql-fundamentals-joins-indexes-transactions.html">SQL фундамент: <code>JOIN</code>, оконные функции, B-Tree индексы, Keyset и уровни изоляции</a></h2>
+            <p class="muted">
+              Конспект уровня <strong>Middle</strong> по SQL и реляционным СУБД (PostgreSQL / MS SQL): типы соединений и группировок, оконные функции (<code>ROW_NUMBER</code>, <code>RANK</code>, <code>SUM OVER</code>), устройство B-Tree индексов (правило левого префикса, покрывающие и частичные индексы), курсорная (Keyset) пагинация против <code>OFFSET</code>, ACID и уровни изоляции транзакций.
+            </p>
+            <div class="kb-doc-sections">
+              <a href="kb-sql-fundamentals-joins-indexes-transactions.html#sec-1">1. Порядок логического в…</a>
+              <a href="kb-sql-fundamentals-joins-indexes-transactions.html#sec-2">2. Оконные функции (Wind…</a>
+              <a href="kb-sql-fundamentals-joins-indexes-transactions.html#sec-3">3. Индексы B-Tree: прави…</a>
+              <a href="kb-sql-fundamentals-joins-indexes-transactions.html#sec-8">Рассказ ~5 мин</a>
+            </div>
+            <div class="kb-doc-foot">
+              <a class="btn btn-primary" href="kb-sql-fundamentals-joins-indexes-transactions.html">Читать конспект →</a>
+              <a class="kb-doc-source" href="knowledge-base/sql-fundamentals-joins-indexes-transactions.md" target="_blank" rel="noopener">.md ↗</a>
+            </div>
+          </article>
+          <!-- K8 -->
+          <article class="kb-doc-card" data-kb-category="databases" data-kb-level="middle">
+            <div class="kb-meta-strip">
+              <span class="pill pill-cyan">K8 · Middle</span>
               <span class="kb-meta-chip">EF Core &amp; Dapper</span>
               <span class="kb-meta-chip">~10 мин</span>
             </div>
@@ -632,32 +262,32 @@
               <a class="kb-doc-source" href="knowledge-base/efcore-deep-dive-migrations-concurrency-dapper.md" target="_blank" rel="noopener">.md ↗</a>
             </div>
           </article>
-          <!-- K26 -->
-          <article class="kb-doc-card" data-kb-category="dotnet" data-kb-level="middle">
+          <!-- K9 -->
+          <article class="kb-doc-card" data-kb-category="arch" data-kb-level="middle">
             <div class="kb-meta-strip">
-              <span class="pill pill-green">K26 · Middle</span>
-              <span class="kb-meta-chip">Многопоточность &amp; Channels</span>
+              <span class="pill pill-purple">K9 · Middle</span>
+              <span class="kb-meta-chip">SOLID, Паттерны &amp; Тесты</span>
               <span class="kb-meta-chip">~10 мин</span>
             </div>
-            <h2><a href="kb-dotnet-multithreading-primitives-channels-parallel.html">Многопоточность в .NET: Memory Model, <code>Interlocked</code>, <code>ConcurrentDictionary</code>, <code>Channels</code> и <code>Parallel</code></a></h2>
+            <h2><a href="kb-patterns-solid-testing-git-basics.html">SOLID, GoF-паттерны в .NET, пирамида тестирования (Test Doubles) и Git/CI</a></h2>
             <p class="muted">
-              Конспект уровня <strong>Middle → Senior</strong> по многопоточному программированию на C#: почему гонка данных возникает даже на одном <code>int</code>, что гарантирует <code>volatile</code> и <code>Interlocked</code> CAS, скрытые ловушки <code>ConcurrentDictionary</code>, когда выбирать <code>Parallel.ForEachAsync</code> и как строить конвейеры с Backpressure на <code>System.Threading.Channels</code>.
+              Конспект уровня <strong>Middle → Senior</strong> по проектированию поддерживаемого кода: принципы SOLID на примерах из .NET, практические GoF-паттерны (Decorator через Scrutor, Strategy, Factory, Adapter, Repository/UoW), антипаттерны (Service Locator, Anemic Domain), классификация Test Doubles (Dummy, Stub, Spy, Fake, Mock), Architecture Guardrails и процессы Git/CI.
             </p>
             <div class="kb-doc-sections">
-              <a href="kb-dotnet-multithreading-primitives-channels-parallel.html#sec-1">1. Memory Model, переупо…</a>
-              <a href="kb-dotnet-multithreading-primitives-channels-parallel.html#sec-2">2. Interlocked, CAS (Com…</a>
-              <a href="kb-dotnet-multithreading-primitives-channels-parallel.html#sec-3">3. ConcurrentDictionary…</a>
-              <a href="kb-dotnet-multithreading-primitives-channels-parallel.html#sec-7">Рассказ ~5 мин</a>
+              <a href="kb-patterns-solid-testing-git-basics.html#sec-1">1. SOLID в реальных .NET…</a>
+              <a href="kb-patterns-solid-testing-git-basics.html#sec-2">2. GoF-паттерны в .NET (…</a>
+              <a href="kb-patterns-solid-testing-git-basics.html#sec-3">3. Пирамида тестирования…</a>
+              <a href="kb-patterns-solid-testing-git-basics.html#sec-7">Рассказ ~5 мин</a>
             </div>
             <div class="kb-doc-foot">
-              <a class="btn btn-primary" href="kb-dotnet-multithreading-primitives-channels-parallel.html">Читать конспект →</a>
-              <a class="kb-doc-source" href="knowledge-base/dotnet-multithreading-primitives-channels-parallel.md" target="_blank" rel="noopener">.md ↗</a>
+              <a class="btn btn-primary" href="kb-patterns-solid-testing-git-basics.html">Читать конспект →</a>
+              <a class="kb-doc-source" href="knowledge-base/patterns-solid-testing-git-basics.md" target="_blank" rel="noopener">.md ↗</a>
             </div>
           </article>
-          <!-- K27 -->
+          <!-- K10 -->
           <article class="kb-doc-card" data-kb-category="dotnet" data-kb-level="middle">
             <div class="kb-meta-strip">
-              <span class="pill pill-blue">K27 · Middle</span>
+              <span class="pill pill-blue">K10 · Middle</span>
               <span class="kb-meta-chip">ASP.NET Core Production</span>
               <span class="kb-meta-chip">~10 мин</span>
             </div>
@@ -676,10 +306,32 @@
               <a class="kb-doc-source" href="knowledge-base/aspnet-configuration-options-logging-background-services.md" target="_blank" rel="noopener">.md ↗</a>
             </div>
           </article>
-          <!-- K28 -->
+          <!-- K11 -->
           <article class="kb-doc-card" data-kb-category="dotnet" data-kb-level="middle">
             <div class="kb-meta-strip">
-              <span class="pill pill-purple">K28 · Middle</span>
+              <span class="pill pill-green">K11 · Middle</span>
+              <span class="kb-meta-chip">Многопоточность &amp; Channels</span>
+              <span class="kb-meta-chip">~10 мин</span>
+            </div>
+            <h2><a href="kb-dotnet-multithreading-primitives-channels-parallel.html">Многопоточность в .NET: Memory Model, <code>Interlocked</code>, <code>ConcurrentDictionary</code>, <code>Channels</code> и <code>Parallel</code></a></h2>
+            <p class="muted">
+              Конспект уровня <strong>Middle → Senior</strong> по многопоточному программированию на C#: почему гонка данных возникает даже на одном <code>int</code>, что гарантирует <code>volatile</code> и <code>Interlocked</code> CAS, скрытые ловушки <code>ConcurrentDictionary</code>, когда выбирать <code>Parallel.ForEachAsync</code> и как строить конвейеры с Backpressure на <code>System.Threading.Channels</code>.
+            </p>
+            <div class="kb-doc-sections">
+              <a href="kb-dotnet-multithreading-primitives-channels-parallel.html#sec-1">1. Memory Model, переупо…</a>
+              <a href="kb-dotnet-multithreading-primitives-channels-parallel.html#sec-2">2. Interlocked, CAS (Com…</a>
+              <a href="kb-dotnet-multithreading-primitives-channels-parallel.html#sec-3">3. ConcurrentDictionary…</a>
+              <a href="kb-dotnet-multithreading-primitives-channels-parallel.html#sec-7">Рассказ ~5 мин</a>
+            </div>
+            <div class="kb-doc-foot">
+              <a class="btn btn-primary" href="kb-dotnet-multithreading-primitives-channels-parallel.html">Читать конспект →</a>
+              <a class="kb-doc-source" href="knowledge-base/dotnet-multithreading-primitives-channels-parallel.md" target="_blank" rel="noopener">.md ↗</a>
+            </div>
+          </article>
+          <!-- K12 -->
+          <article class="kb-doc-card" data-kb-category="dotnet" data-kb-level="middle">
+            <div class="kb-meta-strip">
+              <span class="pill pill-purple">K12 · Middle</span>
               <span class="kb-meta-chip">Алгоритмы &amp; Big-O</span>
               <span class="kb-meta-chip">~10 мин</span>
             </div>
@@ -698,10 +350,76 @@
               <a class="kb-doc-source" href="knowledge-base/algorithms-data-structures-backend-csharp.md" target="_blank" rel="noopener">.md ↗</a>
             </div>
           </article>
-          <!-- K29 -->
+          <!-- K13 -->
+          <article class="kb-doc-card" data-kb-category="dotnet" data-kb-level="senior">
+            <div class="kb-meta-strip">
+              <span class="pill pill-green">K13 · Senior</span>
+              <span class="kb-meta-chip">.NET Runtime &amp; Память</span>
+              <span class="kb-meta-chip">~10 мин</span>
+            </div>
+            <h2><a href="kb-dotnet-gc-datas-loh-poh-span.html">Память и рантайм .NET: Server GC, DATAS, LOH, POH и <code>Span&lt;T&gt;</code></a></h2>
+            <p class="muted">
+              Конспект по управлению памятью в современном .NET (CoreCLR / .NET 8–10): Server GC vs Workstation GC, адаптация DATAS в Kubernetes, сегменты LOH и POH, zero-allocation структуры <code>Span&lt;T&gt;</code> / <code>Memory&lt;T&gt;</code>, <code>ArrayPool&lt;T&gt;</code> и блиц-ответы по фундаменту CLR.
+            </p>
+            <div class="kb-doc-sections">
+              <a href="kb-dotnet-gc-datas-loh-poh-span.html#sec-1">1. Server GC и DATAS в .…</a>
+              <a href="kb-dotnet-gc-datas-loh-poh-span.html#sec-5">2. LOH, POH, Span&lt;T&gt; и M…</a>
+              <a href="kb-dotnet-gc-datas-loh-poh-span.html#sec-11">3. Блиц по фундаменту C#…</a>
+              <a href="kb-dotnet-gc-datas-loh-poh-span.html#sec-14">Рассказ ~5 мин</a>
+            </div>
+            <div class="kb-doc-foot">
+              <a class="btn btn-primary" href="kb-dotnet-gc-datas-loh-poh-span.html">Читать конспект →</a>
+              <a class="kb-doc-source" href="knowledge-base/dotnet-gc-datas-loh-poh-span.md" target="_blank" rel="noopener">.md ↗</a>
+            </div>
+          </article>
+          <!-- K14 -->
+          <article class="kb-doc-card" data-kb-category="dotnet" data-kb-level="senior">
+            <div class="kb-meta-strip">
+              <span class="pill pill-green">K14 · Senior</span>
+              <span class="kb-meta-chip">.NET &amp; Async</span>
+              <span class="kb-meta-chip">5 SVG · ~12 мин</span>
+            </div>
+            <h2><a href="kb-async-await-dotnet9.html">Как работает <code>async</code>/<code>await</code> в .NET 9</a></h2>
+            <p class="muted">
+              Release-машина состояний <code>struct</code>, <code>MoveNext()</code>, Fast/Slow-Path по <code>IsCompleted</code>, один <code>AsyncStateMachineBox</code> на несколько <code>await</code>, <code>AwaitUnsafeOnCompleted</code>, <code>ExecutionContext</code> и пулинг <code>ValueTask</code> / <code>IValueTaskSource</code>.
+            </p>
+            <div class="kb-doc-sections">
+              <a href="kb-async-await-dotnet9.html#sec-2">2. MoveNext()</a>
+              <a href="kb-async-await-dotnet9.html#sec-3">3. Один box</a>
+              <a href="kb-async-await-dotnet9.html#sec-6">6. IValueTaskSource</a>
+              <a href="kb-async-await-dotnet9.html#sec-summary">10. Рассказ ~5 мин</a>
+            </div>
+            <div class="kb-doc-foot">
+              <a class="btn btn-primary" href="kb-async-await-dotnet9.html">Читать конспект →</a>
+              <a class="kb-doc-source" href="knowledge-base/async-await-dotnet9.md" target="_blank" rel="noopener">.md ↗</a>
+            </div>
+          </article>
+          <!-- K15 -->
+          <article class="kb-doc-card" data-kb-category="dotnet" data-kb-level="senior">
+            <div class="kb-meta-strip">
+              <span class="pill pill-green">K15 · Senior</span>
+              <span class="kb-meta-chip">.NET Runtime &amp; Concurrency</span>
+              <span class="kb-meta-chip">~11 мин</span>
+            </div>
+            <h2><a href="kb-dotnet-concurrency-starvation-lock-valuetask.html">Многопоточность в .NET: ThreadPool Starvation, <code>lock</code> vs <code>SemaphoreSlim</code> и <code>Task</code> vs <code>ValueTask</code></a></h2>
+            <p class="muted">
+              Конспект по внутренностям многопоточности и асинхронности в C#/.NET: голодание пула потоков (Sync-over-Async), дедлоки, диагностика дампов, запрет <code>await</code> внутри <code>lock</code>, асинхронные критические секции на <code>SemaphoreSlim</code>, неблокирующий I/O (IOCP/epoll) и выбор между <code>Task</code> и <code>ValueTask</code>.
+            </p>
+            <div class="kb-doc-sections">
+              <a href="kb-dotnet-concurrency-starvation-lock-valuetask.html#sec-1">1. ThreadPool Starvation…</a>
+              <a href="kb-dotnet-concurrency-starvation-lock-valuetask.html#sec-6">2. Почему нельзя await в…</a>
+              <a href="kb-dotnet-concurrency-starvation-lock-valuetask.html#sec-9">3. Неблокирующий I/O, ко…</a>
+              <a href="kb-dotnet-concurrency-starvation-lock-valuetask.html#sec-17">Рассказ ~5 мин</a>
+            </div>
+            <div class="kb-doc-foot">
+              <a class="btn btn-primary" href="kb-dotnet-concurrency-starvation-lock-valuetask.html">Читать конспект →</a>
+              <a class="kb-doc-source" href="knowledge-base/dotnet-concurrency-starvation-lock-valuetask.md" target="_blank" rel="noopener">.md ↗</a>
+            </div>
+          </article>
+          <!-- K16 -->
           <article class="kb-doc-card" data-kb-category="resilience" data-kb-level="senior">
             <div class="kb-meta-strip">
-              <span class="pill pill-amber">K29 · Senior</span>
+              <span class="pill pill-amber">K16 · Senior</span>
               <span class="kb-meta-chip">Профилирование &amp; Linux</span>
               <span class="kb-meta-chip">~10 мин</span>
             </div>
@@ -720,32 +438,32 @@
               <a class="kb-doc-source" href="knowledge-base/profiling-diagnostics-dotnet-linux-k8s.md" target="_blank" rel="noopener">.md ↗</a>
             </div>
           </article>
-          <!-- K30 -->
-          <article class="kb-doc-card" data-kb-category="messaging" data-kb-level="senior">
+          <!-- K17 -->
+          <article class="kb-doc-card" data-kb-category="arch" data-kb-level="senior">
             <div class="kb-meta-strip">
-              <span class="pill pill-purple">K30 · Senior</span>
-              <span class="kb-meta-chip">DDIA &amp; Консенсус</span>
-              <span class="kb-meta-chip">~11 мин</span>
+              <span class="pill pill-blue">K17 · Senior</span>
+              <span class="kb-meta-chip">Сети, HTTP/2 &amp; gRPC</span>
+              <span class="kb-meta-chip">~10 мин</span>
             </div>
-            <h2><a href="kb-distributed-systems-ddia-quorums-consensus-fencing.html">Теория распределённых систем (DDIA): CAP/PACELC, кворумы, Raft, Fencing Token и часы</a></h2>
+            <h2><a href="kb-networking-http-tls-grpc-contracts.html">Сети, протоколы и эволюция контрактов: TCP/TLS 1.3, HTTP/2–3, Protobuf, gRPC и API Versioning</a></h2>
             <p class="muted">
-              Конспект уровня <strong>Senior → Staff</strong> по фундаменту распределённых систем (по мотивам <em>Designing Data-Intensive Applications</em>): честный смысл CAP и PACELC, кворумы <code>W + R &gt; N</code>, консенсус Raft и Split-Brain, почему распределённой блокировки в Redis недостаточно без <strong>Fencing Token</strong>, Consistent Hashing, рассинхронизация часов (NTP/Clock Skew) и модели консистентности.
+              Конспект уровня <strong>Senior</strong> по сетевому стеку и проектированию устойчивых контрактов: TCP 3-way handshake и <code>TIME_WAIT</code>, TLS 1.3 (1-RTT), сравнение HTTP/1.1 vs HTTP/2 vs HTTP/3 (QUIC), бинарный формат Protobuf (TLV, Varint, ZigZag, <code>reserved</code>), gRPC Deadlines и Rich Errors (<code>google.rpc.Status</code>), а также эволюция REST/gRPC/Event-контрактов без синхронного релиза клиентов.
             </p>
             <div class="kb-doc-sections">
-              <a href="kb-distributed-systems-ddia-quorums-consensus-fencing.html#sec-1">1. CAP и PACELC без мифов</a>
-              <a href="kb-distributed-systems-ddia-quorums-consensus-fencing.html#sec-2">2. Кворумы (W + R &gt; N),…</a>
-              <a href="kb-distributed-systems-ddia-quorums-consensus-fencing.html#sec-3">3. Почему Distributed Lo…</a>
-              <a href="kb-distributed-systems-ddia-quorums-consensus-fencing.html#sec-7">Рассказ ~5 мин</a>
+              <a href="kb-networking-http-tls-grpc-contracts.html#sec-1">1. TCP, TLS 1.3 и эволюц…</a>
+              <a href="kb-networking-http-tls-grpc-contracts.html#sec-2">2. Protobuf Wire Format…</a>
+              <a href="kb-networking-http-tls-grpc-contracts.html#sec-3">3. Эволюция API и контра…</a>
+              <a href="kb-networking-http-tls-grpc-contracts.html#sec-6">Рассказ ~5 мин</a>
             </div>
             <div class="kb-doc-foot">
-              <a class="btn btn-primary" href="kb-distributed-systems-ddia-quorums-consensus-fencing.html">Читать конспект →</a>
-              <a class="kb-doc-source" href="knowledge-base/distributed-systems-ddia-quorums-consensus-fencing.md" target="_blank" rel="noopener">.md ↗</a>
+              <a class="btn btn-primary" href="kb-networking-http-tls-grpc-contracts.html">Читать конспект →</a>
+              <a class="kb-doc-source" href="knowledge-base/networking-http-tls-grpc-contracts.md" target="_blank" rel="noopener">.md ↗</a>
             </div>
           </article>
-          <!-- K31 -->
+          <!-- K18 -->
           <article class="kb-doc-card" data-kb-category="resilience" data-kb-level="senior">
             <div class="kb-meta-strip">
-              <span class="pill pill-red">K31 · Senior</span>
+              <span class="pill pill-red">K18 · Senior</span>
               <span class="kb-meta-chip">Криптография &amp; OWASP</span>
               <span class="kb-meta-chip">~10 мин</span>
             </div>
@@ -764,10 +482,252 @@
               <a class="kb-doc-source" href="knowledge-base/security-cryptography-owasp-jwt-jwks.md" target="_blank" rel="noopener">.md ↗</a>
             </div>
           </article>
-          <!-- K32 -->
+          <!-- K19 -->
+          <article class="kb-doc-card" data-kb-category="resilience" data-kb-level="senior">
+            <div class="kb-meta-strip">
+              <span class="pill pill-red">K19 · Senior</span>
+              <span class="kb-meta-chip">Безопасность &amp; Периметр</span>
+              <span class="kb-meta-chip">~9 мин</span>
+            </div>
+            <h2><a href="kb-security-keycloak-token-exchange-middleware.html">Безопасность и периметр API: Keycloak Token Exchange (RFC 8693) и порядок Middleware</a></h2>
+            <p class="muted">
+              Конспект по защите внешнего и внутреннего периметра микросервисов на ASP.NET Core: обмен токенов по спецификации RFC 8693, изоляция Web-сессий через BFF и Redis (<code>AES-256-GCM</code>), порядок <code>UseForwardedHeaders</code> строго до <code>UseRateLimiter</code> и защита от DDoS / IP-спуфинга.
+            </p>
+            <div class="kb-doc-sections">
+              <a href="kb-security-keycloak-token-exchange-middleware.html#sec-1">1. Keycloak Token Exchan…</a>
+              <a href="kb-security-keycloak-token-exchange-middleware.html#sec-6">2. Порядок Middleware: F…</a>
+              <a href="kb-security-keycloak-token-exchange-middleware.html#sec-12">5. Развёрнутый рассказ д…</a>
+              <a href="kb-security-keycloak-token-exchange-middleware.html#sec-12">Рассказ ~5 мин</a>
+            </div>
+            <div class="kb-doc-foot">
+              <a class="btn btn-primary" href="kb-security-keycloak-token-exchange-middleware.html">Читать конспект →</a>
+              <a class="kb-doc-source" href="knowledge-base/security-keycloak-token-exchange-middleware.md" target="_blank" rel="noopener">.md ↗</a>
+            </div>
+          </article>
+          <!-- K20 -->
+          <article class="kb-doc-card" data-kb-category="databases" data-kb-level="senior">
+            <div class="kb-meta-strip">
+              <span class="pill pill-cyan">K20 · Senior</span>
+              <span class="kb-meta-chip">PostgreSQL &amp; MS SQL Server</span>
+              <span class="kb-meta-chip">~12 мин</span>
+            </div>
+            <h2><a href="kb-databases-postgresql-vacuum-sharding-mssql.html">Реляционные БД: PostgreSQL (<code>VACUUM</code>, партиции, пул) и MS SQL Server (N+1, <code>INCLUDE</code>, Event Sourcing)</a></h2>
+            <p class="muted">
+              Конспект по эксплуатации и оптимизации реляционных СУБД под высокой нагрузкой: почему сетевой I/O внутри SQL-транзакции убивает пул по закону Литтла, устройство <code>VACUUM</code> и борьба с bloat в PostgreSQL, партиционирование vs шардирование, устранение N+1 и <code>Key Lookup</code> в MS SQL Server, а также реализация Event Sourcing в MS SQL.
+            </p>
+            <div class="kb-doc-sections">
+              <a href="kb-databases-postgresql-vacuum-sharding-mssql.html#sec-1">1. Почему сетевой I/O вн…</a>
+              <a href="kb-databases-postgresql-vacuum-sharding-mssql.html#sec-5">2. VACUUM, MVCC, Table B…</a>
+              <a href="kb-databases-postgresql-vacuum-sharding-mssql.html#sec-8">3. Партиционирование и ш…</a>
+              <a href="kb-databases-postgresql-vacuum-sharding-mssql.html#sec-19">Рассказ ~5 мин</a>
+            </div>
+            <div class="kb-doc-foot">
+              <a class="btn btn-primary" href="kb-databases-postgresql-vacuum-sharding-mssql.html">Читать конспект →</a>
+              <a class="kb-doc-source" href="knowledge-base/databases-postgresql-vacuum-sharding-mssql.md" target="_blank" rel="noopener">.md ↗</a>
+            </div>
+          </article>
+          <!-- K21 -->
+          <article class="kb-doc-card" data-kb-category="databases" data-kb-level="senior">
+            <div class="kb-meta-strip">
+              <span class="pill pill-cyan">K21 · Senior</span>
+              <span class="kb-meta-chip">NoSQL &amp; MongoDB</span>
+              <span class="kb-meta-chip">~11 мин</span>
+            </div>
+            <h2><a href="kb-mongodb-nosql-sharding-replication.html">MongoDB и NoSQL: BSON, WiredTiger, репликация и шардирование</a></h2>
+            <p class="muted">
+              Конспект по документоориентированным СУБД в архитектуре микросервисов .NET: когда выбирать реляционную БД, а когда MongoDB (Polyglot Persistence), внутреннее устройство BSON и WiredTiger, атомарный <code>Upsert</code>, отказоустойчивость Replica Set (<code>WriteConcern</code>/<code>ReadConcern</code>, выборы лидера) и горизонтальное масштабирование Sharded Cluster (выбор Shard Key, Ranged vs Hashed, Jumbo Chunks).
+            </p>
+            <div class="kb-doc-sections">
+              <a href="kb-mongodb-nosql-sharding-replication.html#sec-1">1. Реляционные СУБД vs N…</a>
+              <a href="kb-mongodb-nosql-sharding-replication.html#sec-3">2. Внутреннее устройство…</a>
+              <a href="kb-mongodb-nosql-sharding-replication.html#sec-4">3. Репликация: Replica S…</a>
+              <a href="kb-mongodb-nosql-sharding-replication.html#sec-11">Рассказ ~5 мин</a>
+            </div>
+            <div class="kb-doc-foot">
+              <a class="btn btn-primary" href="kb-mongodb-nosql-sharding-replication.html">Читать конспект →</a>
+              <a class="kb-doc-source" href="knowledge-base/mongodb-nosql-sharding-replication.md" target="_blank" rel="noopener">.md ↗</a>
+            </div>
+          </article>
+          <!-- K22 -->
+          <article class="kb-doc-card" data-kb-category="messaging" data-kb-level="senior">
+            <div class="kb-meta-strip">
+              <span class="pill pill-purple">K22 · Senior</span>
+              <span class="kb-meta-chip">DDIA &amp; Консенсус</span>
+              <span class="kb-meta-chip">~11 мин</span>
+            </div>
+            <h2><a href="kb-distributed-systems-ddia-quorums-consensus-fencing.html">Теория распределённых систем (DDIA): CAP/PACELC, кворумы, Raft, Fencing Token и часы</a></h2>
+            <p class="muted">
+              Конспект уровня <strong>Senior → Staff</strong> по фундаменту распределённых систем (по мотивам <em>Designing Data-Intensive Applications</em>): честный смысл CAP и PACELC, кворумы <code>W + R &gt; N</code>, консенсус Raft и Split-Brain, почему распределённой блокировки в Redis недостаточно без <strong>Fencing Token</strong>, Consistent Hashing, рассинхронизация часов (NTP/Clock Skew) и модели консистентности.
+            </p>
+            <div class="kb-doc-sections">
+              <a href="kb-distributed-systems-ddia-quorums-consensus-fencing.html#sec-1">1. CAP и PACELC без мифов</a>
+              <a href="kb-distributed-systems-ddia-quorums-consensus-fencing.html#sec-2">2. Кворумы (W + R &gt; N),…</a>
+              <a href="kb-distributed-systems-ddia-quorums-consensus-fencing.html#sec-3">3. Почему Distributed Lo…</a>
+              <a href="kb-distributed-systems-ddia-quorums-consensus-fencing.html#sec-7">Рассказ ~5 мин</a>
+            </div>
+            <div class="kb-doc-foot">
+              <a class="btn btn-primary" href="kb-distributed-systems-ddia-quorums-consensus-fencing.html">Читать конспект →</a>
+              <a class="kb-doc-source" href="knowledge-base/distributed-systems-ddia-quorums-consensus-fencing.md" target="_blank" rel="noopener">.md ↗</a>
+            </div>
+          </article>
+          <!-- K23 -->
+          <article class="kb-doc-card" data-kb-category="messaging" data-kb-level="senior">
+            <div class="kb-meta-strip">
+              <span class="pill pill-blue">K23 · Senior</span>
+              <span class="kb-meta-chip">Outbox/Inbox &amp; Брокеры</span>
+              <span class="kb-meta-chip">~12 мин</span>
+            </div>
+            <h2><a href="kb-outbox-inbox-idempotency-brokers.html">Сообщения и надёжность: Kafka vs RabbitMQ, Leased Outbox (<code>SKIP LOCKED</code>), Inbox и <code>Idempotency-Key</code></a></h2>
+            <p class="muted">
+              Конспект по архитектуре надёжной доставки в распределённых системах на .NET: зачем в одном проекте используют RabbitMQ и Apache Kafka, настройка ручного коммита offset и защита от Poison Pill в Kafka, пошаговая реализация Leased Outbox с <code>FOR UPDATE SKIP LOCKED</code>, Transactional Inbox и сравнение Inbox с <code>Idempotency-Key</code> на HTTP-периметре.
+            </p>
+            <div class="kb-doc-sections">
+              <a href="kb-outbox-inbox-idempotency-brokers.html#sec-1">1. Apache Kafka vs Rabbi…</a>
+              <a href="kb-outbox-inbox-idempotency-brokers.html#sec-3">2. Ручной коммит Offset…</a>
+              <a href="kb-outbox-inbox-idempotency-brokers.html#sec-6">3. Leased Outbox с FOR U…</a>
+              <a href="kb-outbox-inbox-idempotency-brokers.html#sec-15">Рассказ ~5 мин</a>
+            </div>
+            <div class="kb-doc-foot">
+              <a class="btn btn-primary" href="kb-outbox-inbox-idempotency-brokers.html">Читать конспект →</a>
+              <a class="kb-doc-source" href="knowledge-base/outbox-inbox-idempotency-brokers.md" target="_blank" rel="noopener">.md ↗</a>
+            </div>
+          </article>
+          <!-- K24 -->
+          <article class="kb-doc-card" data-kb-category="messaging" data-kb-level="senior">
+            <div class="kb-meta-strip">
+              <span class="pill pill-blue">K24 · Senior</span>
+              <span class="kb-meta-chip">Саги &amp; Брокеры</span>
+              <span class="kb-meta-chip">4 SVG · ~12 мин</span>
+            </div>
+            <h2><a href="kb-saga-checkout-optimistic-concurrency.html">Saga, трёхфазный Checkout и оптимистическая конкуренция</a></h2>
+            <p class="muted">
+              Лизинговая сделка: границы Saga и Pivot (СЭД), 3-фазный Checkout и закон Литтла, сравнение PostgreSQL (<code>xmin</code>, частичный индекс VIN) и SQL Server (<code>rowversion</code>, RCSI, Event Sourcing), MassTransit, таймауты на Pivot и Outbox/Inbox.
+            </p>
+            <div class="kb-doc-sections">
+              <a href="kb-saga-checkout-optimistic-concurrency.html#sec-1">1. Saga и Pivot</a>
+              <a href="kb-saga-checkout-optimistic-concurrency.html#sec-2">2. 3-фазный Checkout</a>
+              <a href="kb-saga-checkout-optimistic-concurrency.html#sec-5">5. Таймаут Pivot</a>
+              <a href="kb-saga-checkout-optimistic-concurrency.html#sec-summary">10. Рассказ ~5 мин</a>
+            </div>
+            <div class="kb-doc-foot">
+              <a class="btn btn-primary" href="kb-saga-checkout-optimistic-concurrency.html">Читать конспект →</a>
+              <a class="kb-doc-source" href="knowledge-base/saga-checkout-optimistic-concurrency.md" target="_blank" rel="noopener">.md ↗</a>
+            </div>
+          </article>
+          <!-- K25 -->
+          <article class="kb-doc-card" data-kb-category="resilience" data-kb-level="senior">
+            <div class="kb-meta-strip">
+              <span class="pill pill-amber">K25 · Senior</span>
+              <span class="kb-meta-chip">Resilience &amp; Ops</span>
+              <span class="kb-meta-chip">3 SVG · ~11 мин</span>
+            </div>
+            <h2><a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html">Rate Limiter, Bulkhead и Circuit Breaker в .NET</a></h2>
+            <p class="muted">
+              Порядок барьеров, зависание и <code>OnUnhandledOutcomeAsync</code> в Half-Open по исходникам <strong>Polly.Core 8.6.3</strong>, пример <code>ResiliencePipelineBuilder</code>, Retry Budget 5%, Full Jitter, таймаут мутации и падение узлов K8s.
+            </p>
+            <div class="kb-doc-sections">
+              <a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html#sec-2">2. Порядок барьеров</a>
+              <a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html#sec-3">3. Half-Open Polly 8.6.3</a>
+              <a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html#sec-5">5. Retry &amp; узлы</a>
+              <a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html#sec-summary">10. Рассказ ~5 мин</a>
+            </div>
+            <div class="kb-doc-foot">
+              <a class="btn btn-primary" href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html">Читать конспект →</a>
+              <a class="kb-doc-source" href="knowledge-base/resilience-rate-limiter-bulkhead-circuit-breaker.md" target="_blank" rel="noopener">.md ↗</a>
+            </div>
+          </article>
+          <!-- K26 -->
+          <article class="kb-doc-card" data-kb-category="resilience" data-kb-level="senior">
+            <div class="kb-meta-strip">
+              <span class="pill pill-amber">K26 · Senior</span>
+              <span class="kb-meta-chip">Observability &amp; Grafana</span>
+              <span class="kb-meta-chip">~9 мин</span>
+            </div>
+            <h2><a href="kb-observability-opentelemetry-grafana-stack.html">Сквозная наблюдаемость (стек Grafana): OpenTelemetry, W3C <code>traceparent</code>, Loki, Tempo и Prometheus</a></h2>
+            <p class="muted">
+              Конспект на стыке SRE/Resilience и Observability: как связать срабатывания Circuit Breaker со сквозным трейсингом, пробросить W3C <code>traceparent</code> через OpenTelemetry в структурированные логи Grafana Loki, настроить переход в Grafana Tempo и защитить Prometheus от взрыва кардинальности (Cardinality Explosion).
+            </p>
+            <div class="kb-doc-sections">
+              <a href="kb-observability-opentelemetry-grafana-stack.html#sec-1">1. Суть: три столпа набл…</a>
+              <a href="kb-observability-opentelemetry-grafana-stack.html#sec-2">2. W3C Trace Context и п…</a>
+              <a href="kb-observability-opentelemetry-grafana-stack.html#sec-3">3. Связка Polly v8 Circu…</a>
+              <a href="kb-observability-opentelemetry-grafana-stack.html#sec-10">Рассказ ~5 мин</a>
+            </div>
+            <div class="kb-doc-foot">
+              <a class="btn btn-primary" href="kb-observability-opentelemetry-grafana-stack.html">Читать конспект →</a>
+              <a class="kb-doc-source" href="knowledge-base/observability-opentelemetry-grafana-stack.md" target="_blank" rel="noopener">.md ↗</a>
+            </div>
+          </article>
+          <!-- K27 -->
+          <article class="kb-doc-card" data-kb-category="arch" data-kb-level="senior">
+            <div class="kb-meta-strip">
+              <span class="pill pill-blue">K27 · Senior</span>
+              <span class="kb-meta-chip">DDD, gRPC, Redis &amp; CI/CD</span>
+              <span class="kb-meta-chip">~11 мин</span>
+            </div>
+            <h2><a href="kb-ddd-grpc-redis-testing-cicd.html">Архитектура, gRPC, Redis и поставка: DDD, HTTP/2 в K8s, Single-Flight и Testcontainers</a></h2>
+            <p class="muted">
+              Конспект по четырём платформенным опорам микросервисов на .NET: границы агрегатов в DDD и Clean Architecture, особенности балансировки gRPC/HTTP/2 в Kubernetes, защита от Cache Stampede и realtime в Redis, а также тестирование (Testcontainers, <code>TimeProvider</code>, k6) и Zero-Downtime поставка в Kubernetes / ArgoCD.
+            </p>
+            <div class="kb-doc-sections">
+              <a href="kb-ddd-grpc-redis-testing-cicd.html#sec-1">1. DDD, Clean Architectu…</a>
+              <a href="kb-ddd-grpc-redis-testing-cicd.html#sec-4">2. gRPC, Protobuf и Serv…</a>
+              <a href="kb-ddd-grpc-redis-testing-cicd.html#sec-7">3. Redis: Cache-Aside, S…</a>
+              <a href="kb-ddd-grpc-redis-testing-cicd.html#sec-15">Рассказ ~5 мин</a>
+            </div>
+            <div class="kb-doc-foot">
+              <a class="btn btn-primary" href="kb-ddd-grpc-redis-testing-cicd.html">Читать конспект →</a>
+              <a class="kb-doc-source" href="knowledge-base/ddd-grpc-redis-testing-cicd.md" target="_blank" rel="noopener">.md ↗</a>
+            </div>
+          </article>
+          <!-- K28 -->
+          <article class="kb-doc-card" data-kb-category="arch" data-kb-level="senior">
+            <div class="kb-meta-strip">
+              <span class="pill pill-purple">K28 · Senior</span>
+              <span class="kb-meta-chip">Архитектура &amp; Миграция</span>
+              <span class="kb-meta-chip">~9 мин</span>
+            </div>
+            <h2><a href="kb-migration-strangler-fig-shadow-run.html">Миграция с VB6 на .NET: Strangler Fig и Shadow-сверка</a></h2>
+            <p class="muted">
+              Конспект по безопасной поэтапной миграции legacy-монолита (VB6) в современный стек ASP.NET Core без простоя и финансовых расхождений: паттерн Strangler Fig, архитектура Shadow Run, устройство Diff Engine и реальные расчётные грабли лизинга.
+            </p>
+            <div class="kb-doc-sections">
+              <a href="kb-migration-strangler-fig-shadow-run.html#sec-1">1. Паттерн Strangler Fig…</a>
+              <a href="kb-migration-strangler-fig-shadow-run.html#sec-5">2. Как настроить Shadow-…</a>
+              <a href="kb-migration-strangler-fig-shadow-run.html#sec-8">3. Лизинговые грабли и e…</a>
+              <a href="kb-migration-strangler-fig-shadow-run.html#sec-12">Рассказ ~5 мин</a>
+            </div>
+            <div class="kb-doc-foot">
+              <a class="btn btn-primary" href="kb-migration-strangler-fig-shadow-run.html">Читать конспект →</a>
+              <a class="kb-doc-source" href="knowledge-base/migration-strangler-fig-shadow-run.md" target="_blank" rel="noopener">.md ↗</a>
+            </div>
+          </article>
+          <!-- K29 -->
           <article class="kb-doc-card" data-kb-category="interview" data-kb-level="system-design">
             <div class="kb-meta-strip">
-              <span class="pill pill-cyan">K32 · System Design</span>
+              <span class="pill pill-purple">K29 · System Design</span>
+              <span class="kb-meta-chip">System Design Методология</span>
+              <span class="kb-meta-chip">~11 мин</span>
+            </div>
+            <h2><a href="kb-system-design-capacity-patterns-tradeoffs.html">System Design с нуля: Back-of-the-Envelope расчёты, паттерны масштабирования и Trade-offs</a></h2>
+            <p class="muted">
+              Конспект уровня <strong>Senior → Staff / System Design</strong> по прохождению 45–60 минутной архитектурной секции: 6-шаговый фреймворк ответа, инженерная математика «на салфетке» (RPS, закон Литтла, пулы БД, полоса, диск с <code>RF=3</code>, Redis 80/20, партиции Kafka), матрица типовых паттернов масштабирования и честные trade-offs.
+            </p>
+            <div class="kb-doc-sections">
+              <a href="kb-system-design-capacity-patterns-tradeoffs.html#sec-1">1. 6-шаговый фреймворк S…</a>
+              <a href="kb-system-design-capacity-patterns-tradeoffs.html#sec-2">2. Математика «на салфет…</a>
+              <a href="kb-system-design-capacity-patterns-tradeoffs.html#sec-3">3. Паттерны масштабирова…</a>
+              <a href="kb-system-design-capacity-patterns-tradeoffs.html#sec-6">Рассказ ~5 мин</a>
+            </div>
+            <div class="kb-doc-foot">
+              <a class="btn btn-primary" href="kb-system-design-capacity-patterns-tradeoffs.html">Читать конспект →</a>
+              <a class="kb-doc-source" href="knowledge-base/system-design-capacity-patterns-tradeoffs.md" target="_blank" rel="noopener">.md ↗</a>
+            </div>
+          </article>
+          <!-- K30 -->
+          <article class="kb-doc-card" data-kb-category="interview" data-kb-level="system-design">
+            <div class="kb-meta-strip">
+              <span class="pill pill-cyan">K30 · System Design</span>
               <span class="kb-meta-chip">System Design · Highload</span>
               <span class="kb-meta-chip">~11 мин</span>
             </div>
@@ -786,10 +746,10 @@
               <a class="kb-doc-source" href="knowledge-base/system-design-highload-catalog-caching-search.md" target="_blank" rel="noopener">.md ↗</a>
             </div>
           </article>
-          <!-- K33 -->
+          <!-- K31 -->
           <article class="kb-doc-card" data-kb-category="interview" data-kb-level="system-design">
             <div class="kb-meta-strip">
-              <span class="pill pill-amber">K33 · System Design</span>
+              <span class="pill pill-amber">K31 · System Design</span>
               <span class="kb-meta-chip">System Design · Edge</span>
               <span class="kb-meta-chip">~11 мин</span>
             </div>
@@ -806,6 +766,50 @@
             <div class="kb-doc-foot">
               <a class="btn btn-primary" href="kb-system-design-distributed-rate-limiter-webhooks.html">Читать конспект →</a>
               <a class="kb-doc-source" href="knowledge-base/system-design-distributed-rate-limiter-webhooks.md" target="_blank" rel="noopener">.md ↗</a>
+            </div>
+          </article>
+          <!-- K32 -->
+          <article class="kb-doc-card" data-kb-category="interview" data-kb-level="system-design">
+            <div class="kb-meta-strip">
+              <span class="pill pill-blue">K32 · System Design</span>
+              <span class="kb-meta-chip">Собеседование &amp; Питч</span>
+              <span class="kb-meta-chip">~14 мин</span>
+            </div>
+            <h2><a href="kb-leasing-pitch-and-hooks.html">Питч о работе в лизинговой ERP и 15 слов-крючков</a></h2>
+            <p class="muted">
+              Готовый рассказ о коммерческом опыте в лизинговой компании, карта из 15 технических крючков и структурированный разбор каждого крючка по схеме <strong>механика под капотом → кейс в лизинге → компромисс / отказ узла</strong>.
+            </p>
+            <div class="kb-doc-sections">
+              <a href="kb-leasing-pitch-and-hooks.html#sec-1">1. Рассказ о работе в ли…</a>
+              <a href="kb-leasing-pitch-and-hooks.html#sec-2">2. Карта 15 слов-крючков</a>
+              <a href="kb-leasing-pitch-and-hooks.html#sec-3">3. Теоретический разбор…</a>
+              <a href="kb-leasing-pitch-and-hooks.html#sec-21">Рассказ ~5 мин</a>
+            </div>
+            <div class="kb-doc-foot">
+              <a class="btn btn-primary" href="kb-leasing-pitch-and-hooks.html">Читать конспект →</a>
+              <a class="kb-doc-source" href="knowledge-base/leasing-pitch-and-hooks.md" target="_blank" rel="noopener">.md ↗</a>
+            </div>
+          </article>
+          <!-- K33 -->
+          <article class="kb-doc-card" data-kb-category="interview" data-kb-level="system-design">
+            <div class="kb-meta-strip">
+              <span class="pill pill-blue">K33 · System Design</span>
+              <span class="kb-meta-chip">Симуляция &amp; System Design</span>
+              <span class="kb-meta-chip">~16 мин</span>
+            </div>
+            <h2><a href="kb-mock-interview-and-system-design-script.html">Полные сценарии собеседований: 14 технических вопросов + System Design (Checkout Service)</a></h2>
+            <p class="muted">
+              Два сквозных сценария собеседований уровня Senior .NET / Solutions Architect в формате живого диалога (интервьюер + кандидат по формуле <strong>Суть → Механика → Практический кейс → Компромиссы</strong>).
+            </p>
+            <div class="kb-doc-sections">
+              <a href="kb-mock-interview-and-system-design-script.html#sec-1">Часть 1. Техническое соб…</a>
+              <a href="kb-mock-interview-and-system-design-script.html#sec-22">Часть 2. System Design:…</a>
+              <a href="kb-mock-interview-and-system-design-script.html#sec-31">Развёрнутый рассказ для…</a>
+              <a href="kb-mock-interview-and-system-design-script.html#sec-31">Рассказ ~5 мин</a>
+            </div>
+            <div class="kb-doc-foot">
+              <a class="btn btn-primary" href="kb-mock-interview-and-system-design-script.html">Читать конспект →</a>
+              <a class="kb-doc-source" href="knowledge-base/mock-interview-and-system-design-script.md" target="_blank" rel="noopener">.md ↗</a>
             </div>
           </article>
           <!-- K34 -->
