@@ -1,0 +1,993 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Saga, трёхфазный Checkout и оптимистическая конкуренция — База знаний — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/knowledge-base.css" />
+</head>
+<body data-page="kb-saga-checkout">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">K1 · База знаний</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav" aria-label="Разделы сайта"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <div class="kb-article-shell" id="kbShell">
+          <div class="kb-main-col">
+            <article class="kb-reader" id="kbReader" data-kb-font="md">
+              <header class="hero">
+                <div class="kb-meta-strip">
+                  <span class="pill pill-blue">База знаний · K1</span>
+                  <span class="kb-meta-chip">saga-checkout-optimistic-concurrency.md</span>
+                  <span class="kb-meta-chip">~10 мин чтения</span>
+                  <span class="kb-meta-chip">Оригинальный текст без изменений</span>
+                </div>
+                <h1>Saga, трёхфазный Checkout и оптимистическая конкуренция</h1>
+                <p class="hero-lead">
+                  Конспект для собеседования Senior .NET. Сквозной пример из предоставленных материалов — лизинговая сделка с резервированием техники, оплатой и регистрацией договора. Названия контрактов и состояния ниже описывают этот пример. Граница Pivot определена явно, поскольку её положение зависит от правил договора, платежей и СЭД.
+                </p>
+              </header>
+
+              <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Шрифт</span>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="sm" title="Компактный шрифт">A−</button>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-font-set="md" title="Стандартный шрифт">A</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="lg" title="Крупный шрифт">A+</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Ширина</span>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-width-set="reading">Комфортная</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-width-set="wide">Широкая</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <a class="kb-ctrl-btn" href="knowledge-base.html" style="text-decoration:none;">← Все конспекты</a>
+                  <a class="kb-ctrl-btn" href="knowledge-base/saga-checkout-optimistic-concurrency.md" target="_blank" rel="noopener" style="text-decoration:none;">Исходный .md ↗</a>
+                  <button type="button" class="kb-ctrl-btn" onclick="window.print()">Печать / PDF</button>
+                </div>
+              </div>
+
+              <details class="kb-mobile-toc">
+                <summary>Содержание конспекта</summary>
+                <ul class="kb-toc-list">
+                  <li><a href="#sec-1">1. Saga и Pivot</a></li>
+                  <li><a href="#sec-2">2. Трёхфазный Checkout</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-2-concurrency">Что происходит при конкуренции</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-2-repeat">Что происходит при повторном клике</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-2-pool">Почему это разгружает connection pool</a></li>
+                  <li><a href="#sec-3">3. Оптимистическая конкуренция в PostgreSQL и SQL Server</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-3-1">3.1. PostgreSQL: MVCC, xmin и инвариант VIN</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-3-2">3.2. SQL Server: rowversion, EF Core и Dapper</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-3-3">3.3. Event Sourcing: expected_version потока</a></li>
+                  <li><a href="#sec-4">4. Отказ при резервировании VIN в MassTransit</a></li>
+                  <li><a href="#sec-5">5. Отказ или таймаут при прохождении Pivot</a></li>
+                  <li><a href="#sec-6">6. Как связаны версии, Outbox и повторная доставка</a></li>
+                  <li><a href="#sec-7">7. Короткие ответы для собеседования</a></li>
+                </ul>
+              </details>
+
+              <!-- ===== 1. Saga и Pivot ===== -->
+              <h2 id="sec-1"><span>1. Saga и Pivot</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел 1">#</a></h2>
+
+              <p><strong>Суть.</strong> Checkout фиксирует намерение подтвердить сделку. Saga доводит процесс до бизнес-результата через независимые локальные транзакции. Сервис сделок отвечает за черновик и статус сделки, сервис активов — за допустимость брони, платёжный сервис — за состояние платежа, СЭД — за результат регистрации договора. Каждая операция фиксируется у своего владельца.</p>
+
+              <p><strong>Механика.</strong> Компенсация — новая бизнес-операция со своей записью и результатом. Пример — <code>ReleaseAssetReservation</code>, переводящий конкретную бронь в <code>Released</code>. В примере Pivot — <strong>подтверждённая юридически значимая регистрация договора в СЭД</strong>. <code>AwaitingCapture</code> можно использовать как имя состояния ожидания, а момент пересечения определяется подтверждённым фактом у владельца операции. Если в конкретном процессе необратимым действием является capture, модель должна считать Pivot подтверждение capture и обработать регистрацию договора по правилам этой модели.</p>
+
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Фаза</th>
+                      <th>Пример</th>
+                      <th>Что делать при отказе</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>До Pivot</td>
+                      <td>Забронировать VIN, захолдировать или проверить аванс</td>
+                      <td>По подтверждённому бизнес-отказу компенсировать выполненные шаги. Холду соответствует отмена авторизации, списанию — возврат, если это допускает бизнес-правило.</td>
+                    </tr>
+                    <tr>
+                      <td>Pivot</td>
+                      <td>СЭД зафиксировала регистрацию договора</td>
+                      <td>Установить фактический результат по стабильному идентификатору операции. При недоступности подтверждения сохранять состояние сверки.</td>
+                    </tr>
+                    <tr>
+                      <td>После Pivot</td>
+                      <td>Финализировать расчёт, выдать технику, обновить проекции</td>
+                      <td>Повторяемые действия выполняются с идемпотентностью. После исчерпания автоматических попыток вопрос передаётся оператору. Отмена оформляется отдельным бизнес-процессом, если она предусмотрена.</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <p><strong>Компромиссы.</strong> Между локальными коммитами клиент видит промежуточный статус. Долгий процесс требует хранить идентификаторы внешних действий, сроки резерва, историю попыток и доказательства завершения. Порядок компенсации определяется зависимостями. В примере платёж сверяется до освобождения резерва, если таково бизнес-правило. В другом процессе допустима параллельная компенсация независимых шагов. <a href="https://learn.microsoft.com/en-us/azure/architecture/patterns/saga" target="_blank" rel="noopener">Saga</a> · <a href="https://learn.microsoft.com/en-us/azure/architecture/patterns/compensating-transaction" target="_blank" rel="noopener">Compensating Transaction</a></p>
+
+              <figure class="diagram-card">
+                <div class="diagram-title">
+                  <span>Схема: Поток Saga и граница Pivot</span>
+                  <span class="pill pill-blue">Flowchart</span>
+                </div>
+                <svg class="diagram-svg" viewBox="0 0 880 520" role="img" aria-label="Схема потока Saga и переходов вокруг Pivot">
+                  <defs>
+                    <marker id="kb1-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--border-strong)" />
+                    </marker>
+                    <marker id="kb1-arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--green)" />
+                    </marker>
+                    <marker id="kb1-arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--amber)" />
+                    </marker>
+                    <marker id="kb1-arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--red)" />
+                    </marker>
+                  </defs>
+
+                  <!-- Edges -->
+                  <path class="svg-line" d="M 440 54 L 440 86" marker-end="url(#kb1-arr)" />
+                  <path class="svg-line-red" d="M 545 109 L 623 109" marker-end="url(#kb1-arr-red)" />
+                  <text class="svg-muted" x="584" y="101" text-anchor="middle" font-size="11.5">Отказ</text>
+
+                  <path class="svg-line-green" d="M 440 130 L 440 166" marker-end="url(#kb1-arr-green)" />
+                  <text class="svg-muted" x="450" y="152" text-anchor="start" font-size="11.5">Успех</text>
+
+                  <path class="svg-line-green" d="M 440 212 L 440 250" marker-end="url(#kb1-arr-green)" />
+                  <text class="svg-muted" x="450" y="235" text-anchor="start" font-size="11.5">Успех</text>
+
+                  <!-- payment -> release (Бизнес-отказ) -->
+                  <path class="svg-line-amber" d="M 320 190 L 24 190 L 24 479 L 53 479" marker-end="url(#kb1-arr-amber)" />
+                  <text class="svg-muted" x="172" y="182" text-anchor="middle" font-size="11.5">Бизнес-отказ</text>
+
+                  <!-- contract -> reverse (Отказ подтверждён) -->
+                  <path class="svg-line-amber" d="M 340 296 L 340 318 L 170 318 L 170 344" marker-end="url(#kb1-arr-amber)" />
+                  <text class="svg-muted" x="255" y="311" text-anchor="middle" font-size="11.5">Отказ подтверждён</text>
+
+                  <!-- contract -> reconcile (Исход неизвестен) -->
+                  <path class="svg-line" d="M 440 296 L 440 344" marker-end="url(#kb1-arr)" />
+                  <text class="svg-muted" x="450" y="328" text-anchor="start" font-size="11.5">Исход неизвестен</text>
+
+                  <!-- contract -> delivery (Регистрация подтверждена) -->
+                  <path class="svg-line-green" d="M 540 296 L 540 318 L 735 318 L 735 344" marker-end="url(#kb1-arr-green)" />
+                  <text class="svg-muted" x="645" y="311" text-anchor="middle" font-size="11.5">Регистрация подтверждена</text>
+
+                  <!-- reverse -> release (Подтверждение) -->
+                  <path class="svg-line-amber" d="M 132 394 L 132 454" marker-end="url(#kb1-arr-amber)" />
+                  <text class="svg-muted" x="142" y="428" text-anchor="start" font-size="11.5">Подтверждение</text>
+
+                  <!-- reconcile -> reverse (Операция окончательно отклонена) -->
+                  <path class="svg-line-amber" d="M 405 394 L 405 430 L 238 430 L 238 396" marker-end="url(#kb1-arr-amber)" />
+                  <text class="svg-muted" x="345" y="446" text-anchor="middle" font-size="11">Операция окончательно отклонена</text>
+
+                  <!-- reconcile -> delivery (Регистрация подтверждена) -->
+                  <path class="svg-line-green" d="M 480 394 L 480 430 L 735 430 L 735 396" marker-end="url(#kb1-arr-green)" />
+                  <text class="svg-muted" x="615" y="446" text-anchor="middle" font-size="11.5">Регистрация подтверждена</text>
+
+                  <!-- Nodes -->
+                  <rect class="svg-box" x="335" y="12" width="210" height="42" />
+                  <text x="440" y="37" text-anchor="middle" font-size="13" font-weight="650">Checkout принят</text>
+
+                  <rect class="svg-box" x="335" y="88" width="210" height="42" />
+                  <text x="440" y="113" text-anchor="middle" font-size="13" font-weight="650">Резерв VIN</text>
+
+                  <rect class="svg-box-red" x="625" y="88" width="220" height="42" />
+                  <text x="735" y="113" text-anchor="middle" font-size="13" font-weight="650">ReservationRejected</text>
+
+                  <rect class="svg-box" x="320" y="168" width="240" height="44" />
+                  <text x="440" y="195" text-anchor="middle" font-size="13" font-weight="650">Холд или сверка аванса</text>
+
+                  <rect class="svg-box-accent" x="305" y="252" width="270" height="44" />
+                  <text x="440" y="279" text-anchor="middle" font-size="13" font-weight="700">Регистрация договора в СЭД</text>
+
+                  <rect class="svg-box-amber" x="55" y="346" width="230" height="48" />
+                  <text x="170" y="367" text-anchor="middle" font-size="12.5" font-weight="650">Отменить холд или</text>
+                  <text x="170" y="384" text-anchor="middle" font-size="12.5" font-weight="650">вернуть платёж</text>
+
+                  <rect class="svg-box-purple" x="325" y="346" width="230" height="48" />
+                  <text x="440" y="367" text-anchor="middle" font-size="12.5" font-weight="650">Сверить статус по</text>
+                  <text x="440" y="384" text-anchor="middle" font-size="12.5" font-weight="650">OperationId</text>
+
+                  <rect class="svg-box-green" x="615" y="346" width="240" height="48" />
+                  <text x="735" y="367" text-anchor="middle" font-size="12.5" font-weight="650">Повторяемые шаги</text>
+                  <text x="735" y="384" text-anchor="middle" font-size="12.5" font-weight="650">и выдача</text>
+
+                  <rect class="svg-box-red" x="55" y="456" width="230" height="44" />
+                  <text x="170" y="483" text-anchor="middle" font-size="13" font-weight="650">Освободить резерв</text>
+                </svg>
+                <details class="kb-mermaid-source">
+                  <summary>Исходный блок Mermaid</summary>
+                  <div class="code-block">
+                    <div class="code-header">
+                      <span>mermaid</span>
+                      <button type="button" class="copy-btn">Копировать</button>
+                    </div>
+                    <pre><code>flowchart TD
+    accepted["Checkout принят"] --&gt; reserve["Резерв VIN"]
+    reserve --&gt;|Отказ| rejected["ReservationRejected"]
+    reserve --&gt;|Успех| payment["Холд или сверка аванса"]
+    payment --&gt;|Бизнес-отказ| release["Освободить резерв"]
+    payment --&gt;|Успех| contract["Регистрация договора в СЭД"]
+    contract --&gt;|Регистрация подтверждена| delivery["Повторяемые шаги и выдача"]
+    contract --&gt;|Отказ подтверждён| reverse["Отменить холд или вернуть платёж"]
+    reverse --&gt;|Подтверждение| release
+    contract --&gt;|Исход неизвестен| reconcile["Сверить статус по OperationId"]
+    reconcile --&gt;|Регистрация подтверждена| delivery
+    reconcile --&gt;|Операция окончательно отклонена| reverse</code></pre>
+                  </div>
+                </details>
+              </figure>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="interview-leasing.html#leasing-case">Лизинговый кейс в ProductsFlow</a>
+                <a href="saga-visualizer.html">Интерактивный визуализатор Saga</a>
+                <a href="masstransit-deep-dive.html#t16-4">Pivot AwaitingCapture и компенсации</a>
+                <a href="tc-messaging-sagas.html#saga">TC-4: MassTransit Saga</a>
+              </aside>
+
+              <!-- ===== 2. Трёхфазный Checkout ===== -->
+              <h2 id="sec-2"><span>2. Трёхфазный Checkout</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел 2">#</a></h2>
+
+              <p><strong>Суть.</strong> Сервис читает черновик, получает котировки и затем условно записывает результат в короткой транзакции. Время ожидания каталога не входит во время аренды соединения БД для этой операции.</p>
+
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Фаза</th>
+                      <th>Действия</th>
+                      <th>Граница</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>1. Прочитать</td>
+                      <td>Загрузить позиции и <code>expected_version</code> (<code>cart_version</code> в примере ProductsFlow). При необходимости предварительно вернуть результат известного <code>Idempotency-Key</code>.</td>
+                      <td>Короткое чтение без явной длительной транзакции. Полностью материализовать снимок и освободить соединение. Если чтений несколько, получить согласованные позиции и версию.</td>
+                    </tr>
+                    <tr>
+                      <td>2. Запросить котировки</td>
+                      <td>Вызвать <code>GetCheckoutQuotesBatch</code> с gRPC deadline. Получить <code>QuoteId</code>, сумму, валюту и срок действия котировки, если это предусмотрено контрактом.</td>
+                      <td>Без открытого соединения к БД сделок для этого запроса. Bulkhead ограничивает число одновременных вызовов, Circuit Breaker сокращает поток заведомо неуспешных попыток.</td>
+                    </tr>
+                    <tr>
+                      <td>3. Зафиксировать</td>
+                      <td>Атомарно занять ключ идемпотентности, проверить версию и статус черновика, обновить сделку, записать Outbox и сохранить результат команды.</td>
+                      <td>Одна локальная транзакция. Только победитель конкурентного обновления фиксирует изменения и исходящее сообщение.</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <figure class="diagram-card">
+                <div class="diagram-title">
+                  <span>Схема: Последовательность трёхфазного Checkout</span>
+                  <span class="pill pill-blue">Sequence</span>
+                </div>
+                <svg class="diagram-svg" viewBox="0 0 840 432" role="img" aria-label="Диаграмма последовательности трёхфазного Checkout">
+                  <defs>
+                    <marker id="kb2-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--accent)" />
+                    </marker>
+                    <marker id="kb2-arr-muted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--border-strong)" />
+                    </marker>
+                    <marker id="kb2-arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--green)" />
+                    </marker>
+                    <marker id="kb2-arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--red)" />
+                    </marker>
+                  </defs>
+
+                  <!-- Lifelines -->
+                  <line class="kb-svg-seq-line" x1="95" y1="52" x2="95" y2="420" />
+                  <line class="kb-svg-seq-line" x1="305" y1="52" x2="305" y2="420" />
+                  <line class="kb-svg-seq-line" x1="535" y1="52" x2="535" y2="420" />
+                  <line class="kb-svg-seq-line" x1="745" y1="52" x2="745" y2="420" />
+
+                  <!-- Participants -->
+                  <rect class="svg-box-cyan" x="30" y="14" width="130" height="38" />
+                  <text x="95" y="38" text-anchor="middle" font-size="13" font-weight="700">Клиент</text>
+
+                  <rect class="svg-box-accent" x="230" y="14" width="150" height="38" />
+                  <text x="305" y="38" text-anchor="middle" font-size="13" font-weight="700">Сервис сделок</text>
+
+                  <rect class="svg-box" x="465" y="14" width="140" height="38" />
+                  <text x="535" y="38" text-anchor="middle" font-size="13" font-weight="700">БД сделок</text>
+
+                  <rect class="svg-box-purple" x="680" y="14" width="130" height="38" />
+                  <text x="745" y="38" text-anchor="middle" font-size="13" font-weight="700">Каталог</text>
+
+                  <!-- Messages -->
+                  <path class="svg-line-accent" d="M 95 84 L 303 84" marker-end="url(#kb2-arr)" />
+                  <text x="200" y="76" text-anchor="middle" font-size="11.5">Подтвердить сделку, Idempotency-Key</text>
+
+                  <path class="svg-line-accent" d="M 305 120 L 533 120" marker-end="url(#kb2-arr)" />
+                  <text x="420" y="112" text-anchor="middle" font-size="11.5">Прочитать позиции и версию</text>
+
+                  <path class="svg-line-dashed" d="M 535 156 L 307 156" marker-end="url(#kb2-arr-muted)" />
+                  <text class="svg-muted" x="420" y="148" text-anchor="middle" font-size="11.5">Снимок, аренда соединения завершена</text>
+
+                  <path class="svg-line-accent" d="M 305 194 L 743 194" marker-end="url(#kb2-arr)" />
+                  <text x="525" y="186" text-anchor="middle" font-size="11.5">GetCheckoutQuotesBatch с deadline</text>
+
+                  <path class="svg-line-dashed" d="M 745 230 L 307 230" marker-end="url(#kb2-arr-muted)" />
+                  <text class="svg-muted" x="525" y="222" text-anchor="middle" font-size="11.5">Котировка и условия действия</text>
+
+                  <path class="svg-line-accent" d="M 305 268 L 533 268" marker-end="url(#kb2-arr)" />
+                  <text x="420" y="260" text-anchor="middle" font-size="11">Короткая транзакция CAS + Outbox + результат команды</text>
+
+                  <!-- Alt box -->
+                  <rect class="kb-svg-alt-box" x="24" y="286" width="585" height="128" rx="6" />
+                  <rect class="svg-box-green" x="24" y="286" width="215" height="22" rx="4" />
+                  <text x="34" y="301" font-size="11" font-weight="700">alt · Версия и статус совпали</text>
+
+                  <path class="svg-line-green" d="M 535 322 L 307 322" stroke-dasharray="5 3" marker-end="url(#kb2-arr-green)" />
+                  <text x="420" y="315" text-anchor="middle" font-size="11.5">Commit</text>
+
+                  <path class="svg-line-green" d="M 305 344 L 97 344" stroke-dasharray="5 3" marker-end="url(#kb2-arr-green)" />
+                  <text x="200" y="337" text-anchor="middle" font-size="11.5">202 Accepted, идентификатор операции</text>
+
+                  <line class="kb-svg-seq-line" x1="24" y1="356" x2="609" y2="356" />
+                  <rect class="svg-box-red" x="24" y="356" width="185" height="20" rx="4" />
+                  <text x="34" y="370" font-size="11" font-weight="700">else · Устаревший черновик</text>
+
+                  <path class="svg-line-red" d="M 535 386 L 307 386" marker-end="url(#kb2-arr-red)" />
+                  <text x="420" y="379" text-anchor="middle" font-size="11.5">Обновлено 0 строк, rollback</text>
+
+                  <path class="svg-line-red" d="M 305 406 L 97 406" marker-end="url(#kb2-arr-red)" />
+                  <text x="200" y="399" text-anchor="middle" font-size="11.5">409 Conflict</text>
+                </svg>
+                <details class="kb-mermaid-source">
+                  <summary>Исходный блок Mermaid</summary>
+                  <div class="code-block">
+                    <div class="code-header">
+                      <span>mermaid</span>
+                      <button type="button" class="copy-btn">Копировать</button>
+                    </div>
+                    <pre><code>sequenceDiagram
+    participant C as Клиент
+    participant D as Сервис сделок
+    participant B as БД сделок
+    participant Q as Каталог
+    C-&gt;&gt;D: Подтвердить сделку, Idempotency-Key
+    D-&gt;&gt;B: Прочитать позиции и версию
+    B--&gt;&gt;D: Снимок, аренда соединения завершена
+    D-&gt;&gt;Q: GetCheckoutQuotesBatch с deadline
+    Q--&gt;&gt;D: Котировка и условия действия
+    D-&gt;&gt;B: Короткая транзакция CAS + Outbox + результат команды
+    alt Версия и статус совпали
+        B--&gt;&gt;D: Commit
+        D--&gt;&gt;C: 202 Accepted, идентификатор операции
+    else Устаревший черновик
+        B--&gt;&gt;D: Обновлено 0 строк, rollback
+        D--&gt;&gt;C: 409 Conflict
+    end</code></pre>
+                  </div>
+                </details>
+              </figure>
+
+              <h3 id="sec-2-concurrency"><span>Что происходит при конкуренции</span><a class="kb-anchor" href="#sec-2-concurrency" aria-label="Ссылка на подраздел">#</a></h3>
+
+              <div class="code-block">
+                <div class="code-header">
+                  <span>sql · PostgreSQL</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code>UPDATE deals
+SET status = 'CheckoutInitiated',
+    total_amount = @quoted_total,
+    version = version + 1
+WHERE id = @deal_id
+  AND version = @expected_version
+  AND status = 'Draft'
+RETURNING version;</code></pre>
+              </div>
+
+              <p><code>RETURNING</code> здесь относится к PostgreSQL. Если строка не обновилась, причина может быть в смене версии, удалении записи или недопустимом статусе. В примере известный устаревший черновик возвращает <code>409 Conflict</code>. При HTTP-конкуренции через <code>If-Match</code> невыполненное условие обычно даёт <code>412 Precondition Failed</code>, если сервер не может подтвердить, что этот запрос уже успешно выполнен. Каждая запись, меняющая значимые условия корзины, должна также менять её версию. Версия черновика защищает локальные условия. Актуальность цены определяется отдельным контрактом котировки, например <code>QuoteId</code> и сроком её действия у каталога.</p>
+
+              <h3 id="sec-2-repeat"><span>Что происходит при повторном клике</span><a class="kb-anchor" href="#sec-2-repeat" aria-label="Ссылка на подраздел">#</a></h3>
+
+              <ul>
+                <li>Хранить уникальный ключ в области клиента или арендатора и операции. Атомарно состязаться за этот ключ в той же транзакции, где меняется сделка. Простая проверка <code>SELECT</code>, затем <code>INSERT</code> без уникальности оставляет гонку. Для PostgreSQL подходит <code>INSERT … ON CONFLICT</code> с чтением выигравшей записи после разрешения конфликта.</li>
+                <li>Отпечаток вычисляется по каноническим полям исходного запроса. В этом примере используется HMAC. Случайные значения, время запроса и заново полученные котировки в отпечаток не входят. Повтор с тем же ключом и тем же отпечатком получает сохранённый результат. Повтор с другим отпечатком получает <code>422</code> по контракту примера. Если есть отдельно наблюдаемое состояние <code>InProgress</code>, API может вернуть <code>409</code> или адрес мониторинга операции по выбранному контракту.</li>
+                <li>Два разных ключа не обходят проверку версии и статуса. Если после коммита клиент не получил ответ, повтор исходного ключа возвращает уже сохранённый результат. При откате транзакции откатываются и её незавершённая запись ключа, и Outbox. TTL применяется к завершённым записям с учётом окна клиентских повторов. После удаления ключа повторно действует доменная защита по состоянию и версии.</li>
+              </ul>
+
+              <h3 id="sec-2-pool"><span>Почему это разгружает connection pool</span><a class="kb-anchor" href="#sec-2-pool" aria-label="Ссылка на подраздел">#</a></h3>
+
+              <p>Модель по закону Литтла <code>L = λ × W</code> связывает среднее число занятых соединений с потоком операций и средним временем аренды. Если запросы поступают со скоростью 200 в секунду, при удержании соединения 125 мс этот сценарий потребует в среднем 25 соединений. При суммарной аренде 5 мс на чтение и запись — около одного. Это иллюстрация, а фактическое время зависит от запросов, блокировок и нагрузки. Уменьшение времени аренды сокращает давление на пул, но сетевой вызов может по-прежнему определять задержку HTTP-ответа.</p>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="ddd-cqrs-es.html#checkout-3phase">3-фазный Checkout и закон Литтла</a>
+                <a href="storefront-auth.html#checkout-v2">Checkout v2: cart_version и HMAC</a>
+                <a href="tc-databases-sql.html#nplus1">Catalog gRPC Batch (GetCheckoutQuotesBatch)</a>
+                <a href="sd-calculator.html">Калькулятор System Design (Литтл)</a>
+              </aside>
+
+              <!-- ===== 3. Оптимистическая конкуренция ===== -->
+              <h2 id="sec-3"><span>3. Оптимистическая конкуренция в PostgreSQL и SQL Server</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел 3">#</a></h2>
+
+              <p><strong>Суть.</strong> Версия, прочитанная вместе с сущностью, становится условием записи. Если ожидаемая версия устарела, сохранение не происходит. Две обычные операции <code>UPDATE</code> всё равно могут ждать друг друга на блокировках записи.</p>
+
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Свойство</th>
+                      <th>PostgreSQL</th>
+                      <th>SQL Server</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>Видимость при <code>READ COMMITTED</code></td>
+                      <td>Обычный <code>SELECT</code> получает снимок на оператор. Два запроса в одной транзакции могут увидеть разные коммиты.</td>
+                      <td>В классическом режиме чтение использует блокировки. При включённом <code>READ_COMMITTED_SNAPSHOT</code> чтение получает версии на уровне оператора. При ADR хранилище версий находится в пользовательской БД, иначе обычно в <code>tempdb</code>.</td>
+                    </tr>
+                    <tr>
+                      <td>Автоматический токен</td>
+                      <td><code>xmin</code>, XID транзакции, создавшей версию строки. Это 32-битный циклический идентификатор.</td>
+                      <td><code>rowversion</code>, 8-байтовый маркер из общего счётчика базы. Меняется при <code>INSERT</code> и <code>UPDATE</code> строки с таким столбцом, включая обновление теми же значениями.</td>
+                    </tr>
+                    <tr>
+                      <td>Тип свойства EF Core</td>
+                      <td><code>uint</code> с <code>.IsRowVersion()</code> через Npgsql.</td>
+                      <td><code>byte[]</code> с <code>.IsRowVersion()</code> или <code>[Timestamp]</code>.</td>
+                    </tr>
+                    <tr>
+                      <td>Версия бизнес-агрегата</td>
+                      <td>Явный <code>bigint version</code> с условным обновлением.</td>
+                      <td>Тот же подход с <code>bigint version</code>, либо версия потока событий при Event Sourcing.</td>
+                    </tr>
+                    <tr>
+                      <td>Межстрочный инвариант</td>
+                      <td>Частичный уникальный индекс.</td>
+                      <td>Фильтрованный уникальный индекс.</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <h3 id="sec-3-1"><span>3.1. PostgreSQL: MVCC, <code>xmin</code> и инвариант VIN</span><a class="kb-anchor" href="#sec-3-1" aria-label="Ссылка на подраздел 3.1">#</a></h3>
+
+              <p>При <code>READ COMMITTED</code> второй <code>UPDATE</code> может дождаться первого и затем перепроверить <code>WHERE</code> на обновлённой строке. При несовпадении версии он изменит 0 строк. <code>xmin</code> подходит как непрозрачный токен сравнения. Один XID может быть общим для нескольких версий, записанных одной транзакцией. Для бизнес-версии, порядка событий и долгоживущих внешних контрактов используй отдельный счётчик. Заморозка и wraparound относятся к управлению XID и не дают последовательности бизнес-версий. <a href="https://www.postgresql.org/docs/current/transaction-iso.html" target="_blank" rel="noopener">Изоляция</a> · <a href="https://www.postgresql.org/docs/current/ddl-system-columns.html" target="_blank" rel="noopener">Системные столбцы</a> · <a href="https://www.npgsql.org/efcore/modeling/concurrency.html" target="_blank" rel="noopener">Npgsql</a></p>
+
+              <div class="code-block">
+                <div class="code-header">
+                  <span>csharp · EF Core + Npgsql</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code>// PostgreSQL: свойство Deal.RowVersion имеет тип uint.
+modelBuilder.Entity&lt;Deal&gt;()
+    .Property(deal =&gt; deal.RowVersion)
+    .IsRowVersion();</code></pre>
+              </div>
+
+              <div class="code-block">
+                <div class="code-header">
+                  <span>sql · PostgreSQL</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code>CREATE UNIQUE INDEX uq_active_vin_reservation
+    ON asset_reservations (vin)
+    WHERE status = 'Active';</code></pre>
+              </div>
+
+              <p><code>vin</code> хранится в каноническом виде и объявляется <code>NOT NULL</code>. Если два Checkout создали разные сделки с одним VIN, версии их черновиков независимы. Частичный индекс допускает максимум одну активную бронь. Вставка может дождаться исхода конкурентной транзакции и при подтверждённом конфликте получить <code>23505</code>. Обрабатывай именно ожидаемый индекс. Истечение <code>expires_at</code> само по себе не освобождает VIN. Владелец резерва обновляет состояние просроченной брони условной записью. <a href="https://www.postgresql.org/docs/current/indexes-partial.html" target="_blank" rel="noopener">Частичные индексы PostgreSQL</a></p>
+
+              <h3 id="sec-3-2"><span>3.2. SQL Server: <code>rowversion</code>, EF Core и Dapper</span><a class="kb-anchor" href="#sec-3-2" aria-label="Ссылка на подраздел 3.2">#</a></h3>
+
+              <div class="code-block">
+                <div class="code-header">
+                  <span>sql · T-SQL</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code>CREATE TABLE dbo.Deals (
+    Id uniqueidentifier NOT NULL PRIMARY KEY,
+    Status nvarchar(32) NOT NULL,
+    RowVersion rowversion NOT NULL
+);
+
+UPDATE dbo.Deals
+SET Status = @new_status
+OUTPUT inserted.RowVersion
+WHERE Id = @id AND RowVersion = @original_row_version;</code></pre>
+              </div>
+
+              <p><code>rowversion</code> не измеряет время и не задаёт порядок коммитов. Для клиента это токен равенства. При обычном tracked update EF Core подставляет исходную версию и при неожиданном отсутствии обновлённых строк выбрасывает <code>DbUpdateConcurrencyException</code>. Для detached-сущности нужно задать исходный токен из запроса. В Dapper проверку выполняет вызывающий код по числу изменённых строк или наличию новой версии из <code>OUTPUT</code>. Конфликт уникальности на <code>INSERT</code> приходит как ошибка провайдера. RCSI меняет видимость чтений, сохраняя необходимость условных записей. <a href="https://learn.microsoft.com/en-us/sql/t-sql/data-types/rowversion-transact-sql" target="_blank" rel="noopener">rowversion</a> · <a href="https://learn.microsoft.com/en-us/sql/relational-databases/sql-server-transaction-locking-and-row-versioning-guide" target="_blank" rel="noopener">Версионирование SQL Server</a> · <a href="https://learn.microsoft.com/en-us/ef/core/modeling/concurrency" target="_blank" rel="noopener">EF Core Concurrency</a></p>
+
+              <h3 id="sec-3-3"><span>3.3. Event Sourcing: <code>expected_version</code> потока</span><a class="kb-anchor" href="#sec-3-3" aria-label="Ссылка на подраздел 3.3">#</a></h3>
+
+              <p>При попытке двух команд дописать событие после версии <code>5</code> составной ключ <code>(AggregateId, Version)</code> не позволит записать два события с версией <code>6</code>. Для полного контракта append нужен также контроль головы потока. Иначе уникальность сама по себе допускает вставку <code>101</code> в поток, у которого последняя версия <code>5</code>. Пример для существующего потока в SQL Server:</p>
+
+              <div class="code-block">
+                <div class="code-header">
+                  <span>sql · T-SQL</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code>-- В одной транзакции. В EventStream есть UNIQUE (AggregateId, Version).
+UPDATE dbo.StreamHeads
+SET Version = Version + 1
+WHERE AggregateId = @id AND Version = @expected_version;
+
+IF @@ROWCOUNT &lt;&gt; 1
+    THROW 51001, 'Stream version conflict', 1;
+
+INSERT INTO dbo.EventStream (AggregateId, Version, EventData)
+VALUES (@id, @expected_version + 1, @event_data);</code></pre>
+              </div>
+
+              <p>Вызывающий код откатывает транзакцию при ошибке. Создание потока использует отдельный атомарный путь с уникальным ключом <code>AggregateId</code>. Пакет событий занимает диапазон последовательных версий одним обновлением головы потока. Если событие запускает внешний шаг, доставка связывается с append через Outbox либо через надёжную подписку на зафиксированные события с checkpoint.</p>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="databases-sql.html#t5-1">PostgreSQL MVCC (xmin/xmax)</a>
+                <a href="databases-sql.html#t5-3">Частичные индексы PostgreSQL</a>
+                <a href="mssql-deep-dive.html#t7-2">MS SQL: Read Committed vs RCSI</a>
+                <a href="mssql-deep-dive.html#t7-4">SqlServerEventStore в Catalog</a>
+                <a href="ddd-cqrs-es.html#es">Event Sourcing в ProductsFlow</a>
+              </aside>
+
+              <!-- ===== 4. Отказ при резервировании VIN в MassTransit ===== -->
+              <h2 id="sec-4"><span>4. Отказ при резервировании VIN в MassTransit</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел 4">#</a></h2>
+
+              <p><strong>Суть.</strong> <code>CheckoutInitiated</code> означает, что локальная транзакция принята и запуск саги сохранён в Outbox. Подтверждение резерва приходит отдельным сообщением от владельца актива.</p>
+
+              <p>В этом варианте Checkout записывает <code>DealCheckoutInitiated</code> в Bus Outbox. Saga принимает событие, сохраняет <code>AwaitingAssetReservation</code> и отправляет <code>ReserveAssetCommand</code> через свой Consumer Outbox. Так у команды резерва один отправитель. Если Checkout отправляет эту команду напрямую, состояние ожидания и обработку ответа нужно предусмотреть в том варианте запуска. Команда адресована владельцу операции (<code>Send</code>), событие сообщает о факте нескольким подписчикам (<code>Publish</code>). <a href="https://masstransit.io/documentation/patterns/saga/state-machine" target="_blank" rel="noopener">MassTransit Saga State Machines</a> · <a href="https://masstransit.io/documentation/patterns/transactional-outbox" target="_blank" rel="noopener">MassTransit Outbox</a></p>
+
+              <figure class="diagram-card">
+                <div class="diagram-title">
+                  <span>Схема: Отказ при резервировании VIN</span>
+                  <span class="pill pill-blue">Sequence</span>
+                </div>
+                <svg class="diagram-svg" viewBox="0 0 840 366" role="img" aria-label="Диаграмма последовательности отказа при резервировании VIN">
+                  <defs>
+                    <marker id="kb3-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--accent)" />
+                    </marker>
+                    <marker id="kb3-arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--red)" />
+                    </marker>
+                    <marker id="kb3-arr-muted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--border-strong)" />
+                    </marker>
+                  </defs>
+
+                  <!-- Lifelines -->
+                  <line class="kb-svg-seq-line" x1="105" y1="52" x2="105" y2="356" />
+                  <line class="kb-svg-seq-line" x1="330" y1="52" x2="330" y2="356" />
+                  <line class="kb-svg-seq-line" x1="560" y1="52" x2="560" y2="356" />
+                  <line class="kb-svg-seq-line" x1="755" y1="52" x2="755" y2="356" />
+
+                  <!-- Participants -->
+                  <rect class="svg-box-accent" x="30" y="14" width="150" height="38" />
+                  <text x="105" y="38" text-anchor="middle" font-size="13" font-weight="700">Сервис сделок</text>
+
+                  <rect class="svg-box-purple" x="260" y="14" width="140" height="38" />
+                  <text x="330" y="38" text-anchor="middle" font-size="13" font-weight="700">Оркестратор</text>
+
+                  <rect class="svg-box" x="485" y="14" width="150" height="38" />
+                  <text x="560" y="38" text-anchor="middle" font-size="13" font-weight="700">Сервис активов</text>
+
+                  <rect class="svg-box-cyan" x="690" y="14" width="130" height="38" />
+                  <text x="755" y="38" text-anchor="middle" font-size="13" font-weight="700">Уведомления</text>
+
+                  <!-- Messages -->
+                  <path class="svg-line-accent" d="M 105 84 L 328 84" marker-end="url(#kb3-arr)" />
+                  <text x="217" y="76" text-anchor="middle" font-size="11.5">DealCheckoutInitiated через Outbox</text>
+
+                  <path class="svg-line-accent" d="M 330 122 L 558 122" marker-end="url(#kb3-arr)" />
+                  <text x="445" y="114" text-anchor="middle" font-size="11.5">ReserveAssetCommand через Outbox</text>
+
+                  <!-- Self call on A -->
+                  <path class="svg-line" d="M 560 148 L 605 148 L 605 174 L 562 174" marker-end="url(#kb3-arr-muted)" />
+                  <text class="svg-muted" x="614" y="165" text-anchor="start" font-size="11.5">Попытка вставки активной брони</text>
+
+                  <path class="svg-line-red" d="M 560 208 L 332 208" marker-end="url(#kb3-arr-red)" />
+                  <text x="445" y="200" text-anchor="middle" font-size="11.2">AssetReservationFailed, AssetAlreadyReserved</text>
+
+                  <path class="svg-line-red" d="M 330 248 L 107 248" marker-end="url(#kb3-arr-red)" />
+                  <text x="217" y="240" text-anchor="middle" font-size="11.5">DealReservationRejected</text>
+
+                  <!-- Self call on D -->
+                  <path class="svg-line" d="M 105 272 L 150 272 L 150 298 L 107 298" marker-end="url(#kb3-arr-muted)" />
+                  <text class="svg-muted" x="159" y="289" text-anchor="start" font-size="11.5">Условно записать ReservationRejected</text>
+
+                  <path class="svg-line-accent" d="M 105 336 L 753 336" marker-end="url(#kb3-arr)" />
+                  <text x="430" y="328" text-anchor="middle" font-size="11.5">DealStatusChanged через Outbox</text>
+                </svg>
+                <details class="kb-mermaid-source">
+                  <summary>Исходный блок Mermaid</summary>
+                  <div class="code-block">
+                    <div class="code-header">
+                      <span>mermaid</span>
+                      <button type="button" class="copy-btn">Копировать</button>
+                    </div>
+                    <pre><code>sequenceDiagram
+    participant D as Сервис сделок
+    participant S as Оркестратор
+    participant A as Сервис активов
+    participant N as Уведомления
+    D-&gt;&gt;S: DealCheckoutInitiated через Outbox
+    S-&gt;&gt;A: ReserveAssetCommand через Outbox
+    A-&gt;&gt;A: Попытка вставки активной брони
+    A--&gt;&gt;S: AssetReservationFailed, AssetAlreadyReserved
+    S-&gt;&gt;D: DealReservationRejected
+    D-&gt;&gt;D: Условно записать ReservationRejected
+    D-&gt;&gt;N: DealStatusChanged через Outbox</code></pre>
+                  </div>
+                </details>
+              </figure>
+
+              <p>При PostgreSQL можно использовать <code>INSERT … ON CONFLICT (vin) WHERE status = 'Active' DO NOTHING RETURNING id</code> и сохранить отказ в Outbox при отсутствии возвращённой строки. Если вместо этого ловишь <code>23505</code>, сначала выйди из аварийной транзакции через rollback или откат к savepoint. При повторе того же <code>OperationId</code> сначала воспроизводится ранее сохранённый исход. Иначе сервис может принять собственную бронь предыдущей попытки за чужой конфликт.</p>
+
+              <p>Фрагмент DSL показывает отказ <strong>до вызова платежей</strong>. <code>ReserveOperationId</code> идентифицирует активную попытку. События коррелируют по <code>DealId</code> для процесса с одним экземпляром на сделку. При нескольких независимых запусках Checkout на одну сделку сценарий может использовать отдельный <code>SagaId</code>. Обработчики прочих состояний и регистрация репозитория опущены.</p>
+
+              <div class="code-block">
+                <div class="code-header">
+                  <span>csharp · MassTransit State Machine</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code>Event(() =&gt; AssetReservationFailed,
+    e =&gt; e.CorrelateById(context =&gt; context.Message.DealId));
+
+During(AwaitingAssetReservation,
+    When(AssetReservationFailed)
+        .If(context =&gt; context.Message.OperationId == context.Saga.ReserveOperationId,
+            current =&gt; current
+                .Then(context =&gt; context.Saga.FailureReason = context.Message.Reason)
+                .Publish(context =&gt; new DealReservationRejected(
+                    context.Saga.CorrelationId,
+                    context.Message.OperationId,
+                    context.Message.Reason))
+                .TransitionTo(ReservationRejected)));
+
+During(ReservationRejected, Ignore(AssetReservationFailed));</code></pre>
+              </div>
+
+              <p>Сервис сделок применяет отказ условно, по идентификатору Checkout и ожидаемому статусу. В той же транзакции пишет событие об изменении статуса. Тогда SignalR или WebSocket показывает уже зафиксированный результат. Платёжный сервис в этой ветке не вызывался, а успешной брони по этой попытке нет, поэтому возврат и освобождение чужого резерва не требуются. Сохранённое терминальное состояние даёт принять повтор или обработать поздний результат по правилам домена. Если используются <code>.Finalize()</code> и <code>SetCompletedWhenFinalized()</code>, завершённая инстанция может быть удалена из репозитория. Для сообщений после удаления нужна явная политика отсутствующей инстанции или отдельная долговечная запись результата.</p>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="masstransit-deep-dive.html#t16-1">Send vs Publish и топология</a>
+                <a href="masstransit-deep-dive.html#t16-2">OrderSagaStateMachine и корреляция</a>
+                <a href="interview-leasing.html#leasing-messaging">Брокеры и сага в лизинге</a>
+              </aside>
+
+              <!-- ===== 5. Отказ или таймаут при прохождении Pivot ===== -->
+              <h2 id="sec-5"><span>5. Отказ или таймаут при прохождении Pivot</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел 5">#</a></h2>
+
+              <p><strong>Суть.</strong> При ошибке связи исход операции может быть неизвестен. Технический сбой, подтверждённый бизнес-отказ и уже выполненная регистрация требуют разных переходов.</p>
+
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Что известно</th>
+                      <th>Действие саги</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>СЭД временно недоступна, повтор операции поддерживается</td>
+                      <td>Повторить тот же запрос с тем же <code>OperationId</code>, backoff, jitter и общим лимитом. Планировать длинные задержки через delayed redelivery или долговечный таймер, чтобы освобождать слот потребителя.</td>
+                    </tr>
+                    <tr>
+                      <td>Запрос ушёл, ответ потерян или истёк deadline</td>
+                      <td>Запросить состояние по <code>OperationId</code>. Повтор с тем же ключом допустим, когда СЭД гарантирует идемпотентность. Один ответ «не найдено» может быть недостаточен при активном исходном запросе или задержке видимости. При отсутствии надёжного контракта сверки направить на ручное разрешение.</td>
+                    </tr>
+                    <tr>
+                      <td>СЭД окончательно отклонила регистрацию и Pivot не пройден</td>
+                      <td>Отменить холд либо вернуть реально списанный платёж. После подтверждения компенсирующей операции освободить принадлежащий этой сделке резерв, если такой порядок требуют бизнес-правила.</td>
+                    </tr>
+                    <tr>
+                      <td>СЭД подтвердила регистрацию</td>
+                      <td>Довести шаги после Pivot до результата. При исчерпании автоматических попыток сохранить состояние для оператора и продолжить по тому же идентификатору операции.</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <p>Сага переходит в <code>AwaitingManualResolution</code> по явному таймеру, обработчику <code>Fault&lt;T&gt;</code> или другому предусмотренному сигналу. MassTransit по умолчанию перемещает неисправимо упавшее сообщение в очередь <code>&lt;endpoint&gt;_error</code>. Переход бизнес-статуса, алерт и повтор запускаются отдельной логикой. RabbitMQ DLX и очереди ошибок MassTransit имеют собственные правила маршрутизации. <a href="https://masstransit.io/documentation/concepts/exceptions" target="_blank" rel="noopener">MassTransit Exceptions</a></p>
+
+              <figure class="diagram-card">
+                <div class="diagram-title">
+                  <span>Схема: Состояния саги при отказе или таймауте на Pivot</span>
+                  <span class="pill pill-blue">State Diagram</span>
+                </div>
+                <svg class="diagram-svg" viewBox="0 0 920 492" role="img" aria-label="Диаграмма состояний саги при отказе или таймауте на Pivot">
+                  <defs>
+                    <marker id="kb4-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--border-strong)" />
+                    </marker>
+                    <marker id="kb4-arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--green)" />
+                    </marker>
+                    <marker id="kb4-arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--amber)" />
+                    </marker>
+                    <marker id="kb4-arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--red)" />
+                    </marker>
+                  </defs>
+
+                  <!-- Start dot -->
+                  <circle cx="460" cy="14" r="6" fill="currentColor" style="color:var(--accent)" />
+                  <path class="svg-line" d="M 460 20 L 460 38" marker-end="url(#kb4-arr)" />
+
+                  <!-- Contract -> Payment (Окончательный отказ) -->
+                  <path class="svg-line-amber" d="M 355 62 L 142 62 L 142 142" marker-end="url(#kb4-arr-amber)" />
+                  <text class="svg-muted" x="248" y="54" text-anchor="middle" font-size="11.5">Окончательный отказ</text>
+
+                  <!-- Contract -> Reconcile (Исход неизвестен) -->
+                  <path class="svg-line" d="M 460 84 L 460 142" marker-end="url(#kb4-arr)" />
+                  <text class="svg-muted" x="470" y="118" text-anchor="start" font-size="11.5">Исход неизвестен</text>
+
+                  <!-- Contract -> Forward (Регистрация подтверждена) -->
+                  <path class="svg-line-green" d="M 565 62 L 795 62 L 795 142" marker-end="url(#kb4-arr-green)" />
+                  <text class="svg-muted" x="682" y="54" text-anchor="middle" font-size="11.5">Регистрация подтверждена</text>
+
+                  <!-- Reconcile -> Payment (Отказ подтверждён) -->
+                  <path class="svg-line-amber" d="M 355 168 L 267 168" marker-end="url(#kb4-arr-amber)" />
+                  <text class="svg-muted" x="311" y="150" text-anchor="middle" font-size="11">Отказ</text>
+                  <text class="svg-muted" x="311" y="162" text-anchor="middle" font-size="11">подтверждён</text>
+
+                  <!-- Reconcile -> Forward (Договор зарегистрирован) -->
+                  <path class="svg-line-green" d="M 565 168 L 688 168" marker-end="url(#kb4-arr-green)" />
+                  <text class="svg-muted" x="627" y="150" text-anchor="middle" font-size="11">Договор</text>
+                  <text class="svg-muted" x="627" y="162" text-anchor="middle" font-size="11">зарегистрирован</text>
+
+                  <!-- Reconcile -> Manual (Автоматическая сверка исчерпана) -->
+                  <path class="svg-line-red" d="M 460 194 L 460 238 L 680 238 L 680 286" marker-end="url(#kb4-arr-red)" />
+                  <text class="svg-muted" x="595" y="230" text-anchor="middle" font-size="11.2">Автоматическая сверка исчерпана</text>
+
+                  <!-- Payment -> Release (Отмена или возврат подтверждены) -->
+                  <path class="svg-line-amber" d="M 142 194 L 142 286" marker-end="url(#kb4-arr-amber)" />
+                  <text class="svg-muted" x="150" y="238" text-anchor="start" font-size="11">Отмена или возврат</text>
+                  <text class="svg-muted" x="150" y="252" text-anchor="start" font-size="11">подтверждены</text>
+
+                  <!-- Payment -> Manual (Не удалось подтвердить компенсацию) -->
+                  <path class="svg-line-red" d="M 265 184 L 308 184 L 308 304 L 558 304" marker-end="url(#kb4-arr-red)" />
+                  <text class="svg-muted" x="432" y="296" text-anchor="middle" font-size="11">Не удалось подтвердить компенсацию</text>
+
+                  <!-- Release -> Manual (Не удалось подтвердить освобождение) -->
+                  <path class="svg-line-red" d="M 265 324 L 558 324" marker-end="url(#kb4-arr-red)" />
+                  <text class="svg-muted" x="412" y="340" text-anchor="middle" font-size="11">Не удалось подтвердить освобождение</text>
+
+                  <!-- Release -> Cancelled (Резерв освобождён) -->
+                  <path class="svg-line" d="M 142 338 L 142 422" marker-end="url(#kb4-arr)" />
+                  <text class="svg-muted" x="152" y="384" text-anchor="start" font-size="11.5">Резерв освобождён</text>
+
+                  <!-- States -->
+                  <rect class="svg-box-accent" x="355" y="40" width="210" height="44" />
+                  <text x="460" y="67" text-anchor="middle" font-size="13" font-weight="700">Ожидание договора</text>
+
+                  <rect class="svg-box-amber" x="20" y="144" width="245" height="50" />
+                  <text x="142" y="165" text-anchor="middle" font-size="12.5" font-weight="650">Ожидание отмены холда</text>
+                  <text x="142" y="182" text-anchor="middle" font-size="12.5" font-weight="650">или возврата</text>
+
+                  <rect class="svg-box-purple" x="355" y="144" width="210" height="50" />
+                  <text x="460" y="165" text-anchor="middle" font-size="12.5" font-weight="650">Сверка результата</text>
+                  <text x="460" y="182" text-anchor="middle" font-size="12.5" font-weight="650">СЭД</text>
+
+                  <rect class="svg-box-green" x="690" y="144" width="210" height="50" />
+                  <text x="795" y="174" text-anchor="middle" font-size="13" font-weight="650">Шаги после Pivot</text>
+
+                  <rect class="svg-box-amber" x="20" y="288" width="245" height="50" />
+                  <text x="142" y="309" text-anchor="middle" font-size="12.5" font-weight="650">Ожидание</text>
+                  <text x="142" y="326" text-anchor="middle" font-size="12.5" font-weight="650">освобождения VIN</text>
+
+                  <rect class="svg-box-red" x="560" y="288" width="240" height="50" />
+                  <text x="680" y="318" text-anchor="middle" font-size="13" font-weight="700">Ручное разрешение</text>
+
+                  <rect class="svg-box" x="20" y="424" width="245" height="46" />
+                  <text x="142" y="452" text-anchor="middle" font-size="13" font-weight="650">Сделка отменена</text>
+                </svg>
+                <details class="kb-mermaid-source">
+                  <summary>Исходный блок Mermaid</summary>
+                  <div class="code-block">
+                    <div class="code-header">
+                      <span>mermaid</span>
+                      <button type="button" class="copy-btn">Копировать</button>
+                    </div>
+                    <pre><code>stateDiagram-v2
+    state "Ожидание договора" as Contract
+    state "Сверка результата СЭД" as Reconcile
+    state "Ожидание отмены холда или возврата" as Payment
+    state "Ожидание освобождения VIN" as Release
+    state "Сделка отменена" as Cancelled
+    state "Шаги после Pivot" as Forward
+    state "Ручное разрешение" as Manual
+    [*] --&gt; Contract
+    Contract --&gt; Reconcile: Исход неизвестен
+    Contract --&gt; Forward: Регистрация подтверждена
+    Contract --&gt; Payment: Окончательный отказ
+    Reconcile --&gt; Forward: Договор зарегистрирован
+    Reconcile --&gt; Payment: Отказ подтверждён
+    Reconcile --&gt; Manual: Автоматическая сверка исчерпана
+    Payment --&gt; Release: Отмена или возврат подтверждены
+    Payment --&gt; Manual: Не удалось подтвердить компенсацию
+    Release --&gt; Cancelled: Резерв освобождён
+    Release --&gt; Manual: Не удалось подтвердить освобождение</code></pre>
+                  </div>
+                </details>
+              </figure>
+
+              <ol>
+                <li>Сага сохраняет идентификаторы платежа и брони, причину и текущую ревизию компенсации. Первую компенсирующую команду пишет в Outbox атомарно с переходом в ожидание ответа.</li>
+                <li>Платёжный сервис выбирает операцию по факту у эквайера: void/cancel для действующей авторизации или refund для состоявшегося списания. Стабильный <code>RefundRequestId</code> передаёт эквайеру как ключ идемпотентности. Повтор использует тот же ключ, даже если брокер присвоил новый <code>MessageId</code>.</li>
+                <li>После подтверждения платежного шага сага отправляет <code>ReleaseAssetReservationCommand</code> с <code>ReservationId</code> и <code>DealId</code>. Сервис активов условно обновляет именно эту бронь. Поздняя команда освобождения не должна задеть новый резерв на тот же VIN.</li>
+                <li>Сделка переходит в <code>CancelledByDocumentError</code> после подтверждения обязательных компенсаций. Клиенту сообщают фактический платёжный статус. Подтверждение возврата эквайером и зачисление денег на счёт клиента могут происходить в разное время.</li>
+              </ol>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="masstransit-deep-dive.html#t16-5">Гонка поздних ответов и CompensationVersion</a>
+                <a href="masstransit-deep-dive.html#t16-6">Таймауты и OrderSagaTimeoutWorker</a>
+                <a href="rabbitmq-deep-dive.html#t15-5">Retry-лестница и DLX в RabbitMQ</a>
+                <a href="saga-visualizer.html">Сценарии сбоев в Визуализаторе Saga</a>
+              </aside>
+
+              <!-- ===== 6. Как связаны версии, Outbox и повторная доставка ===== -->
+              <h2 id="sec-6"><span>6. Как связаны версии, Outbox и повторная доставка</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел 6">#</a></h2>
+
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Механизм</th>
+                      <th>Что защищает</th>
+                      <th>Где хранится</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td><code>Idempotency-Key</code> и отпечаток</td>
+                      <td>Повтор одной HTTP-команды</td>
+                      <td>В сервисе, принимающем Checkout</td>
+                    </tr>
+                    <tr>
+                      <td><code>expected_version</code>, <code>xmin</code> или <code>rowversion</code></td>
+                      <td>Конкурентная запись сущности или строки саги</td>
+                      <td>В локальной БД владельца</td>
+                    </tr>
+                    <tr>
+                      <td><code>OperationId</code> / <code>StepVersion</code></td>
+                      <td>Соответствие ответа активной попытке шага</td>
+                      <td>В записи саги и в контракте участника</td>
+                    </tr>
+                    <tr>
+                      <td><code>CompensationVersion</code>, <code>RefundRequestId</code></td>
+                      <td>Поколение компенсации и повтор одного платёжного действия</td>
+                      <td>В саге, платёжном сервисе и, для ключа операции, у эквайера</td>
+                    </tr>
+                    <tr>
+                      <td>Inbox (<code>MessageId</code> + область потребителя)</td>
+                      <td>Повторная доставка одного сообщения, в пределах настроенного окна</td>
+                      <td>В БД потребителя</td>
+                    </tr>
+                    <tr>
+                      <td>Outbox</td>
+                      <td>Атомарное сохранение перехода и намерения отправить сообщение</td>
+                      <td>В той же БД и транзакции, что и переход</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <p><strong>Гонка обработчиков.</strong> Два экземпляра обработчика могут одновременно прочитать одну строку саги. Оптимистический репозиторий саги сохраняет только один переход по прежней версии. При конфликте транзакция проигравшего и его Outbox откатываются. При повторе обработчик заново грузит сагу и оценивает событие в актуальном состоянии. Partitioner ограничивает конкуренцию внутри экземпляра процесса. Репозиторий или база обеспечивают согласованность между репликами. Выбор оптимистического или пессимистического режима зависит от частоты конфликтов.</p>
+
+              <p><strong>Потеря подтверждения доставки.</strong> Если Outbox-коммит прошёл, а брокер недоступен, сообщение ждёт отправки в БД. Если сообщение уже отправлено, а отметка доставки не сохранена, возможна повторная публикация. Когда потребитель теряет соединение до ack, RabbitMQ может доставить ему сообщение повторно. Для сохранности при перезапуске важны свойства очереди, сообщений и публикации. Обрабатывай доставку как at-least-once. <a href="https://www.rabbitmq.com/docs/confirms" target="_blank" rel="noopener">Подтверждения доставки RabbitMQ</a></p>
+
+              <p><strong>Платёж доставлен поздно.</strong> Если резерв уже освобождён, просроченный <code>PaymentCaptured</code> не меняет отменённую сделку на активную. Но подтверждённое списание остаётся финансовым фактом. Сохрани его, соотнеси с <code>PaymentId</code> и версией попытки, запусти предусмотренный возврат или ручную сверку. Устаревший технический отказ можно игнорировать, если он не несёт нового бизнес-факта.</p>
+
+              <p><strong>Повторный refund.</strong> Transactional Inbox защищает локальную обработку сообщения. Если эквайер выполнил возврат, а сервис упал до записи результата, Inbox сам по себе не подтверждает внешний статус. Нужны стабильный ключ у эквайера, запрос статуса для неопределённого исхода и локально сохраняемый результат. Та же схема применяется к регистрации договора и другим внешним действиям.</p>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="messaging-sagas.html#outbox">Dual-Write и Transactional Outbox/Inbox</a>
+                <a href="storage-resilience.html#outbox-inbox">Outbox, Inbox и стенд доставки после сбоя</a>
+                <a href="masstransit-deep-dive.html#t16-3">Saga Repository: Optimistic vs Pessimistic</a>
+                <a href="rabbitmq-deep-dive.html#t15-3">RabbitMQ Publisher Confirms</a>
+              </aside>
+
+              <!-- ===== 7. Короткие ответы для собеседования ===== -->
+              <h2 id="sec-7"><span>7. Короткие ответы для собеседования</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел 7">#</a></h2>
+
+              <div class="kb-qa-list">
+                <p><strong>Зачем разносить Checkout на три фазы?</strong> Чтобы читать и записывать сделку короткими обращениями к БД, а внешний вызов выполнять без удержания её соединения. При записи состояние и версия черновика проверяются атомарно. Команда для саги фиксируется вместе с обновлением в Outbox.</p>
+
+                <p><strong>Почему <code>rowversion</code> и RCSI решают разные задачи?</strong> RCSI определяет, какие версии строк видит чтение. <code>rowversion</code> можно использовать в <code>WHERE</code> для обнаружения конкурентной записи. В PostgreSQL аналогичный условный апдейт строят с <code>xmin</code> или с явной версией.</p>
+
+                <p><strong>Как предотвратить две брони на один VIN?</strong> Сделки независимы, поэтому нужен инвариант в БД владельца активов. Частичный или фильтрованный уникальный индекс ограничивает число активных броней даже при одновременных вставках. Запись результата для саги и Outbox фиксируются у владельца резерва.</p>
+
+                <p><strong>Что делать при таймауте в момент Pivot?</strong> Сверить исход по идентификатору операции, потому что подтверждение могло потеряться после успешной регистрации. Подтверждённый отказ до Pivot позволяет начать компенсацию. Подтверждённое прохождение Pivot запускает завершение следующих шагов или ручное разрешение сбоя.</p>
+
+                <p><strong>Гарантирует ли Saga ровно одну отправку или ровно один возврат?</strong> Outbox позволяет доставить сохранённое намерение и допускает повторы. Inbox и бизнес-идентификаторы делают локальные обработчики идемпотентными. Внешний возврат требует стабильного ключа у эквайера и сверки при неизвестном результате.</p>
+              </div>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">Тренировка и смежные конспекты</span>
+                <a href="interview-qa.html">Банк 48 Q&amp;A</a>
+                <a href="interview-cheatsheet.html">Шпаргалка «30 мин»</a>
+                <a href="interview-leasing.html">Мой опыт и лизинговый кейс</a>
+                <a href="kb-async-await-dotnet9.html">Следующий конспект: async/await в .NET 9 →</a>
+              </aside>
+            </article>
+
+            <div class="chapter-footer"></div>
+          </div>
+
+          <!-- Sticky Right Rail -->
+          <aside class="kb-rail" aria-label="Навигация по конспекту">
+            <div class="kb-rail-card">
+              <div class="kb-rail-title">
+                <span>На этой странице</span>
+                <span class="tabular" id="kbProgressPct">0%</span>
+              </div>
+              <div class="kb-progress-mini" aria-hidden="true">
+                <div class="kb-progress-mini-fill" id="kbProgressFill"></div>
+              </div>
+              <ul class="kb-toc-list">
+                <li><a href="#sec-1">1. Saga и Pivot</a></li>
+                <li><a href="#sec-2">2. Трёхфазный Checkout</a></li>
+                <li class="kb-toc-sub"><a href="#sec-2-concurrency">При конкуренции</a></li>
+                <li class="kb-toc-sub"><a href="#sec-2-repeat">При повторном клике</a></li>
+                <li class="kb-toc-sub"><a href="#sec-2-pool">Connection pool</a></li>
+                <li><a href="#sec-3">3. OCC: PG &amp; SQL Server</a></li>
+                <li class="kb-toc-sub"><a href="#sec-3-1">3.1. PostgreSQL и VIN</a></li>
+                <li class="kb-toc-sub"><a href="#sec-3-2">3.2. SQL Server rowversion</a></li>
+                <li class="kb-toc-sub"><a href="#sec-3-3">3.3. Event Sourcing</a></li>
+                <li><a href="#sec-4">4. Отказ VIN в MassTransit</a></li>
+                <li><a href="#sec-5">5. Таймаут при Pivot</a></li>
+                <li><a href="#sec-6">6. Версии, Outbox и Inbox</a></li>
+                <li><a href="#sec-7">7. Короткие ответы</a></li>
+              </ul>
+            </div>
+
+            <div class="kb-rail-card">
+              <div class="kb-rail-title"><span>Связанные главы</span></div>
+              <ul class="kb-rail-links">
+                <li><a href="interview-leasing.html#leasing-case">Лизинговый кейс</a></li>
+                <li><a href="saga-visualizer.html">Визуализатор Saga и Checkout</a></li>
+                <li><a href="masstransit-deep-dive.html">MassTransit: State Machine</a></li>
+                <li><a href="messaging-sagas.html">Dual-Write, Outbox/Inbox и Saga</a></li>
+                <li><a href="databases-sql.html">PostgreSQL MVCC и индексы</a></li>
+                <li><a href="mssql-deep-dive.html">MS SQL: RCSI и Event Store</a></li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script src="assets/knowledge-base.js"></script>
+</body>
+</html>

@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Память и рантайм .NET: Server GC, DATAS, LOH, POH и Span&lt;T&gt; — База знаний — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/knowledge-base.css" />
+</head>
+<body data-page="kb-gc-memory">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">K6 · База знаний</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav" aria-label="Разделы сайта"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <div class="kb-article-shell" id="kbShell">
+          <div class="kb-main-col">
+            <article class="kb-reader" id="kbReader" data-kb-font="md">
+              <header class="hero">
+                <div class="kb-meta-strip">
+                  <span class="pill pill-green">База знаний · K6</span>
+                  <span class="kb-meta-chip">dotnet-gc-datas-loh-poh-span.md</span>
+                  <span class="kb-meta-chip">~8 мин чтения</span>
+                  <span class="kb-meta-chip">.NET Runtime & Память</span>
+                </div>
+                <h1>Память и рантайм .NET: Server GC, DATAS, LOH, POH и <code>Span&lt;T&gt;</code></h1>
+                <p class="hero-lead">Конспект по управлению памятью в современном .NET (CoreCLR / .NET 8–10): Server GC vs Workstation GC, адаптация DATAS в Kubernetes, сегменты LOH и POH, zero-allocation структуры <code>Span&lt;T&gt;</code> / <code>Memory&lt;T&gt;</code>, <code>ArrayPool&lt;T&gt;</code> и блиц-ответы по фундаменту CLR.</p>
+              </header>
+
+              <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Шрифт</span>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="sm" title="Компактный шрифт">A−</button>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-font-set="md" title="Стандартный шрифт">A</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="lg" title="Крупный шрифт">A+</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Ширина</span>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-width-set="reading">Комфортная</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-width-set="wide">Широкая</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <a class="kb-ctrl-btn" href="knowledge-base.html" style="text-decoration:none;">← Все конспекты</a>
+                  <a class="kb-ctrl-btn" href="knowledge-base/dotnet-gc-datas-loh-poh-span.md" target="_blank" rel="noopener" style="text-decoration:none;">Исходный .md ↗</a>
+                  <button type="button" class="kb-ctrl-btn" onclick="window.print()">Печать / PDF</button>
+                </div>
+              </div>
+
+              <details class="kb-mobile-toc">
+                <summary>Содержание конспекта</summary>
+                <ul class="kb-toc-list">
+                  <li><a href="#sec-1">1. Server GC и DATAS в .NET</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-2">Как устроен классический Server GC</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-3">Проблема в Kubernetes до DATAS и как её ре…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-4">Диагностика GC и отличие OOMKill от CPU Th…</a></li>
+                  <li><a href="#sec-5">2. LOH, POH, Span&lt;T&gt; и Memory&lt;T&gt;</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-6">2.1. LOH (Large Object Heap)</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-7">2.2. POH (Pinned Object Heap, .NET 5+)</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-8">2.3. Span&lt;T&gt; / ReadOnlySpan&lt;T&gt; vs Memory&lt;T&gt;</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-9">2.4. Практика и защита от StackOverflowExc…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-10">Компромиссы ArrayPool&lt;T&gt; и stackalloc</a></li>
+                  <li><a href="#sec-11">3. Блиц по фундаменту C# / .NET</a></li>
+                </ul>
+              </details>
+
+              <h2 id="sec-1"><span>1. Server GC и DATAS в .NET</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
+
+<p><strong>Суть.</strong> В .NET сборщик мусора работает в двух режимах: <strong>Workstation GC</strong> (минимум памяти для десктопа) и <strong>Server GC</strong> (максимальная пропускная способность на многоядерных серверах с отдельной управляемой кучей и выделенным потоком GC на каждое логическое ядро). <strong>DATAS (Dynamic Adaptation to Application Sizes)</strong>, появившийся в .NET 8 и развивающийся в .NET 9/10, динамически подстраивает число активных куч и лимиты поколений под реальный объём живых данных (live data size), устраняя избыточное потребление RAM в контейнерах Kubernetes.</p>
+
+<h3 id="sec-2"><span>Как устроен классический Server GC</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li><strong>Кучи на ядра (Per-Core Heaps).</strong> Для <code>N</code> логических ядер создаётся <code>N</code> независимых куч (у каждой свои Gen0, Gen1, Gen2, LOH/POH). Рабочие потоки аллоцируют память в куче своего ядра без конкуренции за блокировки.</li>
+  <li><strong>Параллельная сборка.</strong> В фазе сборки просыпаются <code>N</code> высокоприоритетных потоков GC, параллельно выполняя Mark, Plan, Sweep/Compact.</li>
+  <li><strong>Цена пропускной способности.</strong> Классический Server GC откладывает сборку Gen2 как можно дольше, позволяя памяти расти вплоть до лимита хоста или контейнера.</li>
+</ul>
+
+<h3 id="sec-3"><span>Проблема в Kubernetes до DATAS и как её решает DATAS</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h3>
+
+<p>Если контейнер запущен на 32–64-ядерной ноде с лимитом <code>1–2 GB RAM</code>, классический Server GC создаёт десятки куч, отъедая сотни мегабайт уже на старте и рискуя словить <strong>OOMKilled (Exit Code 137)</strong> при всплеске нагрузки.</p>
+
+<p>Включение DATAS в <code>runtimeconfig.json</code> или через переменную окружения:</p>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>json</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>{
+  &quot;configProperties&quot;: {
+    &quot;System.GC.DynamicAdaptationMode&quot;: 1
+  }
+}</code></pre>
+</div>
+
+<p>Или <code>DOTNET_GCDynamicAdaptationMode=1</code>.</p>
+
+<ul>
+  <li><strong>Компактный Working Set.</strong> Кучи не раздуваются превентивно; размер Gen0/Gen1 масштабируется пропорционально объёму живых данных приложения.</li>
+  <li><strong>Динамическое число куч.</strong> При низкой нагрузке задействуется меньше куч, снижая базовое потребление RAM на 20–40% (например, с 1.5 ГБ до ~380 МБ на холостом ходу) без деградации при всплесках.</li>
+  <li><strong>Компромисс.</strong> Сборки мусора могут запускаться немного чаще, что в предельных CPU-bound сценариях может стоить 1–3% максимального throughput.</li>
+</ul>
+
+<h3 id="sec-4"><span>Диагностика GC и отличие OOMKill от CPU Throttling</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li>Ключевые метрики <code>dotnet-counters</code>: <code>% Time in GC</code> (норма до 3–5%; &gt; 10–15% — давление аллокаций), <code>GC Heap Size</code>, соотношение <code>Gen0 : Gen1 : Gen2</code>, размер <code>LOH</code>.</li>
+  <li><strong>Memory Limit vs CPU Limit в Kubernetes:</strong> при исчерпании памяти ядро Linux убивает под сигналом <code>SIGKILL</code> (<strong>Exit Code 137</strong>); при исчерпании <code>limits.cpu</code> под не падает, но попадает под <strong>CFS CPU Throttling</strong>, что растягивает Stop-the-World паузы GC и вызывает таймауты HTTP/gRPC.</li>
+</ul>
+
+<h2 id="sec-5"><span>2. LOH, POH, <code>Span&lt;T&gt;</code> и <code>Memory&lt;T&gt;</code></span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
+
+<p><strong>Суть.</strong> Мелкие объекты живут в поколениях Gen0/Gen1/Gen2; крупные (≥ 85 000 байт) — в <strong>LOH (Large Object Heap)</strong>; закреплённые буферы для нативного I/O — в <strong>POH (Pinned Object Heap)</strong>. <code>Span&lt;T&gt;</code> и <code>ReadOnlySpan&lt;T&gt;</code> — это <code>ref struct</code> для работы с непрерывными участками памяти без аллокаций в куче, а <code>Memory&lt;T&gt;</code> позволяет безопасно передавать буферы через асинхронные границы <code>await</code>.</p>
+
+<h3 id="sec-6"><span>2.1. LOH (Large Object Heap)</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li><strong>Порог:</strong> объекты размером <strong>≥ 85 000 байт</strong> (большие <code>byte[]</code>, строки, массивы) минуют Gen0/Gen1 и попадают напрямую в LOH.</li>
+  <li><strong>Сборка и фрагментация:</strong> LOH логически относится к Gen2 и собирается только во время тяжёлого Full GC. По умолчанию LOH <strong>не уплотняется</strong> (no compaction), поэтому частые аллокации и освобождения буферов разного размера создают «дыры» и риск <code>OutOfMemoryException</code> при наличии свободной памяти.</li>
+  <li><strong>Защита:</strong> переиспользование буферов через <code>ArrayPool&lt;T&gt;.Shared</code> (а при необходимости — явное разовое уплотнение через <code>GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce</code>).</li>
+</ul>
+
+<h3 id="sec-7"><span>2.2. POH (Pinned Object Heap, .NET 5+)</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li>При работе с сокетами, файловыми дескрипторами и P/Invoke неуправляемый код требует фиксированный адрес памяти.</li>
+  <li>Раньше закрепление через <code>GCHandle.Alloc(..., GCHandleType.Pinned)</code> мешало GC уплотнять обычные поколения вокруг «гвоздя».</li>
+  <li>Выделение массивов в отдельной куче POH через <code>GC.AllocateArray&lt;T&gt;(length, pinned: true)</code> изолирует неподвижные буферы, оставляя Gen0–Gen2 свободными для компактификации.</li>
+</ul>
+
+<h3 id="sec-8"><span>2.3. <code>Span&lt;T&gt;</code> / <code>ReadOnlySpan&lt;T&gt;</code> vs <code>Memory&lt;T&gt;</code></span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li><strong><code>Span&lt;T&gt;</code> (<code>ref struct</code>):</strong> 16 байт на x64 (<code>ref T _pointer</code> + <code>int _length</code>). Живёт строго на стеке: нельзя хранить в полях <code>class</code>, упаковывать в <code>object</code>, захватывать в лямбдах или держать через границу <code>await</code> (так как машина состояний <code>async</code> может оказаться в куче). Операция <code>.Slice(start, length)</code> не выделяет память, в отличие от <code>string.Substring()</code>.</li>
+  <li><strong><code>Memory&lt;T&gt;</code> (обычная <code>struct</code>):</strong> хранит ссылку на владеющий объект, смещение и длину. Можно хранить в полях классов и передавать через <code>await</code>, а в синхронном коде получать срез через <code>.Span</code>.</li>
+</ul>
+
+<h3 id="sec-9"><span>2.4. Практика и защита от <code>StackOverflowException</code></span><a class="kb-anchor" href="#sec-9" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li><strong>Парсинг без аллокаций:</strong> разбор CSV/JSON-прайсов, банковских выписок, VIN и HMAC-подписей поверх <code>ReadOnlySpan&lt;char&gt;</code>, <code>ReadOnlySpan&lt;byte&gt;</code>, <code>Utf8Parser</code> и <code>Utf8JsonReader</code> сводит аллокации временных строк к нулю.</li>
+  <li><strong>Гибридный буфер <code>stackalloc</code> + <code>ArrayPool&lt;T&gt;</code>:</strong></li>
+</ul>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>csharp</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>byte[]? rented = null;
+Span&lt;byte&gt; buffer = size &lt;= 512
+    ? stackalloc byte[size]
+    : (rented = ArrayPool&lt;byte&gt;.Shared.Rent(size));
+try
+{
+    // работаем с buffer без лишних аллокаций
+}
+finally
+{
+    if (rented != null)
+        ArrayPool&lt;byte&gt;.Shared.Return(rented, clearArray: true);
+}</code></pre>
+</div>
+
+<h3 id="sec-10"><span>Компромиссы <code>ArrayPool&lt;T&gt;</code> и <code>stackalloc</code></span><a class="kb-anchor" href="#sec-10" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li><strong>Забытый <code>Return()</code></strong> — пул вынужден аллоцировать новые массивы, память растёт.</li>
+  <li><strong>Use-After-Free</strong> — запись в буфер после возврата в пул вызывает тихое повреждение данных другого потока.</li>
+  <li><strong>Чувствительные данные</strong> (токены, пароли, ключи) требуют <code>clearArray: true</code> при возврате.</li>
+  <li><strong>Динамический <code>stackalloc</code></strong> без проверки верхнего порога грозит фатальным <code>StackOverflowException</code>.</li>
+</ul>
+
+<h2 id="sec-11"><span>3. Блиц по фундаменту C# / .NET</span><a class="kb-anchor" href="#sec-11" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><strong><code>IDisposable</code>, <code>SafeHandle</code> и финализаторы.</strong> <code>IDisposable</code> освобождает неуправляемые ресурсы детерминированно (<code>using</code>). Рукописный финализатор (<code>~MyClass()</code>) переводит объект в очередь финализации и заставляет пережить лишнее поколение GC. В современном .NET неуправляемые дескрипторы оборачивают в наследников <code>SafeHandle</code>.</li>
+  <li><strong><code>System.Threading.Channels</code> (<code>Channel&lt;T&gt;</code>).</strong> Потокобезопасная асинхронная очередь Producer-Consumer с поддержкой backpressure: в <code>BoundedChannel</code> метод <code>WriteAsync</code> асинхронно приостанавливает продюсера без блокировки потока ThreadPool.</li>
+  <li><strong>Примитивы синхронизации.</strong> <code>Interlocked.Increment</code> / <code>CompareExchange</code> — lock-free CPU CAS без блокировки потока; <code>System.Threading.Lock</code> (C# 13 / .NET 9) — специализированная лёгкая блокировка вместо <code>Monitor</code> на <code>object</code>; <code>AsyncLocal&lt;T&gt;</code> — перенос логического контекста (<code>TraceId</code>, метаданные) через границы <code>await</code>.</li>
+  <li><strong><code>IHttpClientFactory</code> и пулы сокетов.</strong> <code>new HttpClient()</code> на запрос ведёт к Socket Exhaustion (<code>TIME_WAIT</code>), а вечный singleton <code>HttpClient</code> игнорирует изменения DNS. <code>IHttpClientFactory</code> управляет пулом <code>HttpMessageHandler</code> с ротацией (по умолчанию 2 минуты).</li>
+</ul>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="dotnet-runtime-async.html#t3-5">CLR, Память, GC DATAS и 0x4B</a>
+                <a href="tc-dotnet-clr.html">TC-1: C#, CLR, GC, struct и Span</a>
+                <a href="csharp-fundamentals.html">C# 13/14 и типовая система</a>
+                <a href="linux-os-internals.html#tl-2">Linux cgroups v2, OOMKill 137 и ArrayPool</a>
+                <a href="profiling-diagnostics.html">Профилирование и поиск утечек</a>
+                <a href="kb-dotnet-concurrency-starvation-lock-valuetask.html">K7: ThreadPool, lock и ValueTask</a>
+              </aside>
+            </article>
+
+            <div class="chapter-footer"></div>
+          </div>
+
+          <aside class="kb-rail" aria-label="Навигация по конспекту">
+            <div class="kb-rail-card">
+              <div class="kb-rail-title">
+                <span>На этой странице</span>
+                <span class="tabular" id="kbProgressPct">0%</span>
+              </div>
+              <div class="kb-progress-mini" aria-hidden="true">
+                <div class="kb-progress-mini-fill" id="kbProgressFill"></div>
+              </div>
+              <ul class="kb-toc-list">
+                <li><a href="#sec-1">1. Server GC и DATAS в .NET</a></li>
+                <li class="kb-toc-sub"><a href="#sec-2">Как устроен классический Server GC</a></li>
+                <li class="kb-toc-sub"><a href="#sec-3">Проблема в Kubernetes до DATAS и как её ре…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-4">Диагностика GC и отличие OOMKill от CPU Th…</a></li>
+                <li><a href="#sec-5">2. LOH, POH, Span&lt;T&gt; и Memory&lt;T&gt;</a></li>
+                <li class="kb-toc-sub"><a href="#sec-6">2.1. LOH (Large Object Heap)</a></li>
+                <li class="kb-toc-sub"><a href="#sec-7">2.2. POH (Pinned Object Heap, .NET 5+)</a></li>
+                <li class="kb-toc-sub"><a href="#sec-8">2.3. Span&lt;T&gt; / ReadOnlySpan&lt;T&gt; vs Memory&lt;T&gt;</a></li>
+                <li class="kb-toc-sub"><a href="#sec-9">2.4. Практика и защита от StackOverflowExc…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-10">Компромиссы ArrayPool&lt;T&gt; и stackalloc</a></li>
+                <li><a href="#sec-11">3. Блиц по фундаменту C# / .NET</a></li>
+              </ul>
+            </div>
+
+            <div class="kb-rail-card">
+              <div class="kb-rail-title"><span>Связанные главы</span></div>
+              <ul class="kb-rail-links">
+                <li><a href="dotnet-runtime-async.html#t3-5">CLR, Память, GC DATAS и 0x4B</a></li>
+                <li><a href="tc-dotnet-clr.html">TC-1: C#, CLR, GC, struct и Span</a></li>
+                <li><a href="csharp-fundamentals.html">C# 13/14 и типовая система</a></li>
+                <li><a href="linux-os-internals.html#tl-2">Linux cgroups v2, OOMKill 137 и ArrayPool</a></li>
+                <li><a href="profiling-diagnostics.html">Профилирование и поиск утечек</a></li>
+                <li><a href="kb-dotnet-concurrency-starvation-lock-valuetask.html">K7: ThreadPool, lock и ValueTask</a></li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script src="assets/knowledge-base.js"></script>
+</body>
+</html>

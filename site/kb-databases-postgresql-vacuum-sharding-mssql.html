@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Реляционные БД: PostgreSQL (VACUUM, партиции, пул) и MS SQL Server (N+1, INCLUDE, Event Sourcing) — База знаний — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/knowledge-base.css" />
+</head>
+<body data-page="kb-sql-dbs">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">K11 · База знаний</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav" aria-label="Разделы сайта"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <div class="kb-article-shell" id="kbShell">
+          <div class="kb-main-col">
+            <article class="kb-reader" id="kbReader" data-kb-font="md">
+              <header class="hero">
+                <div class="kb-meta-strip">
+                  <span class="pill pill-cyan">База знаний · K11</span>
+                  <span class="kb-meta-chip">databases-postgresql-vacuum-sharding-mssql.md</span>
+                  <span class="kb-meta-chip">~10 мин чтения</span>
+                  <span class="kb-meta-chip">PostgreSQL & MS SQL Server</span>
+                </div>
+                <h1>Реляционные БД: PostgreSQL (<code>VACUUM</code>, партиции, пул) и MS SQL Server (N+1, <code>INCLUDE</code>, Event Sourcing)</h1>
+                <p class="hero-lead">Конспект по эксплуатации и оптимизации реляционных СУБД под высокой нагрузкой: почему сетевой I/O внутри SQL-транзакции убивает пул по закону Литтла, устройство <code>VACUUM</code> и борьба с bloat в PostgreSQL, партиционирование vs шардирование, устранение N+1 и <code>Key Lookup</code> в MS SQL Server, а также реализация Event Sourcing в MS SQL.</p>
+              </header>
+
+              <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Шрифт</span>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="sm" title="Компактный шрифт">A−</button>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-font-set="md" title="Стандартный шрифт">A</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="lg" title="Крупный шрифт">A+</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Ширина</span>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-width-set="reading">Комфортная</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-width-set="wide">Широкая</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <a class="kb-ctrl-btn" href="knowledge-base.html" style="text-decoration:none;">← Все конспекты</a>
+                  <a class="kb-ctrl-btn" href="knowledge-base/databases-postgresql-vacuum-sharding-mssql.md" target="_blank" rel="noopener" style="text-decoration:none;">Исходный .md ↗</a>
+                  <button type="button" class="kb-ctrl-btn" onclick="window.print()">Печать / PDF</button>
+                </div>
+              </div>
+
+              <details class="kb-mobile-toc">
+                <summary>Содержание конспекта</summary>
+                <ul class="kb-toc-list">
+                  <li><a href="#sec-1">1. Почему сетевой I/O внутри SQL-транзакци…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-2">Пример в цифрах при нагрузке 200 RPS</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-3">Что происходит физически внутри .NET и Pos…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-4">Правильный паттерн: «Короткие транзакции +…</a></li>
+                  <li><a href="#sec-5">2. VACUUM, MVCC, Table Bloat и XID Wraparo…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-6">Стандартный VACUUM vs VACUUM FULL</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-7">Кейс Outbox и защита от bloat</a></li>
+                  <li><a href="#sec-8">3. Партиционирование и шардирование в Post…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-9">Декларативное партиционирование (RANGE, LI…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-10">Шардирование в PostgreSQL (postgres_fdw vs…</a></li>
+                  <li><a href="#sec-11">4. Защита от N+1 и покрывающие индексы в M…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-12">Диагностика в MS SQL Server</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-13">Устранение N+1 и Key Lookup (кейс на парк…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-14">Компромиссы</a></li>
+                  <li><a href="#sec-15">5. Event Sourcing в MS SQL Server</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-16">Схема Event Store + Snapshots и оптимистич…</a></li>
+                </ul>
+              </details>
+
+              <h2 id="sec-1"><span>1. Почему сетевой I/O внутри SQL-транзакции убивает пул соединений</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
+
+<p><strong>Суть.</strong> Закон Литтла связывает среднее число занятых соединений пула <code>L</code> со скоростью потока <code>λ</code> (RPS) и временем удержания соединения <code>W</code>:</p>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>схема / текст</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>L = λ × W</code></pre>
+</div>
+
+<h3 id="sec-2"><span>Пример в цифрах при нагрузке 200 RPS</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h3>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Сценарий</th><th>Длительность транзакции <code>W</code></th><th>Занятых соединений <code>L = 200 × W</code></th><th>Состояние пула на 20–30 соединений</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Чистая локальная транзакция (<code>INSERT deals</code> + <code>INSERT outbox</code>)</td><td>3 мс (<code>0.003 с</code>)</td><td><code>0.6</code> (~1 соединение)</td><td>Загружен на 5%.</td></tr>
+      <tr><td>Внутрь транзакции вставлен внешний HTTP/gRPC вызов</td><td>150 мс (<code>0.15 с</code>)</td><td><code>30</code> соединений</td><td>Забит на 100%, начинаются очереди.</td></tr>
+      <tr><td>Внешний сервис моргнул до 1 секунды</td><td>1000 мс (<code>1.0 с</code>)</td><td><code>200</code> соединений</td><td>Мгновенное исчерпание пула (<code>ConnectionTimeout</code>).</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3 id="sec-3"><span>Что происходит физически внутри .NET и PostgreSQL</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li><strong>В .NET (Npgsql / EF Core):</strong> запросы встают в очередь пула и через <code>ConnectionTimeout</code> (15 с) падают с <code>NpgsqlException: The connection pool has been exhausted</code>.</li>
+  <li><strong>В PostgreSQL:</strong> каждое соединение — отдельный процесс ОС (<code>idle in transaction</code>), удерживающий память и <strong>строковые блокировки</strong> (например, от <code>UPDATE</code> или <code>FOR UPDATE</code>) на все 150–1000 мс.</li>
+  <li><strong>Table Bloat:</strong> старейший открытый <code>xmin</code> не позволяет <code>VACUUM</code> удалять мёртвые кортежи во всей базе.</li>
+</ul>
+
+<h3 id="sec-4"><span>Правильный паттерн: «Короткие транзакции + Outbox»</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h3>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>схема / текст</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>[ Шаг 1: Быстрая транзакция БД (2–3 мс) ]
+  • Сохраняем черновик (status = &#x27;Pending&#x27;) + задачу в outbox_messages
+  • COMMIT -&gt; соединение МГНОВЕННО возвращено в пул
+             │
+             ▼
+[ Шаг 2: Вне транзакции (Worker / Channel&lt;T&gt;) ]
+  • Сетевой вызов к внешнему API (пусть идёт хоть 5 сек — пул БД свободен)
+             │
+             ▼
+[ Шаг 3: Вторая короткая транзакция БД (2–3 мс) ]
+  • Обновляем статус сделки и делаем COMMIT</code></pre>
+</div>
+
+<h2 id="sec-5"><span>2. <code>VACUUM</code>, MVCC, Table Bloat и XID Wraparound в PostgreSQL</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
+
+<p><strong>Суть.</strong> В MVCC операции <code>UPDATE</code> и <code>DELETE</code> не стирают строки физически, а помечают их номером транзакции <code>xmax</code> — после завершения всех видящих их транзакций они становятся <strong>мёртвыми кортежами (dead tuples)</strong>. <code>VACUUM</code> освобождает место внутри страниц для новых вставок (обновляет <strong>Free Space Map, FSM</strong>), обновляет <strong>Visibility Map (VM)</strong> для работы <code>Index-Only Scan</code> и предотвращает переполнение 32-битного счётчика транзакций (<strong>Transaction ID Wraparound</strong>, лимит ~2.1 млрд) через операцию <strong>Freeze</strong> (<code>FrozenTransactionId</code>).</p>
+
+<h3 id="sec-6"><span>Стандартный <code>VACUUM</code> vs <code>VACUUM FULL</code></span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h3>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Критерий</th><th>Стандартный <code>VACUUM</code> / <code>autovacuum</code></th><th><code>VACUUM FULL</code></th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Блокировка</td><td><code>ShareUpdateExclusiveLock</code> — не блокирует <code>SELECT</code>/<code>INSERT</code>/<code>UPDATE</code>/<code>DELETE</code>.</td><td><code>AccessExclusiveLock</code> — <strong>намертво блокирует таблицу даже на чтение!</strong></td></tr>
+      <tr><td>Возврат места ОС</td><td>Не уменьшает файл на диске; помечает место свободным внутри страниц (FSM).</td><td>Переписывает таблицу в новый файл без дыр и возвращает место ОС.</td></tr>
+      <tr><td>Ресурсы и прод</td><td>Плавно работает в фоне (<code>vacuum_cost_limit</code>). Безопасен.</td><td>Требует свободное место равное размеру таблицы, грузит I/O на 100%. На проде под нагрузкой запрещён (используют <code>pg_repack</code>).</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3 id="sec-7"><span>Кейс Outbox и защита от bloat</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h3>
+
+<p>При 500 000 сообщений/сутки и ежедневном <code>DELETE</code> таблица <code>outbox_messages</code> раздулась с 200 МБ до 40–45 ГБ при 5 000 живых строк.</p>
+
+<ul>
+  <li><strong>Тюнинг <code>autovacuum</code> для горячей таблицы:</strong></li>
+</ul>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>sql</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>ALTER TABLE outbox_messages SET (
+    autovacuum_vacuum_scale_factor = 0.05, -- запускать при 5% мёртвых строк вместо 20%
+    autovacuum_vacuum_cost_limit = 1000
+);</code></pre>
+</div>
+
+<ul>
+  <li><strong>Ограничение долгих транзакций:</strong> обязательны <code>idle_in_transaction_session_timeout</code> (например, 30 с) и <code>statement_timeout</code>, иначе зависшая транзакция держит <code>backend_xmin</code> и тормозит очистку всей БД.</li>
+  <li><strong>Радикальное решение:</strong> партиционирование по дате и <code>DROP TABLE</code> старых секций вместо <code>DELETE</code>.</li>
+</ul>
+
+<h2 id="sec-8"><span>3. Партиционирование и шардирование в PostgreSQL</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h2>
+
+<p><strong>Суть.</strong> <strong>Партиционирование</strong> делит одну таблицу на физические секции <em>внутри одного инстанса</em> (ускоряя выборки через <strong>Partition Pruning</strong> и заменяя <code>DELETE</code> на мгновенный <code>DROP TABLE</code>). <strong>Шардирование</strong> распределяет данные <em>между несколькими независимыми серверами</em> (Citus, <code>postgres_fdw</code>) ради масштабирования CPU, RAM и диска.</p>
+
+<h3 id="sec-9"><span>Декларативное партиционирование (<code>RANGE</code>, <code>LIST</code>, <code>HASH</code>)</span><a class="kb-anchor" href="#sec-9" aria-label="Ссылка на раздел">#</a></h3>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>sql</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>CREATE TABLE outbox_messages (
+    id UUID NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL,
+    event_type VARCHAR(128) NOT NULL,
+    payload JSONB NOT NULL,
+    PRIMARY KEY (id, created_at) -- ключ партиционирования ОБЯЗАН входить в PK!
+) PARTITION BY RANGE (created_at);
+
+CREATE TABLE outbox_messages_2026_11 PARTITION OF outbox_messages
+    FOR VALUES FROM (&#x27;2026-11-01 00:00:00+00&#x27;) TO (&#x27;2026-12-01 00:00:00+00&#x27;);
+
+CREATE TABLE outbox_messages_2026_12 PARTITION OF outbox_messages
+    FOR VALUES FROM (&#x27;2026-12-01 00:00:00+00&#x27;) TO (&#x27;2027-01-01 00:00:00+00&#x27;);
+
+-- Мгновенная очистка за 1 мс без bloat и VACUUM:
+DROP TABLE outbox_messages_2026_11;</code></pre>
+</div>
+
+<ul>
+  <li><strong>Плюсы:</strong> у каждой секции свой компактный B-Tree индекс (помещается в <code>shared_buffers</code>), изолированный <code>VACUUM</code>, static/dynamic Partition Pruning.</li>
+  <li><strong>Ограничения:</strong> нет глобальных уникальных индексов (ключ партиционирования обязан входить в <code>PRIMARY KEY</code> / <code>UNIQUE</code>); избыточное число партиций (&gt; 1000–2000) раздувает <code>Planning Time</code> планировщика.</li>
+</ul>
+
+<h3 id="sec-10"><span>Шардирование в PostgreSQL (<code>postgres_fdw</code> vs Citus)</span><a class="kb-anchor" href="#sec-10" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li><strong><code>postgres_fdw</code>:</strong> секции объявляются как <code>FOREIGN TABLE</code> на удалённых узлах; кросс-шардовые транзакции требуют медленного 2PC.</li>
+  <li><strong>Citus:</strong> <code>Coordinator Node</code> планирует и параллелит запросы по <code>Worker Nodes</code>. Таблицы делятся на <strong>Distributed Tables</strong> (по <code>tenant_id</code> / <code>company_id</code>) и <strong>Reference Tables</strong> (малые справочники, реплицируемые на все воркеры для локальных <code>JOIN</code>).</li>
+  <li><strong>Риск 2PC:</strong> при падении узла во время <code>PREPARE TRANSACTION</code> / <code>COMMIT PREPARED</code> кросс-шардовая транзакция удерживает блокировки на остальных воркерах.</li>
+</ul>
+
+<h2 id="sec-11"><span>4. Защита от N+1 и покрывающие индексы в MS SQL Server</span><a class="kb-anchor" href="#sec-11" aria-label="Ссылка на раздел">#</a></h2>
+
+<p><strong>Суть.</strong> Проблема <strong>N+1</strong> возникает, когда после одного запроса списка (1) приложение в цикле делает по отдельному запросу на каждую строку (N). Защита строится на пакетных выборках (<code>WHERE id IN (...)</code>), покрывающих индексах (<code>INCLUDE</code>) и разделении EF Core (Write) и Dapper (Read).</p>
+
+<h3 id="sec-12"><span>Диагностика в MS SQL Server</span><a class="kb-anchor" href="#sec-12" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li>Счётчик SQL-команд / XEvents: линейный рост запросов с размером заявки (1 машина — 3 запроса, 30 машин — 90+ запросов).</li>
+  <li><code>SET STATISTICS IO, TIME ON</code>: кратный рост <code>logical reads</code> и CPU.</li>
+  <li><strong>Actual Execution Plan:</strong> расхождение <code>Estimated vs Actual rows</code> (устаревшая статистика или Parameter Sniffing) и операция <strong><code>Key Lookup (Clustered)</code></strong> — лишний переход из некластерного индекса в кластерный на каждую строку.</li>
+</ul>
+
+<h3 id="sec-13"><span>Устранение N+1 и <code>Key Lookup</code> (кейс на парк из 30–40 машин)</span><a class="kb-anchor" href="#sec-13" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li><strong>В EF Core:</strong> явный <code>Include()</code> / <code>ThenInclude()</code>, проекция <code>Select(...)</code> в плоский DTO и <code>AsSplitQuery()</code> против Cartesian Explosion при нескольких коллекциях <code>1:N</code>.</li>
+  <li><strong>В Dapper / T-SQL + покрывающий индекс:</strong></li>
+</ul>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>sql</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>-- 1 пакетный запрос вместо цикла из N запросов
+SELECT vehicle_id, price, vat, effective_date
+FROM vehicle_prices -- под RCSI не блокирует писателей
+WHERE vehicle_id IN (SELECT value FROM STRING_SPLIT(@vehicleIds, &#x27;,&#x27;));
+
+-- Покрывающий некластерный индекс устраняет Key Lookup:
+CREATE NONCLUSTERED INDEX IX_VehiclePrices_VehicleId_Status
+ON dbo.vehicle_prices (vehicle_id, status)
+INCLUDE (price, vat, effective_date);</code></pre>
+</div>
+
+<h3 id="sec-14"><span>Компромиссы</span><a class="kb-anchor" href="#sec-14" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li><strong><code>INCLUDE</code> замедляет запись:</strong> увеличивается размер индекса и нагрузка на <code>INSERT</code>/<code>UPDATE</code> при каждом изменении цены.</li>
+  <li><strong>Лимит 2100 параметров в T-SQL:</strong> большой список <code>IN (@p1, ...)</code> упадёт — используйте чанки по 500–1000, <strong>TVP (Table-Valued Parameters)</strong> или <code>STRING_SPLIT</code>.</li>
+  <li><strong>RCSI:</strong> избавляет читателей от блокировок, но нагружает <code>tempdb</code> при частых обновлениях.</li>
+</ul>
+
+<h2 id="sec-15"><span>5. Event Sourcing в MS SQL Server</span><a class="kb-anchor" href="#sec-15" aria-label="Ссылка на раздел">#</a></h2>
+
+<p><strong>Суть.</strong> Вместо перезаписи сущности на месте (<code>UPDATE</code>) агрегат хранится как append-only журнал неизменяемых событий. В лизинге это давало юридическую и финансовую аудируемость цен и комплектаций техники на любую секунду в прошлом.</p>
+
+<h3 id="sec-16"><span>Схема Event Store + Snapshots и оптимистический append</span><a class="kb-anchor" href="#sec-16" aria-label="Ссылка на раздел">#</a></h3>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>sql</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>CREATE TABLE dbo.catalog_events (
+    stream_id UNIQUEIDENTIFIER NOT NULL,
+    version INT NOT NULL,
+    event_type VARCHAR(128) NOT NULL,
+    payload NVARCHAR(MAX) NOT NULL,
+    metadata NVARCHAR(MAX) NULL,
+    created_at DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
+    CONSTRAINT PK_catalog_events PRIMARY KEY CLUSTERED (stream_id, version)
+);
+
+CREATE TABLE dbo.catalog_snapshots (
+    stream_id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY,
+    version INT NOT NULL,
+    payload NVARCHAR(MAX) NOT NULL,
+    created_at DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET()
+);
+
+-- Оптимистическая запись: составной PK (stream_id, version) не даст записать две версии 6
+INSERT INTO dbo.catalog_events (stream_id, version, event_type, payload)
+VALUES (@streamId, @expectedVersion + 1, @eventType, @payloadJson);</code></pre>
+</div>
+
+<ul>
+  <li><strong>Snapshots:</strong> каждые 50–100 событий сохраняется снимок; при гидратации загружается снимок и дочитываются только события с <code>version &gt; snapshot.version</code>.</li>
+  <li><strong>CQRS Read Models:</strong> из Event Store события асинхронно уходят в проекции PostgreSQL (доска/каталог) и OpenSearch (поиск), а при подтверждении сделки актуальная цена перепроверяется у владельца каталога.</li>
+  <li><strong>Компромиссы:</strong> eventual consistency витрин, необходимость <strong>Upcasting</strong> (преобразования старых версий JSON-событий v1 → v2 при чтении) и включение RCSI для неблокирующего фонового чтения проекций.</li>
+</ul>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="databases-sql.html#t5-1">PostgreSQL: MVCC, SKIP LOCKED, пулы и Литтл</a>
+                <a href="database-sharding.html">Партиции, шарды и реплики PG и Mongo</a>
+                <a href="storage-resilience.html#autovacuum">Outbox, Inbox и autovacuum PostgreSQL</a>
+                <a href="mssql-deep-dive.html#t7-4">MS SQL Server: RCSI, Event Store, коды ошибок</a>
+                <a href="tc-databases-sql.html#nplus1">TC-3: БД, SQL, N+1 и Catalog Batch</a>
+                <a href="kb-mongodb-nosql-sharding-replication.html">K12: MongoDB, репликация и шардирование</a>
+              </aside>
+            </article>
+
+            <div class="chapter-footer"></div>
+          </div>
+
+          <aside class="kb-rail" aria-label="Навигация по конспекту">
+            <div class="kb-rail-card">
+              <div class="kb-rail-title">
+                <span>На этой странице</span>
+                <span class="tabular" id="kbProgressPct">0%</span>
+              </div>
+              <div class="kb-progress-mini" aria-hidden="true">
+                <div class="kb-progress-mini-fill" id="kbProgressFill"></div>
+              </div>
+              <ul class="kb-toc-list">
+                <li><a href="#sec-1">1. Почему сетевой I/O внутри SQL-транзакци…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-2">Пример в цифрах при нагрузке 200 RPS</a></li>
+                <li class="kb-toc-sub"><a href="#sec-3">Что происходит физически внутри .NET и Pos…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-4">Правильный паттерн: «Короткие транзакции +…</a></li>
+                <li><a href="#sec-5">2. VACUUM, MVCC, Table Bloat и XID Wraparo…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-6">Стандартный VACUUM vs VACUUM FULL</a></li>
+                <li class="kb-toc-sub"><a href="#sec-7">Кейс Outbox и защита от bloat</a></li>
+                <li><a href="#sec-8">3. Партиционирование и шардирование в Post…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-9">Декларативное партиционирование (RANGE, LI…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-10">Шардирование в PostgreSQL (postgres_fdw vs…</a></li>
+                <li><a href="#sec-11">4. Защита от N+1 и покрывающие индексы в M…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-12">Диагностика в MS SQL Server</a></li>
+                <li class="kb-toc-sub"><a href="#sec-13">Устранение N+1 и Key Lookup (кейс на парк…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-14">Компромиссы</a></li>
+                <li><a href="#sec-15">5. Event Sourcing в MS SQL Server</a></li>
+                <li class="kb-toc-sub"><a href="#sec-16">Схема Event Store + Snapshots и оптимистич…</a></li>
+              </ul>
+            </div>
+
+            <div class="kb-rail-card">
+              <div class="kb-rail-title"><span>Связанные главы</span></div>
+              <ul class="kb-rail-links">
+                <li><a href="databases-sql.html#t5-1">PostgreSQL: MVCC, SKIP LOCKED, пулы и Литтл</a></li>
+                <li><a href="database-sharding.html">Партиции, шарды и реплики PG и Mongo</a></li>
+                <li><a href="storage-resilience.html#autovacuum">Outbox, Inbox и autovacuum PostgreSQL</a></li>
+                <li><a href="mssql-deep-dive.html#t7-4">MS SQL Server: RCSI, Event Store, коды ошибок</a></li>
+                <li><a href="tc-databases-sql.html#nplus1">TC-3: БД, SQL, N+1 и Catalog Batch</a></li>
+                <li><a href="kb-mongodb-nosql-sharding-replication.html">K12: MongoDB, репликация и шардирование</a></li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script src="assets/knowledge-base.js"></script>
+</body>
+</html>

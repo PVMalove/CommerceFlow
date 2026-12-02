@@ -1,0 +1,223 @@
+# Полные сценарии собеседований: 14 технических вопросов + System Design (Checkout Service)
+
+Два сквозных сценария собеседований уровня Senior .NET / Solutions Architect в формате живого диалога (интервьюер + кандидат по формуле **Суть → Механика → Практический кейс → Компромиссы**).
+
+---
+
+## Часть 1. Техническое собеседование (14 вопросов · 6 блоков)
+
+### Блок 1. Рантайм CLR, управление памятью и сборка мусора
+
+#### Вопрос 1. `.NET Core` vs `.NET Framework` и эволюция GC (DATAS)
+
+- **Суть:** Переход к современному .NET (CoreCLR) — это кроссплатформенный рантайм с резким снижением аллокаций, векторизацией и гибким GC для контейнеров.
+- **Механика:** Классический Server GC создаёт кучу и поток GC на каждое логическое ядро. В Kubernetes (например, 16 vCPU и 2 ГБ RAM) это дробит память и приближает `OOMKilled`. С .NET 8 появился **DATAS** (Dynamic Adaptation to Application Sizes), который динамически адаптирует число активных куч и размер поколений под реальный объём живых данных.
+- **Кейс:** После контейнеризации лизингового бэкенда на 8 vCPU базовый footprint на Server GC составлял 1.5 ГБ на холостом ходу; включение DATAS снизило его до ~380 МБ при сохранении throughput на пиках.
+- **Компромиссы:** DATAS может запускать чуть больше коротких сборок в переходные периоды; на выделенных монопольных нодах классический Server GC может дать чуть выше пиковый throughput.
+
+#### Вопрос 2. `Span<T>`, `Memory<T>`, LOH и POH
+
+- **Суть:** `Span<T>` / `ReadOnlySpan<T>` — `ref struct` для работы с непрерывной памятью без копирования; `Memory<T>` — безопасная обёртка для передачи через `await`.
+- **Механика:** `Span<T>` живёт строго на стеке (`ref byte` + `int length`, не боксится). **LOH** хранит объекты ≥ 85 000 байт, собирается в Gen2 и по умолчанию не уплотняется. **POH** изолирует закреплённые (pinned) массивы для сокетов и нативного I/O, позволяя спокойно дефрагментировать Gen0–Gen2.
+- **Кейс:** Замена `string.Substring()` на `ReadOnlySpan<char>` и `Utf8JsonReader` в парсере прайсов поставщиков убрала паузы GC до 400 мс и сократила обработку прайса с 12 с до 1.8 с.
+- **Компромиссы:** `Span<T>` нельзя хранить в полях классов, захватывать в лямбдах и держать через `await` — там применяют `Memory<T>` и `ArrayPool<T>.Shared` с обязательным `Return` в `finally`.
+
+### Блок 2. Асинхронность и многопоточность
+
+#### Вопрос 3. Анатомия `async`/`await` и `Task` vs `ValueTask`
+
+- **Суть:** `async`/`await` разворачивается компилятором в `struct` (`IAsyncStateMachine`). `Task` — объект в куче; `ValueTask` — `struct`, экономящая аллокацию на синхронном Fast-Path.
+- **Механика:** Перед приостановкой проверяется `awaiter.IsCompleted`: при `true` результат берётся сразу без переключения и аллокации; при `false` состояние сохраняется в куче, а `MoveNext` регистрируется через `AwaitUnsafeOnCompleted`.
+- **Кейс:** В репозитории кэша с 95% попаданий переход с `Task<Product>` на `ValueTask<Product>` убрал сотни тысяч аллокаций `Task` в Gen0.
+- **Компромиссы:** `ValueTask` нельзя `await`-ить дважды, нельзя передавать напрямую в `Task.WhenAll` без `.AsTask()`, и он крупнее ссылки на стеке.
+
+#### Вопрос 4. Sync-over-Async и ThreadPool Starvation
+
+- **Суть:** Блокировка потоков пула вызовами `.Result` / `.Wait()` приводит к голоданию ThreadPool и падению сервиса при низком CPU.
+- **Механика:** I/O выполняется ядром ОС (IOCP/epoll), но продолжение требует свободный поток из ThreadPool. Когда все потоки стоят на `.Result`, Hill Climbing добавляет лишь 1–2 потока за 500 мс, и очередь запросов взрывается.
+- **Кейс:** В legacy-контроллере `.GetScoreAsync().Result` работал на 5 пользователях, но при 300 RPS уронил сервис за 4 секунды (CPU 8%, ~1000 потоков в дампе, p99 в бесконечность).
+- **Компромиссы:** Асинхронность должна быть сквозной; строго синхронные зависимости изолируют через `Channel<T>` и выделенные воркеры.
+
+#### Вопрос 5. Почему нельзя `await` внутри `lock` (`SemaphoreSlim`)
+
+- **Суть:** `lock` (`Monitor.Enter`/`Exit`) привязан к потоку ОС (`Thread Affinity`), а продолжение после `await` может выполниться на другом потоке → `SynchronizationLockException` (ошибка компиляции `CS1996`). Решение — `SemaphoreSlim(1, 1)`.
+- **Кейс:** Паттерн Single-Flight при Cache Miss: первый поток идёт в PostgreSQL под `await _semaphore.WaitAsync(callerCt)`, остальные ждут результат.
+- **Компромиссы:** `SemaphoreSlim` не реентерабелен, а `WaitAsync` обязан стоять строго до `try`, чтобы отмена не вызвала лишний `Release()`.
+
+### Блок 3. Архитектура, агрегаты и периметр API
+
+#### Вопрос 6. DDD: границы агрегатов (Сделка vs Резерв)
+
+- **Суть:** Агрегат — граница одной локальной ACID-транзакции; то, что может согласовываться с задержкой, выносится в отдельный агрегат.
+- **Кейс:** Разделили `Deal` (условия, график) и `AssetReservation` (`1 VIN = 1 активная бронь`), чтобы правки черновика не блокировали таблицу активов.
+- **Компромиссы:** Требуются асинхронные саги и компенсирующие команды (`ReleaseAssetReservation`).
+
+#### Вопрос 7. `ForwardedHeaders` до `RateLimiter` и gRPC в Kubernetes
+
+- **Суть:** `UseForwardedHeaders` обязан стоять до `UseRateLimiter`, иначе лимитер видит IP Ingress (`10.244.0.1`) и банит всех пользователей разом.
+- **gRPC в K8s:** L4 `ClusterIP` залипает долгоживущее HTTP/2-соединение на один Pod.
+- **Кейс:** Перевели `Deal → Catalog` на Headless Service (`clusterIP: None`) + клиентский Round-Robin (`dns:///catalog-service:50051`).
+- **Компромиссы:** Для полиглотных клиентов вместо клиентской балансировки лучше L7 Service Mesh (Envoy/Istio) ценой дополнительного хопа.
+
+### Блок 4. Распределённые транзакции и сообщения
+
+#### Вопрос 8. Dual-Write и Leased Outbox с `SKIP LOCKED`
+
+- **Суть:** Событие пишется в `outbox_messages` в той же ACID-транзакции, что и бизнес-данные.
+- **Механика:** Параллельные воркеры берут пачки через `FOR UPDATE SKIP LOCKED` с арендой (`lease_until`), отправляют в брокер вне транзакции и отмечают `Sent`.
+- **Компромиссы:** Доставка `At-Least-Once` — потребители обязаны быть идемпотентными.
+
+#### Вопрос 9. Transactional Inbox vs `Idempotency-Key` в HTTP
+
+- **Суть:** `Idempotency-Key` защищает синхронный REST API и возвращает сохранённый HTTP-ответ (плюс проверяет HMAC тела → `422` при подмене); `Inbox` (`PRIMARY KEY (message_id, consumer_name)`, `ON CONFLICT DO NOTHING`) гасит дубли брокера и шлёт `ACK`.
+- **Компромиссы:** Обе таблицы требуют фоновой очистки (retention).
+
+#### Вопрос 10. Зачем одновременно Kafka и RabbitMQ
+
+- **Суть:** RabbitMQ — адресные команды с точечными retry и DLQ (оркестрация саги MassTransit); Kafka — неизменяемый лог событий с replay для независимых групп (PostgreSQL-витрина, OpenSearch, DWH).
+- **Компромиссы:** Удваиваются затраты на эксплуатацию и мониторинг двух кластеров.
+
+### Блок 5. Базы данных и масштабирование
+
+#### Вопрос 11. PostgreSQL: MVCC, `VACUUM` и bloat таблицы Outbox
+
+- **Суть:** `UPDATE`/`DELETE` оставляют dead tuples; `VACUUM` помечает место в FSM, обновляет VM и защищает от XID Wraparound.
+- **Кейс:** На 500 000 сообщений/сутки таблица `outbox_messages` раздулась с 300 МБ до 45 ГБ из-за `DELETE`. Перевод на дневное партиционирование (`PARTITION BY RANGE (created_at)`) и `DROP TABLE` снял bloat за 1 мс.
+- **Компромиссы:** `VACUUM FULL` запрещён под нагрузкой из-за `AccessExclusiveLock`.
+
+#### Вопрос 12. MongoDB, WiredTiger и выбор Shard Key
+
+- **Суть:** MongoDB оптимальна для полиморфных карточек (до 80 уникальных характеристик техники) без EAV и `JOIN`; WiredTiger даёт Document-Level Locking.
+- **Ловушка Shard Key:** монотонный ключ (`created_at`, `ObjectId`) отправляет 100% вставок на один последний шард; для равномерной записи используют `Hashed Sharding` ценой Scatter-Gather на диапазонных запросах. Лимит документа — 16 МБ.
+
+### Блок 6. Отказоустойчивость и Observability
+
+#### Вопрос 13. Circuit Breaker, Bulkhead и зависание Half-Open
+
+- **Суть:** Bulkhead (`SemaphoreSlim`) ограничивает параллелизм к медленной зависимости; Circuit Breaker размыкает цепь (`503`) при превышении доли ошибок.
+- **Баг Half-Open:** если клиент отменил пробный запрос раньше ответа зависимости, а политика проигнорировала отмену, проба может оставить контур в некорректном состоянии. Решение — внутренний таймаут попытки внутри breaker (2 с) и явная классификация исходов.
+- **Компромиссы:** Fail-Fast жертвует частью запросов ради выживания системы; для мутаций слепые ретраи запрещены — сначала сверка статуса.
+
+#### Вопрос 14. W3C `traceparent`, Loki и Cardinality Explosion в Prometheus
+
+- **Суть:** `traceparent` связывает HTTP/gRPC-спаны в Tempo и JSON-логи в Loki (через Derived Fields).
+- **Правило кардинальности:** в Prometheus — только низкокардинальные лейблы (сервис, статус, причина); `trace_id`, `deal_id`, `user_id` — строго в Loki и Tempo.
+- **Компромиссы:** На высоком RPS применяют Tail-based Sampling (1% успешных, 100% ошибок и срабатываний Circuit Breaker).
+
+---
+
+## Часть 2. System Design: Deal & Asset Checkout Service (45–60 мин)
+
+### Этап 1. Требования и SLO (0–8 мин)
+
+- **Функциональные:** расчёт черновика сделки, эксклюзивный резерв актива (`1 VIN = 1 активная бронь`), подтверждение (Checkout) и списание/холд аванса, автоснятие брони через 24 часа.
+- **Нефункциональные (SLO):**
+  - **MAU:** 1 000 000 пользователей.
+  - **Нагрузка:** чтение карточек и расчёт — до **5 000 RPS**; Checkout и бронь — в среднем 50 RPS, пик **500 RPS**.
+  - **Latency:** `p95 ≤ 300 мс`, `p99 ≤ 800 мс` для Checkout.
+  - **Availability:** `99.95%` (≤ 21 мин простоя в месяц).
+  - **Consistency:** Strong Consistency для брони VIN и списания; Eventual Consistency для витрин, поиска и аналитики.
+
+### Этап 2. Границы контекстов и модель данных (8–18 мин)
+
+```text
+                       [ API Gateway / BFF ]
+                           │          │
+         gRPC (Internal)   │          │  REST / HTTP (External)
+       ┌───────────────────┘          └──────────────────┐
+       ▼                                                 ▼
+┌─────────────────────────┐                   ┌─────────────────────────┐
+│  Catalog Service        │                   │  Deal Checkout Service  │
+│  (Read Model, Specs)    │                   │  (Orchestrator, ACID)   │
+│  Storage: MongoDB       │                   │  Storage: PostgreSQL    │
+└─────────────────────────┘                   └───────────┬─────────────┘
+                                                          │
+                                     Kafka / RabbitMQ     ▼
+                                   ┌──────────────────────────────┐
+                                   │ Outbox / Saga Orchestration  │
+                                   └──────────────┬───────────────┘
+                                                  │
+                      ┌───────────────────────────┴───────────────────────────┐
+                      ▼                                                       ▼
+          ┌─────────────────────────┐                             ┌─────────────────────────┐
+          │  Payment Service        │                             │  Asset Inventory        │
+          │  (Acquiring Gateway)    │                             │  (VIN Reservation)      │
+          └─────────────────────────┘                             └─────────────────────────┘
+```
+
+Гарантия инварианта «1 VIN = 1 активная бронь» на уровне PostgreSQL:
+
+```sql
+CREATE TABLE asset_reservations (
+    id UUID PRIMARY KEY,
+    vin VARCHAR(17) NOT NULL,
+    deal_id UUID NOT NULL,
+    status VARCHAR(32) NOT NULL, -- 'Active', 'Released', 'Purchased'
+    created_at TIMESTAMPTZ NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE UNIQUE INDEX uq_active_vin_reservation
+ON asset_reservations (vin)
+WHERE status = 'Active';
+```
+
+При конкурентной вставке второй поток получает `23505 Unique Violation`.
+
+### Этап 3. Сквозной флоу Checkout: Outbox и Saga (18–32 мин)
+
+```text
+[ Client ]
+    │ HTTP POST /api/v1/deals/{id}/checkout (Idempotency-Key: uuid)
+    ▼
+[ Deal API ]
+    ├─► 1. Проверка Idempotency-Key в PostgreSQL
+    ├─► 2. Короткая ACID-транзакция (3–5 мс):
+    │      • deals.status = 'CheckoutInitiated'
+    │      • outbox_messages: ReserveAssetCommand
+    │      • idempotency_keys.status = 'Processing'
+    ▼
+[ Background Outbox Worker ]
+    ├─► 3. FOR UPDATE SKIP LOCKED (пачка с арендой)
+    └─► 4. Публикация команды в RabbitMQ
+            │
+            ▼
+[ Asset Service ] ──► Бронь по индексу ──► AssetReservedEvent (RabbitMQ)
+                                                  │
+                                                  ▼
+[ Deal Saga (MassTransit) ] ◄─────────────────────┘
+    ├─► 5. Состояние AwaitingPayment
+    └─► 6. AuthorizePaymentCommand ──► [ Payment Service ] ──► PaymentAuthorizedEvent
+                                                                       │
+[ Deal Saga ] ◄────────────────────────────────────────────────────────┘
+    ├─► 7. Статус сделки = 'Completed'
+    └─► 8. Публикация в Apache Kafka: leasing.deal-events.v1 (DealConfirmed)
+            ├─► Витрина доски договоров (PostgreSQL Read-Model)
+            ├─► Поисковый индекс (OpenSearch)
+            └─► Аналитический DWH / BI
+```
+
+При отказе платежа сага отправляет компенсирующую команду `ReleaseAssetReservationCommand`, сервис активов переводит бронь в `Released`, сделка переходит в `FailedPayment`.
+
+### Этап 4. Проверка на прочность: 3 аварийных сценария (32–42 мин)
+
+1. **Платёжный шлюз отвечает по 25 секунд:**
+   - **Bulkhead (`SemaphoreSlim` на 20 слотов)** отсекает 21-й запрос сразу, защищая ThreadPool.
+   - **Circuit Breaker (Polly v8)** при > 50% ошибок за 30 с размыкает цепь (`503`), с собственным внутренним таймаутом попытки (2 с) против залипания Half-Open.
+2. **Failover PostgreSQL на 15 секунд:**
+   - Проверка БД вынесена строго в `readinessProbe` (не в `livenessProbe`!) — поды временно снимаются с трафика, но не уходят в `CrashLoopBackOff`.
+   - Консьюмеры брокера ловят `NpgsqlException`, не отправляют `ACK`, и брокер повторяет доставку с backoff.
+3. **Клиент закрыл браузер на этапе оплаты:**
+   - В `asset_reservations` задано `expires_at = NOW() + INTERVAL '24 hours'`; таймер MassTransit (Quartz / Delayed Exchange) через 24 часа генерирует `ReservationExpired` и переводит бронь в `Released`.
+
+### Этап 5. Сквозная наблюдаемость (42–48 мин)
+
+- **W3C `traceparent`** пробрасывается через `ActivitySource` во все HTTP, gRPC, RabbitMQ и Kafka вызовы.
+- **Loki + Derived Fields → Tempo:** по клику на `trace_id` в JSON-логе инженер видит полную диаграмму прохождения `deal_id = 77123`.
+- **Prometheus:** строго низкокардинальные метрики (`checkout_requests_total{status, payment_provider}`) без `deal_id`/`vin`.
+
+### Этап 6. Архитектурные компромиссы (48–50 мин)
+
+- **Сложность кода vs надёжность:** Outbox и сага сложнее монолитного вызова, но исключают потерю событий и овербукинг.
+- **Eventual consistency витрин:** задержка обновления дашборда 100–300 мс ради изоляции транзакционной БД от чтений.
+- **Два брокера (RabbitMQ + Kafka):** выше стоимость эксплуатации, зато каждый брокер решает свою задачу (точечные команды саги vs масштабируемый replay-лог событий).

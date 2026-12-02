@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Сообщения и надёжность: Kafka vs RabbitMQ, Leased Outbox (SKIP LOCKED), Inbox и Idempotency-Key — База знаний — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/knowledge-base.css" />
+</head>
+<body data-page="kb-brokers">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">K10 · База знаний</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav" aria-label="Разделы сайта"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <div class="kb-article-shell" id="kbShell">
+          <div class="kb-main-col">
+            <article class="kb-reader" id="kbReader" data-kb-font="md">
+              <header class="hero">
+                <div class="kb-meta-strip">
+                  <span class="pill pill-blue">База знаний · K10</span>
+                  <span class="kb-meta-chip">outbox-inbox-idempotency-brokers.md</span>
+                  <span class="kb-meta-chip">~10 мин чтения</span>
+                  <span class="kb-meta-chip">Outbox/Inbox & Брокеры</span>
+                </div>
+                <h1>Сообщения и надёжность: Kafka vs RabbitMQ, Leased Outbox (<code>SKIP LOCKED</code>), Inbox и <code>Idempotency-Key</code></h1>
+                <p class="hero-lead">Конспект по архитектуре надёжной доставки в распределённых системах на .NET: зачем в одном проекте используют RabbitMQ и Apache Kafka, настройка ручного коммита offset и защита от Poison Pill в Kafka, пошаговая реализация Leased Outbox с <code>FOR UPDATE SKIP LOCKED</code>, Transactional Inbox и сравнение Inbox с <code>Idempotency-Key</code> на HTTP-периметре.</p>
+              </header>
+
+              <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Шрифт</span>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="sm" title="Компактный шрифт">A−</button>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-font-set="md" title="Стандартный шрифт">A</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="lg" title="Крупный шрифт">A+</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Ширина</span>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-width-set="reading">Комфортная</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-width-set="wide">Широкая</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <a class="kb-ctrl-btn" href="knowledge-base.html" style="text-decoration:none;">← Все конспекты</a>
+                  <a class="kb-ctrl-btn" href="knowledge-base/outbox-inbox-idempotency-brokers.md" target="_blank" rel="noopener" style="text-decoration:none;">Исходный .md ↗</a>
+                  <button type="button" class="kb-ctrl-btn" onclick="window.print()">Печать / PDF</button>
+                </div>
+              </div>
+
+              <details class="kb-mobile-toc">
+                <summary>Содержание конспекта</summary>
+                <ul class="kb-toc-list">
+                  <li><a href="#sec-1">1. Apache Kafka vs RabbitMQ: зачем оба бро…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-2">Применение в лизинговой ERP и компромисс</a></li>
+                  <li><a href="#sec-3">2. Ручной коммит Offset и Poison Pill в Ap…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-4">Конфигурация и цикл обработки (Confluent.K…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-5">Идемпотентная проекция, Poison Pill и реба…</a></li>
+                  <li><a href="#sec-6">3. Leased Outbox с FOR UPDATE SKIP LOCKED…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-7">Схема таблицы и частичный индекс</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-8">4 шага работы воркера</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-9">Компромиссы Outbox</a></li>
+                  <li><a href="#sec-10">4. Transactional Inbox и сравнение с Idemp…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-11">Схема и оптимистичный INSERT без лишнего S…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-12">В чём разница между Idempotency-Key (REST…</a></li>
+                </ul>
+              </details>
+
+              <h2 id="sec-1"><span>1. Apache Kafka vs RabbitMQ: зачем оба брокера вместе</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
+
+<p><strong>Суть.</strong> <strong>RabbitMQ</strong> — «умный брокер, простой консьюмер» (Message Queue): маршрутизирует адресные команды через <code>Exchange → Binding → Queue</code>, поддерживает точечные повторы/DLQ и удаляет сообщение после <code>Consumer ACK</code>. <strong>Apache Kafka</strong> — «простой брокер, умный консьюмер» (Event Streaming): распределённый append-only лог с хранением на диске (retention), независимым чтением несколькими Consumer Groups и возможностью перечитать историю с нуля (replay).</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Критерий</th><th>RabbitMQ (очереди команд + MassTransit Saga)</th><th>Apache Kafka (поток событий)</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Семантика</td><td>Команда («Сделай X»): приватная, одному исполнителю.</td><td>Событие / Факт («X произошло»): публичное, для множества подписчиков.</td></tr>
+      <tr><td>Маршрутизация</td><td>Гибкая: <code>Exchange → Binding → Queue</code> (Direct, Topic, Fanout, Headers).</td><td>Фиксированная: публикация в <code>Topic</code>, партиционирование по ключу (<code>DealId</code>).</td></tr>
+      <tr><td>Жизненный цикл</td><td>Удаляется из очереди сразу после <code>Consumer ACK</code>.</td><td>Сохраняется в логе на срок <code>retention</code>, независимо от прочтения.</td></tr>
+      <tr><td>Повторное чтение (Replay)</td><td>Отсутствует: новый сервис не прочитает старую историю.</td><td>Нативный <code>offset replay</code> — можно пересобрать проекцию с нуля.</td></tr>
+      <tr><td>Порядок сообщений</td><td>Внутри очереди, но нарушается при requeue/retry.</td><td>Строго гарантирован внутри одной партиции (ключ агрегата <code>DealId</code>).</td></tr>
+      <tr><td>Обработка сбоев</td><td>Из коробки: точечный Retry (backoff + jitter) и DLQ (<code>_error</code>) без остановки очереди.</td><td>Битое сообщение блокирует партицию, пока не уведено в Dead Letter Topic (DLT).</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3 id="sec-2"><span>Применение в лизинговой ERP и компромисс</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li><strong>RabbitMQ + MassTransit:</strong> оркестрация команд саги (<code>ReserveAssetCommand</code>, <code>ReleaseAssetReservationCommand</code>), точечные ретраи и изоляция poison pills в DLQ.</li>
+  <li><strong>Apache Kafka:</strong> публичный поток фактов <code>leasing.deal-events.v1</code> (<code>DealInitiated</code>, <code>DealConfirmed</code>, <code>AssetAssigned</code>) для независимых групп: витрина доски договоров (PostgreSQL), поиск (OpenSearch), аналитика / Power BI.</li>
+  <li><strong>Компромисс:</strong> два брокера удваивают эксплуатационные расходы (мониторинг Kafka lag + очереди/DLQ RabbitMQ). В небольшой системе оправдано ограничиться одним RabbitMQ.</li>
+</ul>
+
+<h2 id="sec-3"><span>2. Ручной коммит Offset и Poison Pill в Apache Kafka</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
+
+<p><strong>Суть.</strong> При <code>EnableAutoCommit = true</code> драйвер фиксирует смещение по таймеру, даже если запись в БД ещё не завершилась — при падении пода события теряются (<code>at-most-once</code>). Отключение автокоммита и коммит строго после записи в БД переводит систему в контролируемый <code>at-least-once</code>.</p>
+
+<h3 id="sec-4"><span>Конфигурация и цикл обработки (<code>Confluent.Kafka</code>)</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h3>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>csharp</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>var config = new ConsumerConfig
+{
+    BootstrapServers = &quot;kafka:9092&quot;,
+    GroupId = &quot;deal-projection-group&quot;,
+    EnableAutoCommit = false,
+    AutoOffsetReset = AutoOffsetReset.Earliest,
+    EnableAutoOffsetStore = false
+};
+
+using var consumer = new ConsumerBuilder&lt;string, string&gt;(config).Build();
+consumer.Subscribe(&quot;leasing.deal-events.v1&quot;);
+
+try
+{
+    while (!cancellationToken.IsCancellationRequested)
+    {
+        var consumeResult = consumer.Consume(cancellationToken);
+        if (consumeResult == null) continue;
+
+        // 1. Сначала применяем проекцию в БД
+        await UpdateDealProjectionAsync(consumeResult.Message.Value, cancellationToken);
+
+        // 2. Затем коммитим offset (consumeResult.Offset + 1)
+        consumer.Commit(consumeResult);
+    }
+}
+catch (OperationCanceledException)
+{
+    consumer.Close();
+}</code></pre>
+</div>
+
+<h3 id="sec-5"><span>Идемпотентная проекция, Poison Pill и ребалансировка</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li><strong>Защита от дубля при падении между БД и <code>Commit()</code>:</strong> монотонный контроль версий события:</li>
+</ul>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>sql</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>UPDATE deal_projections
+SET status = @status, version = @eventVersion, updated_at = NOW()
+WHERE deal_id = @dealId AND version &lt; @eventVersion;</code></pre>
+</div>
+
+<ul>
+  <li><strong>Пакетный коммит:</strong> для высокого throughput коммитят раз в <code>N</code> сообщений или по таймеру, плюс обязательно в <code>SetPartitionsRevokedHandler</code> перед ребалансировкой.</li>
+  <li><strong>Poison Pill:</strong> ошибки десериализации (<code>ConsumeException</code>) ловятся, сообщение с заголовком причины отправляется в <strong>Dead Letter Topic (DLT)</strong>, после чего оффсет битой записи принудительно коммитится (<code>consumer.Commit(ex.ConsumerRecord)</code>), чтобы не блокировать партицию.</li>
+  <li><strong><code>CommitFailedException</code>:</strong> если обработка батча превысила <code>max.poll.interval.ms</code> (по умолчанию 5 мин), координатор выгоняет консьюмер из группы — тяжёлые батчи нужно дробить на чанки.</li>
+</ul>
+
+<h2 id="sec-6"><span>3. Leased Outbox с <code>FOR UPDATE SKIP LOCKED</code> в PostgreSQL</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
+
+<p><strong>Суть.</strong> Решает проблему <strong>Dual-Write</strong> (невозможно атомарно записать в БД и отправить в брокер без 2PC). Бизнес-сущность и запись события фиксируются в одной локальной SQL-транзакции, а несколько параллельных воркеров разбирают очередь пачками без взаимных блокировок, публикуют в брокер <strong>вне SQL-транзакции</strong> и закрывают строки с проверкой <code>lease_id</code> (fencing token).</p>
+
+<h3 id="sec-7"><span>Схема таблицы и частичный индекс</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h3>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>sql</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>CREATE TABLE outbox_messages (
+    id UUID PRIMARY KEY,
+    event_type VARCHAR(128) NOT NULL,
+    payload JSONB NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    status VARCHAR(32) NOT NULL DEFAULT &#x27;Pending&#x27;, -- &#x27;Pending&#x27;, &#x27;Processing&#x27;, &#x27;Sent&#x27;, &#x27;Failed&#x27;
+    lease_id UUID NULL,
+    lease_expires_at TIMESTAMPTZ NULL,
+    retry_count INT NOT NULL DEFAULT 0,
+    processed_at TIMESTAMPTZ NULL
+);
+
+CREATE INDEX ix_outbox_pending_leased
+ON outbox_messages (created_at ASC)
+WHERE status = &#x27;Pending&#x27; OR status = &#x27;Processing&#x27;;</code></pre>
+</div>
+
+<h3 id="sec-8"><span>4 шага работы воркера</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h3>
+
+<ol>
+  <li><strong>Атомарная запись:</strong> договор и команда в <code>outbox_messages</code> сохраняются в одной короткой транзакции.</li>
+  <li><strong>Конкурентный захват пачки (<code>FOR UPDATE SKIP LOCKED</code>):</strong></li>
+</ol>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>sql</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>WITH available_batch AS (
+    SELECT id
+    FROM outbox_messages
+    WHERE status = &#x27;Pending&#x27;
+       OR (status = &#x27;Processing&#x27; AND lease_expires_at &lt; NOW()) -- перехват зависших
+    ORDER BY created_at ASC
+    LIMIT 50
+    FOR UPDATE SKIP LOCKED
+)
+UPDATE outbox_messages o
+SET status = &#x27;Processing&#x27;,
+    lease_id = @currentWorkerLeaseId,
+    lease_expires_at = NOW() + INTERVAL &#x27;15 seconds&#x27;,
+    retry_count = retry_count + 1
+FROM available_batch b
+WHERE o.id = b.id
+RETURNING o.id, o.event_type, o.payload;</code></pre>
+</div>
+
+<p><code>SKIP LOCKED</code> позволяет репликам воркера мгновенно пропускать занятые строки без ожидания, а <code>lease_expires_at</code> автоматически возвращает пачку в работу при смерти воркера.</p>
+
+<ol>
+  <li><strong>Публикация в брокер вне SQL-транзакции:</strong> соединение с PostgreSQL освобождено до сетевого I/O в RabbitMQ/Kafka.</li>
+  <li><strong>Пакетное закрытие с fencing token:</strong></li>
+</ol>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>sql</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>UPDATE outbox_messages
+SET status = &#x27;Sent&#x27;,
+    processed_at = NOW(),
+    lease_id = NULL,
+    lease_expires_at = NULL
+WHERE id = ANY(@processedIds)
+  AND lease_id = @currentWorkerLeaseId; -- защита от гонки после GC-паузы</code></pre>
+</div>
+
+<h3 id="sec-9"><span>Компромиссы Outbox</span><a class="kb-anchor" href="#sec-9" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li><strong>Polling vs Debezium CDC:</strong> SQL-polling проще в эксплуатации при допустимом лаге 50–200 мс (не нужен Kafka Connect и мониторинг replication slot).</li>
+  <li><strong>Строго At-Least-Once:</strong> при падении между публикацией и шагом 4 событие уйдёт повторно — обязателен идемпотентный потребитель.</li>
+  <li><strong>Table Bloat:</strong> требуется тюнинг <code>autovacuum</code>, фоновая очистка или партиционирование по дням с <code>DROP TABLE</code>.</li>
+</ul>
+
+<h2 id="sec-10"><span>4. Transactional Inbox и сравнение с <code>Idempotency-Key</code> в REST API</span><a class="kb-anchor" href="#sec-10" aria-label="Ссылка на раздел">#</a></h2>
+
+<p><strong>Суть.</strong> <strong>Transactional Inbox</strong> — зеркальная половина Outbox на стороне потребителя: <code>message_id</code> сохраняется в таблице <code>inbox_messages</code> в той же локальной транзакции, что и бизнес-эффект, обеспечивая <strong>Effectively-Once</strong> поверх <code>at-least-once</code>.</p>
+
+<h3 id="sec-11"><span>Схема и оптимистичный <code>INSERT</code> без лишнего <code>SELECT</code></span><a class="kb-anchor" href="#sec-11" aria-label="Ссылка на раздел">#</a></h3>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>sql</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>CREATE TABLE inbox_messages (
+    message_id UUID NOT NULL,
+    consumer_name VARCHAR(128) NOT NULL,
+    received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    processed_at TIMESTAMPTZ NULL,
+    PRIMARY KEY (message_id, consumer_name)
+);</code></pre>
+</div>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>csharp</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>await using var tx = await dbContext.Database.BeginTransactionAsync(ct);
+
+var rowsAffected = await dbContext.Database.ExecuteSqlRawAsync(@&quot;
+    INSERT INTO inbox_messages (message_id, consumer_name, received_at)
+    VALUES (@msgId, @consumer, NOW())
+    ON CONFLICT (message_id, consumer_name) DO NOTHING;&quot;,
+    msgIdParam, consumerParam, ct);
+
+if (rowsAffected == 0)
+{
+    await tx.RollbackAsync(ct);
+    await consumerContext.Ack(); // дубликат — убираем из очереди
+    return;
+}
+
+await ApplyBusinessEffectAsync(eventPayload, ct);
+
+await dbContext.Database.ExecuteSqlRawAsync(@&quot;
+    UPDATE inbox_messages
+    SET processed_at = NOW()
+    WHERE message_id = @msgId AND consumer_name = @consumer;&quot;,
+    msgIdParam, consumerParam, ct);
+
+await tx.CommitAsync(ct);
+await consumerContext.Ack(); // ACK строго ПОСЛЕ коммита БД</code></pre>
+</div>
+
+<ul>
+  <li>При одновременной гонке двух реплик побеждает первая; вторая получает <code>rowsAffected == 0</code> и безопасно откатывается.</li>
+  <li>При падении воркера до <code>CommitAsync</code> откатываются и бизнес-эффект, и строка Inbox; сообщение без ACK возвращается в очередь.</li>
+</ul>
+
+<h3 id="sec-12"><span>В чём разница между <code>Idempotency-Key</code> (REST API) и <code>Inbox</code> (брокер)</span><a class="kb-anchor" href="#sec-12" aria-label="Ссылка на раздел">#</a></h3>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Критерий</th><th><code>Idempotency-Key</code> (HTTP REST API)</th><th><code>Inbox</code> (Consumer брокера)</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Среда и протокол</td><td>Синхронный HTTP/1.1 / HTTP/2 (<code>Клиент → BFF / API</code>).</td><td>Асинхронный брокер (RabbitMQ / Kafka).</td></tr>
+      <tr><td>Инициатор повтора</td><td>Двойной клик пользователя, ретрай мобильного клиента или прокси.</td><td>Брокер или Outbox-воркер из-за потери ACK или сетевого сбоя.</td></tr>
+      <tr><td>Что хранится в БД</td><td><code>idempotency_key</code>, HMAC-отпечаток тела, статус (<code>Processing</code>/<code>Completed</code>), HTTP-код и JSON-ответ.</td><td><code>message_id</code>, <code>consumer_name</code>, <code>received_at</code>, <code>processed_at</code>.</td></tr>
+      <tr><td>Реакция на дубль</td><td>Возврат сохранённого HTTP-ответа (<code>200</code>/<code>202</code>), <code>409</code> если <code>Processing</code>, <code>422</code> если изменилось тело.</td><td>Подавление бизнес-логики, откат транзакции и отправка <code>ACK</code> в брокер.</td></tr>
+      <tr><td>Проверка подмены payload</td><td>Обязательна сверка HMAC/SHA-256 тела запроса.</td><td>Не требуется: у сообщения в брокере неизменяемый <code>message_id</code> и payload.</td></tr>
+      <tr><td>Окно хранения (TTL)</td><td>Короткое (обычно 24–48 ч или по окну клиентских повторов).</td><td>Длиннее (7–14 дней, с учётом retry и восстановления DLQ).</td></tr>
+    </tbody>
+  </table>
+</div>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="kb-saga-checkout-optimistic-concurrency.html">K1: Saga, 3-фазный Checkout и OCC</a>
+                <a href="messaging-sagas.html#outbox">Dual-Write, Transactional Outbox/Inbox и Saga</a>
+                <a href="tc-messaging-sagas.html#leased-refactoring">TC-4: Leased Outbox, Kafka и RabbitMQ</a>
+                <a href="kafka-deep-dive.html">Apache Kafka: Offset, Партиции, DLT</a>
+                <a href="rabbitmq-deep-dive.html#t15-3">RabbitMQ 4.1: Confirms, Retry, DLQ</a>
+                <a href="storage-resilience.html#outbox-inbox">Стенд Outbox, Inbox и autovacuum</a>
+              </aside>
+            </article>
+
+            <div class="chapter-footer"></div>
+          </div>
+
+          <aside class="kb-rail" aria-label="Навигация по конспекту">
+            <div class="kb-rail-card">
+              <div class="kb-rail-title">
+                <span>На этой странице</span>
+                <span class="tabular" id="kbProgressPct">0%</span>
+              </div>
+              <div class="kb-progress-mini" aria-hidden="true">
+                <div class="kb-progress-mini-fill" id="kbProgressFill"></div>
+              </div>
+              <ul class="kb-toc-list">
+                <li><a href="#sec-1">1. Apache Kafka vs RabbitMQ: зачем оба бро…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-2">Применение в лизинговой ERP и компромисс</a></li>
+                <li><a href="#sec-3">2. Ручной коммит Offset и Poison Pill в Ap…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-4">Конфигурация и цикл обработки (Confluent.K…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-5">Идемпотентная проекция, Poison Pill и реба…</a></li>
+                <li><a href="#sec-6">3. Leased Outbox с FOR UPDATE SKIP LOCKED…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-7">Схема таблицы и частичный индекс</a></li>
+                <li class="kb-toc-sub"><a href="#sec-8">4 шага работы воркера</a></li>
+                <li class="kb-toc-sub"><a href="#sec-9">Компромиссы Outbox</a></li>
+                <li><a href="#sec-10">4. Transactional Inbox и сравнение с Idemp…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-11">Схема и оптимистичный INSERT без лишнего S…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-12">В чём разница между Idempotency-Key (REST…</a></li>
+              </ul>
+            </div>
+
+            <div class="kb-rail-card">
+              <div class="kb-rail-title"><span>Связанные главы</span></div>
+              <ul class="kb-rail-links">
+                <li><a href="kb-saga-checkout-optimistic-concurrency.html">K1: Saga, 3-фазный Checkout и OCC</a></li>
+                <li><a href="messaging-sagas.html#outbox">Dual-Write, Transactional Outbox/Inbox и Saga</a></li>
+                <li><a href="tc-messaging-sagas.html#leased-refactoring">TC-4: Leased Outbox, Kafka и RabbitMQ</a></li>
+                <li><a href="kafka-deep-dive.html">Apache Kafka: Offset, Партиции, DLT</a></li>
+                <li><a href="rabbitmq-deep-dive.html#t15-3">RabbitMQ 4.1: Confirms, Retry, DLQ</a></li>
+                <li><a href="storage-resilience.html#outbox-inbox">Стенд Outbox, Inbox и autovacuum</a></li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script src="assets/knowledge-base.js"></script>
+</body>
+</html>

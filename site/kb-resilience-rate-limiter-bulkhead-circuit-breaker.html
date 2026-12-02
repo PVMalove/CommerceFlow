@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Rate Limiter, Bulkhead и Circuit Breaker в .NET — База знаний — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/knowledge-base.css" />
+</head>
+<body data-page="kb-resilience">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">K3 · База знаний</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav" aria-label="Разделы сайта"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <div class="kb-article-shell" id="kbShell">
+          <div class="kb-main-col">
+            <article class="kb-reader" id="kbReader" data-kb-font="md">
+              <header class="hero">
+                <div class="kb-meta-strip">
+                  <span class="pill pill-amber">База знаний · K3</span>
+                  <span class="kb-meta-chip">resilience-rate-limiter-bulkhead-circuit-breaker.md</span>
+                  <span class="kb-meta-chip">~9 мин чтения</span>
+                  <span class="kb-meta-chip">Оригинальный текст без изменений</span>
+                </div>
+                <h1>Rate Limiter, Bulkhead и Circuit Breaker в .NET</h1>
+                <p class="hero-lead">
+                  Конспект для собеседования Senior .NET. Сквозной пример — Checkout вызывает каталог за котировками и провайдера за резервом техники. Числа в примерах иллюстрируют настройки. Разбор деталей Half-Open привязан к исходникам <strong>Polly.Core 8.6.3</strong>.
+                </p>
+              </header>
+
+              <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Шрифт</span>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="sm" title="Компактный шрифт">A−</button>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-font-set="md" title="Стандартный шрифт">A</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="lg" title="Крупный шрифт">A+</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Ширина</span>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-width-set="reading">Комфортная</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-width-set="wide">Широкая</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <a class="kb-ctrl-btn" href="knowledge-base.html" style="text-decoration:none;">← Все конспекты</a>
+                  <a class="kb-ctrl-btn" href="knowledge-base/resilience-rate-limiter-bulkhead-circuit-breaker.md" target="_blank" rel="noopener" style="text-decoration:none;">Исходный .md ↗</a>
+                  <button type="button" class="kb-ctrl-btn" onclick="window.print()">Печать / PDF</button>
+                </div>
+              </div>
+
+              <details class="kb-mobile-toc">
+                <summary>Содержание конспекта</summary>
+                <ul class="kb-toc-list">
+                  <li><a href="#sec-1">1. Суть за 30 секунд</a></li>
+                  <li><a href="#sec-2">2. Механика и порядок барьеров</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-2-order">Когда ставить Circuit Breaker перед Bulkhead</a></li>
+                  <li><a href="#sec-3">3. Half-Open: как возникает зависание</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-3-1">3.1. Состояния и момент запуска пробы</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-3-2">3.2. Что именно может пойти не так</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-3-3">3.3. Как спроектировать обработку неопределённой пробы</a></li>
+                  <li><a href="#sec-4">4. Polly v8: пример для read-only HTTP-вызова</a></li>
+                  <li><a href="#sec-5">5. Компромиссы, retry и отказ узла</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-5-retry">Retry Budget и Full Jitter</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-5-mutation">Таймаут мутации: резерв автомобиля</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-5-node">Что происходит при падении узла</a></li>
+                  <li><a href="#sec-6">6. Как проверить реализацию</a></li>
+                  <li><a href="#sec-7">7. Короткие ответы на собеседовании</a></li>
+                </ul>
+              </details>
+
+              <!-- ===== 1. Суть за 30 секунд ===== -->
+              <h2 id="sec-1"><span>1. Суть за 30 секунд</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел 1">#</a></h2>
+
+              <p><strong>Rate Limiter</strong> ограничивает интенсивность входящих запросов. <strong>Bulkhead</strong> задаёт предельное число одновременных операций к каждой зависимости и ограничивает очередь ожидания. <strong>Circuit Breaker</strong> по накопленным результатам временно прекращает обращения к проблемной зависимости, а затем проверяет её восстановление ограниченной пробой.</p>
+
+              <p>Таймаут ограничивает длительность попытки, а retry расходует дополнительный бюджет. В Half-Open исход пробного вызова должен быть обработан даже при отмене или локальной перегрузке. Иначе проба может удерживать допуск или переключить breaker без достоверного сигнала.</p>
+
+              <!-- ===== 2. Механика и порядок барьеров ===== -->
+              <h2 id="sec-2"><span>2. Механика и порядок барьеров</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел 2">#</a></h2>
+
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Барьер</th>
+                      <th>Что ограничивает</th>
+                      <th>Как выглядит отказ</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>Входной Rate Limiter</td>
+                      <td>Например, количество запросов за интервал на арендатора или API-ключ. Token bucket позволяет поглощать ограниченные всплески.</td>
+                      <td><code>429 Too Many Requests</code> при исчерпании клиентской квоты. В ASP.NET Core этот статус нужно настроить, по умолчанию middleware возвращает <code>503</code>. <code>Retry-After</code> полезен, если известен срок следующей выдачи разрешения.</td>
+                    </tr>
+                    <tr>
+                      <td>Исходящий Bulkhead</td>
+                      <td>Число активных попыток к зависимости, например 20. Можно использовать <code>ConcurrencyLimiter</code> или <code>SemaphoreSlim</code> с явным ограничением ожидания.</td>
+                      <td>При заполнении локального пула приложение отклоняет попытку. Для глобальной перегрузки зависимости на границе API обычно подходит <code>503</code>.</td>
+                    </tr>
+                    <tr>
+                      <td>Circuit Breaker</td>
+                      <td>Допуск к конкретной зависимости по её наблюдаемым исходам. В Open исходящего сетевого вызова нет.</td>
+                      <td>Polly выбрасывает <code>BrokenCircuitException</code>. На границе HTTP приложение может преобразовать его в <code>503</code>, на gRPC — в <code>Unavailable</code>.</td>
+                    </tr>
+                    <tr>
+                      <td>Таймаут попытки</td>
+                      <td>Время отдельного HTTP/gRPC-вызова. Общий deadline дополнительно ограничивает всю операцию, включая ожидание допуска и паузы между повторами.</td>
+                      <td>Внутренний таймаут Polly даёт <code>TimeoutRejectedException</code>, если операция завершила отмену по его токену. На шлюзе таймаут ответа зависимости может отображаться как <code>504</code>.</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <p>Bulkhead защищает запас соединений, число in-flight запросов, память и очереди. Асинхронный сокет во время ожидания обычно не держит поток ThreadPool, но удерживает эти ресурсы и создаёт работу при завершении. У <code>SemaphoreSlim</code> ограничение слотов само по себе не ограничивает длину очереди. При <code>WaitAsync(0, ct)</code> можно отказать сразу, а <code>Release()</code> выполняется в <code>finally</code> только после успешного захвата. <a href="https://learn.microsoft.com/aspnet/core/performance/rate-limit" target="_blank" rel="noopener">ASP.NET Core Rate Limiting</a> · <a href="https://www.pollydocs.org/strategies/rate-limiter.html" target="_blank" rel="noopener">Polly Concurrency Limiter</a></p>
+
+              <figure class="diagram-card">
+                <div class="diagram-title">
+                  <span>Схема: Порядок барьеров от входного запроса до классификации исхода</span>
+                  <span class="pill pill-blue">Flowchart</span>
+                </div>
+                <svg class="diagram-svg" viewBox="0 0 800 472" role="img" aria-label="Схема прохождения запроса через Rate Limiter, Circuit Breaker, Bulkhead и таймаут">
+                  <defs>
+                    <marker id="kbr1-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--border-strong)" />
+                    </marker>
+                    <marker id="kbr1-arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--green)" />
+                    </marker>
+                    <marker id="kbr1-arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--amber)" />
+                    </marker>
+                    <marker id="kbr1-arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--red)" />
+                    </marker>
+                  </defs>
+
+                  <!-- Spine edges -->
+                  <path class="svg-line" d="M 240 54 L 240 78" marker-end="url(#kbr1-arr)" />
+
+                  <path class="svg-line-green" d="M 240 124 L 240 162" marker-end="url(#kbr1-arr-green)" />
+                  <text class="svg-muted" x="250" y="148" text-anchor="start" font-size="11.5">Да</text>
+
+                  <path class="svg-line-red" d="M 365 102 L 488 102" marker-end="url(#kbr1-arr-red)" />
+                  <text class="svg-muted" x="426" y="94" text-anchor="middle" font-size="11.5">Нет</text>
+
+                  <path class="svg-line-green" d="M 240 208 L 240 246" marker-end="url(#kbr1-arr-green)" />
+                  <text class="svg-muted" x="250" y="232" text-anchor="start" font-size="11.5">Да</text>
+
+                  <path class="svg-line-amber" d="M 375 186 L 488 186" marker-end="url(#kbr1-arr-amber)" />
+                  <text class="svg-muted" x="431" y="178" text-anchor="middle" font-size="11.5">Нет</text>
+
+                  <path class="svg-line-green" d="M 240 292 L 240 330" marker-end="url(#kbr1-arr-green)" />
+                  <text class="svg-muted" x="250" y="316" text-anchor="start" font-size="11.5">Да</text>
+
+                  <path class="svg-line-amber" d="M 365 270 L 488 270" marker-end="url(#kbr1-arr-amber)" />
+                  <text class="svg-muted" x="426" y="262" text-anchor="middle" font-size="11.5">Нет</text>
+
+                  <path class="svg-line" d="M 240 376 L 240 412" marker-end="url(#kbr1-arr)" />
+
+                  <!-- Nodes -->
+                  <rect class="svg-box" x="140" y="14" width="200" height="40" />
+                  <text x="240" y="39" text-anchor="middle" font-size="13" font-weight="650">Входной запрос</text>
+
+                  <rect class="svg-box-accent" x="115" y="80" width="250" height="44" />
+                  <text x="240" y="107" text-anchor="middle" font-size="13" font-weight="700">Входная квота доступна?</text>
+
+                  <rect class="svg-box-red" x="490" y="80" width="275" height="44" />
+                  <text x="627" y="107" text-anchor="middle" font-size="13" font-weight="650">HTTP 429 по контракту API</text>
+
+                  <rect class="svg-box-accent" x="105" y="164" width="270" height="44" />
+                  <text x="240" y="191" text-anchor="middle" font-size="13" font-weight="700">Breaker допускает попытку?</text>
+
+                  <rect class="svg-box-amber" x="490" y="164" width="275" height="44" />
+                  <text x="627" y="191" text-anchor="middle" font-size="13" font-weight="650">Fail-fast без сетевого вызова</text>
+
+                  <rect class="svg-box-accent" x="115" y="248" width="250" height="44" />
+                  <text x="240" y="275" text-anchor="middle" font-size="13" font-weight="700">Есть слот зависимости?</text>
+
+                  <rect class="svg-box-amber" x="490" y="248" width="275" height="44" />
+                  <text x="627" y="275" text-anchor="middle" font-size="13" font-weight="650">Локальный отказ в допуске</text>
+
+                  <rect class="svg-box-green" x="80" y="332" width="320" height="44" />
+                  <text x="240" y="359" text-anchor="middle" font-size="13" font-weight="650">HTTP или gRPC с таймаутом попытки</text>
+
+                  <rect class="svg-box-purple" x="65" y="414" width="350" height="44" />
+                  <text x="240" y="441" text-anchor="middle" font-size="13" font-weight="650">Классификация исхода для breaker и retry</text>
+                </svg>
+                <details class="kb-mermaid-source">
+                  <summary>Исходный блок Mermaid</summary>
+                  <div class="code-block">
+                    <div class="code-header">
+                      <span>mermaid</span>
+                      <button type="button" class="copy-btn">Копировать</button>
+                    </div>
+                    <pre><code>flowchart TD
+    inbound["Входной запрос"] --&gt; limit{"Входная квота доступна?"}
+    limit --&gt;|Нет| tooMany["HTTP 429 по контракту API"]
+    limit --&gt;|Да| circuit{"Breaker допускает попытку?"}
+    circuit --&gt;|Нет| fast["Fail-fast без сетевого вызова"]
+    circuit --&gt;|Да| capacity{"Есть слот зависимости?"}
+    capacity --&gt;|Нет| busy["Локальный отказ в допуске"]
+    capacity --&gt;|Да| call["HTTP или gRPC с таймаутом попытки"]
+    call --&gt; outcome["Классификация исхода для breaker и retry"]</code></pre>
+                  </div>
+                </details>
+              </figure>
+
+              <h3 id="sec-2-order"><span>Когда ставить Circuit Breaker перед Bulkhead</span><a class="kb-anchor" href="#sec-2-order" aria-label="Ссылка на подраздел">#</a></h3>
+
+              <p>Такой порядок экономит проверку и слоты Bulkhead при открытом контуре. У него есть цена. Пробный вызов уже перевёл breaker в Half-Open, но локальный Bulkhead может отклонить его или задержать в очереди. Этот исход сообщает о локальной ёмкости и ничего не говорит о состоянии провайдера. Порядок подходит, если логика пробы умеет обрабатывать этот исход как неопределённый, а время допуска ограничено.</p>
+
+              <p><strong>Bulkhead перед breaker</strong> гарантирует, что локальный отказ в допуске происходит до входа в контур. При Open вызов, получивший допуск, кратко занимает слот и сразу освобождает его. При <code>queueLimit: 0</code> такие вызовы не скапливаются в очереди. Пример с Polly ниже использует этот порядок, поскольку двоичный предикат <code>ShouldHandle</code> не даёт третьего исхода для локального отказа. В стандартном HTTP-обработчике .NET ограничитель конкурентности также стоит перед breaker. <a href="https://learn.microsoft.com/en-us/dotnet/core/resilience/http-resilience" target="_blank" rel="noopener">Порядок стратегий стандартного обработчика .NET</a></p>
+
+              <p>Если Retry расположен <strong>снаружи</strong> breaker и ограничения конкурентности, каждая попытка заново проходит оба барьера, а пауза не удерживает слот. Например, <code>общий deadline → Retry → Bulkhead → Circuit Breaker → таймаут попытки → HTTP</code>. Breaker при этом измеряет отдельные попытки. Retry должен пропускать отказ открытого контура и обычно пропускает отказ локального Bulkhead, иначе перегрузка усилится. Встроенный стандартный HTTP-обработчик .NET использует другой внешний порядок: его ограничитель охватывает всю операцию с повторами.</p>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="highload-p0-p4.html#resilience">Retry Storm, Circuit Breaker и Bulkhead</a>
+                <a href="highload-p0-p4.html#ratelimit">Rate Limiting и ForwardedHeaders</a>
+                <a href="aspnet-di-middleware.html#t4-5">4 алгоритма Rate Limiting в ASP.NET Core</a>
+                <a href="tc-resilience-security.html#resilience">TC-5: Resilience в ProductsFlow</a>
+              </aside>
+
+              <!-- ===== 3. Half-Open: как возникает зависание ===== -->
+              <h2 id="sec-3"><span>3. Half-Open: как возникает зависание</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел 3">#</a></h2>
+
+              <h3 id="sec-3-1"><span>3.1. Состояния и момент запуска пробы</span><a class="kb-anchor" href="#sec-3-1" aria-label="Ссылка на подраздел 3.1">#</a></h3>
+
+              <ul>
+                <li><strong>Closed.</strong> Circuit Breaker пропускает вызовы и оценивает долю ошибок за <code>SamplingDuration</code>. В Polly v8 порог рассматривается после достижения <code>MinimumThroughput</code>. При 19 попытках и минимуме 20 одного высокого процента ошибок недостаточно.</li>
+                <li><strong>Open.</strong> Новые операции получают fail-fast в течение <code>BreakDuration</code>. После интервала ближайший допущенный вызов инициирует Half-Open. Таймер сам по себе сетевую пробу не запускает.</li>
+                <li><strong>Half-Open.</strong> Polly v8 допускает одну пробу. Другие реализации могут допускать несколько по собственным правилам. Пока проба выполняется, новые вызовы отклоняются. Подтверждённый успех закрывает контур, наблюдаемая ошибка заново открывает его.</li>
+              </ul>
+
+              <p><a href="https://www.pollydocs.org/strategies/circuit-breaker.html" target="_blank" rel="noopener">Polly Circuit Breaker</a></p>
+
+              <h3 id="sec-3-2"><span>3.2. Что именно может пойти не так</span><a class="kb-anchor" href="#sec-3-2" aria-label="Ссылка на подраздел 3.2">#</a></h3>
+
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Ситуация</th>
+                      <th>Что происходит</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>Кастомный breaker при отмене обходит обработку результата</td>
+                      <td>Флаг активной пробы остаётся занятым и следующие попытки не допускаются. Это дефект жизненного цикла пробы.</td>
+                    </tr>
+                    <tr>
+                      <td>Polly.Core 8.6.3 получает <code>OperationCanceledException</code>, а <code>ShouldHandle</code> возвращает <code>false</code></td>
+                      <td>Стратегия передаёт исход в ветку <code>OnUnhandledOutcomeAsync</code>. В Half-Open эта ветка способна <strong>закрыть контур</strong>, хотя запрос ушёл к вызывающему с отменой. У предиката два исхода. <code>false</code> не является нейтральным результатом.</td>
+                    </tr>
+                    <tr>
+                      <td>Клиент или обёртка игнорируют токен Polly, зависла очередь или блокируется код пробы</td>
+                      <td>Результат до контроллера breaker может вовсе не дойти. Кооперативный таймаут запрашивает отмену и ждёт завершения callback. Контур может надолго остаться в Half-Open.</td>
+                    </tr>
+                    <tr>
+                      <td>Токен клиента срабатывает раньше внутреннего таймаута</td>
+                      <td>Исходящая операция может завершиться по отмене клиента. Polly не преобразует эту отмену в <code>TimeoutRejectedException</code> своего таймера. Причину следует различать по источнику токена и типу результата, особенно при конкурирующих дедлайнах.</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <p>Пример: шлюз ждёт 3 секунды, провайдер отвечает за 10. Таймаут попытки <strong>2 секунды</strong> даёт измеримый отказ по выбранному SLO, если попытка стартовала вовремя и транспорт соблюдает переданный токен. Если пользователь закрыл запрос через 500 мс или бюджет операции закончился до таймера попытки, результат проверки остаётся неопределённым. Внутренний таймаут — полезный сигнал о нарушении бюджета попытки. Он сам по себе не доказывает отказ сервера и может включать DNS, подключение или ожидание соединения HTTP-клиента. <a href="https://github.com/App-vNext/Polly/blob/8.6.3/src/Polly.Core/CircuitBreaker/CircuitBreakerResilienceStrategy.cs" target="_blank" rel="noopener">Исходник стратегии Polly 8.6.3</a> · <a href="https://github.com/App-vNext/Polly/blob/8.6.3/src/Polly.Core/CircuitBreaker/Controller/CircuitStateController.cs" target="_blank" rel="noopener">Исходник контроллера</a> · <a href="https://www.pollydocs.org/strategies/timeout.html" target="_blank" rel="noopener">Polly Timeout</a></p>
+
+              <h3 id="sec-3-3"><span>3.3. Как спроектировать обработку неопределённой пробы</span><a class="kb-anchor" href="#sec-3-3" aria-label="Ссылка на подраздел 3.3">#</a></h3>
+
+              <p>Если для системы обязателен отдельный исход <em>«результат неизвестен»</em>, реализуй его на уровне допуска пробы. Практические варианты — свой breaker с тремя исходами или отдельная управляемая read-only проба с собственным бюджетом и явным управлением контуром. У пробной операции должны оставаться токен остановки сервиса, ограничение конкурентности и конечный таймаут. Если запрос клиента уже отменён, обычный пользовательский вызов дальше выполнять не нужно. Для отдельной пробы используй репрезентативный маршрут и свой жизненный цикл. Обычный <code>/health</code> может быть зелёным, когда нужный Checkout RPC недоступен.</p>
+
+              <figure class="diagram-card">
+                <div class="diagram-title">
+                  <span>Схема: Кастомная политика переходов Half-Open с неопределённым исходом</span>
+                  <span class="pill pill-blue">State Diagram</span>
+                </div>
+                <svg class="diagram-svg" viewBox="0 0 880 318" role="img" aria-label="Диаграмма состояний Circuit Breaker с обработкой неопределённого исхода в Half-Open">
+                  <defs>
+                    <marker id="kbr2-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--border-strong)" />
+                    </marker>
+                    <marker id="kbr2-arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--green)" />
+                    </marker>
+                    <marker id="kbr2-arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--amber)" />
+                    </marker>
+                    <marker id="kbr2-arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--red)" />
+                    </marker>
+                  </defs>
+
+                  <!-- Start dot -->
+                  <circle cx="38" cy="148" r="6" fill="currentColor" style="color:var(--accent)" />
+                  <path class="svg-line" d="M 44 148 L 76 148" marker-end="url(#kbr2-arr)" />
+
+                  <!-- Closed -> Open -->
+                  <path class="svg-line-red" d="M 238 148 L 383 148" marker-end="url(#kbr2-arr-red)" />
+                  <text class="svg-muted" x="310" y="138" text-anchor="middle" font-size="11.5">Достигнут порог сбоев</text>
+
+                  <!-- Open -> HalfOpen -->
+                  <path class="svg-line-amber" d="M 485 124 L 485 76 L 730 76 L 730 122" marker-end="url(#kbr2-arr-amber)" />
+                  <text class="svg-muted" x="608" y="68" text-anchor="middle" font-size="11.5">Настало время и получен допуск пробы</text>
+
+                  <!-- HalfOpen -> Closed -->
+                  <path class="svg-line-green" d="M 790 124 L 790 32 L 158 32 L 158 122" marker-end="url(#kbr2-arr-green)" />
+                  <text class="svg-muted" x="474" y="23" text-anchor="middle" font-size="11.5">Успех активной пробы</text>
+
+                  <!-- HalfOpen -> Open (Сбой зависимости) -->
+                  <path class="svg-line-red" d="M 730 172 L 730 222 L 490 222 L 490 174" marker-end="url(#kbr2-arr-red)" />
+                  <text class="svg-muted" x="610" y="214" text-anchor="middle" font-size="11.5">Сбой зависимости</text>
+
+                  <!-- HalfOpen -> Open (Неопределённый исход и короткая пауза) -->
+                  <path class="svg-line-amber" d="M 790 172 L 790 278 L 435 278 L 435 174" marker-end="url(#kbr2-arr-amber)" />
+                  <text class="svg-muted" x="612" y="296" text-anchor="middle" font-size="11.5">Неопределённый исход и короткая пауза</text>
+
+                  <!-- States -->
+                  <rect class="svg-box-green" x="78" y="124" width="160" height="48" />
+                  <text x="158" y="153" text-anchor="middle" font-size="13.5" font-weight="700">Closed</text>
+
+                  <rect class="svg-box-red" x="385" y="124" width="160" height="48" />
+                  <text x="465" y="153" text-anchor="middle" font-size="13.5" font-weight="700">Open</text>
+
+                  <rect class="svg-box-amber" x="680" y="124" width="165" height="48" />
+                  <text x="762" y="153" text-anchor="middle" font-size="13.5" font-weight="700">HalfOpen</text>
+                </svg>
+                <details class="kb-mermaid-source">
+                  <summary>Исходный блок Mermaid</summary>
+                  <div class="code-block">
+                    <div class="code-header">
+                      <span>mermaid</span>
+                      <button type="button" class="copy-btn">Копировать</button>
+                    </div>
+                    <pre><code>stateDiagram-v2
+    [*] --&gt; Closed
+    Closed --&gt; Open: Достигнут порог сбоев
+    Open --&gt; HalfOpen: Настало время и получен допуск пробы
+    HalfOpen --&gt; Closed: Успех активной пробы
+    HalfOpen --&gt; Open: Сбой зависимости
+    HalfOpen --&gt; Open: Неопределённый исход и короткая пауза</code></pre>
+                  </div>
+                </details>
+              </figure>
+
+              <p>Эта схема описывает <strong>кастомную политику</strong>. Атомарно выдай <code>probeId</code> и поколение контура. Завершай переход только для активной пробы текущего поколения. Успех закрывает контур, ошибка зависимости открывает на обычный интервал, отмена клиента или локальный отказ блокируют обычный трафик через переход в <code>Open</code> с коротким интервалом. В <code>finally</code> заверши учёт пробы на всех путях. Если операция полностью зависла, одного <code>finally</code> недостаточно: дедлайн допуска или watchdog может пометить поколение просроченным. Поздний ответ не должен менять новое состояние. Слот физического I/O удерживай до фактического завершения операции либо ограничивай такие зависшие операции отдельно, чтобы таймер не позволил накапливать фоновые запросы сверх лимита.</p>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="dotnet-runtime-async.html#t3-3">CancellationToken и TimeProvider</a>
+                <a href="tc-resilience-security.html#resilience">TC-5: Circuit Breaker HalfOpen</a>
+              </aside>
+
+              <!-- ===== 4. Polly v8: пример для read-only HTTP-вызова ===== -->
+              <h2 id="sec-4"><span>4. Polly v8: пример для read-only HTTP-вызова</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел 4">#</a></h2>
+
+              <p>Нужны <code>Polly.Core</code> и <code>Polly.RateLimiting</code> совместимых версий. Pipeline создаётся один раз для группы вызовов каталога с одинаковой зоной отказа. Код показывает лимит попыток, классификацию ошибок и расположение таймаута. Состояние Half-Open остаётся стандартным для Polly 8.6.3, включая поведение при клиентской отмене из раздела 3.2.</p>
+
+              <div class="code-block">
+                <div class="code-header">
+                  <span>csharp · Polly v8</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code>using System;
+using System.Net;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
+using Polly;
+using Polly.CircuitBreaker;
+using Polly.Timeout;
+
+public static class CatalogResilience
+{
+    public static ResiliencePipeline&lt;HttpResponseMessage&gt; CreatePipeline() =&gt;
+        new ResiliencePipelineBuilder&lt;HttpResponseMessage&gt;()
+            .AddConcurrencyLimiter(permitLimit: 20, queueLimit: 0)
+            .AddCircuitBreaker(new CircuitBreakerStrategyOptions&lt;HttpResponseMessage&gt;
+            {
+                FailureRatio = 0.5,
+                SamplingDuration = TimeSpan.FromSeconds(30),
+                MinimumThroughput = 20,
+                BreakDuration = TimeSpan.FromSeconds(30),
+                ShouldHandle = new PredicateBuilder&lt;HttpResponseMessage&gt;()
+                    .Handle&lt;HttpRequestException&gt;()
+                    .Handle&lt;TimeoutRejectedException&gt;()
+                    .HandleResult(response =&gt;
+                        response.StatusCode == HttpStatusCode.RequestTimeout ||
+                        (int)response.StatusCode &gt;= 500)
+            })
+            .AddTimeout(TimeSpan.FromSeconds(2))
+            .Build();
+
+    public static ValueTask&lt;HttpResponseMessage&gt; ReadAsync(
+        ResiliencePipeline&lt;HttpResponseMessage&gt; pipeline,
+        HttpClient client,
+        Uri uri,
+        CancellationToken requestAborted) =&gt;
+        pipeline.ExecuteAsync(
+            token =&gt; new ValueTask&lt;HttpResponseMessage&gt;(
+                client.GetAsync(uri, HttpCompletionOption.ResponseContentRead, token)),
+            requestAborted);
+}</code></pre>
+              </div>
+
+              <p>Порядок регистрации идёт от внешней стратегии к внутренней. Здесь breaker <strong>оборачивает</strong> таймаут попытки и поэтому наблюдает его <code>TimeoutRejectedException</code>. Общий дедлайн передаётся снаружи через токен. Не накладывай более короткий <code>HttpClient.Timeout</code>, если нужен однозначный сигнал от таймера Polly. Для клиента с этим pipeline лимит попытки можно делегировать Polly, настроив <code>HttpClient.Timeout = Timeout.InfiniteTimeSpan</code> при регистрации клиента. Код использует <code>ResponseContentRead</code>, поэтому охватывает чтение тела обычного ответа. Для стриминга тело потребляется позже и требует собственного лимита. Возвращённый <code>HttpResponseMessage</code> освобождает вызывающий.</p>
+
+              <p>Предикат этого примера считает <code>408</code>, <code>5xx</code>, <code>HttpRequestException</code> и таймаут попытки. Для <code>429</code> провайдера учитывай область квоты: клиентский или арендаторский лимит не должен открывать общий контур для непричастных запросов. Серверный <code>HTTP 408</code> и локальный deadline — разные источники сигнала. В gRPC классификация строится по <code>RpcException.StatusCode</code>. <code>Unavailable</code> обычно кандидат на обработку, <code>DeadlineExceeded</code> оценивается по тому, чей дедлайн истёк, а <code>Cancelled</code> требует проверки причины отмены. <a href="https://grpc.io/docs/guides/deadlines/" target="_blank" rel="noopener">gRPC deadlines</a></p>
+
+              <p>Наблюдение за переходами подключается через <code>OnOpened</code>, <code>OnHalfOpened</code>, <code>OnClosed</code> или штатную телеметрию Polly. Callback <code>OnHalfOpened</code> предназначен для наблюдения за переходом. Исходящая проба проходит в основном делегате стратегии. Держи callbacks быстрыми, чтобы логирование или сетевой экспорт телеметрии не задерживали пробу. <a href="https://www.pollydocs.org/strategies/circuit-breaker.html" target="_blank" rel="noopener">Polly Circuit Breaker</a></p>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="networking-protocols-grpc.html#t17-4">gRPC Deadlines и Rich Errors</a>
+                <a href="dotnet-runtime-async.html#t3-6">HttpClientFactory и SocketsHttpHandler</a>
+                <a href="storefront-auth.html#grpc-errors">gRPC Rich Errors в Storefront</a>
+              </aside>
+
+              <!-- ===== 5. Компромиссы, retry и отказ узла ===== -->
+              <h2 id="sec-5"><span>5. Компромиссы, retry и отказ узла</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел 5">#</a></h2>
+
+              <h3 id="sec-5-retry"><span>Retry Budget и Full Jitter</span><a class="kb-anchor" href="#sec-5-retry" aria-label="Ссылка на подраздел">#</a></h3>
+
+              <ul>
+                <li>Ограничь количество попыток на операцию и бюджет повторов по зависимости. Пример бюджета <strong>5%</strong> означает до 50 дополнительных попыток при 1 000 первичных вызовов в выбранном окне. Счётчик по окну или token bucket ограничивает суммарное усиление трафика даже при лавине ошибок. Значение выбирается по допустимой нагрузке и SLO.</li>
+                <li>Для Full Jitter выбирай случайную задержку от <code>0</code> до <code>min(cap, baseDelay × 2^n)</code>, где <code>n = 0</code> для первого повтора. Учитывай оставшийся дедлайн и <code>Retry-After</code>, если код допускает повтор. Вызову с бюджетом 3 секунды после двухсекундной попытки может не хватить времени на ещё одну полноценную попытку.</li>
+                <li>Выбери один уровень, который отвечает за повторы. Если шлюз, gRPC-клиент и приложение делают по две попытки независимо, один входящий запрос может породить до восьми исходящих попыток. Не повторяй <code>BrokenCircuitException</code>, отмену клиента и постоянные ошибки. Для попыток с ответом <code>HttpResponseMessage</code> освобождай ответ, который заменяется повтором.</li>
+              </ul>
+
+              <p><a href="https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/" target="_blank" rel="noopener">AWS Full Jitter</a> · <a href="https://sre.google/sre-book/addressing-cascading-failures/" target="_blank" rel="noopener">Google SRE о повторах и каскадных отказах</a></p>
+
+              <h3 id="sec-5-mutation"><span>Таймаут мутации: резерв автомобиля</span><a class="kb-anchor" href="#sec-5-mutation" aria-label="Ссылка на подраздел">#</a></h3>
+
+              <figure class="diagram-card">
+                <div class="diagram-title">
+                  <span>Схема: Таймаут записи и сверка резерва по OperationId</span>
+                  <span class="pill pill-blue">Sequence</span>
+                </div>
+                <svg class="diagram-svg" viewBox="0 0 840 436" role="img" aria-label="Диаграмма последовательности таймаута мутации резерва и сверки статуса по OperationId">
+                  <defs>
+                    <marker id="kbr3-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--accent)" />
+                    </marker>
+                    <marker id="kbr3-arr-muted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--border-strong)" />
+                    </marker>
+                    <marker id="kbr3-arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--green)" />
+                    </marker>
+                    <marker id="kbr3-arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--amber)" />
+                    </marker>
+                  </defs>
+
+                  <!-- Lifelines -->
+                  <line class="kb-svg-seq-line" x1="125" y1="54" x2="125" y2="424" />
+                  <line class="kb-svg-seq-line" x1="425" y1="54" x2="425" y2="424" />
+                  <line class="kb-svg-seq-line" x1="715" y1="54" x2="715" y2="424" />
+
+                  <!-- Participants -->
+                  <rect class="svg-box-accent" x="55" y="14" width="140" height="40" />
+                  <text x="125" y="39" text-anchor="middle" font-size="13" font-weight="700">Checkout</text>
+
+                  <rect class="svg-box" x="335" y="14" width="180" height="40" />
+                  <text x="425" y="39" text-anchor="middle" font-size="13" font-weight="700">Провайдер резерва</text>
+
+                  <rect class="svg-box-purple" x="635" y="14" width="160" height="40" />
+                  <text x="715" y="39" text-anchor="middle" font-size="13" font-weight="700">Сверка статуса</text>
+
+                  <!-- Messages -->
+                  <path class="svg-line-accent" d="M 125 84 L 423 84" marker-end="url(#kbr3-arr)" />
+                  <text x="275" y="76" text-anchor="middle" font-size="11.5">Создать резерв со стабильным OperationId</text>
+
+                  <!-- Self call on P -->
+                  <path class="svg-line" d="M 425 106 L 470 106 L 470 132 L 427 132" marker-end="url(#kbr3-arr-muted)" />
+                  <text class="svg-muted" x="479" y="123" text-anchor="start" font-size="11.5">Резерв мог быть зафиксирован</text>
+
+                  <!-- Lost reply P to C -->
+                  <path class="svg-line-red" d="M 425 162 L 135 162" />
+                  <path class="svg-line-red" d="M 127 156 L 139 168 M 139 156 L 127 168" stroke-dasharray="none" />
+                  <text x="275" y="154" text-anchor="middle" font-size="11.5">Ответ не получен до deadline</text>
+
+                  <!-- Self call on C -->
+                  <path class="svg-line" d="M 125 184 L 170 184 L 170 210 L 127 210" marker-end="url(#kbr3-arr-muted)" />
+                  <text class="svg-muted" x="179" y="201" text-anchor="start" font-size="11.5">Сохранить AwaitingVerification</text>
+
+                  <path class="svg-line-accent" d="M 125 242 L 713 242" marker-end="url(#kbr3-arr)" />
+                  <text x="420" y="234" text-anchor="middle" font-size="11.5">Запланировать проверку по OperationId</text>
+
+                  <path class="svg-line-accent" d="M 715 276 L 427 276" marker-end="url(#kbr3-arr)" />
+                  <text x="570" y="268" text-anchor="middle" font-size="11.5">Получить состояние операции</text>
+
+                  <!-- Alt box -->
+                  <rect class="kb-svg-alt-box" x="45" y="294" width="750" height="128" rx="6" />
+                  <rect class="svg-box-green" x="45" y="294" width="175" height="22" rx="4" />
+                  <text x="55" y="309" font-size="11" font-weight="700">alt · Резерв подтверждён</text>
+
+                  <path class="svg-line-green" d="M 425 328 L 713 328" stroke-dasharray="5 3" marker-end="url(#kbr3-arr-green)" />
+                  <text x="570" y="321" text-anchor="middle" font-size="11.5">ReservationId</text>
+
+                  <path class="svg-line-green" d="M 715 350 L 127 350" stroke-dasharray="5 3" marker-end="url(#kbr3-arr-green)" />
+                  <text x="420" y="343" text-anchor="middle" font-size="11.5">Продолжить процесс</text>
+
+                  <line class="kb-svg-seq-line" x1="45" y1="362" x2="795" y2="362" />
+                  <rect class="svg-box-amber" x="45" y="362" width="205" height="20" rx="4" />
+                  <text x="55" y="376" font-size="11" font-weight="700">else · Статус пока неизвестен</text>
+
+                  <path class="svg-line-amber" d="M 425 392 L 713 392" stroke-dasharray="5 3" marker-end="url(#kbr3-arr-amber)" />
+                  <text x="570" y="385" text-anchor="middle" font-size="11.5">Нет окончательного результата</text>
+
+                  <path class="svg-line-amber" d="M 715 414 L 127 414" stroke-dasharray="5 3" marker-end="url(#kbr3-arr-amber)" />
+                  <text x="420" y="407" text-anchor="middle" font-size="11.5">Повторить сверку или передать оператору</text>
+                </svg>
+                <details class="kb-mermaid-source">
+                  <summary>Исходный блок Mermaid</summary>
+                  <div class="code-block">
+                    <div class="code-header">
+                      <span>mermaid</span>
+                      <button type="button" class="copy-btn">Копировать</button>
+                    </div>
+                    <pre><code>sequenceDiagram
+    participant C as Checkout
+    participant P as Провайдер резерва
+    participant S as Сверка статуса
+    C-&gt;&gt;P: Создать резерв со стабильным OperationId
+    P-&gt;&gt;P: Резерв мог быть зафиксирован
+    P--xC: Ответ не получен до deadline
+    C-&gt;&gt;C: Сохранить AwaitingVerification
+    C-&gt;&gt;S: Запланировать проверку по OperationId
+    S-&gt;&gt;P: Получить состояние операции
+    alt Резерв подтверждён
+        P--&gt;&gt;S: ReservationId
+        S--&gt;&gt;C: Продолжить процесс
+    else Статус пока неизвестен
+        P--&gt;&gt;S: Нет окончательного результата
+        S--&gt;&gt;C: Повторить сверку или передать оператору
+    end</code></pre>
+                  </div>
+                </details>
+              </figure>
+
+              <p>До отправки запиши стабильный <code>OperationId</code> или клиентский <code>reservation_id</code>, пригодный для поиска. Если провайдер генерирует <code>ReservationId</code> только в ответе, для поиска понадобится клиентский ключ операции. Таймаут записи переводит процесс в <code>AwaitingVerification</code>. Если статус однозначно подтверждает резерв, продолжай Checkout. Повтор мутации допустим с <strong>тем же идемпотентным ключом</strong>, если провайдер гарантирует дедупликацию и ключ ещё действителен. При неясном результате и отсутствии такого контракта используй сверку или ручное разрешение. Новая команда с новым ключом рискует создать второй резерв. <a href="https://grpc.io/docs/guides/deadlines/" target="_blank" rel="noopener">gRPC deadlines</a></p>
+
+              <h3 id="sec-5-node"><span>Что происходит при падении узла</span><a class="kb-anchor" href="#sec-5-node" aria-label="Ссылка на подраздел">#</a></h3>
+
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Сбой</th>
+                      <th>Как меняется поведение</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>Потеря pod приложения</td>
+                      <td>Kubernetes перестаёт направлять новый трафик на неготовую реплику после обновления маршрутизации. Запросы в полёте могут потерять соединение. Если устойчивый поток прежний и распределение равномерно, при падении одной из четырёх реплик нагрузка на каждую оставшуюся вырастает примерно на 33%.</td>
+                    </tr>
+                    <tr>
+                      <td>Перезапуск приложения</td>
+                      <td>Локальные лимитеры и breaker инициализируются заново. Новая реплика может начать с Closed, даже если зависимость ещё недоступна. Суммарный параллелизм ограничивает и внешний допуск. Например, четыре реплики с 20 слотами каждая могут одновременно отправить до 80 попыток к одной зависимости при отсутствии общего лимита.</td>
+                    </tr>
+                    <tr>
+                      <td>Падение части реплик зависимости</td>
+                      <td>Балансировщик или клиентский пул соединений должен исключить проблемные адреса. Одна поломка не всегда оправдывает открытие контура для всех здоровых реплик. Гранулярность breaker зависит от видимых клиенту адресов и зоны отказа. Общий upstream-контур уместен, если адреса скрыты балансировщиком.</td>
+                    </tr>
+                    <tr>
+                      <td>Недоступен общий стор квот</td>
+                      <td>Заранее выбирается поведение по endpoint. Для обычного чтения возможен локальный резервный лимит. Для операций со строгой квотой можно временно отказать. При переходе на локальные квоты общий предел меняется с числом реплик.</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <p>Readiness управляет допуском трафика, liveness — перезапуском процесса. Недоступность необязательной общей зависимости в liveness превращает внешний сбой в перезапуски всех реплик. Массовый вывод реплик из readiness из-за необязательного upstream уменьшает ёмкость для запросов, которые ещё можно выполнить. Fast-fail при Open сохраняет ресурсы, но временно отклоняет и часть вызовов, которые могли бы пройти. Переключение на устаревшую котировку допустимо только по контракту каталога. Статус резервирования нужно сверять у владельца операции. <a href="https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/" target="_blank" rel="noopener">Kubernetes probes</a> · <a href="https://sre.google/sre-book/addressing-cascading-failures/" target="_blank" rel="noopener">Google SRE о каскадных отказах</a></p>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="kb-saga-checkout-optimistic-concurrency.html#sec-5">База знаний K1: Таймаут на Pivot и сверка</a>
+                <a href="cicd-k8s-gitops.html#t12-2">Kubernetes Probes и Graceful Shutdown</a>
+                <a href="networking-protocols-grpc.html#t17-5">Балансировка L4 vs L7 в K8s</a>
+                <a href="redis-deep-dive.html">Fail-Open при отказе Redis</a>
+              </aside>
+
+              <!-- ===== 6. Как проверить реализацию ===== -->
+              <h2 id="sec-6"><span>6. Как проверить реализацию</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел 6">#</a></h2>
+
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Тест</th>
+                      <th>Что проверить</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>Open, 20 конкурентных запросов</td>
+                      <td>У транспорта 0 новых вызовов. При breaker перед Bulkhead локальные слоты также не занимаются.</td>
+                    </tr>
+                    <tr>
+                      <td>Истёк <code>BreakDuration</code>, много одновременных запросов</td>
+                      <td>До транспорта доходит одна проба на экземпляр Polly pipeline. После успешной пробы следующий запрос проходит.</td>
+                    </tr>
+                    <tr>
+                      <td>Проба получила <code>503</code> или таймаут попытки</td>
+                      <td>Контур открылся снова, а <code>OnOpened</code> и метрика отражают наблюдаемый исход.</td>
+                    </tr>
+                    <tr>
+                      <td>Клиент отменил пробу или Bulkhead исчерпан</td>
+                      <td>Для штатного Polly 8.6.3 зафиксировано фактическое поведение, включая возможный переход в Closed при необработанной отмене. Для кастомной политики неопределённый исход освобождает допуск и не закрывает контур.</td>
+                    </tr>
+                    <tr>
+                      <td>Операция игнорирует токен, приходит поздний результат</td>
+                      <td>Кастомный watchdog инвалидирует поколение. Поздний результат не меняет состояние. Число реально выполняющихся сетевых операций остаётся ограниченным.</td>
+                    </tr>
+                    <tr>
+                      <td>Повторы съели бюджет или потерялся ответ на запись</td>
+                      <td>Новых автоматических попыток сверх бюджета нет. Мутация переходит в сверку с прежним идентификатором.</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <p>В метриках разделяй входные <code>429</code>, локальные отказы Bulkhead, <code>BrokenCircuitException</code>, таймауты попытки и клиентские отмены. Для диагностики добавь число активных вызовов, переходы breaker, длительность Half-Open, число повторов к числу первичных попыток. В трассировке Checkout полезно видеть, дошёл ли запрос до транспорта и какой deadline действовал на каждом уровне.</p>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="observability-devops.html#otel">OpenTelemetry, RED/USE и SLO</a>
+                <a href="tc-resilience-security.html#observability-k6">TC-5: Observability и инцидент k6</a>
+                <a href="k6-load-testing.html">Практика нагрузочных тестов k6</a>
+              </aside>
+
+              <!-- ===== 7. Короткие ответы на собеседовании ===== -->
+              <h2 id="sec-7"><span>7. Короткие ответы на собеседовании</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел 7">#</a></h2>
+
+              <div class="kb-qa-list">
+                <p><strong>Почему breaker иногда ставят перед bulkhead?</strong> Чтобы открытый контур отказывал до захвата слота. Тогда нужно обработать ситуацию, когда Half-Open допустил пробу, а локальный Bulkhead её отклонил. Если политика не умеет различать такой исход, Bulkhead снаружи устраняет именно эту гонку.</p>
+
+                <p><strong>Почему залипает Half-Open?</strong> В кастомном breaker проба может удерживать допуск, если её отмена обошла обработку результата. В Polly 8.6.3 отмена с <code>ShouldHandle == false</code> может закрыть контур, а зависание вероятнее, если callback не завершился и результат вообще не дошёл до breaker. Проверяю поведение конкретной версии, источник отмены и соблюдение токена транспортом.</p>
+
+                <p><strong>Почему нужны и таймаут, и breaker?</strong> Таймаут ограничивает время одной попытки. Breaker по серии наблюдений прекращает отправлять новые вызовы и тем самым сохраняет ресурсы во время деградации. Таймаут попытки ставлю внутри breaker, чтобы он видел <code>TimeoutRejectedException</code>.</p>
+
+                <p><strong>Можно повторить резерв после таймаута?</strong> Сначала устанавливаю исход по клиентскому ключу операции. Повтор с тем же ключом допустим при подтверждённой идемпотентности провайдера. Без неё оставляю бронь на сверке.</p>
+              </div>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">Тренировка и смежные конспекты</span>
+                <a href="tc-resilience-security.html#qa-resilience">TC-5: 8 Q&amp;A по Resilience и Security</a>
+                <a href="interview-qa.html">Банк 48 Q&amp;A</a>
+                <a href="kb-saga-checkout-optimistic-concurrency.html">← K1: Saga, Checkout и OCC</a>
+                <a href="kb-async-await-dotnet9.html">← K2: async/await в .NET 9</a>
+              </aside>
+            </article>
+
+            <div class="chapter-footer"></div>
+          </div>
+
+          <!-- Sticky Right Rail -->
+          <aside class="kb-rail" aria-label="Навигация по конспекту">
+            <div class="kb-rail-card">
+              <div class="kb-rail-title">
+                <span>На этой странице</span>
+                <span class="tabular" id="kbProgressPct">0%</span>
+              </div>
+              <div class="kb-progress-mini" aria-hidden="true">
+                <div class="kb-progress-mini-fill" id="kbProgressFill"></div>
+              </div>
+              <ul class="kb-toc-list">
+                <li><a href="#sec-1">1. Суть за 30 секунд</a></li>
+                <li><a href="#sec-2">2. Механика и порядок барьеров</a></li>
+                <li class="kb-toc-sub"><a href="#sec-2-order">Breaker перед Bulkhead</a></li>
+                <li><a href="#sec-3">3. Half-Open и зависание</a></li>
+                <li class="kb-toc-sub"><a href="#sec-3-1">3.1. Состояния и проба</a></li>
+                <li class="kb-toc-sub"><a href="#sec-3-2">3.2. Что может пойти не так</a></li>
+                <li class="kb-toc-sub"><a href="#sec-3-3">3.3. Неопределённая проба</a></li>
+                <li><a href="#sec-4">4. Polly v8: read-only HTTP</a></li>
+                <li><a href="#sec-5">5. Компромиссы, retry и узлы</a></li>
+                <li class="kb-toc-sub"><a href="#sec-5-retry">Retry Budget и Full Jitter</a></li>
+                <li class="kb-toc-sub"><a href="#sec-5-mutation">Таймаут мутации резерва</a></li>
+                <li class="kb-toc-sub"><a href="#sec-5-node">Падение узла</a></li>
+                <li><a href="#sec-6">6. Как проверить реализацию</a></li>
+                <li><a href="#sec-7">7. Короткие ответы</a></li>
+              </ul>
+            </div>
+
+            <div class="kb-rail-card">
+              <div class="kb-rail-title"><span>Связанные главы</span></div>
+              <ul class="kb-rail-links">
+                <li><a href="highload-p0-p4.html#resilience">Highload P0–P4: Resilience</a></li>
+                <li><a href="tc-resilience-security.html#resilience">TC-5: Retry Budget, CB, Bulkhead</a></li>
+                <li><a href="aspnet-di-middleware.html#t4-5">Rate Limiting в ASP.NET Core</a></li>
+                <li><a href="networking-protocols-grpc.html#t17-4">gRPC Deadlines и балансировка</a></li>
+                <li><a href="cicd-k8s-gitops.html#t12-2">K8s Probes и Graceful Shutdown</a></li>
+                <li><a href="observability-devops.html#otel">Observability: метрики и трейсы</a></li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script src="assets/knowledge-base.js"></script>
+</body>
+</html>

@@ -67,10 +67,28 @@
     { id: "tc-databases-sql", num: "T3", href: "tc-databases-sql.html", group: "techcertify", title: "БД, SQL, N+1, EF Core, Mongo" },
     { id: "tc-messaging-sagas", num: "T4", href: "tc-messaging-sagas.html", group: "techcertify", title: "Outbox/Inbox, Kafka, Rabbit, Saga" },
     { id: "tc-resilience-security", num: "T5", href: "tc-resilience-security.html", group: "techcertify", title: "Redis, Resilience, gRPC, Security" },
-    { id: "tc-ops-testing-project", num: "T6", href: "tc-ops-testing-project.html", group: "techcertify", title: "Тесты, K8s, Big-O и Аудит" }
+    { id: "tc-ops-testing-project", num: "T6", href: "tc-ops-testing-project.html", group: "techcertify", title: "Тесты, K8s, Big-O и Аудит" },
+
+    // Group 7: Knowledge Base (База знаний)
+    { id: "knowledge-base", num: "KB", href: "knowledge-base.html", group: "knowledge", title: "База знаний: все конспекты (14)" },
+    { id: "kb-saga-checkout", num: "K1", href: "kb-saga-checkout-optimistic-concurrency.html", group: "knowledge", title: "Saga, 3-фазный Checkout и OCC" },
+    { id: "kb-async-dotnet9", num: "K2", href: "kb-async-await-dotnet9.html", group: "knowledge", title: "async/await в .NET 9" },
+    { id: "kb-resilience", num: "K3", href: "kb-resilience-rate-limiter-bulkhead-circuit-breaker.html", group: "knowledge", title: "Rate Limiter, Bulkhead, Circuit Breaker" },
+    { id: "kb-leasing-pitch", num: "K4", href: "kb-leasing-pitch-and-hooks.html", group: "knowledge", title: "Питч лизинга и 15 крючков" },
+    { id: "kb-migration", num: "K5", href: "kb-migration-strangler-fig-shadow-run.html", group: "knowledge", title: "Strangler Fig и Shadow-сверка" },
+    { id: "kb-gc-memory", num: "K6", href: "kb-dotnet-gc-datas-loh-poh-span.html", group: "knowledge", title: "Server GC, DATAS, LOH/POH, Span" },
+    { id: "kb-concurrency", num: "K7", href: "kb-dotnet-concurrency-starvation-lock-valuetask.html", group: "knowledge", title: "ThreadPool, lock vs SemaphoreSlim" },
+    { id: "kb-platform", num: "K8", href: "kb-ddd-grpc-redis-testing-cicd.html", group: "knowledge", title: "DDD, gRPC K8s, Redis, Testcontainers" },
+    { id: "kb-security", num: "K9", href: "kb-security-keycloak-token-exchange-middleware.html", group: "knowledge", title: "Keycloak RFC 8693 и Middleware" },
+    { id: "kb-brokers", num: "K10", href: "kb-outbox-inbox-idempotency-brokers.html", group: "knowledge", title: "Kafka, RabbitMQ, Leased Outbox, Inbox" },
+    { id: "kb-sql-dbs", num: "K11", href: "kb-databases-postgresql-vacuum-sharding-mssql.html", group: "knowledge", title: "PG VACUUM/Партиции и MS SQL N+1/ES" },
+    { id: "kb-mongodb", num: "K12", href: "kb-mongodb-nosql-sharding-replication.html", group: "knowledge", title: "MongoDB: BSON, WiredTiger, Sharding" },
+    { id: "kb-observability", num: "K13", href: "kb-observability-opentelemetry-grafana-stack.html", group: "knowledge", title: "OpenTelemetry, Loki, Tempo, Prometheus" },
+    { id: "kb-mock-interview", num: "K14", href: "kb-mock-interview-and-system-design-script.html", group: "knowledge", title: "Сценарии: 14 Q&A + System Design" }
   ];
 
   const NAV_GROUPS = [
+    { key: "knowledge", label: "База знаний" },
     { key: "techcertify", label: "Трек TechCertify.pro" },
     { key: "dotnet", label: "C# и .NET 10" },
     { key: "storage", label: "БД и Хранилища" },
@@ -80,6 +98,27 @@
   ];
 
   const SEARCH_INDEX = [
+    { title: "База знаний — все конспекты Senior .NET", href: "knowledge-base.html", desc: "Отдельная вкладка с конспектами для удобного чтения: Saga/Checkout/OCC, async/await в .NET 9 и Rate Limiter/Bulkhead/Circuit Breaker" },
+    { title: "K1. Saga, трёхфазный Checkout и оптимистическая конкуренция", href: "kb-saga-checkout-optimistic-concurrency.html", desc: "Pivot СЭД, 3-фазный Checkout, закон Литтла, Idempotency-Key, PostgreSQL xmin, частичный индекс VIN, SQL Server rowversion, RCSI, Event Sourcing, MassTransit, Outbox/Inbox" },
+    { title: "K1. Оптимистическая конкуренция: PostgreSQL xmin, SQL Server rowversion и Event Sourcing", href: "kb-saga-checkout-optimistic-concurrency.html#sec-3", desc: "READ COMMITTED, RCSI, IsRowVersion, DbUpdateConcurrencyException, частичный уникальный индекс VIN 23505, expected_version потока" },
+    { title: "K1. Отказ VIN в MassTransit и таймаут при прохождении Pivot", href: "kb-saga-checkout-optimistic-concurrency.html#sec-5", desc: "ReserveAssetCommand, AssetReservationFailed, AwaitingManualResolution, сверка по OperationId, RefundRequestId, CompensationVersion" },
+    { title: "K2. Как работает async/await в .NET 9", href: "kb-async-await-dotnet9.html", desc: "IAsyncStateMachine struct, MoveNext(), Fast-Path/Slow-Path IsCompleted, AsyncStateMachineBox, builder.m_task, AwaitUnsafeOnCompleted, ExecutionContext, AsyncLocal, ValueTask, IValueTaskSource" },
+    { title: "K2. AsyncStateMachineBox: почему 10 await дают один box", href: "kb-async-await-dotnet9.html#sec-3", desc: "Порядок записи m_task до копирования структуры в box.StateMachine, MoveNextAction, история .NET Core 2.1" },
+    { title: "K2. ValueTask<T>, IValueTaskSource<T> и пулинг (Socket, Channel, Pipelines, Npgsql)", href: "kb-async-await-dotnet9.html#sec-6", desc: "ManualResetValueTaskSourceCore, short token, однократное потребление, AsTask(), PoolingAsyncValueTaskMethodBuilder" },
+    { title: "K3. Rate Limiter, Bulkhead и Circuit Breaker в .NET (Polly 8.6.3)", href: "kb-resilience-rate-limiter-bulkhead-circuit-breaker.html", desc: "Порядок барьеров, ConcurrencyLimiter, SemaphoreSlim, Half-Open зависание, OnUnhandledOutcomeAsync, Retry Budget 5%, Full Jitter, таймаут мутации, AwaitingVerification, K8s readiness/liveness" },
+    { title: "K3. Half-Open: зависание пробы и Polly.Core 8.6.3", href: "kb-resilience-rate-limiter-bulkhead-circuit-breaker.html#sec-3", desc: "Closed, Open, Half-Open, OperationCanceledException, ShouldHandle false, probeId, watchdog, кастомная политика" },
+    { title: "K3. Polly v8: ResiliencePipelineBuilder, Retry Budget и таймаут мутации", href: "kb-resilience-rate-limiter-bulkhead-circuit-breaker.html#sec-4", desc: "AddConcurrencyLimiter, AddCircuitBreaker, AddTimeout, TimeoutRejectedException, BrokenCircuitException, Full Jitter, OperationId" },
+    { title: "K4. Питч о работе в лизинговой ERP и 15 слов-крючков", href: "kb-leasing-pitch-and-hooks.html", desc: "Готовый рассказ для собеседования, карта 15 триггеров и разбор каждого крючка: механика, кейс, компромисс" },
+    { title: "K5. Миграция VB6 → .NET: Strangler Fig и Shadow-сверка", href: "kb-migration-strangler-fig-shadow-run.html", desc: "4 фазы Strangler Fig, Diff Engine, MidpointRounding.ToEven vs AwayFromZero, високосные годы, защита от side effects" },
+    { title: "K6. Память .NET: Server GC, DATAS, LOH, POH, Span<T>, ArrayPool", href: "kb-dotnet-gc-datas-loh-poh-span.html", desc: "DOTNET_GCDynamicAdaptationMode, Exit 137 vs CPU Throttling, 85KB LOH, POH, stackalloc, SafeHandle, Channel<T>, IHttpClientFactory" },
+    { title: "K7. Многопоточность .NET: ThreadPool Starvation, lock vs SemaphoreSlim, Task vs ValueTask", href: "kb-dotnet-concurrency-starvation-lock-valuetask.html", desc: "Sync-over-Async, Hill Climbing, CS1996, WaitAsync до try, IOCP/epoll, async void, eliding, запреты ValueTask" },
+    { title: "K8. DDD, gRPC HTTP/2 в K8s, Redis Single-Flight и Testcontainers", href: "kb-ddd-grpc-redis-testing-cicd.html", desc: "Агрегаты, ValidateOnBuild, Scrutor, Headless Service Round-Robin, Cache Stampede, WaitAsync(callerCt), K8s Probes, Expand & Contract" },
+    { title: "K9. Keycloak Token Exchange (RFC 8693) и порядок Middleware", href: "kb-security-keycloak-token-exchange-middleware.html", desc: "Confused Deputy, OIDC PKCE, BFF AES-256-GCM, UseForwardedHeaders до UseRateLimiter, KnownNetworks, ForwardLimit, IP-спуфинг" },
+    { title: "K10. Kafka vs RabbitMQ, Leased Outbox (SKIP LOCKED), Inbox и Idempotency-Key", href: "kb-outbox-inbox-idempotency-brokers.html", desc: "EnableAutoCommit=false, Poison Pill DLT, FOR UPDATE SKIP LOCKED, lease_id fencing, ON CONFLICT DO NOTHING, Inbox vs HTTP Idempotency-Key" },
+    { title: "K11. PostgreSQL (VACUUM, партиции, пул) и MS SQL Server (N+1, INCLUDE, Event Sourcing)", href: "kb-databases-postgresql-vacuum-sharding-mssql.html", desc: "Закон Литтла, dead tuples, XID Wraparound, VACUUM FULL vs pg_repack, RANGE/DROP TABLE, Citus, Key Lookup, RCSI, catalog_events" },
+    { title: "K12. MongoDB и NoSQL: BSON, WiredTiger, репликация и шардирование", href: "kb-mongodb-nosql-sharding-replication.html", desc: "SQL vs NoSQL, Polyglot Persistence, 16MB limit, Replica Set majority, mongos, CSRS, Ranged vs Hashed Shard Key, Jumbo Chunks" },
+    { title: "K13. Сквозная наблюдаемость: OpenTelemetry, W3C traceparent, Loki, Tempo, Prometheus", href: "kb-observability-opentelemetry-grafana-stack.html", desc: "Circuit Breaker OnOpened, Derived Fields, Cardinality Explosion, RED/USE, Tail-based Sampling" },
+    { title: "K14. Полные сценарии собеседований: 14 Q&A + System Design (Checkout Service)", href: "kb-mock-interview-and-system-design-script.html", desc: "Диалог интервьюера и кандидата: 6 блоков вопросов Senior .NET + 6 этапов System Design на 5000/500 RPS" },
     { title: "Технологии из питча: теория и SVG-схемы", href: "interview-theory.html", desc: "Лизинг, .NET Framework, REST API, gRPC, DDD, SOLID, CQRS, Event Sourcing, SQL Server, PostgreSQL, Kafka, Redis, observability и CI/CD" },
     { title: "Гарантии доставки: Kafka, RabbitMQ и MassTransit", href: "interview-theory.html#brokers", desc: "Партиции, consumer groups, offsets, ACK, retry, DLQ и Transactional Outbox/Inbox" },
     { title: "Observability и поставка: OpenTelemetry, Prometheus, Grafana, Jenkins", href: "interview-theory.html#telemetry", desc: "Метрики, логи, трейсы, xUnit, Testcontainers, k6, Kubernetes, GitOps и CI/CD" },
@@ -1715,6 +1754,7 @@
     if (!hero || page === "404") return;
 
     const chapter = CHAPTERS.find(({ id }) => id === page);
+    if (chapter?.group === "knowledge") return;
     const caseByTopic = {
       storage: "case-batch",
       arch: "case-confirmation",

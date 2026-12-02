@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Сквозная наблюдаемость (стек Grafana): OpenTelemetry, W3C traceparent, Loki, Tempo и Prometheus — База знаний — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/knowledge-base.css" />
+</head>
+<body data-page="kb-observability">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">K13 · База знаний</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav" aria-label="Разделы сайта"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <div class="kb-article-shell" id="kbShell">
+          <div class="kb-main-col">
+            <article class="kb-reader" id="kbReader" data-kb-font="md">
+              <header class="hero">
+                <div class="kb-meta-strip">
+                  <span class="pill pill-amber">База знаний · K13</span>
+                  <span class="kb-meta-chip">observability-opentelemetry-grafana-stack.md</span>
+                  <span class="kb-meta-chip">~7 мин чтения</span>
+                  <span class="kb-meta-chip">Observability & Grafana</span>
+                </div>
+                <h1>Сквозная наблюдаемость (стек Grafana): OpenTelemetry, W3C <code>traceparent</code>, Loki, Tempo и Prometheus</h1>
+                <p class="hero-lead">Конспект на стыке SRE/Resilience и Observability: как связать срабатывания Circuit Breaker со сквозным трейсингом, пробросить W3C <code>traceparent</code> через OpenTelemetry в структурированные логи Grafana Loki, настроить переход в Grafana Tempo и защитить Prometheus от взрыва кардинальности (Cardinality Explosion).</p>
+              </header>
+
+              <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Шрифт</span>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="sm" title="Компактный шрифт">A−</button>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-font-set="md" title="Стандартный шрифт">A</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="lg" title="Крупный шрифт">A+</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Ширина</span>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-width-set="reading">Комфортная</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-width-set="wide">Широкая</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <a class="kb-ctrl-btn" href="knowledge-base.html" style="text-decoration:none;">← Все конспекты</a>
+                  <a class="kb-ctrl-btn" href="knowledge-base/observability-opentelemetry-grafana-stack.md" target="_blank" rel="noopener" style="text-decoration:none;">Исходный .md ↗</a>
+                  <button type="button" class="kb-ctrl-btn" onclick="window.print()">Печать / PDF</button>
+                </div>
+              </div>
+
+              <details class="kb-mobile-toc">
+                <summary>Содержание конспекта</summary>
+                <ul class="kb-toc-list">
+                  <li><a href="#sec-1">1. Суть: три столпа наблюдаемости</a></li>
+                  <li><a href="#sec-2">2. W3C Trace Context и проброс traceparent…</a></li>
+                  <li><a href="#sec-3">3. Связка Polly v8 Circuit Breaker с OpenT…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-4">Derived Fields в Grafana Loki → Tempo</a></li>
+                  <li><a href="#sec-5">4. Защита Prometheus от Cardinality Explos…</a></li>
+                  <li><a href="#sec-6">5. Кейс расследования инцидента в лизингов…</a></li>
+                  <li><a href="#sec-7">6. Компромиссы и отказ узла</a></li>
+                </ul>
+              </details>
+
+              <h2 id="sec-1"><span>1. Суть: три столпа наблюдаемости</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>При срабатывании Circuit Breaker (<code>Open</code> / <code>503 Service Unavailable</code>) событие фиксируется в спане OpenTelemetry, а стандартный заголовок <strong>W3C <code>traceparent</code></strong> автоматически обогащает структурированные логи в <strong>Grafana Loki</strong>, обеспечивая переход «лог ↔ трейс» в один клик (<strong>Grafana Tempo</strong>). При этом в метриках <strong>Prometheus</strong> хранятся только низкокардинальные лейблы (<code>target_service</code>, <code>state</code>, <code>reason</code>), а динамические идентификаторы (<code>deal_id</code>, <code>user_id</code>, <code>trace_id</code>, <code>vin</code>) уходят строго в логи и трейсы.</p>
+
+<h2 id="sec-2"><span>2. W3C Trace Context и проброс <code>traceparent</code> в .NET</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>Спецификация <strong>W3C Trace Context</strong> задаёт формат заголовка:</p>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>схема / текст</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
+             │  │                                │                └─ TraceFlags (01 = sampled)
+             │  │                                └─ ParentId / SpanId (16 hex)
+             │  └─ TraceId (32 hex, сквозной ID всего распределённого запроса)
+             └─ Версия протокола (00)</code></pre>
+</div>
+
+<p>В .NET за это отвечает связка <code>System.Diagnostics.Activity</code> и OpenTelemetry instrumentation (<code>AddHttpClientInstrumentation()</code>): заголовок <code>traceparent</code> автоматически инжектируется в исходящие HTTP/gRPC-запросы и заголовки сообщений RabbitMQ/Kafka, объединяя сервисы в единое дерево спанов.</p>
+
+<h2 id="sec-3"><span>3. Связка Polly v8 Circuit Breaker с OpenTelemetry и Grafana Loki</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>csharp</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>var pipeline = new ResiliencePipelineBuilder&lt;HttpResponseMessage&gt;()
+    .AddCircuitBreaker(new HttpCircuitBreakerStrategyOptions
+    {
+        OnOpened = args =&gt;
+        {
+            var activity = Activity.Current;
+            // 1. Обогащаем текущий спан в OpenTelemetry
+            activity?.AddEvent(new ActivityEvent(&quot;circuit_breaker_opened&quot;));
+            activity?.SetTag(&quot;resilience.circuit_breaker.state&quot;, &quot;open&quot;);
+            activity?.SetStatus(ActivityStatusCode.Error, &quot;Dependency unavailable: Circuit breaker opened&quot;);
+
+            // 2. Структурированный лог для Grafana Loki (TraceId и SpanId добавляет Enricher)
+            Log.Error(
+                &quot;Circuit breaker открылся для сервиса {TargetService}. Причина: {FailureReason}&quot;,
+                &quot;CatalogPricingService&quot;,
+                args.Outcome.Exception?.Message ?? args.Outcome.Result?.StatusCode.ToString());
+
+            return default;
+        }
+    })
+    .Build();</code></pre>
+</div>
+
+<h3 id="sec-4"><span>Derived Fields в Grafana Loki → Tempo</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h3>
+
+<p>Структурированный JSON-лог в Loki:</p>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>json</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>{
+  &quot;timestamp&quot;: &quot;2026-12-02T10:15:30Z&quot;,
+  &quot;level&quot;: &quot;Error&quot;,
+  &quot;message&quot;: &quot;Circuit breaker открылся для сервиса CatalogPricingService&quot;,
+  &quot;trace_id&quot;: &quot;4bf92f3577b34da6a3ce929d0e0e4736&quot;,
+  &quot;span_id&quot;: &quot;00f067aa0ba902b7&quot;,
+  &quot;target_service&quot;: &quot;CatalogPricingService&quot;
+}</code></pre>
+</div>
+
+<p>В Data Source <strong>Loki</strong> настраивается правило <strong>Derived Fields</strong> по регулярному выражению <code>&quot;trace_id&quot;:&quot;(?&lt;trace_id&gt;[a-f0-9]+)&quot;</code> — Grafana превращает <code>trace_id</code> в кнопку прямого перехода в <strong>Grafana Tempo</strong> на диаграмму конкретного трейса. В самом Loki индексируются только потоковые метки (<code>app=&quot;deal-service&quot;</code>, <code>env=&quot;prod&quot;</code>), а JSON-тело парсится на лету (<code>| json</code>), защищая индекс от раздувания.</p>
+
+<h2 id="sec-5"><span>4. Защита Prometheus от Cardinality Explosion</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>В Prometheus TSDB каждая уникальная комбинация <code>metric_name{label1=&quot;v1&quot;, label2=&quot;v2&quot;}</code> создаёт отдельный временной ряд (time series) в RAM и на диске. Помещение в метки <code>deal_id</code>, <code>vin</code>, <code>user_id</code> или <code>trace_id</code> на миллионе запросов создаёт миллион рядов и валит Prometheus по <strong>OOM</strong>.</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Хранилище</th><th>Допустимая кардинальность</th><th>Что туда писать</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>Prometheus (Метрики)</strong></td><td><strong>Строго низкая</strong> (десятки–сотни комбинаций)</td><td>RED/USE метрики, <code>target_service</code>, <code>state</code>, <code>reason</code>, <code>route_template</code>, класс статуса (<code>2xx</code>/<code>4xx</code>/<code>5xx</code>).</td></tr>
+      <tr><td><strong>Loki (Логи) &amp; Tempo (Трейсы)</strong></td><td><strong>Высокая</strong> (миллионы уникальных значений)</td><td><code>trace_id</code>, <code>span_id</code>, <code>deal_id</code>, <code>user_id</code>, <code>vin</code>, payload, стек исключения.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>Корректный пример метрик Circuit Breaker в Prometheus:</p>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>promql</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code># Число рядов = сервисы × состояния (&lt;= 20–30 рядов)
+resilience_circuit_breaker_state{target_service=&quot;CatalogPricingService&quot;, state=&quot;open&quot;} 1
+
+# Число рядов ограничено фиксированным списком причин
+resilience_circuit_breaker_events_total{target_service=&quot;CatalogPricingService&quot;, event=&quot;trip&quot;, reason=&quot;5xx&quot;} 42</code></pre>
+</div>
+
+<h2 id="sec-6"><span>5. Кейс расследования инцидента в лизинговой ERP</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
+
+<ol>
+  <li>Внешний шлюз поставщика начал отдавать <code>504 Gateway Timeout</code>.</li>
+  <li>В Prometheus сработал алерт <code>resilience_circuit_breaker_state{target_service=&quot;SupplierApi&quot;, state=&quot;open&quot;} == 1</code>.</li>
+  <li>Дежурный на дашборде Grafana увидел всплеск fail-fast ответов <code>503</code> на нашем шлюзе, открыл панель Loki с логом <code>Circuit breaker открылся</code> и по <code>trace_id</code> перешёл в Tempo.</li>
+  <li>На водопаде трейса сразу стало видно: наши сервисы отработали за 3 мс, а спан <code>SupplierApi.GetQuoteAsync</code> висел ровно 2000 мс (внутренний таймаут), после чего выключатель изолировал поставщика и спас ThreadPool.</li>
+</ol>
+
+<h2 id="sec-7"><span>6. Компромиссы и отказ узла</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
+
+<ul>
+  <li><strong>Сэмплирование трейсов (Tail-based Sampling):</strong> на 10 000+ RPS сохранять 100% трейсов слишком дорого. Быстрые успешные запросы сохраняют с вероятностью 1%, а все запросы с <code>ActivityStatusCode.Error</code>, высоким p99 или срабатыванием Circuit Breaker — со <strong>100%</strong> вероятностью.</li>
+  <li><strong>Асинхронный <code>BatchActivityExportProcessor</code>:</strong> при внезапном <code>OOMKilled</code> / <code>SIGKILL</code> последние буферизованные спаны могут не успеть уйти в коллектор — критичные ошибки обязательно дублируются в <code>ILogger</code>.</li>
+  <li><strong>Микроаллокации контекста:</strong> используйте переиспользуемый <code>ActivitySource</code> и избегайте тяжёлых вычислений в тегах, если <code>!activity.IsAllDataRequested</code>.</li>
+</ul>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="observability-devops.html#otel">Observability: OTel, RED/USE, High Cardinality, SLO</a>
+                <a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html">K3: Rate Limiter, Bulkhead и Circuit Breaker</a>
+                <a href="tc-resilience-security.html#observability-k6">TC-5: Observability и инцидент k6</a>
+                <a href="profiling-diagnostics.html">Профилирование и диагностика .NET</a>
+                <a href="k6-load-testing.html">Практика нагрузочных тестов k6</a>
+              </aside>
+            </article>
+
+            <div class="chapter-footer"></div>
+          </div>
+
+          <aside class="kb-rail" aria-label="Навигация по конспекту">
+            <div class="kb-rail-card">
+              <div class="kb-rail-title">
+                <span>На этой странице</span>
+                <span class="tabular" id="kbProgressPct">0%</span>
+              </div>
+              <div class="kb-progress-mini" aria-hidden="true">
+                <div class="kb-progress-mini-fill" id="kbProgressFill"></div>
+              </div>
+              <ul class="kb-toc-list">
+                <li><a href="#sec-1">1. Суть: три столпа наблюдаемости</a></li>
+                <li><a href="#sec-2">2. W3C Trace Context и проброс traceparent…</a></li>
+                <li><a href="#sec-3">3. Связка Polly v8 Circuit Breaker с OpenT…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-4">Derived Fields в Grafana Loki → Tempo</a></li>
+                <li><a href="#sec-5">4. Защита Prometheus от Cardinality Explos…</a></li>
+                <li><a href="#sec-6">5. Кейс расследования инцидента в лизингов…</a></li>
+                <li><a href="#sec-7">6. Компромиссы и отказ узла</a></li>
+              </ul>
+            </div>
+
+            <div class="kb-rail-card">
+              <div class="kb-rail-title"><span>Связанные главы</span></div>
+              <ul class="kb-rail-links">
+                <li><a href="observability-devops.html#otel">Observability: OTel, RED/USE, High Cardinality, SLO</a></li>
+                <li><a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html">K3: Rate Limiter, Bulkhead и Circuit Breaker</a></li>
+                <li><a href="tc-resilience-security.html#observability-k6">TC-5: Observability и инцидент k6</a></li>
+                <li><a href="profiling-diagnostics.html">Профилирование и диагностика .NET</a></li>
+                <li><a href="k6-load-testing.html">Практика нагрузочных тестов k6</a></li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script src="assets/knowledge-base.js"></script>
+</body>
+</html>

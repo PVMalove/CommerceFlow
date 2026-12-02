@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Безопасность и периметр API: Keycloak Token Exchange (RFC 8693) и порядок Middleware — База знаний — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/knowledge-base.css" />
+</head>
+<body data-page="kb-security">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">K9 · База знаний</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav" aria-label="Разделы сайта"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <div class="kb-article-shell" id="kbShell">
+          <div class="kb-main-col">
+            <article class="kb-reader" id="kbReader" data-kb-font="md">
+              <header class="hero">
+                <div class="kb-meta-strip">
+                  <span class="pill pill-red">База знаний · K9</span>
+                  <span class="kb-meta-chip">security-keycloak-token-exchange-middleware.md</span>
+                  <span class="kb-meta-chip">~7 мин чтения</span>
+                  <span class="kb-meta-chip">Безопасность & Периметр</span>
+                </div>
+                <h1>Безопасность и периметр API: Keycloak Token Exchange (RFC 8693) и порядок Middleware</h1>
+                <p class="hero-lead">Конспект по защите внешнего и внутреннего периметра микросервисов на ASP.NET Core: обмен токенов по спецификации RFC 8693, изоляция Web-сессий через BFF и Redis (<code>AES-256-GCM</code>), порядок <code>UseForwardedHeaders</code> строго до <code>UseRateLimiter</code> и защита от DDoS / IP-спуфинга.</p>
+              </header>
+
+              <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Шрифт</span>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="sm" title="Компактный шрифт">A−</button>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-font-set="md" title="Стандартный шрифт">A</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="lg" title="Крупный шрифт">A+</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Ширина</span>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-width-set="reading">Комфортная</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-width-set="wide">Широкая</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <a class="kb-ctrl-btn" href="knowledge-base.html" style="text-decoration:none;">← Все конспекты</a>
+                  <a class="kb-ctrl-btn" href="knowledge-base/security-keycloak-token-exchange-middleware.md" target="_blank" rel="noopener" style="text-decoration:none;">Исходный .md ↗</a>
+                  <button type="button" class="kb-ctrl-btn" onclick="window.print()">Печать / PDF</button>
+                </div>
+              </div>
+
+              <details class="kb-mobile-toc">
+                <summary>Содержание конспекта</summary>
+                <ul class="kb-toc-list">
+                  <li><a href="#sec-1">1. Keycloak Token Exchange (RFC 8693)</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-2">Почему опасен простой проброс токена (Pass…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-3">Механика протокола RFC 8693</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-4">Кейс в лизинговой ERP</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-5">Компромиссы и отказ Keycloak</a></li>
+                  <li><a href="#sec-6">2. Порядок Middleware: ForwardedHeaders ст…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-7">Сравнение порядка в конвейере</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-8">Последствия неправильного порядка (Self-in…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-9">Защита от IP-спуфинга (KnownNetworks и For…</a></li>
+                </ul>
+              </details>
+
+              <h2 id="sec-1"><span>1. Keycloak Token Exchange (RFC 8693)</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
+
+<p><strong>Суть.</strong> <strong>Keycloak Token Exchange (RFC 8693)</strong> — механизм OAuth 2.0, позволяющий микросервису обменять входящий токен клиента на новый токен с сужением целевой аудитории (<code>audience</code>) и скоупа прав на каждом сетевом хопе. Это предотвращает атаку <strong>Confused Deputy</strong>, при которой скомпрометированный внутренний сервис переиспользует «широкий» токен пользователя для вызова других критичных API (например, Payment или Billing).</p>
+
+<h3 id="sec-2"><span>Почему опасен простой проброс токена (Pass-through)</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li>В исходном токене указан широкий <code>aud</code> (или wildcard) — взлом Catalog API дал бы злоумышленнику доступ к Payment API от имени пользователя.</li>
+  <li>Теряется аудит того, какой именно сервис-посредник совершил вызов.</li>
+</ul>
+
+<h3 id="sec-3"><span>Механика протокола RFC 8693</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h3>
+
+<p>Сервис-посредник (<code>deal-service</code>) отправляет POST-запрос в token endpoint Keycloak:</p>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>http</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>POST /realms/{realm}/protocol/openid-connect/token HTTP/1.1
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=urn:ietf:params:oauth:grant-type:token-exchange
+&amp;client_id=deal-service
+&amp;client_secret=deal-service-secret
+&amp;subject_token={incoming_jwt}
+&amp;subject_token_type=urn:ietf:params:oauth:token-type:access_token
+&amp;audience=catalog-service
+&amp;requested_token_type=urn:ietf:params:oauth:token-type:access_token</code></pre>
+</div>
+
+<ul>
+  <li>Keycloak проверяет политики доверия (Permissions) и выпускает новый JWT, где <code>aud = catalog-service</code> (любой другой сервис вернёт <code>401</code>/<code>403</code>), а в клеймах <code>sub</code> и <code>azp</code> / <code>act</code> зафиксированы и исходный пользователь, и посредник.</li>
+  <li><strong>Разделение AuthN и AuthZ:</strong> валидный JWT подтверждает подлинность субъекта (AuthN), а проверку прав на конкретный <code>DealId</code> выполняет целевой сервис.</li>
+</ul>
+
+<h3 id="sec-4"><span>Кейс в лизинговой ERP</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li><strong>Внешний контур (Web BFF):</strong> браузер менеджера авторизовывался через OIDC Authorization Code + PKCE (S256). BFF хранил сессию в Redis в зашифрованном виде (<code>AES-256-GCM</code>) и выдавал браузеру cookie <code>HttpOnly; Secure; SameSite=Lax</code> — токены вообще не попадали в JavaScript.</li>
+  <li><strong>Внутренний контур:</strong> в цепочке <code>BFF → Deal API → Catalog API</code> токены обменивались с сужением <code>aud</code>.</li>
+  <li><strong>Single-Flight кэш токенов:</strong> чтобы не нагружать Keycloak подписью JWT на каждый RPC, обменянные токены кэшировались в памяти сервиса по ключу <code>SHA-256(incoming_token) + target_audience</code> с <code>TTL = token.exp - 60s</code>.</li>
+  <li><strong>Отзыв прав:</strong> при увольнении сотрудника удалялась сессия в Redis, а локальный кэш прав и токенов по подам сбрасывался через PostgreSQL <code>LISTEN/NOTIFY</code>.</li>
+</ul>
+
+<h3 id="sec-5"><span>Компромиссы и отказ Keycloak</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li><strong>Нагрузка на CPU Keycloak:</strong> каждый обмен — криптографическая подпись нового JWT; без локального Single-Flight кэша Keycloak быстро становится узким местом.</li>
+  <li><strong>Отказ Keycloak:</strong> уже закэшированные токены продолжают работать до истечения TTL, а на вызовы к Keycloak вешается Circuit Breaker.</li>
+  <li><strong>Рост заголовка <code>Authorization</code>:</strong> при длинных цепочках делегирования (<code>A → B → C → D</code>) вложенные структуры <code>act</code> раздувают размер HTTP/gRPC-заголовков.</li>
+</ul>
+
+<h2 id="sec-6"><span>2. Порядок Middleware: <code>ForwardedHeaders</code> строго до <code>RateLimiter</code></span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
+
+<p><strong>Суть.</strong> В продакшене перед ASP.NET Core (Kestrel) всегда стоит прокси, балансировщик, Cloudflare или Ingress-контроллер Kubernetes. Прямое TCP-соединение к Kestrel устанавливает именно прокси, поэтому <code>HttpContext.Connection.RemoteIpAddress</code> равен внутреннему IP прокси (например, <code>10.244.0.1</code>), а реальный IP клиента передаётся в заголовке <code>X-Forwarded-For</code>. <strong><code>UseForwardedHeaders()</code> обязан стоять строго до <code>UseRateLimiter()</code></strong>, иначе лимитер будет считать квоту по IP прокси.</p>
+
+<h3 id="sec-7"><span>Сравнение порядка в конвейере</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h3>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>схема / текст</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>[Запрос от Ingress: RemoteIpAddress = 10.244.0.1, X-Forwarded-For = 203.0.113.195]
+                               │
+                ┌──────────────┴──────────────┐
+                ▼                             ▼
+       НЕПРАВИЛЬНЫЙ ПОРЯДОК            ПРАВИЛЬНЫЙ ПОРЯДОК
+
+       1. UseRateLimiter()             1. UseForwardedHeaders()
+          • Читает RemoteIpAddress        • Парсит X-Forwarded-For
+          • Видит IP: 10.244.0.1          • Обновляет RemoteIpAddress
+          • Лимитирует ВЕСЬ трафик          на 203.0.113.195
+            через Ingress!                        │
+                │                                 ▼
+                ▼                      2. UseRateLimiter()
+       2. UseForwardedHeaders()           • Видит реальный IP 203.0.113.195
+          • Слишком поздно                • Банит только атакующего</code></pre>
+</div>
+
+<h3 id="sec-8"><span>Последствия неправильного порядка (Self-inflicted DoS)</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li>Все пользователи делят один общий счётчик лимита на IP Ingress-контроллера. Один спамер или сканер исчерпывает квоту, и API начинает возвращать <code>429 Too Many Requests</code> абсолютно всем легитимным клиентам.</li>
+  <li>В логах и метриках источником атаки числится внутренний узел кластера, что ломает расследование инцидента.</li>
+</ul>
+
+<h3 id="sec-9"><span>Защита от IP-спуфинга (<code>KnownNetworks</code> и <code>ForwardLimit</code>)</span><a class="kb-anchor" href="#sec-9" aria-label="Ссылка на раздел">#</a></h3>
+
+<p>Если безоглядно доверять <code>X-Forwarded-For</code>, злоумышленник может подставить <code>X-Forwarded-For: 127.0.0.1</code> и обойти лимиты. По умолчанию <code>ForwardedHeadersMiddleware</code> доверяет только loopback; в Kubernetes нужно явно ограничить доверенную подсеть Ingress:</p>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>csharp</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>builder.Services.Configure&lt;ForwardedHeadersOptions&gt;(options =&gt;
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+
+    options.KnownNetworks.Clear();
+    options.KnownProxies.Clear();
+
+    // Доверяем строго подсети кластерного Ingress / внутренней сети K8s
+    options.KnownNetworks.Add(new IPNetwork(IPAddress.Parse(&quot;10.244.0.0&quot;), 16));
+    options.ForwardLimit = 1; // учитываем только 1 хоп перед доверенным прокси
+});</code></pre>
+</div>
+
+<p>Параметр <code>ForwardLimit</code> (по умолчанию <code>1</code>) ограничивает число хопов, учитываемых справа в цепочке <code>X-Forwarded-For: fake_client, real_client, proxy</code>, защищая от подмены IP в начале заголовка.</p>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="storefront-auth.html#token-exchange">Storefront BFF, OIDC PKCE и Token Exchange</a>
+                <a href="security-auth-cryptography.html">Безопасность, AES-GCM, JWT/JWKS, OWASP</a>
+                <a href="aspnet-di-middleware.html#t4-5">ASP.NET Core: Rate Limiting и KnownIPNetworks</a>
+                <a href="highload-p0-p4.html#ratelimit">Highload P0–P4: ForwardedHeaders и Rate Limit</a>
+                <a href="tc-resilience-security.html#security-bff">TC-5: Zero-Trust Security и Resilience</a>
+                <a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html">K3: Rate Limiter, Bulkhead, Circuit Breaker</a>
+              </aside>
+            </article>
+
+            <div class="chapter-footer"></div>
+          </div>
+
+          <aside class="kb-rail" aria-label="Навигация по конспекту">
+            <div class="kb-rail-card">
+              <div class="kb-rail-title">
+                <span>На этой странице</span>
+                <span class="tabular" id="kbProgressPct">0%</span>
+              </div>
+              <div class="kb-progress-mini" aria-hidden="true">
+                <div class="kb-progress-mini-fill" id="kbProgressFill"></div>
+              </div>
+              <ul class="kb-toc-list">
+                <li><a href="#sec-1">1. Keycloak Token Exchange (RFC 8693)</a></li>
+                <li class="kb-toc-sub"><a href="#sec-2">Почему опасен простой проброс токена (Pass…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-3">Механика протокола RFC 8693</a></li>
+                <li class="kb-toc-sub"><a href="#sec-4">Кейс в лизинговой ERP</a></li>
+                <li class="kb-toc-sub"><a href="#sec-5">Компромиссы и отказ Keycloak</a></li>
+                <li><a href="#sec-6">2. Порядок Middleware: ForwardedHeaders ст…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-7">Сравнение порядка в конвейере</a></li>
+                <li class="kb-toc-sub"><a href="#sec-8">Последствия неправильного порядка (Self-in…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-9">Защита от IP-спуфинга (KnownNetworks и For…</a></li>
+              </ul>
+            </div>
+
+            <div class="kb-rail-card">
+              <div class="kb-rail-title"><span>Связанные главы</span></div>
+              <ul class="kb-rail-links">
+                <li><a href="storefront-auth.html#token-exchange">Storefront BFF, OIDC PKCE и Token Exchange</a></li>
+                <li><a href="security-auth-cryptography.html">Безопасность, AES-GCM, JWT/JWKS, OWASP</a></li>
+                <li><a href="aspnet-di-middleware.html#t4-5">ASP.NET Core: Rate Limiting и KnownIPNetworks</a></li>
+                <li><a href="highload-p0-p4.html#ratelimit">Highload P0–P4: ForwardedHeaders и Rate Limit</a></li>
+                <li><a href="tc-resilience-security.html#security-bff">TC-5: Zero-Trust Security и Resilience</a></li>
+                <li><a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html">K3: Rate Limiter, Bulkhead, Circuit Breaker</a></li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script src="assets/knowledge-base.js"></script>
+</body>
+</html>

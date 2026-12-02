@@ -1,0 +1,1000 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Как работает async/await в .NET 9 — База знаний — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/knowledge-base.css" />
+</head>
+<body data-page="kb-async-dotnet9">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">K2 · База знаний</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav" aria-label="Разделы сайта"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <div class="kb-article-shell" id="kbShell">
+          <div class="kb-main-col">
+            <article class="kb-reader" id="kbReader" data-kb-font="md">
+              <header class="hero">
+                <div class="kb-meta-strip">
+                  <span class="pill pill-green">База знаний · K2</span>
+                  <span class="kb-meta-chip">async-await-dotnet9.md</span>
+                  <span class="kb-meta-chip">~10 мин чтения</span>
+                  <span class="kb-meta-chip">Оригинальный текст без изменений</span>
+                </div>
+                <h1>Как работает <code>async</code>/<code>await</code> в .NET 9</h1>
+                <p class="hero-lead">
+                  Шпаргалка для собеседования Senior .NET. Основной сценарий — C# в Release, стандартный <code>AsyncTaskMethodBuilder</code> и обычные <code>await</code> над <code>Task</code> или <code>ValueTask</code>. Имена внутренних полей и оптимизации относятся к реализации рантайма.
+                </p>
+              </header>
+
+              <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Шрифт</span>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="sm" title="Компактный шрифт">A−</button>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-font-set="md" title="Стандартный шрифт">A</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="lg" title="Крупный шрифт">A+</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Ширина</span>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-width-set="reading">Комфортная</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-width-set="wide">Широкая</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <a class="kb-ctrl-btn" href="knowledge-base.html" style="text-decoration:none;">← Все конспекты</a>
+                  <a class="kb-ctrl-btn" href="knowledge-base/async-await-dotnet9.md" target="_blank" rel="noopener" style="text-decoration:none;">Исходный .md ↗</a>
+                  <button type="button" class="kb-ctrl-btn" onclick="window.print()">Печать / PDF</button>
+                </div>
+              </div>
+
+              <details class="kb-mobile-toc">
+                <summary>Содержание конспекта</summary>
+                <ul class="kb-toc-list">
+                  <li><a href="#sec-1">1. Стек, куча и машина состояний</a></li>
+                  <li><a href="#sec-2">2. Что происходит внутри MoveNext()</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-2-1">2.1. Как IsCompleted выбирает путь</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-2-2">2.2. Что влияет на путь в реальном коде</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-2-3">2.3. Пример: репозиторий с кэшированием</a></li>
+                  <li><a href="#sec-3">3. Почему на нескольких await используется один box</a></li>
+                  <li><a href="#sec-4">4. Почему AwaitUnsafeOnCompleted называется именно так</a></li>
+                  <li><a href="#sec-5">5. Что происходит при выходе и возврате</a></li>
+                  <li><a href="#sec-6">6. ValueTask&lt;T&gt; и IValueTaskSource&lt;T&gt;</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-6-contract">Контракт источника</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-6-lifecycle">Жизненный цикл объекта из пула</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-6-token">Что гарантирует token</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-6-savings">Где видна экономия</a></li>
+                  <li><a href="#sec-7">7. Как ответить на собеседовании</a></li>
+                  <li><a href="#sec-sources">Источники по реализации</a></li>
+                </ul>
+              </details>
+
+              <!-- ===== 1. Стек, куча и машина состояний ===== -->
+              <h2 id="sec-1"><span>1. Стек, куча и машина состояний</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел 1">#</a></h2>
+
+              <p><strong>Суть.</strong> При незавершённом <code>await</code> методу нужно сохранить место продолжения, awaiter и значения, которые понадобятся после возобновления. Фрейм первого вызова <code>MoveNext()</code> к этому моменту уже может исчезнуть.</p>
+
+              <p><strong>Механика.</strong> В Release компилятор обычно генерирует <code>struct</code>, реализующую <code>IAsyncStateMachine</code>. Метод-обёртка создаёт её как локальную переменную, инициализирует билдер и вызывает <code>Start(ref stateMachine)</code>. Первый <code>MoveNext()</code> выполняется синхронно в вызывающем потоке. Полями машины становятся параметры, используемые её кодом, и локальные значения, которые должны пережить приостановку. Локальные, которым переживать её не нужно, могут остаться локальными в <code>MoveNext()</code>.</p>
+
+              <p><strong>Компромиссы.</strong> <code>struct</code> описывает семантику значения. JIT может разместить локальное значение на стеке или оптимизировать его размещение, а поле структуры может лежать внутри объекта в куче. При выходе из метода освобождается его фрейм логически, без обязательного обнуления памяти. В Debug компилятор может сгенерировать машину состояний как класс.</p>
+
+              <figure class="diagram-card">
+                <div class="diagram-title">
+                  <span>Схема: Первый MoveNext(), Fast-Path и приостановка</span>
+                  <span class="pill pill-blue">Flowchart</span>
+                </div>
+                <svg class="diagram-svg" viewBox="0 0 780 442" role="img" aria-label="Схема работы машины состояний при первом вызове MoveNext">
+                  <defs>
+                    <marker id="kba1-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--border-strong)" />
+                    </marker>
+                    <marker id="kba1-arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--green)" />
+                    </marker>
+                    <marker id="kba1-arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--amber)" />
+                    </marker>
+                    <marker id="kba1-arr-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--accent)" />
+                    </marker>
+                  </defs>
+
+                  <!-- Edges -->
+                  <path class="svg-line" d="M 380 54 L 380 78" marker-end="url(#kba1-arr)" />
+                  <path class="svg-line" d="M 380 122 L 380 150" marker-end="url(#kba1-arr)" />
+
+                  <!-- Да -> result -->
+                  <path class="svg-line-green" d="M 270 174 L 175 174 L 175 238" marker-end="url(#kba1-arr-green)" />
+                  <text class="svg-muted" x="222" y="166" text-anchor="middle" font-size="11.5">Да</text>
+
+                  <!-- Нет -> save -->
+                  <path class="svg-line-amber" d="M 490 174 L 580 174 L 580 238" marker-end="url(#kba1-arr-amber)" />
+                  <text class="svg-muted" x="536" y="166" text-anchor="middle" font-size="11.5">Нет</text>
+
+                  <!-- save -> register -> ret -->
+                  <path class="svg-line" d="M 580 282 L 580 308" marker-end="url(#kba1-arr)" />
+                  <path class="svg-line" d="M 580 352 L 580 378" marker-end="url(#kba1-arr)" />
+
+                  <!-- ret -.-> resume -> result -->
+                  <path class="svg-line-dashed" d="M 475 400 L 327 400" marker-end="url(#kba1-arr)" />
+                  <path class="svg-line-accent" d="M 175 380 L 175 286" marker-end="url(#kba1-arr-accent)" />
+
+                  <!-- Nodes -->
+                  <rect class="svg-box" x="265" y="14" width="230" height="40" />
+                  <text x="380" y="39" text-anchor="middle" font-size="13" font-weight="650">Обёртка вызывает Start</text>
+
+                  <rect class="svg-box" x="215" y="80" width="330" height="42" />
+                  <text x="380" y="106" text-anchor="middle" font-size="13" font-weight="650">Первый MoveNext выполняется синхронно</text>
+
+                  <rect class="svg-box-accent" x="270" y="152" width="220" height="44" />
+                  <text x="380" y="179" text-anchor="middle" font-size="13" font-weight="700">awaiter.IsCompleted?</text>
+
+                  <rect class="svg-box-green" x="75" y="240" width="200" height="44" />
+                  <text x="175" y="267" text-anchor="middle" font-size="13" font-weight="650">GetResult сразу</text>
+
+                  <rect class="svg-box-amber" x="455" y="240" width="250" height="42" />
+                  <text x="580" y="266" text-anchor="middle" font-size="13" font-weight="650">Сохранить state и awaiter</text>
+
+                  <rect class="svg-box-accent" x="410" y="310" width="340" height="42" />
+                  <text x="580" y="336" text-anchor="middle" font-size="12.5" font-weight="650">Получить box и зарегистрировать продолжение</text>
+
+                  <rect class="svg-box" x="475" y="380" width="210" height="40" />
+                  <text x="580" y="405" text-anchor="middle" font-size="13" font-weight="650">Выход из MoveNext</text>
+
+                  <rect class="svg-box-purple" x="25" y="380" width="300" height="42" />
+                  <text x="175" y="406" text-anchor="middle" font-size="12.5" font-weight="650">Продолжение вызывает новый MoveNext</text>
+                </svg>
+                <details class="kb-mermaid-source">
+                  <summary>Исходный блок Mermaid</summary>
+                  <div class="code-block">
+                    <div class="code-header">
+                      <span>mermaid</span>
+                      <button type="button" class="copy-btn">Копировать</button>
+                    </div>
+                    <pre><code>flowchart TD
+    start["Обёртка вызывает Start"] --&gt; move["Первый MoveNext выполняется синхронно"]
+    move --&gt; check{"awaiter.IsCompleted?"}
+    check --&gt;|Да| result["GetResult сразу"]
+    check --&gt;|Нет| save["Сохранить state и awaiter"]
+    save --&gt; register["Получить box и зарегистрировать продолжение"]
+    register --&gt; ret["Выход из MoveNext"]
+    ret -.-&gt; resume["Продолжение вызывает новый MoveNext"]
+    resume --&gt; result</code></pre>
+                  </div>
+                </details>
+              </figure>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="dotnet-runtime-async.html#t3-1">CLR &amp; async/await под капотом</a>
+                <a href="tc-async-concurrency.html#s2-statemachine">TC-2: IAsyncStateMachine + SVG</a>
+                <a href="tc-dotnet-clr.html">Стек, куча, struct и boxing</a>
+              </aside>
+
+              <!-- ===== 2. Что происходит внутри MoveNext() ===== -->
+              <h2 id="sec-2"><span>2. Что происходит внутри <code>MoveNext()</code></span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел 2">#</a></h2>
+
+              <div class="code-block">
+                <div class="code-header">
+                  <span>csharp</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code>public async Task ProcessOrderAsync(Guid orderId)
+{
+    var order = await _repo.GetAsync(orderId);
+    await _paymentClient.PayAsync(order);
+}</code></pre>
+              </div>
+
+              <p><code>orderId</code> нужен машине для вызова <code>_repo.GetAsync</code>. Переменная <code>order</code> появляется после первого <code>await</code> и используется до приостановки на втором <code>await</code>. В этом примере сохранять <code>order</code> между вызовами <code>MoveNext()</code> не требуется. Если добавить использование <code>order</code> после оплаты, компилятору понадобится сохранить его.</p>
+
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Момент</th>
+                      <th>Что выполняет машина состояний</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>Первый вход, <code>state = -1</code></td>
+                      <td>Вызывает <code>GetAsync(orderId)</code>, получает awaiter и проверяет <code>IsCompleted</code>.</td>
+                    </tr>
+                    <tr>
+                      <td><code>IsCompleted == true</code></td>
+                      <td>Вызывает <code>GetResult()</code> сразу. Операция уже может быть успешной, отменённой или завершившейся с ошибкой.</td>
+                    </tr>
+                    <tr>
+                      <td>Первый <code>await</code> приостанавливает метод</td>
+                      <td>Сохраняет awaiter и <code>state = 0</code>, вызывает <code>AwaitUnsafeOnCompleted(ref awaiter, ref this)</code> и выходит из <code>MoveNext()</code>. Обёртка возвращает вызывающему свой <code>Task</code>.</td>
+                    </tr>
+                    <tr>
+                      <td>Возобновление с <code>state = 0</code></td>
+                      <td>Восстанавливает сохранённый awaiter, очищает его поле, возвращает <code>state</code> в <code>-1</code> и вызывает <code>GetResult()</code>. Только после этого получает <code>order</code> и вызывает <code>PayAsync(order)</code>.</td>
+                    </tr>
+                    <tr>
+                      <td>Второй <code>await</code> приостанавливает метод</td>
+                      <td>Сохраняет awaiter оплаты и <code>state = 1</code>. Продолжение позднее вызывает <code>MoveNext()</code> того же box.</td>
+                    </tr>
+                    <tr>
+                      <td>Успех, <code>state = -2</code></td>
+                      <td><code>builder.SetResult()</code> завершает <code>Task</code> метода. Уже зарегистрированные продолжения вызывающего кода становятся готовы к выполнению.</td>
+                    </tr>
+                    <tr>
+                      <td>Необработанное исключение, <code>state = -2</code></td>
+                      <td>Сгенерированный <code>catch</code> передаёт исключение в <code>builder.SetException(ex)</code>. Для <code>OperationCanceledException</code> стандартный билдер завершает задачу как <code>Canceled</code>, для остальных исключений — как <code>Faulted</code>.</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <p>Значения <code>0</code> и <code>1</code> соответствуют точкам возобновления в этом примере. Возобновление использует сохранённый awaiter и пропускает повторный вызов уже запущенной операции. Исключение ожидаемой задачи наблюдается при <code>GetResult()</code>, а успешный <code>GetResult()</code> на первом шаге выдаёт <code>order</code>.</p>
+
+              <h3 id="sec-2-1"><span>2.1. Как <code>IsCompleted</code> выбирает путь</span><a class="kb-anchor" href="#sec-2-1" aria-label="Ссылка на подраздел 2.1">#</a></h3>
+
+              <p>Компилятор заранее генерирует обе ветки. Какая из них сработает, определяет <strong>значение <code>awaiter.IsCompleted</code> в момент проверки</strong>. Один и тот же <code>await</code> в разных вызовах метода может пройти по разным веткам. Например, операция могла начаться раньше и завершиться как раз к моменту проверки.</p>
+
+              <div class="code-block">
+                <div class="code-header">
+                  <span>csharp</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code>// Псевдокод первого входа для стандартного TaskAwaiter&lt;T&gt;.
+var awaiter = operation.GetAwaiter();
+
+if (awaiter.IsCompleted)
+{
+    result = awaiter.GetResult(); // Продолжаем в текущем MoveNext.
+}
+else
+{
+    _state = 0;
+    _savedAwaiter = awaiter;
+    _builder.AwaitUnsafeOnCompleted(ref awaiter, ref this);
+    return; // Выходим из MoveNext. GetResult вызовется при возобновлении.
+}</code></pre>
+              </div>
+
+              <ul>
+                <li><strong>Fast-Path (<code>true</code>).</strong> <code>GetResult()</code> вызывается сразу в текущем потоке. Для <code>Task</code> свойство истинно в любом конечном состоянии: <code>RanToCompletion</code>, <code>Faulted</code> или <code>Canceled</code>. Успех возвращает результат, ошибка и отмена поднимают исключение. Эта ветка не создаёт box. Если метод уже приостанавливался раньше, текущий <code>MoveNext()</code> может выполняться внутри существующего box.</li>
+                <li><strong>Slow-Path (<code>false</code>).</strong> Машина сохраняет точку возобновления и awaiter, регистрирует продолжение и возвращает управление вызывающему коду. Стандартный билдер создаёт box при первой приостановке и использует его повторно при следующих. Операция может завершиться между проверкой и регистрацией. Стандартный awaiter учитывает эту гонку.</li>
+              </ul>
+
+              <p><a href="https://devblogs.microsoft.com/dotnet/how-async-await-really-works/" target="_blank" rel="noopener">Разбор сгенерированного кода в .NET Blog</a> · <a href="https://learn.microsoft.com/en-us/dotnet/api/system.runtime.compilerservices.taskawaiter.iscompleted?view=net-9.0" target="_blank" rel="noopener">Контракт <code>TaskAwaiter.IsCompleted</code></a></p>
+
+              <h3 id="sec-2-2"><span>2.2. Что влияет на путь в реальном коде</span><a class="kb-anchor" href="#sec-2-2" aria-label="Ссылка на подраздел 2.2">#</a></h3>
+
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Сценарий</th>
+                      <th>Когда возможен Fast-Path</th>
+                      <th>Когда возможен Slow-Path</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>Кэш или готовая задача</td>
+                      <td><code>ValueTask.FromResult(value)</code>, <code>Task.FromResult(value)</code> или <code>Task.CompletedTask</code> уже завершены.</td>
+                      <td>После промаха код дошёл до операции, чей awaiter ещё не завершён.</td>
+                    </tr>
+                    <tr>
+                      <td>Сеть, БД, HTTP, gRPC или брокер</td>
+                      <td>Библиотека может вернуть результат из собственного буфера или завершить операцию до проверки. Для <code>PipeReader.ReadAsync()</code> данные могут быть уже опубликованы в пайпе.</td>
+                      <td>Библиотека ждёт сетевые данные, доступное соединение или завершение чтения и разбора ответа. Наличие байтов в буфере ОС само по себе не определяет готовность операции <code>ReadAsync()</code>.</td>
+                    </tr>
+                    <tr>
+                      <td>Таймер</td>
+                      <td><code>Task.Delay(0)</code> даёт готовую задачу, если токен не отменён. Ранее начатая задержка тоже может уже истечь.</td>
+                      <td>В момент проверки задержка ещё выполняется.</td>
+                    </tr>
+                    <tr>
+                      <td><code>SemaphoreSlim.WaitAsync()</code></td>
+                      <td>Слот доступен и получен сразу.</td>
+                      <td>Все слоты заняты и ожидание ещё активно.</td>
+                    </tr>
+                    <tr>
+                      <td><code>ChannelReader&lt;T&gt;.ReadAsync()</code></td>
+                      <td>Элемент уже доступен или канал завершился и чтение сразу сообщает об этом.</td>
+                      <td>Канал открыт, а чтение ещё ждёт элемент.</td>
+                    </tr>
+                    <tr>
+                      <td>Guard clause до первого <code>await</code></td>
+                      <td>Ранний <code>return</code> завершает метод синхронно. В этой ветке проверка <code>IsCompleted</code> вообще не выполняется.</td>
+                      <td>Если валидация прошла, путь определит тот <code>await</code>, до которого дойдёт метод.</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <h3 id="sec-2-3"><span>2.3. Пример: репозиторий с кэшированием</span><a class="kb-anchor" href="#sec-2-3" aria-label="Ссылка на подраздел 2.3">#</a></h3>
+
+              <div class="code-block">
+                <div class="code-header">
+                  <span>csharp</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code>public async ValueTask&lt;User&gt; GetUserAsync(int id)
+{
+    if (_cache.TryGetValue&lt;User&gt;(id, out var cached) &amp;&amp; cached is not null)
+    {
+        return cached;
+    }
+
+    User user = await _db.QueryUserAsync(id);
+    _cache.Set(id, user);
+    return user;
+}</code></pre>
+              </div>
+
+              <figure class="diagram-card">
+                <div class="diagram-title">
+                  <span>Схема: Репозиторий с кэшированием и Fast/Slow-Path</span>
+                  <span class="pill pill-blue">Flowchart</span>
+                </div>
+                <svg class="diagram-svg" viewBox="0 0 820 426" role="img" aria-label="Схема выполнения GetUserAsync с кэшированием">
+                  <defs>
+                    <marker id="kba2-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--border-strong)" />
+                    </marker>
+                    <marker id="kba2-arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--green)" />
+                    </marker>
+                    <marker id="kba2-arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--amber)" />
+                    </marker>
+                    <marker id="kba2-arr-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--accent)" />
+                    </marker>
+                  </defs>
+
+                  <!-- lookup -> hit (Да) -->
+                  <path class="svg-line-green" d="M 270 36 L 160 36 L 160 94" marker-end="url(#kba2-arr-green)" />
+                  <text class="svg-muted" x="214" y="28" text-anchor="middle" font-size="11.5">Да</text>
+
+                  <!-- lookup -> query (Нет) -->
+                  <path class="svg-line" d="M 530 36 L 620 36 L 620 94" marker-end="url(#kba2-arr)" />
+                  <text class="svg-muted" x="576" y="28" text-anchor="middle" font-size="11.5">Нет</text>
+
+                  <!-- query -> ready -->
+                  <path class="svg-line" d="M 620 140 L 620 174" marker-end="url(#kba2-arr)" />
+
+                  <!-- ready -> result (Да) -->
+                  <path class="svg-line-green" d="M 510 198 L 210 198 L 210 260" marker-end="url(#kba2-arr-green)" />
+                  <text class="svg-muted" x="360" y="190" text-anchor="middle" font-size="11.5">Да</text>
+
+                  <!-- ready -> suspend (Нет) -->
+                  <path class="svg-line-amber" d="M 620 220 L 620 260" marker-end="url(#kba2-arr-amber)" />
+                  <text class="svg-muted" x="630" y="244" text-anchor="start" font-size="11.5">Нет</text>
+
+                  <!-- suspend -> result (Возобновление) -->
+                  <path class="svg-line-accent" d="M 465 286 L 317 286" marker-end="url(#kba2-arr-accent)" />
+                  <text class="svg-muted" x="391" y="278" text-anchor="middle" font-size="11.5">Возобновление</text>
+
+                  <!-- result -> save (Успех) -->
+                  <path class="svg-line-green" d="M 210 310 L 210 364" marker-end="url(#kba2-arr-green)" />
+                  <text class="svg-muted" x="220" y="342" text-anchor="start" font-size="11.5">Успех</text>
+
+                  <!-- Nodes -->
+                  <rect class="svg-box-accent" x="270" y="14" width="260" height="44" />
+                  <text x="400" y="41" text-anchor="middle" font-size="13" font-weight="700">Пользователь есть в кэше?</text>
+
+                  <rect class="svg-box-green" x="30" y="96" width="260" height="44" />
+                  <text x="160" y="123" text-anchor="middle" font-size="13" font-weight="650">Вернуть User внутри ValueTask</text>
+
+                  <rect class="svg-box" x="495" y="96" width="250" height="44" />
+                  <text x="620" y="123" text-anchor="middle" font-size="13" font-weight="650">Вызвать QueryUserAsync</text>
+
+                  <rect class="svg-box-accent" x="510" y="176" width="220" height="44" />
+                  <text x="620" y="203" text-anchor="middle" font-size="13" font-weight="700">awaiter.IsCompleted?</text>
+
+                  <rect class="svg-box-green" x="105" y="262" width="210" height="48" />
+                  <text x="210" y="291" text-anchor="middle" font-size="13" font-weight="650">Вызвать GetResult</text>
+
+                  <rect class="svg-box-amber" x="465" y="262" width="320" height="48" />
+                  <text x="625" y="283" text-anchor="middle" font-size="12.5" font-weight="650">Сохранить состояние и</text>
+                  <text x="625" y="300" text-anchor="middle" font-size="12.5" font-weight="650">зарегистрировать продолжение</text>
+
+                  <rect class="svg-box-green" x="75" y="366" width="270" height="44" />
+                  <text x="210" y="393" text-anchor="middle" font-size="13" font-weight="650">Записать в кэш и вернуть User</text>
+                </svg>
+                <details class="kb-mermaid-source">
+                  <summary>Исходный блок Mermaid</summary>
+                  <div class="code-block">
+                    <div class="code-header">
+                      <span>mermaid</span>
+                      <button type="button" class="copy-btn">Копировать</button>
+                    </div>
+                    <pre><code>flowchart TD
+    lookup{"Пользователь есть в кэше?"}
+    lookup --&gt;|Да| hit["Вернуть User внутри ValueTask"]
+    lookup --&gt;|Нет| query["Вызвать QueryUserAsync"]
+    query --&gt; ready{"awaiter.IsCompleted?"}
+    ready --&gt;|Да| result["Вызвать GetResult"]
+    ready --&gt;|Нет| suspend["Сохранить состояние и зарегистрировать продолжение"]
+    suspend --&gt;|Возобновление| result
+    result --&gt;|Успех| save["Записать в кэш и вернуть User"]</code></pre>
+                  </div>
+                </details>
+              </figure>
+
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Исход вызова</th>
+                      <th><code>async Task&lt;User&gt;</code></th>
+                      <th><code>async ValueTask&lt;User&gt;</code> со стандартным билдером</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>Попадание в кэш, возвращается ненулевой <code>User</code></td>
+                      <td>Для обычного ссылочного типа <code>User</code> билдер создаёт завершённый <code>Task&lt;User&gt;</code>.</td>
+                      <td><code>User</code> хранится прямо в возвращаемом <code>ValueTask&lt;User&gt;</code>. Для представления результата объект задачи не нужен.</td>
+                    </tr>
+                    <tr>
+                      <td>Промах, запрос уже успешно завершён при проверке</td>
+                      <td>Метод заканчивается синхронно и возвращает завершённый <code>Task&lt;User&gt;</code>.</td>
+                      <td>Метод заканчивается синхронно и возвращает результат внутри <code>ValueTask&lt;User&gt;</code>.</td>
+                    </tr>
+                    <tr>
+                      <td>Промах, запрос ещё выполняется</td>
+                      <td>Первая приостановка создаёт box, который служит возвращаемым <code>Task&lt;User&gt;</code>.</td>
+                      <td>Стандартный билдер создаёт box, и возвращаемый <code>ValueTask&lt;User&gt;</code> оборачивает этот <code>Task&lt;User&gt;</code>.</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <p>При условных 98% попаданий <code>ValueTask&lt;User&gt;</code> экономит объект задачи как минимум на успешных попаданиях. На долю реальных приостановок влияет готовность запроса в оставшихся 2% случаев. Общие аллокации зависят ещё и от кэша, драйвера и самих операций. <a href="https://devblogs.microsoft.com/dotnet/async-valuetask-pooling-in-net-5/" target="_blank" rel="noopener">Поведение стандартного билдера <code>ValueTask&lt;T&gt;</code></a></p>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="dotnet-runtime-async.html#advanced-theory">Быстрый путь await и ThreadPool</a>
+                <a href="dotnet-runtime-async.html#t3-4">SemaphoreSlim и Single-Flight</a>
+                <a href="redis-deep-dive.html">Кэширование и Single-Flight в ProductsFlow</a>
+              </aside>
+
+              <!-- ===== 3. Почему на нескольких await используется один box ===== -->
+              <h2 id="sec-3"><span>3. Почему на нескольких <code>await</code> используется один box</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел 3">#</a></h2>
+
+              <p><strong>Суть.</strong> Для одного вызова <code>async Task</code> первый незавершённый <code>await</code> обычно создаёт один <code>AsyncStateMachineBox&lt;TStateMachine&gt;</code>. Этот объект одновременно является возвращаемым <code>Task</code> и хранит машину состояний в типизированном поле <code>StateMachine</code>. В современной реализации это копирование структуры в поле объекта. Классический CLR boxing возникает, например, при преобразовании значения структуры в переменную типа <code>IAsyncStateMachine</code>.</p>
+
+              <p><strong>Механика.</strong> В билдере ссылка хранится в <code>m_task</code>. Критичен порядок записи на первой приостановке:</p>
+
+              <ol>
+                <li>Билдер выделяет <code>AsyncStateMachineBox&lt;TStateMachine&gt;</code>.</li>
+                <li>Записывает ссылку на него в <code>m_task</code> билдера <strong>исходной</strong> структуры.</li>
+                <li>Копирует структуру целиком в <code>box.StateMachine</code>. Поле билдера копируется вместе со ссылкой на box.</li>
+                <li>На следующем незавершённом <code>await</code> билдер внутри <code>box.StateMachine</code> находит тот же box через <code>m_task</code>. <code>MoveNext()</code> обновляет состояние и awaiter прямо внутри <code>box.StateMachine</code>.</li>
+              </ol>
+
+              <figure class="diagram-card">
+                <div class="diagram-title">
+                  <span>Схема: Один AsyncStateMachineBox и ссылка builder.m_task</span>
+                  <span class="pill pill-blue">Flowchart</span>
+                </div>
+                <svg class="diagram-svg" viewBox="0 0 900 242" role="img" aria-label="Схема копирования структуры в AsyncStateMachineBox и сохранения ссылки builder.m_task">
+                  <defs>
+                    <marker id="kba3-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--accent)" />
+                    </marker>
+                    <marker id="kba3-arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--green)" />
+                    </marker>
+                    <marker id="kba3-arr-muted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--border-strong)" />
+                    </marker>
+                  </defs>
+
+                  <!-- local -> box -->
+                  <path class="svg-line-accent" d="M 220 106 L 310 106 L 310 52 L 508 52" marker-end="url(#kba3-arr)" />
+                  <text class="svg-muted" x="410" y="44" text-anchor="middle" font-size="11.5">1. Запись builder.m_task</text>
+
+                  <!-- local -> stored -->
+                  <path class="svg-line-accent" d="M 220 132 L 310 132 L 310 184 L 508 184" marker-end="url(#kba3-arr)" />
+                  <text class="svg-muted" x="410" y="176" text-anchor="middle" font-size="11.5">2. Копирование структуры</text>
+
+                  <!-- box -> stored -->
+                  <path class="svg-line" d="M 580 78 L 580 156" marker-end="url(#kba3-arr-muted)" />
+                  <text class="svg-muted" x="570" y="122" text-anchor="end" font-size="11.5">Содержит</text>
+
+                  <!-- stored -> box -->
+                  <path class="svg-line-green" d="M 670 158 L 670 80" marker-end="url(#kba3-arr-green)" />
+                  <text class="svg-muted" x="682" y="114" text-anchor="start" font-size="11.5">3. Скопированный</text>
+                  <text class="svg-muted" x="682" y="130" text-anchor="start" font-size="11.5">builder.m_task</text>
+
+                  <!-- Nodes -->
+                  <rect class="svg-box" x="20" y="92" width="200" height="54" />
+                  <text x="120" y="124" text-anchor="middle" font-size="13" font-weight="650">Исходная структура</text>
+
+                  <rect class="svg-box-accent" x="510" y="26" width="225" height="52" />
+                  <text x="622" y="57" text-anchor="middle" font-size="13" font-weight="700">Box, он же Task</text>
+
+                  <rect class="svg-box-purple" x="510" y="158" width="225" height="52" />
+                  <text x="622" y="189" text-anchor="middle" font-size="13" font-weight="650">Поле box.StateMachine</text>
+                </svg>
+                <details class="kb-mermaid-source">
+                  <summary>Исходный блок Mermaid</summary>
+                  <div class="code-block">
+                    <div class="code-header">
+                      <span>mermaid</span>
+                      <button type="button" class="copy-btn">Копировать</button>
+                    </div>
+                    <pre><code>flowchart LR
+    local["Исходная структура"] --&gt;|"1. Запись builder.m_task"| box["Box, он же Task"]
+    local --&gt;|"2. Копирование структуры"| stored["Поле box.StateMachine"]
+    box --&gt;|"Содержит"| stored
+    stored --&gt;|"3. Скопированный builder.m_task"| box</code></pre>
+                  </div>
+                </details>
+              </figure>
+
+              <p>Для стандартного <code>TaskAwaiter</code> рантайм может зарегистрировать сам box как продолжение. При общем пути для пользовательского awaiter билдер может передать делегат <code>MoveNextAction</code>, который кэшируется в box. В обоих случаях последующее ожидание возобновляет ту же машину. Отдельный вызов <code>ProcessOrderAsync</code> имеет собственный жизненный цикл. Вызванные из него асинхронные методы тоже могут создавать собственные box.</p>
+
+              <p><strong>Компромиссы.</strong> Считать нужно конкретный объект. Если все <code>await</code> прошли синхронно, box не нужен. При синхронном успехе <code>async Task</code> обычно возвращает готовый кэшированный <code>Task</code>, а <code>async Task&lt;T&gt;</code> может потребовать объект задачи для результата, которого нет в кэше. Ошибки, вложенные операции и отдельные способы регистрации продолжений тоже могут выделять память. Десять приостановок в одном вызове обычно дают <strong>один box этой машины</strong>, а общий расход памяти зависит от всего пути выполнения.</p>
+
+              <p>В .NET Framework структура могла упаковываться через <code>IAsyncStateMachine</code>, а <code>Task</code>, делегат и объект для вызова <code>MoveNext</code> могли выделяться отдельно. Переработка в .NET Core 2.1 объединила задачу с хранилищем состояния. Последующие оптимизации позволили известным awaiter использовать сам box как продолжение. <a href="https://devblogs.microsoft.com/dotnet/performance-improvements-in-net-core-3-0/" target="_blank" rel="noopener">История реализации в .NET Blog</a></p>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="dotnet-runtime-async.html#t3-5">GC .NET 10, Gen0/1/2, LOH и аллокации</a>
+                <a href="profiling-diagnostics.html">Профилирование и поиск аллокаций</a>
+                <a href="csharp-fundamentals.html">struct, boxing и типовая система C#</a>
+              </aside>
+
+              <!-- ===== 4. Почему AwaitUnsafeOnCompleted называется именно так ===== -->
+              <h2 id="sec-4"><span>4. Почему <code>AwaitUnsafeOnCompleted</code> называется именно так</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел 4">#</a></h2>
+
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Понятие</th>
+                      <th>Роль</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td><code>INotifyCompletion.OnCompleted</code></td>
+                      <td>Обычный путь регистрации продолжения. Например, стандартный <code>TaskAwaiter.OnCompleted</code> запрашивает перенос <code>ExecutionContext</code> на уровне awaiter.</td>
+                    </tr>
+                    <tr>
+                      <td><code>ICriticalNotifyCompletion.UnsafeOnCompleted</code></td>
+                      <td>Путь регистрации без автоматического переноса <code>ExecutionContext</code> на уровне стандартного awaiter. Компилятор выбирает <code>builder.AwaitUnsafeOnCompleted</code>, когда тип awaiter реализует <code>ICriticalNotifyCompletion</code>. Для <code>INotifyCompletion</code> используется <code>builder.AwaitOnCompleted</code>.</td>
+                    </tr>
+                    <tr>
+                      <td><code>ExecutionContext</code></td>
+                      <td>Логический контекст выполнения, например значения <code>AsyncLocal&lt;T&gt;</code> и текущая культура. Стандартный билдер захватывает его при приостановке и использует при возобновлении <code>MoveNext()</code>.</td>
+                    </tr>
+                    <tr>
+                      <td><code>SynchronizationContext</code> / <code>TaskScheduler</code></td>
+                      <td>Механизмы выбора места выполнения продолжения. Например, UI-контекст может направить продолжение на UI-поток.</td>
+                    </tr>
+                    <tr>
+                      <td><code>ConfigureAwait(false)</code></td>
+                      <td>У стандартных <code>Task</code> и <code>ValueTask</code> отключает попытку продолжить на захваченном контексте планирования. <code>AsyncLocal&lt;T&gt;</code> при обычном течении <code>ExecutionContext</code> сохраняется. Если операция уже завершена, <code>GetResult()</code> обычно выполняется сразу.</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <p>Название <code>Unsafe</code> относится к контракту переноса контекста при регистрации. Для <code>await</code> стандартный билдер берёт этот перенос на себя. Он обновляет сохранённый контекст при следующих приостановках, поэтому изменения <code>AsyncLocal&lt;T&gt;</code> внутри метода могут учитываться в последующих продолжениях. <a href="https://devblogs.microsoft.com/dotnet/how-async-await-really-works/" target="_blank" rel="noopener">Разбор <code>ExecutionContext</code> и <code>ConfigureAwait</code> в .NET Blog</a></p>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="dotnet-runtime-async.html#t3-2">ThreadPool, AsyncLocal и IHttpContextAccessor</a>
+                <a href="tc-async-concurrency.html#s4-memory">TC-2: AsyncLocal и примитивы</a>
+              </aside>
+
+              <!-- ===== 5. Что происходит при выходе и возврате ===== -->
+              <h2 id="sec-5"><span>5. Что происходит при выходе и возврате</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел 5">#</a></h2>
+
+              <p>Различай три события: <strong>выход из <code>MoveNext()</code> при приостановке</strong>, <strong>возврат <code>Task</code> из обёртки</strong> и <strong>завершение этого <code>Task</code> после всей бизнес-операции</strong>.</p>
+
+              <figure class="diagram-card">
+                <div class="diagram-title">
+                  <span>Схема: Последовательность вызовов MoveNext, возврата Task и продолжений</span>
+                  <span class="pill pill-blue">Sequence</span>
+                </div>
+                <svg class="diagram-svg" viewBox="0 0 880 356" role="img" aria-label="Диаграмма последовательности работы машины состояний и возврата Task">
+                  <defs>
+                    <marker id="kba4-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--accent)" />
+                    </marker>
+                    <marker id="kba4-arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--green)" />
+                    </marker>
+                    <marker id="kba4-arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--amber)" />
+                    </marker>
+                  </defs>
+
+                  <!-- Lifelines -->
+                  <line class="kb-svg-seq-line" x1="105" y1="54" x2="105" y2="344" />
+                  <line class="kb-svg-seq-line" x1="340" y1="54" x2="340" y2="344" />
+                  <line class="kb-svg-seq-line" x1="585" y1="54" x2="585" y2="344" />
+                  <line class="kb-svg-seq-line" x1="785" y1="54" x2="785" y2="344" />
+
+                  <!-- Participants -->
+                  <rect class="svg-box-cyan" x="25" y="14" width="160" height="40" />
+                  <text x="105" y="39" text-anchor="middle" font-size="13" font-weight="700">Вызывающий код</text>
+
+                  <rect class="svg-box-accent" x="255" y="14" width="170" height="40" />
+                  <text x="340" y="39" text-anchor="middle" font-size="13" font-weight="700">Машина состояний</text>
+
+                  <rect class="svg-box" x="500" y="14" width="170" height="40" />
+                  <text x="585" y="39" text-anchor="middle" font-size="13" font-weight="700">Задача репозитория</text>
+
+                  <rect class="svg-box-purple" x="710" y="14" width="150" height="40" />
+                  <text x="785" y="39" text-anchor="middle" font-size="13" font-weight="700">Задача оплаты</text>
+
+                  <!-- Messages -->
+                  <path class="svg-line-accent" d="M 105 88 L 338 88" marker-end="url(#kba4-arr)" />
+                  <text x="222" y="80" text-anchor="middle" font-size="11.5">Start и первый MoveNext</text>
+
+                  <path class="svg-line-accent" d="M 340 126 L 583 126" marker-end="url(#kba4-arr)" />
+                  <text x="462" y="118" text-anchor="middle" font-size="11.5">Запуск операции и регистрация box</text>
+
+                  <path class="svg-line-amber" d="M 340 164 L 107 164" stroke-dasharray="5 3" marker-end="url(#kba4-arr-amber)" />
+                  <text x="222" y="156" text-anchor="middle" font-size="11.5">Обёртка возвращает Task метода</text>
+
+                  <path class="svg-line-accent" d="M 585 202 L 342 202" marker-end="url(#kba4-arr)" />
+                  <text x="462" y="194" text-anchor="middle" font-size="11.5">Продолжение вызывает MoveNext, state 0</text>
+
+                  <path class="svg-line-accent" d="M 340 242 L 783 242" marker-end="url(#kba4-arr)" />
+                  <text x="562" y="234" text-anchor="middle" font-size="11.2">GetResult репозитория, запуск оплаты и регистрация того же box</text>
+
+                  <path class="svg-line-accent" d="M 785 280 L 342 280" marker-end="url(#kba4-arr)" />
+                  <text x="562" y="272" text-anchor="middle" font-size="11.5">Продолжение вызывает MoveNext, state 1</text>
+
+                  <path class="svg-line-green" d="M 340 320 L 107 320" stroke-dasharray="5 3" marker-end="url(#kba4-arr-green)" />
+                  <text x="222" y="312" text-anchor="middle" font-size="11.5">SetResult завершает Task метода</text>
+                </svg>
+                <details class="kb-mermaid-source">
+                  <summary>Исходный блок Mermaid</summary>
+                  <div class="code-block">
+                    <div class="code-header">
+                      <span>mermaid</span>
+                      <button type="button" class="copy-btn">Копировать</button>
+                    </div>
+                    <pre><code>sequenceDiagram
+    participant C as Вызывающий код
+    participant M as Машина состояний
+    participant R as Задача репозитория
+    participant P as Задача оплаты
+    C-&gt;&gt;M: Start и первый MoveNext
+    M-&gt;&gt;R: Запуск операции и регистрация box
+    M--&gt;&gt;C: Обёртка возвращает Task метода
+    R-&gt;&gt;M: Продолжение вызывает MoveNext, state 0
+    M-&gt;&gt;P: GetResult репозитория, запуск оплаты и регистрация того же box
+    P-&gt;&gt;M: Продолжение вызывает MoveNext, state 1
+    M--&gt;&gt;C: SetResult завершает Task метода</code></pre>
+                  </div>
+                </details>
+              </figure>
+
+              <p>На схеме оба вызова приостанавливают метод, а первая операция завершается уже после возврата <code>Task</code> вызывающему. Возможна гонка, когда задача завершается между проверкой <code>IsCompleted</code> и регистрацией. Стандартный awaiter обрабатывает такую ситуацию, поэтому сигнал о завершении не теряется.</p>
+
+              <p>Поток после первого <code>MoveNext()</code> возвращается в вызывающий код. Если вся цепочка вызовов тоже дошла до ожидания и размоталась, поток пула может взять другую работу. У <code>await</code> нет требования к типу исходного потока. При возобновлении продолжение может выполниться прямо на потоке завершения либо быть поставлено в очередь, в зависимости от awaiter, планировщика и настроек задачи, например <code>RunContinuationsAsynchronously</code>. В UI продолжение может вернуться в UI-поток. IOCP относится к Windows, а механизм готовности сокета на Linux устроен иначе. Кроме того, готовность сокета — лишь один из шагов: драйвер может ещё дочитывать и разбирать ответ, прежде чем завершить свою задачу.</p>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="tc-async-concurrency.html#s3-starvation">ThreadPool Starvation и Deadlock</a>
+                <a href="linux-os-internals.html#tl-3">Kestrel, epoll и SocketTransport на Linux</a>
+                <a href="concurrency-multithreading-dotnet.html#t-conc-1">Многопоточность в .NET</a>
+              </aside>
+
+              <!-- ===== 6. ValueTask<T> и IValueTaskSource<T> ===== -->
+              <h2 id="sec-6"><span>6. <code>ValueTask&lt;T&gt;</code> и <code>IValueTaskSource&lt;T&gt;</code></span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел 6">#</a></h2>
+
+              <p><strong>Суть.</strong> <code>ValueTask&lt;T&gt;</code> может вернуть готовый результат без отдельного объекта задачи. Для ожидающей операции он может ссылаться на <code>Task&lt;T&gt;</code> или на <code>IValueTaskSource&lt;T&gt;</code>. Последний вариант позволяет переиспользовать объект, который хранит состояние операции.</p>
+
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Что несёт <code>ValueTask&lt;T&gt;</code></th>
+                      <th>Типичный сценарий</th>
+                      <th>Цена</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>Готовый <code>T</code></td>
+                      <td>Буфер уже содержит данные</td>
+                      <td>Для представления результата отдельный <code>Task</code> не нужен.</td>
+                    </tr>
+                    <tr>
+                      <td><code>Task&lt;T&gt;</code></td>
+                      <td>Обёртка над существующей задачей или приостановившийся <code>async ValueTask&lt;T&gt;</code> со стандартным билдером</td>
+                      <td>Обёртка сама по себе не создаёт второй объект задачи. Существующий <code>Task&lt;T&gt;</code> мог потребовать аллокацию.</td>
+                    </tr>
+                    <tr>
+                      <td><code>IValueTaskSource&lt;T&gt;</code> и <code>short token</code></td>
+                      <td>Ожидание сокета, канала или другой операции с переиспользуемым источником</td>
+                      <td>При наличии свободного источника можно обойтись без нового объекта завершения на вызов.</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <h3 id="sec-6-contract"><span>Контракт источника</span><a class="kb-anchor" href="#sec-6-contract" aria-label="Ссылка на подраздел">#</a></h3>
+
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Метод</th>
+                      <th>Что делает</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td><code>GetStatus(token)</code></td>
+                      <td>Возвращает <code>Pending</code>, <code>Succeeded</code>, <code>Faulted</code> или <code>Canceled</code>. Awaiter проверяет статус через <code>IsCompleted</code>.</td>
+                    </tr>
+                    <tr>
+                      <td><code>OnCompleted(continuation, state, token, flags)</code></td>
+                      <td>Регистрирует продолжение и обрабатывает возможную гонку с завершением. Флаги передают запрос на учёт контекста планирования (<code>UseSchedulingContext</code>) и перенос <code>ExecutionContext</code> (<code>FlowExecutionContext</code>).</td>
+                    </tr>
+                    <tr>
+                      <td><code>GetResult(token)</code></td>
+                      <td>Возвращает итоговый результат, пробрасывает ошибку или отмену. Источник может использовать этот вызов для возврата объекта в пул.</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <p>Библиотечный <code>ManualResetValueTaskSourceCore&lt;T&gt;</code> помогает реализовать хранение результата, регистрацию продолжения, гонку завершения и проверку версии. Владелец источника отвечает за выдачу объекта, момент сброса и возврат в пул. <a href="https://source.dot.net/System.Private.CoreLib/System/Threading/Tasks/Sources/ManualResetValueTaskSourceCore.cs.html" target="_blank" rel="noopener">Исходник <code>ManualResetValueTaskSourceCore&lt;T&gt;</code></a></p>
+
+              <h3 id="sec-6-lifecycle"><span>Жизненный цикл объекта из пула</span><a class="kb-anchor" href="#sec-6-lifecycle" aria-label="Ссылка на подраздел">#</a></h3>
+
+              <figure class="diagram-card">
+                <div class="diagram-title">
+                  <span>Схема: Жизненный цикл переиспользуемого IValueTaskSource</span>
+                  <span class="pill pill-blue">State Diagram</span>
+                </div>
+                <svg class="diagram-svg" viewBox="0 0 840 278" role="img" aria-label="Диаграмма состояний жизненного цикла объекта из пула IValueTaskSource">
+                  <defs>
+                    <marker id="kba5-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--accent)" />
+                    </marker>
+                    <marker id="kba5-arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" style="color:var(--green)" />
+                    </marker>
+                  </defs>
+
+                  <!-- Start dot -->
+                  <circle cx="48" cy="60" r="6" fill="currentColor" style="color:var(--accent)" />
+                  <path class="svg-line-accent" d="M 54 60 L 98 60" marker-end="url(#kba5-arr)" />
+
+                  <!-- Available -> Pending (аренда) -->
+                  <path class="svg-line-accent" d="M 355 60 L 473 60" marker-end="url(#kba5-arr)" />
+                  <text class="svg-muted" x="414" y="50" text-anchor="middle" font-size="11.5">аренда</text>
+
+                  <!-- Pending -> Completed (завершение операции) -->
+                  <path class="svg-line-accent" d="M 634 88 L 634 192" marker-end="url(#kba5-arr)" />
+                  <text class="svg-muted" x="646" y="144" text-anchor="start" font-size="11.5">завершение операции</text>
+
+                  <!-- Completed -> Consumed (чтение результата) -->
+                  <path class="svg-line-accent" d="M 475 224 L 357 224" marker-end="url(#kba5-arr)" />
+                  <text class="svg-muted" x="416" y="214" text-anchor="middle" font-size="11.5">чтение результата</text>
+
+                  <!-- Consumed -> Available (сброс и возврат) -->
+                  <path class="svg-line-green" d="M 227 194 L 227 90" marker-end="url(#kba5-arr-green)" />
+                  <text class="svg-muted" x="215" y="144" text-anchor="end" font-size="11.5">сброс и возврат</text>
+
+                  <!-- States -->
+                  <rect class="svg-box-green" x="100" y="32" width="255" height="56" />
+                  <text x="227" y="65" text-anchor="middle" font-size="13" font-weight="700">Источник свободен</text>
+
+                  <rect class="svg-box-accent" x="475" y="32" width="320" height="56" />
+                  <text x="635" y="56" text-anchor="middle" font-size="12.5" font-weight="650">Операция активна,</text>
+                  <text x="635" y="74" text-anchor="middle" font-size="12.5" font-weight="650">выдан source + token</text>
+
+                  <rect class="svg-box-purple" x="475" y="194" width="320" height="58" />
+                  <text x="635" y="219" text-anchor="middle" font-size="12.5" font-weight="650">Результат, ошибка или отмена</text>
+                  <text x="635" y="237" text-anchor="middle" font-size="12.5" font-weight="650">опубликованы</text>
+
+                  <rect class="svg-box-amber" x="100" y="194" width="255" height="58" />
+                  <text x="227" y="228" text-anchor="middle" font-size="12.5" font-weight="650">GetResult потребляет результат</text>
+                </svg>
+                <details class="kb-mermaid-source">
+                  <summary>Исходный блок Mermaid</summary>
+                  <div class="code-block">
+                    <div class="code-header">
+                      <span>mermaid</span>
+                      <button type="button" class="copy-btn">Копировать</button>
+                    </div>
+                    <pre><code>stateDiagram-v2
+    [*] --&gt; Available
+    state "Источник свободен" as Available
+    state "Операция активна, выдан source + token" as Pending
+    state "Результат, ошибка или отмена опубликованы" as Completed
+    state "GetResult потребляет результат" as Consumed
+    Available --&gt; Pending: аренда
+    Pending --&gt; Completed: завершение операции
+    Completed --&gt; Consumed: чтение результата
+    Consumed --&gt; Available: сброс и возврат</code></pre>
+                  </div>
+                </details>
+              </figure>
+
+              <p>В одном из типичных вариантов сокет отдаёт <code>ValueTask&lt;int&gt;</code> с кэшируемым <code>AwaitableSocketAsyncEventArgs</code> и текущей версией. Когда чтение завершилось, потребитель вызывает <code>GetResult()</code> через awaiter. Источник сохраняет данные, нужные для возврата результата или ошибки, сбрасывает состояние и освобождает свой экземпляр для следующей операции. При повторной выдаче старый и новый <code>ValueTask&lt;int&gt;</code> могут ссылаться на один объект, но несут разные версии. Если свободного экземпляра нет, реализация может выделить новый. Один источник обслуживает одну активную операцию за раз. <a href="https://source.dot.net/System.Net.Sockets/System/Net/Sockets/Socket.Tasks.cs.html" target="_blank" rel="noopener">Исходник <code>Socket.Tasks.cs</code></a></p>
+
+              <h3 id="sec-6-token"><span>Что гарантирует <code>token</code></span><a class="kb-anchor" href="#sec-6-token" aria-label="Ссылка на подраздел">#</a></h3>
+
+              <ul>
+                <li><code>short token</code> — версия операции внутри источника. <code>ManualResetValueTaskSourceCore&lt;T&gt;.Reset()</code> меняет версию, а обращение со старым токеном обычно заканчивается <code>InvalidOperationException</code>. Точный текст исключения зависит от реализации.</li>
+                <li>Версия проверяет соответствие операции. Это конечный счётчик с переполнением. Однократность потребления обеспечивается контрактом API и протоколом владения источником.</li>
+                <li>Публичный контракт <code>ValueTask&lt;T&gt;</code> предполагает одно потребление. Используй один <code>await</code> или один вызов <code>AsTask()</code>. Если результат нужен нескольким потребителям, сохрани возвращённый <code>Task</code> и ожидай уже его. <code>AsTask()</code> может выделить память. Повторное ожидание иногда работает для экземпляров с готовым результатом или внутри которых уже есть <code>Task</code>, но общий вызывающий код на это не рассчитывает. <a href="https://learn.microsoft.com/en-us/dotnet/api/system.threading.tasks.valuetask-1?view=net-9.0" target="_blank" rel="noopener">Контракт <code>ValueTask&lt;TResult&gt;</code></a></li>
+              </ul>
+
+              <div class="code-block">
+                <div class="code-header">
+                  <span>csharp</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code>int bytesRead = await socket.ReceiveAsync(buffer.AsMemory(), SocketFlags.None, cancellationToken);
+
+// Другой вызов, результат которого нужно разделить между потребителями.
+Task&lt;int&gt; sharedRead = socket.ReceiveAsync(buffer.AsMemory(), SocketFlags.None, cancellationToken).AsTask();
+int first = await sharedRead;
+int second = await sharedRead;</code></pre>
+              </div>
+
+              <h3 id="sec-6-savings"><span>Где видна экономия</span><a class="kb-anchor" href="#sec-6-savings" aria-label="Ссылка на подраздел">#</a></h3>
+
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Пример</th>
+                      <th>Что переиспользуется и где остаётся стоимость</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td><code>Socket.ReceiveAsync(Memory&lt;byte&gt;, ...)</code></td>
+                      <td>Сокет может переиспользовать объект ожидания чтения. Параллельные операции и пустой кэш могут потребовать новые объекты.</td>
+                    </tr>
+                    <tr>
+                      <td><code>ChannelReader&lt;T&gt;.ReadAsync()</code> и <code>WaitToReadAsync()</code></td>
+                      <td>В реализациях каналов есть быстрые пути для уже доступных данных и переиспользуемые объекты ожидания для некоторых сценариев. Отмена и занятый объект могут привести к аллокации.</td>
+                    </tr>
+                    <tr>
+                      <td>Kestrel и <code>System.IO.Pipelines</code></td>
+                      <td>Используют <code>ValueTask</code> на пути работы с буферами и асинхронным чтением. Профиль памяти всего HTTP-запроса включает обработку протокола и прикладной код.</td>
+                    </tr>
+                    <tr>
+                      <td>Npgsql</td>
+                      <td><code>NpgsqlReadBuffer</code> использует <code>ValueTask</code> для операций с буфером. Анализ аллокаций конкретного запроса зависит от версии драйвера, сетевых чтений и материализации результатов.</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <p><a href="https://source.dot.net/System.Threading.Channels/System/Threading/Channels/BoundedChannel.cs.html" target="_blank" rel="noopener">Реализация ограниченного канала</a> · <a href="https://learn.microsoft.com/en-us/dotnet/api/system.io.pipelines.pipereader.readasync?view=net-9.0" target="_blank" rel="noopener">Контракт <code>PipeReader.ReadAsync</code></a> · <a href="https://github.com/npgsql/npgsql/blob/main/src/Npgsql/Internal/NpgsqlReadBuffer.cs" target="_blank" rel="noopener">Исходник <code>NpgsqlReadBuffer</code></a></p>
+
+              <p><strong>Компромиссы.</strong> Пул может устранить аллокацию <em>объекта завершения нижележащей операции</em> в установившемся режиме. У вызывающего <code>async Task</code> по-прежнему может появиться свой box на первом реальном <code>await</code>. Для переиспользования именно машины состояний <code>async ValueTask</code> существует отдельный механизм, <code>PoolingAsyncValueTaskMethodBuilder</code> и его вариант для <code>T</code>. Он подключается явно. При промахе по кэшу создаётся новый объект. <code>ValueTask&lt;T&gt;</code> также крупнее ссылки на <code>Task&lt;T&gt;</code>, поэтому его выгода зависит от доли синхронных завершений и температуры пути. <a href="https://devblogs.microsoft.com/dotnet/async-valuetask-pooling-in-net-5/" target="_blank" rel="noopener">Разбор пулинга <code>ValueTask</code></a></p>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="linux-os-internals.html#tl-5">System.Threading.Channels и Backpressure</a>
+                <a href="linux-os-internals.html#tl-3">Kestrel и System.IO.Pipelines</a>
+                <a href="databases-sql.html#t5-5">NpgsqlDataSource и пулинг PostgreSQL</a>
+                <a href="tc-async-concurrency.html#s5-channels">TC-2: Channels и параллелизм</a>
+              </aside>
+
+              <!-- ===== 7. Как ответить на собеседовании ===== -->
+              <h2 id="sec-7"><span>7. Как ответить на собеседовании</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел 7">#</a></h2>
+
+              <div class="kb-qa-list">
+                <p><strong>Когда один и тот же <code>await</code> проходит без приостановки?</strong> Когда в момент проверки его <code>awaiter.IsCompleted</code> возвращает <code>true</code>. <code>GetResult()</code> вызывается сразу, включая случаи ошибки и отмены. При <code>false</code> метод сохраняет состояние и регистрирует продолжение. Промах кэша сам по себе ничего не говорит о результате этой проверки.</p>
+
+                <p><strong>Почему машина состояний может пережить выход из стека?</strong> На первом незавершённом <code>await</code> стандартный билдер сохраняет машину состояний в типизированном поле объекта <code>AsyncStateMachineBox</code>. Этот же объект возвращается как <code>Task</code> метода. Продолжение возобновляет <code>MoveNext()</code> по сохранённому состоянию.</p>
+
+                <p><strong>Почему десять приостановок обычно дают один box?</strong> Ссылка на box записывается в <code>m_task</code> до копирования структуры. Поэтому билдер внутри скопированной машины уже содержит ссылку на её box. Каждая следующая приостановка меняет состояние, сохраняет свой awaiter и регистрирует продолжение для того же объекта. Отдельно учитываются аллокации ожидаемых операций и окружающего кода.</p>
+
+                <p><strong>Теряется ли <code>AsyncLocal&lt;T&gt;</code> из-за <code>UnsafeOnCompleted</code> или <code>ConfigureAwait(false)</code>?</strong> При стандартном <code>await</code> билдер переносит <code>ExecutionContext</code>, в котором течёт <code>AsyncLocal&lt;T&gt;</code>. Суффикс <code>Unsafe</code> касается регистрации на уровне awaiter, а <code>ConfigureAwait(false)</code> касается выбора контекста планирования.</p>
+
+                <p><strong>Как получить асинхронный <code>ValueTask&lt;T&gt;</code> без нового <code>Task</code>?</strong> Вернуть <code>ValueTask&lt;T&gt;</code> с переиспользуемым <code>IValueTaskSource&lt;T&gt;</code> и версией операции. Это экономит объект задачи при наличии свободного источника. Результат нужно потребить один раз, после чего реализация может вернуть источник в пул.</p>
+              </div>
+
+              <!-- ===== Источники по реализации ===== -->
+              <h2 id="sec-sources"><span>Источники по реализации</span><a class="kb-anchor" href="#sec-sources" aria-label="Ссылка на источники">#</a></h2>
+
+              <ul>
+                <li>Stephen Toub. <a href="https://devblogs.microsoft.com/dotnet/how-async-await-really-works/" target="_blank" rel="noopener">How Async/Await Really Works in C#</a></li>
+                <li>.NET Runtime. <a href="https://source.dot.net/System.Private.CoreLib/System/Runtime/CompilerServices/AsyncTaskMethodBuilderT.cs.html" target="_blank" rel="noopener"><code>AsyncTaskMethodBuilder&lt;TResult&gt;</code></a></li>
+                <li>Microsoft Learn. <a href="https://learn.microsoft.com/en-us/dotnet/api/system.threading.tasks.sources.ivaluetasksource-1?view=net-9.0" target="_blank" rel="noopener"><code>IValueTaskSource&lt;TResult&gt;</code></a></li>
+                <li>Microsoft Learn. <a href="https://learn.microsoft.com/en-us/dotnet/api/system.threading.tasks.valuetask-1?view=net-9.0" target="_blank" rel="noopener"><code>ValueTask&lt;TResult&gt;</code></a></li>
+              </ul>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">Тренировка и смежные конспекты</span>
+                <a href="tc-async-concurrency.html#s6-blitz">TC-2: 6 блиц-подвохов по Async</a>
+                <a href="interview-qa.html">Банк 48 Q&amp;A</a>
+                <a href="interview-simulator.html">Симулятор 45-мин собеседования</a>
+                <a href="kb-saga-checkout-optimistic-concurrency.html">← Предыдущий конспект: Saga, Checkout и OCC</a>
+                <a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html">Следующий конспект: Rate Limiter, Bulkhead, CB →</a>
+              </aside>
+            </article>
+
+            <div class="chapter-footer"></div>
+          </div>
+
+          <!-- Sticky Right Rail -->
+          <aside class="kb-rail" aria-label="Навигация по конспекту">
+            <div class="kb-rail-card">
+              <div class="kb-rail-title">
+                <span>На этой странице</span>
+                <span class="tabular" id="kbProgressPct">0%</span>
+              </div>
+              <div class="kb-progress-mini" aria-hidden="true">
+                <div class="kb-progress-mini-fill" id="kbProgressFill"></div>
+              </div>
+              <ul class="kb-toc-list">
+                <li><a href="#sec-1">1. Стек, куча, state machine</a></li>
+                <li><a href="#sec-2">2. Внутри MoveNext()</a></li>
+                <li class="kb-toc-sub"><a href="#sec-2-1">2.1. Путь по IsCompleted</a></li>
+                <li class="kb-toc-sub"><a href="#sec-2-2">2.2. Что влияет на путь</a></li>
+                <li class="kb-toc-sub"><a href="#sec-2-3">2.3. Репозиторий с кэшем</a></li>
+                <li><a href="#sec-3">3. Один box на N await</a></li>
+                <li><a href="#sec-4">4. AwaitUnsafeOnCompleted</a></li>
+                <li><a href="#sec-5">5. Выход и возврат</a></li>
+                <li><a href="#sec-6">6. ValueTask и IValueTaskSource</a></li>
+                <li class="kb-toc-sub"><a href="#sec-6-contract">Контракт источника</a></li>
+                <li class="kb-toc-sub"><a href="#sec-6-lifecycle">Жизненный цикл из пула</a></li>
+                <li class="kb-toc-sub"><a href="#sec-6-token">Что гарантирует token</a></li>
+                <li class="kb-toc-sub"><a href="#sec-6-savings">Где видна экономия</a></li>
+                <li><a href="#sec-7">7. Как ответить</a></li>
+                <li><a href="#sec-sources">Источники по реализации</a></li>
+              </ul>
+            </div>
+
+            <div class="kb-rail-card">
+              <div class="kb-rail-title"><span>Связанные главы</span></div>
+              <ul class="kb-rail-links">
+                <li><a href="dotnet-runtime-async.html">CLR, Память, GC и async/await</a></li>
+                <li><a href="tc-async-concurrency.html">TC-2: Async + 5 SVG-схем</a></li>
+                <li><a href="concurrency-multithreading-dotnet.html">Многопоточность и Lock-Free</a></li>
+                <li><a href="linux-os-internals.html">Kestrel, epoll, Pipelines, Channels</a></li>
+                <li><a href="tc-dotnet-clr.html">TC-1: C#, CLR, GC, struct</a></li>
+                <li><a href="profiling-diagnostics.html">Профилирование и аллокации</a></li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script src="assets/knowledge-base.js"></script>
+</body>
+</html>

@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Архитектура, gRPC, Redis и поставка: DDD, HTTP/2 в K8s, Single-Flight и Testcontainers — База знаний — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+  <link rel="stylesheet" href="assets/knowledge-base.css" />
+</head>
+<body data-page="kb-platform">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">K8 · База знаний</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav" aria-label="Разделы сайта"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <div class="kb-article-shell" id="kbShell">
+          <div class="kb-main-col">
+            <article class="kb-reader" id="kbReader" data-kb-font="md">
+              <header class="hero">
+                <div class="kb-meta-strip">
+                  <span class="pill pill-blue">База знаний · K8</span>
+                  <span class="kb-meta-chip">ddd-grpc-redis-testing-cicd.md</span>
+                  <span class="kb-meta-chip">~9 мин чтения</span>
+                  <span class="kb-meta-chip">DDD, gRPC, Redis & CI/CD</span>
+                </div>
+                <h1>Архитектура, gRPC, Redis и поставка: DDD, HTTP/2 в K8s, Single-Flight и Testcontainers</h1>
+                <p class="hero-lead">Конспект по четырём платформенным опорам микросервисов на .NET: границы агрегатов в DDD и Clean Architecture, особенности балансировки gRPC/HTTP/2 в Kubernetes, защита от Cache Stampede и realtime в Redis, а также тестирование (Testcontainers, <code>TimeProvider</code>, k6) и Zero-Downtime поставка в Kubernetes / ArgoCD.</p>
+              </header>
+
+              <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Шрифт</span>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="sm" title="Компактный шрифт">A−</button>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-font-set="md" title="Стандартный шрифт">A</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-font-set="lg" title="Крупный шрифт">A+</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <span class="kb-toolbar-label">Ширина</span>
+                  <button type="button" class="kb-ctrl-btn active" data-kb-width-set="reading">Комфортная</button>
+                  <button type="button" class="kb-ctrl-btn" data-kb-width-set="wide">Широкая</button>
+                </div>
+                <div class="kb-toolbar-group">
+                  <a class="kb-ctrl-btn" href="knowledge-base.html" style="text-decoration:none;">← Все конспекты</a>
+                  <a class="kb-ctrl-btn" href="knowledge-base/ddd-grpc-redis-testing-cicd.md" target="_blank" rel="noopener" style="text-decoration:none;">Исходный .md ↗</a>
+                  <button type="button" class="kb-ctrl-btn" onclick="window.print()">Печать / PDF</button>
+                </div>
+              </div>
+
+              <details class="kb-mobile-toc">
+                <summary>Содержание конспекта</summary>
+                <ul class="kb-toc-list">
+                  <li><a href="#sec-1">1. DDD, Clean Architecture и SOLID</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-2">Механика под капотом</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-3">Кейс в лизинге и компромисс</a></li>
+                  <li><a href="#sec-4">2. gRPC, Protobuf и Service Discovery в Ku…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-5">Проблема балансировки HTTP/2 в Kubernetes</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-6">Эволюция контрактов и кейс</a></li>
+                  <li><a href="#sec-7">3. Redis: Cache-Aside, Single-Flight и Pub…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-8">Механика защиты кэша</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-9">Кейс и поведение при отказе Redis</a></li>
+                  <li><a href="#sec-10">4. Качество и поставка: xUnit, Testcontain…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-11">Тестирование</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-12">Kubernetes Probes, Graceful Shutdown и миг…</a></li>
+                </ul>
+              </details>
+
+              <h2 id="sec-1"><span>1. DDD, Clean Architecture и SOLID</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
+
+<p><strong>Суть.</strong> <strong>Bounded Context</strong> очерчивает границы модели и ответственности сервиса, а <strong>агрегат</strong> задаёт границу строго одной локальной ACID-транзакции. <strong>Clean Architecture</strong> направляет зависимости внутрь (<code>Infrastructure → Application → Domain</code>), изолируя бизнес-правила от баз данных, транспорта и фреймворков.</p>
+
+<h3 id="sec-2"><span>Механика под капотом</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li><strong>Инвариант агрегата.</strong> Внутри одной транзакции агрегата действует immediate consistency. Правила между разными агрегатами или сервисами обеспечиваются асинхронно (саги, eventual consistency) либо ограничениями БД (частичный уникальный индекс).</li>
+  <li><strong>Паттерн <code>Result</code> вместо исключений.</strong> Штатные доменные отказы (нет прав, неверный статус, актив уже забронирован) возвращаются через <code>Result&lt;T, Error&gt;</code> без аллокации stack trace от <code>throw</code>.</li>
+  <li><strong>Hardening DI-контейнера.</strong> Включение <code>ValidateOnBuild = true</code> и <code>ValidateScopes = true</code> на старте механически ловит <strong>Captive Dependency</strong> (когда <code>Singleton</code> захватывает <code>Scoped</code>-зависимость вроде <code>DbContext</code>).</li>
+  <li><strong>Декораторы через <code>Scrutor</code>.</strong> Логирование, кэширование и валидация (<code>FluentValidation</code>) оборачивают <code>ICommandHandler&lt;TCommand&gt;</code> без нарушения SRP и OCP.</li>
+</ul>
+
+<h3 id="sec-3"><span>Кейс в лизинге и компромисс</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li>Разделили <strong>Сделку</strong> (<code>Deal</code> — условия, график, статусы) и <strong>Резерв</strong> (<code>AssetReservation</code> — инвариант «1 VIN = 1 активная бронь») в два независимых агрегата. Менеджеры могли параллельно готовить черновики предложений без блокировки таблицы активов. Профили графиков платежей (аннуитет, убывающий, сезонный) подключались через <code>Strategy</code> (OCP/LSP).</li>
+  <li><strong>Компромисс:</strong> при сбое подтверждения договора бронь актива приходится снимать компенсирующей командой через Outbox/Saga.</li>
+</ul>
+
+<h2 id="sec-4"><span>2. gRPC, Protobuf и Service Discovery в Kubernetes</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
+
+<p><strong>Суть.</strong> gRPC поверх Protobuf даёт бинарный строго типизированный контракт с мультиплексированием стримов в одном TCP-соединении HTTP/2 и сквозным пробросом <code>Deadline</code>.</p>
+
+<h3 id="sec-5"><span>Проблема балансировки HTTP/2 в Kubernetes</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h3>
+
+<p>Стандартный Kubernetes Service <strong><code>ClusterIP</code></strong> работает на транспортном уровне <strong>L4</strong> (iptables/IPVS) и балансирует <em>новые TCP-соединения</em>. Поскольку HTTP/2 держит одно долгоживущее TCP-соединение, все тысячи gRPC-вызовов прилипают к одному Pod, игнорируя масштабирование (HPA).</p>
+
+<p><strong>Два рабочих решения:</strong></p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Подход</th><th>Механика</th><th>Компромисс</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>L7-балансировка</strong> (Envoy / Ingress / Service Mesh)</td><td>Прокси разбирает HTTP/2-фреймы и распределяет каждый RPC-стрим по разным подам.</td><td>Универсально для полиглотных клиентов, но добавляет hop и инфраструктурную сложность.</td></tr>
+      <tr><td><strong>Headless Service (<code>clusterIP: None</code>) + клиентский Round-Robin</strong></td><td><code>Grpc.Net.Client</code> резолвит <code>dns:///catalog-service:50051</code>, получает IP всех подов и сам балансирует стримы без прокси.</td><td>Минимум задержки, но балансировка должна поддерживаться в каждом клиенте.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3 id="sec-6"><span>Эволюция контрактов и кейс</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li><strong><code>.proto</code> совместимость:</strong> удалённые номера и имена полей обязательно помечаются <code>reserved 2, 7; reserved &quot;old_field&quot;;</code>, чтобы избежать порчи бинарной сериализации.</li>
+  <li><strong>Богатые ошибки:</strong> <code>google.rpc.Status</code> переносит структурированные детали валидации и конфликтов цен (<code>Status.Details</code>).</li>
+  <li><strong>Кейс в лизинге:</strong> пакетный вызов <code>GetCheckoutQuotesBatch</code> из сервиса сделок в каталог с <code>Deadline = 2.0s</code>. При деградации каталога дедлайн обрывает цепочку, защищая ресурсы Kestrel.</li>
+</ul>
+
+<h2 id="sec-7"><span>3. Redis: Cache-Aside, Single-Flight и Pub/Sub + WebSocket</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
+
+<p><strong>Суть.</strong> Redis работает на однопоточном Event Loop (<code>epoll</code>/<code>kqueue</code>), отдавая данные из RAM за субмиллисекунды. Надёжность строится на защите от <strong>Cache Stampede</strong>, правильном выборе eviction/персистентности и режиме Fail-Open для витрины.</p>
+
+<h3 id="sec-8"><span>Механика защиты кэша</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li><strong>Cache Stampede и Single-Flight.</strong> При истечении TTL горячей карточки сотни потоков одновременно промахиваются мимо кэша и бьют в БД. Паттерн <strong>Single-Flight</strong> (<code>ConcurrentDictionary</code> + <code>SemaphoreSlim(1, 1)</code>) пропускает в БД только один поток, а остальные ждут его результат.</li>
+  <li><strong>Ловушка <code>CancellationToken</code>:</strong> ожидающие потоки обязаны использовать <code>.WaitAsync(callerCt)</code>, чтобы отмена одного клиента не отменяла общую загрузку в БД для всех остальных.</li>
+  <li><strong>TTL Jitter:</strong> к базовому TTL (например, 10 мин) добавляется случайная дельта (<code>±60 сек</code>), чтобы тысячи ключей не протухали синхронно.</li>
+  <li><strong>Персистентность и eviction:</strong> политики <code>allkeys-lru</code> / <code>volatile-lru</code> для кэша (и <code>noeviction</code> для сессий); сброс на диск — снапшоты RDB (<code>fork()</code>) + журнал AOF (<code>appendfsync everysec</code>).</li>
+  <li><strong>Pub/Sub + WebSocket.</strong> Redis Pub/Sub рассылает обновления между подами Kestrel, которые транслируют их клиентам в WebSocket. Поскольку Pub/Sub не хранит историю, при обрыве связи клиент добирает актуальную карточку по REST.</li>
+</ul>
+
+<h3 id="sec-9"><span>Кейс и поведение при отказе Redis</span><a class="kb-anchor" href="#sec-9" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li>В лизинге Redis хранил зашифрованные Web-сессии (<code>AES-256-GCM</code>), кэш карточек техники и события обновления доски договоров.</li>
+  <li><strong>Отказ Redis:</strong> витрина каталога работает в режиме <strong>Fail-Open</strong> (идёт в БД под защитой Single-Flight), а подтверждение сделки <strong>никогда не доверяет кэшу</strong> и перепроверяет цену и версию в СУБД.</li>
+</ul>
+
+<h2 id="sec-10"><span>4. Качество и поставка: xUnit, Testcontainers, k6 и Kubernetes / ArgoCD</span><a class="kb-anchor" href="#sec-10" aria-label="Ссылка на раздел">#</a></h2>
+
+<p><strong>Суть.</strong> Отказ от ненадёжных InMemory-заглушек в пользу реальных контейнеров <strong>Testcontainers</strong>, детерминированного времени (<code>TimeProvider</code>), нагрузочных гейтов <strong>k6</strong> и безопасных Zero-Downtime релизов через GitOps.</p>
+
+<h3 id="sec-11"><span>Тестирование</span><a class="kb-anchor" href="#sec-11" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li><strong>Testcontainers vs EF Core <code>UseInMemoryDatabase()</code>.</strong> InMemory-провайдер не эмулирует уровни изоляции, внешние ключи, <code>FOR UPDATE SKIP LOCKED</code>, сырой SQL и частичные уникальные индексы (<code>WHERE status = &#x27;Active&#x27;</code>). <code>Testcontainers.PostgreSql</code> и <code>Testcontainers.MsSql</code> поднимают реальные контейнеры Docker на время тестов, проверяя настоящие гонки и миграции.</li>
+  <li><strong>Управление временем (<code>TimeProvider</code> / <code>FakeTimeProvider</code>).</strong> В .NET 8+ вместо <code>DateTime.UtcNow</code> в домен инжектируется <code>TimeProvider</code>. В xUnit-тестах <code>fakeTimeProvider.Advance(TimeSpan.FromHours(25))</code> мгновенно проверяет истечение 24-часового таймаута резерва.</li>
+  <li><strong>Нагрузочные тесты <code>k6</code>.</strong> Контролируют перцентили p95/p99 и поведение ThreadPool/GC при целевом RPS как quality gate в Jenkins.</li>
+</ul>
+
+<h3 id="sec-12"><span>Kubernetes Probes, Graceful Shutdown и миграции БД</span><a class="kb-anchor" href="#sec-12" aria-label="Ссылка на раздел">#</a></h3>
+
+<ul>
+  <li><strong>Правило Probes:</strong> проверку внешней БД или брокера <strong>категорически нельзя</strong> помещать в <code>livenessProbe</code>! Кратковременный сбой БД вызовет массовый <code>CrashLoopBackOff</code> всех подов и шторм рестартов. Зависимости проверяются в <code>readinessProbe</code> (убирает под с балансировки трафика).</li>
+  <li><strong>Graceful Shutdown:</strong> хук <code>preStop: sleep 5</code> даёт Ingress/kube-proxy время исключить Pod из Endpoints до того, как Kestrel получит <code>SIGTERM</code> и закроет сокеты.</li>
+  <li><strong>Миграции Expand &amp; Contract:</strong> БД не меняется ломающим скриптом при старте пода. Сначала <strong>Expand</strong> (добавляем nullable-колонку, пишем в обе), затем <strong>Transition</strong> (бэкфилл), и только в следующем релизе <strong>Contract</strong> (удаление старой). Выполняется отдельным <code>PreSync</code> Job в ArgoCD до обновления подов.</li>
+</ul>
+
+              <aside class="kb-related" aria-label="Связанные страницы справочника">
+                <span class="kb-related-label">См. также на сайте</span>
+                <a href="ddd-cqrs-es.html#ddd">DDD, CQRS без MediatR и Event Sourcing</a>
+                <a href="networking-protocols-grpc.html#t17-5">gRPC HTTP/2 и L4 vs L7 в K8s</a>
+                <a href="redis-deep-dive.html">Redis 8.2: Stampede, Single-Flight, Fail-Open</a>
+                <a href="cicd-k8s-gitops.html#t12-2">Docker, K8s Probes, Helm, ArgoCD</a>
+                <a href="testing-practice.html">Тестирование: xUnit и Testcontainers</a>
+                <a href="tc-ops-testing-project.html">TC-6: Ops, Тесты и аудит</a>
+              </aside>
+            </article>
+
+            <div class="chapter-footer"></div>
+          </div>
+
+          <aside class="kb-rail" aria-label="Навигация по конспекту">
+            <div class="kb-rail-card">
+              <div class="kb-rail-title">
+                <span>На этой странице</span>
+                <span class="tabular" id="kbProgressPct">0%</span>
+              </div>
+              <div class="kb-progress-mini" aria-hidden="true">
+                <div class="kb-progress-mini-fill" id="kbProgressFill"></div>
+              </div>
+              <ul class="kb-toc-list">
+                <li><a href="#sec-1">1. DDD, Clean Architecture и SOLID</a></li>
+                <li class="kb-toc-sub"><a href="#sec-2">Механика под капотом</a></li>
+                <li class="kb-toc-sub"><a href="#sec-3">Кейс в лизинге и компромисс</a></li>
+                <li><a href="#sec-4">2. gRPC, Protobuf и Service Discovery в Ku…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-5">Проблема балансировки HTTP/2 в Kubernetes</a></li>
+                <li class="kb-toc-sub"><a href="#sec-6">Эволюция контрактов и кейс</a></li>
+                <li><a href="#sec-7">3. Redis: Cache-Aside, Single-Flight и Pub…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-8">Механика защиты кэша</a></li>
+                <li class="kb-toc-sub"><a href="#sec-9">Кейс и поведение при отказе Redis</a></li>
+                <li><a href="#sec-10">4. Качество и поставка: xUnit, Testcontain…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-11">Тестирование</a></li>
+                <li class="kb-toc-sub"><a href="#sec-12">Kubernetes Probes, Graceful Shutdown и миг…</a></li>
+              </ul>
+            </div>
+
+            <div class="kb-rail-card">
+              <div class="kb-rail-title"><span>Связанные главы</span></div>
+              <ul class="kb-rail-links">
+                <li><a href="ddd-cqrs-es.html#ddd">DDD, CQRS без MediatR и Event Sourcing</a></li>
+                <li><a href="networking-protocols-grpc.html#t17-5">gRPC HTTP/2 и L4 vs L7 в K8s</a></li>
+                <li><a href="redis-deep-dive.html">Redis 8.2: Stampede, Single-Flight, Fail-Open</a></li>
+                <li><a href="cicd-k8s-gitops.html#t12-2">Docker, K8s Probes, Helm, ArgoCD</a></li>
+                <li><a href="testing-practice.html">Тестирование: xUnit и Testcontainers</a></li>
+                <li><a href="tc-ops-testing-project.html">TC-6: Ops, Тесты и аудит</a></li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script src="assets/knowledge-base.js"></script>
+</body>
+</html>
