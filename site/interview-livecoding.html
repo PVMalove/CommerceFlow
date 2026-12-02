@@ -34,37 +34,52 @@
       <div class="content">
         <section class="hero">
           <div class="hero-eyebrow">Глава 41 · Боевые форматы Senior / Staff собеседований</div>
-          <h1>Code Review, Incident Troubleshooting, STAR и Mock Exam</h1>
+          <h1>Code Review, Рефакторинг по слоям, Инциденты и Экзамен</h1>
           <p class="hero-lead">
-            Четыре практических формата, которые чаще всего решают исход собеседования: поиск дефектов в коде,
-            разбор продакшен-инцидентов, структурированные истории STAR и сценарный экзамен из 15 вопросов.
+            Пять практических форматов, которые решают исход собеседования: <strong>12 задач Code Review по всем темам</strong>
+            (с потоком мыслей и кодом ПОСЛЕ рефакторинга), <strong>8 задач из боевого продакшен-бэкенда по слоям + полный цикл End-to-End</strong>,
+            5 инцидентов «прод горит», 5 STAR-историй и сценарный экзамен из 15 вопросов.
           </p>
           <div class="toc">
-            <a href="#advanced-theory">Углубление</a>
-            <a href="#business-case">Сценарий из бизнеса</a>
-            <a href="#guided-practice">Пошаговая практика и ответы</a>
-            <a href="#codereview">6 задач на Code Review</a>
+            <a href="#codereview">12 задач Code Review + рефакторинг</a>
+            <a href="#prod-layers">8 задач продакшен-слоёв + E2E</a>
             <a href="#incidents">5 инцидентов «Прод горит»</a>
             <a href="#star">5 STAR-историй</a>
             <a href="#mock-exam">Mock Exam (15 вопросов)</a>
+            <a href="#advanced-theory">Углубление</a>
+            <a href="#guided-practice">Пошаговая практика</a>
           </div>
         </section>
 
-        <!-- ==================== SECTION 1: CODE REVIEW ==================== -->
-        <h2 id="codereview">1. Code Review на собеседовании: найди все highload и security баги (6 задач)</h2>
-        <p class="muted">Сначала внимательно прочитай код и перечисли вслух все найденные проблемы (обычно 3–5 багов на фрагмент), затем нажми «Показать разбор».</p>
+        <!-- ==================== SECTION 1: CODE REVIEW (12 THEMED TASKS) ==================== -->
+        <h2 id="codereview">1. Code Review и Рефакторинг по каждой теме (12 задач)</h2>
+        <p class="muted">
+          Сначала прочитай фрагмент <strong>ДО рефакторинга</strong> и проговори вслух все риски (обычно 3–5 багов).
+          Затем открой разбор: внутри — <strong>поток мыслей Senior-инженера</strong>, список багов, <strong>код ПОСЛЕ рефакторинга с <code>// ПОЧЕМУ:</code> пояснениями</strong> и ссылки на аналогичный код в <code>ProductsFlow</code>.
+        </p>
 
-        <!-- CR 1 -->
-        <div class="reveal-box">
-          <span class="pill pill-red">Code Review #1 · Транзакции &amp; Concurrency</span>
-          <h3 style="margin-top:6px;">Оформление заказа в ASP.NET Core</h3>
+        <div class="cr-filter-bar" role="group" aria-label="Фильтр задач Code Review по темам">
+          <button type="button" class="cr-filter-btn active" data-cr-filter="all">Все темы (12)</button>
+          <button type="button" class="cr-filter-btn" data-cr-filter="csharp">C#, Память, Async &amp; Потоки (3)</button>
+          <button type="button" class="cr-filter-btn" data-cr-filter="db">SQL, EF Core, Транзакции &amp; Склад (3)</button>
+          <button type="button" class="cr-filter-btn" data-cr-filter="api">Middleware, gRPC &amp; Security (3)</button>
+          <button type="button" class="cr-filter-btn" data-cr-filter="arch">DDD, Брокеры, OTel &amp; K8s (3)</button>
+        </div>
+
+        <!-- CR-1 -->
+        <div class="reveal-box cr-item" id="cr-1" data-cr-cat="db">
+          <span class="pill pill-red">Code Review #1 · Транзакции &amp; Outbox</span>
+          <h3 style="margin-top:6px;">Оформление заказа (Checkout) с внешним вызовом и Kafka</h3>
           <div class="code-block">
-            <div class="code-header"><span>CheckoutService.cs (найди 5 проблем)</span><button type="button" class="copy-btn">Копировать</button></div>
-            <pre><code>public class CheckoutService(OrderDbContext db, IHttpContextAccessor http, ICatalogClient catalog)
+            <div class="code-header">
+              <span>ДО рефакторинга · CheckoutService.cs (найди 5 проблем)</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code class="language-csharp">public class CheckoutService(OrderDbContext db, IHttpContextAccessor http, ICatalogClient catalog)
 {
     public async Task&lt;Guid&gt; CheckoutAsync(CheckoutDto dto)
     {
-        var userId = Guid.Parse(http.HttpContext!.User.FindFirst("sub")!.Value);
+        var userId = Guid.Parse(http.HttpContext!.User.FindFirst(&quot;sub&quot;)!.Value);
         await using var tx = await db.Database.BeginTransactionAsync();
 
         var cart = await db.Carts.Include(c =&gt; c.Items).FirstAsync(c =&gt; c.UserId == userId);
@@ -74,33 +89,124 @@
         db.Orders.Add(order);
         await db.SaveChangesAsync();
 
-        await _kafkaProducer.PublishAsync("orders.created", order);
+        await _kafkaProducer.PublishAsync(&quot;orders.created&quot;, order);
         await tx.CommitAsync();
         return order.Id;
     }
 }</code></pre>
           </div>
           <details class="reveal-details">
-            <summary>Показать разбор (5 багов)</summary>
+            <summary>Показать поток мыслей, разбор (5 дефектов) и код ПОСЛЕ рефакторинга</summary>
             <div class="reveal-body">
+              <div class="thought-flow">
+                <div class="thought-flow-title">Поток мыслей и ход рассуждений (как проговаривать вслух на интервью)</div>
+                <ul>
+                  <li>1. Сначала смотрю на границы SQL-транзакции: <code>BeginTransactionAsync()</code> открыта ДО сетевого вызова <code>catalog.GetPricesAsync(...)</code> и ДО публикации в Kafka. Если Catalog подвиснет на 2 секунды, весь пул соединений PostgreSQL выжжется по закону Литтла.</li>
+                  <li>2. Дальше ищу Dual-Write: <code>PublishAsync</code> идёт до <code>tx.CommitAsync()</code>. Если коммит упадёт (deadlock/обрыв БД), в Kafka уже ушло событие о заказе, которого нет в базе. Если поменять местами — заказ сохранится, а Kafka упадёт, и сага никогда не стартует. Вывод: нужен Transactional Outbox в той же транзакции.</li>
+                  <li>3. Проверяю повторный клик и гонки: нет <code>Idempotency-Key</code> и нет проверки <code>cart_version</code> / подтверждённой цены — двойной клик создаст два заказа.</li>
+                  <li>4. Смотрю на чистоту контрактов и управляемость: нет <code>CancellationToken</code>, скрытая зависимость от <code>IHttpContextAccessor</code> (сложно тестировать и NRE вне HTTP), <code>FirstAsync</code> кинет 500 вместо доменного <code>Result</code>.</li>
+                </ul>
+              </div>
+
+              <div class="refactor-subhead"><span class="pill pill-red">Найдено дефектов: 5</span> Что именно сломается в продакшене</div>
               <ol>
-                <li><strong>Сетевой вызов внутри транзакции БД:</strong> <code>catalog.GetPricesAsync</code> держит соединение пула PostgreSQL и блокировки на время всего сетевого I/O. Нужна 3-фазная схема вне транзакции.</li>
-                <li><strong>Dual-Write (Kafka до Commit):</strong> если <code>PublishAsync</code> прошёл, а <code>tx.CommitAsync()</code> упал (deadlock/сеть), в Kafka улетело событие о несуществующем заказе! Нужен <strong>Transactional Outbox</strong> в той же транзакции.</li>
-                <li><strong>Нет идемпотентности и <code>cart_version</code>:</strong> двойной клик создаст 2 заказа; изменение корзины/цены во время checkout пройдёт незамеченным.</li>
-                <li><strong><code>IHttpContextAccessor</code> + отсутствие <code>CancellationToken</code>:</strong> скрытая привязка к HTTP, возможный NRE в фоне, нет проброса <code>ct</code> в БД и HTTP.</li>
-                <li><strong>Нет <code>sealed</code> и бросок <code>FirstAsync</code> вместо <code>Result&lt;T, DomainError&gt;</code>:</strong> пустая корзина даст <code>InvalidOperationException</code> (500) вместо <code>404/409</code>.</li>
+                <li><strong>Сетевой I/O внутри транзакции БД:</strong> <code>catalog.GetPricesAsync</code> держит соединение пула и блокировки на время сети. Нужна 3-фазная схема вне транзакции.</li>
+                <li><strong>Dual-Write (Kafka + PostgreSQL):</strong> Нельзя гарантировать атомарность БД и брокера напрямую. Событие должно писаться в таблицу <code>outbox_messages</code> в той же SQL-транзакции.</li>
+                <li><strong>Нет идемпотентности и <code>cart_version</code>:</strong> Сетевой ретрай или двойной клик создадут дубль заказа; изменение корзины во время checkout пройдёт незамеченным.</li>
+                <li><strong><code>IHttpContextAccessor</code> и нет <code>CancellationToken</code>:</strong> Скрытая привязка к HTTP-потоку; отмена запроса клиентом не прервёт запросы к БД и Catalog.</li>
+                <li><strong>Нет <code>sealed</code> и бросок <code>FirstAsync</code>:</strong> Пустая корзина отдаст 500 <code>InvalidOperationException</code> вместо явного <code>Result&lt;CheckoutResult, DomainError&gt;</code>.</li>
               </ol>
+
+              <div class="refactor-subhead"><span class="pill pill-green">ПОСЛЕ рефакторинга</span> Чистый вариант с пояснениями в коде</div>
+              <div class="code-block">
+                <div class="code-header">
+                  <span>CheckoutCommandHandler.cs (после рефакторинга)</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code class="language-csharp">// ПОЧЕМУ sealed: помогает RyuJIT девиртуализировать вызовы и фиксирует отсутствие наследования.
+public sealed class CheckoutCommandHandler(
+    IOrderUnitOfWork uow,
+    ICatalogGrpcClient catalog,
+    IIdempotencyKeyRepository idempotencyRepo,
+    IOrderRepository orderRepo,
+    IOutboxWriter outbox)
+{
+    // ПОЧЕМУ userId/idempotencyKey передаются явно: нет скрытой привязки к HttpContextAccessor;
+    // ПОЧЕМУ CancellationToken обязателен: обрыв клиента сразу освободит I/O и соединения БД.
+    public async Task&lt;Result&lt;CheckoutResponse, DomainError&gt;&gt; HandleAsync(
+        CheckoutCommand cmd,
+        CancellationToken ct)
+    {
+        // ФАЗА 1 (ВНЕ транзакции БД!): читаем корзину и запрашиваем актуальные цены по gRPC.
+        // Пул соединений PostgreSQL не удерживается на время сетевого I/O.
+        var cart = await orderRepo.GetCartReadOnlyAsync(cmd.UserId, ct);
+        if (cart is null || cart.Items.Count == 0)
+            return Result.Failure&lt;CheckoutResponse, DomainError&gt;(OrderErrors.CartEmpty());
+
+        if (cart.Version != cmd.ExpectedCartVersion)
+            return Result.Failure&lt;CheckoutResponse, DomainError&gt;(OrderErrors.CartVersionConflict());
+
+        var quotes = await catalog.GetCheckoutQuotesBatchAsync(
+            cart.Items.Select(i =&gt; i.ProductId).ToArray(), ct);
+
+        // Вычисляем криптографический HMAC-отпечаток параметров запроса (защита от подмены payload).
+        var fingerprint = CheckoutFingerprintV2.Compute(
+            cart.Version, quotes.TotalKopecks, &quot;RUB&quot;, cmd.PaymentMethodToken, cmd.TenantId);
+
+        // ФАЗА 2 (короткая ACID-транзакция ~3–5 мс, НОЛЬ сетевых вызовов внутри!):
+        await using var tx = await uow.BeginTransactionAsync(ct);
+
+        // Атомарно проверяем/бронируем Idempotency-Key (INSERT ... ON CONFLICT DO NOTHING).
+        var existing = await idempotencyRepo.TryAcquireAsync(cmd.TenantId, cmd.IdempotencyKey, fingerprint, ct);
+        if (existing.AlreadyExists)
+        {
+            // Constant-time сравнение отпечатка: тот же ключ с другим телом → 409 Conflict.
+            if (!CheckoutFingerprintV2.EqualsConstantTime(existing.Fingerprint, fingerprint))
+                return Result.Failure&lt;CheckoutResponse, DomainError&gt;(OrderErrors.IdempotencyKeyConflict());
+
+            return Result.Success&lt;CheckoutResponse, DomainError&gt;(existing.SavedResponse!);
+        }
+
+        var orderResult = Order.Create(cmd.UserId, cart.Items, quotes);
+        if (orderResult.IsFailure)
+            return Result.Failure&lt;CheckoutResponse, DomainError&gt;(orderResult.Error);
+
+        var order = orderResult.Value;
+        await orderRepo.AddAsync(order, ct);
+
+        // ПОЧЕМУ Outbox вместо _kafkaProducer.PublishAsync:
+        // Заказ + ключ идемпотентности + событие фиксируются ОДНИМ атомарным Commit!
+        await outbox.EnqueueAsync(new OrderCreatedIntegrationEvent(order.Id, order.TotalKopecks), ct);
+
+        var response = new CheckoutResponse(order.Id, order.TotalKopecks);
+        await idempotencyRepo.CompleteAsync(cmd.TenantId, cmd.IdempotencyKey, response, ct);
+
+        await tx.CommitAsync(ct);
+        return Result.Success&lt;CheckoutResponse, DomainError&gt;(response);
+        // ФАЗА 3: отдельный OutboxWorker вычитает outbox_messages (FOR UPDATE SKIP LOCKED) и отправит в брокер.
+    }
+}</code></pre>
+              </div>
+              <div class="refactor-subhead">Реальный код этого паттерна в ProductsFlow</div>
+              <div class="story-refs">
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>CheckoutCommandHandler.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutFingerprintV2.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutFingerprintV2.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>CheckoutFingerprintV2.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxTransaction.cs" target="_blank" rel="noopener noreferrer" title="backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxTransaction.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>PostgresOutboxTransaction.cs</span></a>
+              </div>
             </div>
           </details>
         </div>
 
-        <!-- CR 2 -->
-        <div class="reveal-box">
+        <!-- CR-2 -->
+        <div class="reveal-box cr-item" id="cr-2" data-cr-cat="api">
           <span class="pill pill-amber">Code Review #2 · Middleware &amp; Security</span>
           <h3 style="margin-top:6px;">Конвейер безопасности ASP.NET Core за NGINX Ingress</h3>
           <div class="code-block">
-            <div class="code-header"><span>Program.cs (найди 4 проблемы)</span><button type="button" class="copy-btn">Копировать</button></div>
-            <pre><code>builder.Services.Configure&lt;ForwardedHeadersOptions&gt;(o =&gt;
+            <div class="code-header">
+              <span>ДО рефакторинга · Program.cs (найди 4 проблемы)</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code class="language-csharp">builder.Services.Configure&lt;ForwardedHeadersOptions&gt;(o =&gt;
 {
     o.ForwardedHeaders = ForwardedHeaders.All;
     o.KnownNetworks.Clear();
@@ -110,29 +216,101 @@
 var app = builder.Build();
 app.UseRateLimiter();
 app.UseForwardedHeaders();
-app.MapPost("/api/web/v1/checkout", async (HttpContext ctx) =&gt; { /* ... */ })
+app.MapPost(&quot;/api/web/v1/checkout&quot;, async (HttpContext ctx) =&gt; { /* ... */ })
    .AllowAnonymous();</code></pre>
           </div>
           <details class="reveal-details">
-            <summary>Показать разбор (4 бага)</summary>
+            <summary>Показать поток мыслей, разбор (4 дефектов) и код ПОСЛЕ рефакторинга</summary>
             <div class="reveal-body">
+              <div class="thought-flow">
+                <div class="thought-flow-title">Поток мыслей и ход рассуждений (как проговаривать вслух на интервью)</div>
+                <ul>
+                  <li>1. Сразу иду глазами сверху вниз по конвейеру Middleware: <code>UseRateLimiter()</code> стоит ДО <code>UseForwardedHeaders()</code>. За Ingress все запросы приходят с IP пода балансировщика (<code>10.244.x.x</code>) — лимитер положит всех пользователей сразу.</li>
+                  <li>2. Смотрю на <code>ForwardedHeadersOptions</code>: <code>KnownNetworks.Clear()</code> + <code>KnownProxies.Clear()</code> + <code>ForwardedHeaders.All</code> — это классическая дыра X-Forwarded-For/Host Spoofing. Злоумышленник шлёт случайный <code>X-Forwarded-For</code> на каждый запрос и полностью обходит Rate Limiting.</li>
+                  <li>3. Смотрю на эндпоинт мутации <code>/api/web/v1/checkout</code>: висит <code>.AllowAnonymous()</code>! А так как это Web-канал на cookie, обязательны проверка аутентификации, строгого <code>Origin</code> allowlist и <code>X-CSRF-Token</code>.</li>
+                  <li>4. Проверяю fail-fast на старте: нет <code>ValidateScopes</code> / <code>ValidateOnBuild</code> и нет <code>UseExceptionHandler()</code> в самом начале конвейера.</li>
+                </ul>
+              </div>
+
+              <div class="refactor-subhead"><span class="pill pill-red">Найдено дефектов: 4</span> Что именно сломается в продакшене</div>
               <ol>
-                <li><strong>Неверный порядок middleware:</strong> <code>UseRateLimiter()</code> вызван ДО <code>UseForwardedHeaders()</code> — лимитер видит один IP Ingress-контроллера вместо IP пользователей.</li>
-                <li><strong>X-Forwarded-For Spoofing:</strong> очистка <code>KnownNetworks</code> и <code>KnownProxies</code> при <code>ForwardedHeaders.All</code> позволяет любому клиенту подделать заголовок <code>X-Forwarded-For</code> и обойти Rate Limiting (и подменить <code>X-Forwarded-Host</code>!). Нужны явные доверенные CIDR и <code>ForwardLimit</code>.</li>
-                <li><strong><code>.AllowAnonymous()</code> на мутации checkout</strong> + отсутствие проверки <code>Origin</code> и <code>X-CSRF-Token</code> для cookie-канала <code>/api/web/v1</code>.</li>
-                <li><strong>Не включены <code>ValidateScopes</code> / <code>ValidateOnBuild</code></strong> на хосте — ошибки DI вскроются только в рантайме.</li>
+                <li><strong>Неверный порядок Middleware:</strong> <code>UseRateLimiter()</code> вызван до <code>UseForwardedHeaders()</code> — лимитируется один внутренний IP Ingress.</li>
+                <li><strong>X-Forwarded-For / Host Spoofing:</strong> Очистка <code>KnownNetworks</code>/<code>KnownProxies</code> с <code>ForwardedHeaders.All</code> позволяет любому клиенту подделать IP и Host.</li>
+                <li><strong><code>.AllowAnonymous()</code> на мутации checkout + нет CSRF:</strong> Cookie-канал <code>/api/web/v1</code> без авторизации, <code>Origin</code>-проверки и <code>X-CSRF-Token</code> уязвим к CSRF и несанкционированным заказам.</li>
+                <li><strong>Нет <code>ValidateScopes</code>/<code>ValidateOnBuild</code> и <code>UseExceptionHandler</code>:</strong> Ошибки DI всплывут только в рантайме, а необработанные исключения не завернутся в RFC 9457 <code>ProblemDetails</code>.</li>
               </ol>
+
+              <div class="refactor-subhead"><span class="pill pill-green">ПОСЛЕ рефакторинга</span> Чистый вариант с пояснениями в коде</div>
+              <div class="code-block">
+                <div class="code-header">
+                  <span>Program.cs (после рефакторинга)</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code class="language-csharp">// ПОЧЕМУ ValidateScopes + ValidateOnBuild: ловим Captive Dependency и забытые регистрации на старте.
+builder.Host.UseDefaultServiceProvider(o =&gt;
+{
+    o.ValidateScopes = true;
+    o.ValidateOnBuild = true;
+});
+
+builder.Services.Configure&lt;ForwardedHeadersOptions&gt;(o =&gt;
+{
+    // ПОЧЕМУ только For и Proto (без XForwardedHost): исключаем Host Header Injection.
+    o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    o.ForwardLimit = 1; // доверяем ровно 1 хопу нашего Ingress
+    o.KnownIPNetworks.Clear();
+    o.KnownProxies.Clear();
+    // ПОЧЕМУ явный CIDR: принимаем X-Forwarded-For ТОЛЬКО от подсети Kubernetes Ingress.
+    o.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(&quot;10.244.0.0/16&quot;));
+});
+
+var app = builder.Build();
+
+// СТРОГИЙ ПОРЯДОК КОНВЕЙЕРА:
+app.UseForwardedHeaders();               // 1) Сначала восстанавливаем реальный IP клиента
+app.UseExceptionHandler();               // 2) Глобальный перехват в RFC 9457 ProblemDetails
+app.UseMiddleware&lt;RequestContextMiddleware&gt;(); // 3) Корреляция traceparent / Request-Id
+app.UseRateLimiter();                    // 4) Лимитируем уже по РЕАЛЬНОМУ IP клиента
+app.UseAuthentication();                 // 5) Проверка __Host- cookie / JWT
+app.UseAuthorization();                  // 6) Политики доступа
+
+app.MapPost(&quot;/api/web/v1/checkout&quot;, async (
+        HttpContext ctx,
+        BffOriginCsrfValidator csrfValidator,
+        IBffSessionStore sessions,
+        CancellationToken ct) =&gt;
+    {
+        // ПОЧЕМУ проверяем Origin + X-CSRF-Token: защищаем cookie-сессию от CSRF-атак.
+        var session = await sessions.GetRequiredAsync(ctx, ct);
+        if (csrfValidator.Validate(ctx.Request, session.CsrfToken) is { } csrfError)
+            return Results.Problem(statusCode: 403, title: csrfError.Code);
+
+        return Results.Accepted();
+    })
+   .RequireAuthorization(&quot;WebSession&quot;)
+   .RequireRateLimiting(&quot;checkout-strict&quot;);</code></pre>
+              </div>
+              <div class="refactor-subhead">Реальный код этого паттерна в ProductsFlow</div>
+              <div class="story-refs">
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Program.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Program.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>Storefront Program.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Auth/BffOriginCsrfValidator.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Auth/BffOriginCsrfValidator.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>BffOriginCsrfValidator.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowWebHardeningExtensions.cs" target="_blank" rel="noopener noreferrer" title="backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowWebHardeningExtensions.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>ProductsFlowWebHardeningExtensions.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderDependencyInjectionIntegrationTests.cs" target="_blank" rel="noopener noreferrer" title="backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderDependencyInjectionIntegrationTests.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>OrderDependencyInjectionIntegrationTests.cs</span></a>
+              </div>
             </div>
           </details>
         </div>
 
-        <!-- CR 3 -->
-        <div class="reveal-box">
-          <span class="pill pill-blue">Code Review #3 · Highload SQL &amp; EF Core</span>
-          <h3 style="margin-top:6px;">Витрина каталога и воркер очистки Outbox</h3>
+        <!-- CR-3 -->
+        <div class="reveal-box cr-item" id="cr-3" data-cr-cat="db">
+          <span class="pill pill-blue">Code Review #3 · Highload SQL, EF Core &amp; Worker</span>
+          <h3 style="margin-top:6px;">Витрина каталога и фоновый воркер очистки Outbox</h3>
           <div class="code-block">
-            <div class="code-header"><span>CatalogQueries.cs &amp; OutboxCleaner.cs (найди 5 проблем)</span><button type="button" class="copy-btn">Копировать</button></div>
-            <pre><code>// 1. Витрина каталога:
+            <div class="code-header">
+              <span>ДО рефакторинга · CatalogQueries.cs &amp; OutboxCleaner.cs (найди 5 проблем)</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code class="language-csharp">// 1. Витрина каталога:
 public async Task&lt;List&lt;Product&gt;&gt; GetPageAsync(int page, int size)
 {
     return await _db.Products
@@ -156,56 +334,224 @@ protected override async Task ExecuteAsync(CancellationToken ct)
 }</code></pre>
           </div>
           <details class="reveal-details">
-            <summary>Показать разбор (5 багов)</summary>
+            <summary>Показать поток мыслей, разбор (5 дефектов) и код ПОСЛЕ рефакторинга</summary>
             <div class="reveal-body">
+              <div class="thought-flow">
+                <div class="thought-flow-title">Поток мыслей и ход рассуждений (как проговаривать вслух на интервью)</div>
+                <ul>
+                  <li>1. В <code>GetPageAsync</code> сразу вижу три проблемы чтения: нет <code>AsNoTracking()</code> (Change Tracker копирует все сущности в RAM), возвращается полная сущность <code>Product</code> вместо DTO-проекции, и используется <code>Skip/Take</code> (<code>OFFSET</code>) без tie-breaker <code>Id</code> — на 500-й странице БД перелопатит десятки тысяч строк.</li>
+                  <li>2. В <code>OutboxCleaner</code> первая красная лампа — Captive Dependency! <code>BackgroundService</code> живёт как Singleton, а <code>_db</code> (<code>DbContext</code>) — Scoped. Он будет жить вечно и накапливать Change Tracker до OOM.</li>
+                  <li>3. Смотрю на саму чистку: <code>.ToListAsync()</code> вытянет миллионы строк в RAM → OOMKilled, а потом <code>SaveChangesAsync</code> откроет гигантскую транзакцию с блокировками.</li>
+                  <li>4. Учитываю условие «запущен на 3 репликах»: все 3 пода схватят одни и те же строки → дедлоки и <code>DbUpdateConcurrencyException</code>. Нужен батчевый SQL с <code>FOR UPDATE SKIP LOCKED</code>.</li>
+                  <li>5. Проверяю живучесть цикла <code>while</code>: нет <code>try/catch</code>! В .NET 6+ необработанное исключение в <code>BackgroundService</code> останавливает весь процесс.</li>
+                </ul>
+              </div>
+
+              <div class="refactor-subhead"><span class="pill pill-red">Найдено дефектов: 5</span> Что именно сломается в продакшене</div>
               <ol>
-                <li><strong>Captive Dependency в <code>BackgroundService</code>:</strong> <code>OutboxCleaner</code> — это Singleton, а <code>_db</code> (DbContext) — Scoped! Нужен <code>IServiceScopeFactory.CreateAsyncScope()</code> на каждую итерацию.</li>
-                <li><strong><code>Skip/Take</code> (OFFSET) без <code>AsNoTracking()</code> и без tie-breaker:</strong> деградация <code>O(N)</code> на глубоких страницах, Change Tracker тратит RAM на каждую сущность витрины, а одинаковый <code>CreatedAt</code> без <code>ThenBy(p =&gt; p.Id)</code> даёт плавающий порядок. Нужен Keyset cursor + Dapper/<code>AsNoTracking().Select(...)</code>.</li>
-                <li><strong>OOM + table lock при очистке Outbox:</strong> <code>ToListAsync()</code> загрузит миллионы строк в оперативную память и попытается удалить их в одной гигантской транзакции.</li>
-                <li><strong>Конкуренция 3 реплик воркера:</strong> все 3 реплики одновременно попытаются удалить одни и те же строки → <code>DbUpdateConcurrencyException</code> и дедлоки. Нужен батчевый SQL <code>DELETE ... WHERE id IN (SELECT id ... LIMIT 500 FOR UPDATE SKIP LOCKED)</code>.</li>
-                <li><strong>Нет <code>try/catch</code> внутри <code>while</code>:</strong> одно временное моргание БД убьёт <code>BackgroundService</code> навсегда (в .NET 6+ необработанное исключение в BackgroundService останавливает весь хост!).</li>
+                <li><strong>Captive Dependency в <code>BackgroundService</code>:</strong> Singleton-воркер держит Scoped <code>DbContext</code> навсегда. Нужен <code>IServiceScopeFactory.CreateAsyncScope()</code> на итерацию.</li>
+                <li><strong><code>OFFSET</code> + отсутствие <code>AsNoTracking()</code> и tie-breaker:</strong> Деградация O(N) на глубоких страницах, лишняя память Change Tracker, нестабильный порядок при равном <code>CreatedAt</code>.</li>
+                <li><strong>OOM и гигантская транзакция при удалении:</strong> Загрузка всех старых записей через <code>ToListAsync()</code> и удаление одним батчем положит под и репликацию.</li>
+                <li><strong>Гонка 3 реплик воркера:</strong> Без <code>FOR UPDATE SKIP LOCKED</code> реплики дерутся за одни строки.</li>
+                <li><strong>Нет <code>try/catch</code> внутри <code>while</code>:</strong> Однократное моргание БД остановит весь хост.</li>
               </ol>
+
+              <div class="refactor-subhead"><span class="pill pill-green">ПОСЛЕ рефакторинга</span> Чистый вариант с пояснениями в коде</div>
+              <div class="code-block">
+                <div class="code-header">
+                  <span>CatalogReadRepository.cs &amp; OutboxRetentionWorker.cs (после рефакторинга)</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code class="language-csharp">// 1. Витрина каталога: Keyset-пагинация O(log N) + AsNoTracking + узкая проекция
+public async Task&lt;IReadOnlyList&lt;ProductListItemDto&gt;&gt; GetPageAsync(
+    DateTime? lastCreatedAt, Guid? lastId, int size, CancellationToken ct)
+{
+    int take = Math.Clamp(size, 1, 100); // ПОЧЕМУ Clamp: защита от ?size=1000000
+
+    var query = _db.Products.AsNoTracking(); // ПОЧЕМУ: не тратим RAM и CPU на Change Tracker
+
+    // ПОЧЕМУ составной предикат (CreatedAt, Id): индекс работает без OFFSET,
+    // а Id служит детерминированным tie-breaker при одинаковом CreatedAt.
+    if (lastCreatedAt.HasValue &amp;&amp; lastId.HasValue)
+    {
+        query = query.Where(p =&gt;
+            p.CreatedAt &lt; lastCreatedAt.Value ||
+            (p.CreatedAt == lastCreatedAt.Value &amp;&amp; p.Id.CompareTo(lastId.Value) &lt; 0));
+    }
+
+    return await query
+        .OrderByDescending(p =&gt; p.CreatedAt)
+        .ThenByDescending(p =&gt; p.Id)
+        .Take(take)
+        .Select(p =&gt; new ProductListItemDto(p.Id, p.Name, p.PriceKopecks, p.CreatedAt))
+        .ToListAsync(ct);
+}
+
+// 2. Воркер очистки: Scope на итерацию + батч SKIP LOCKED + try/catch
+public sealed class OutboxRetentionWorker(
+    IServiceScopeFactory scopeFactory,
+    ILogger&lt;OutboxRetentionWorker&gt; logger) : BackgroundService
+{
+    private const string DeleteBatchSql = &quot;&quot;&quot;
+        DELETE FROM outbox_messages
+        WHERE id IN (
+            SELECT id FROM outbox_messages
+            WHERE published_at IS NOT NULL AND published_at &lt; @cutoff
+            ORDER BY published_at
+            LIMIT @batchSize
+            FOR UPDATE SKIP LOCKED
+        );
+        &quot;&quot;&quot;;
+
+    protected override async Task ExecuteAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(10));
+        while (await timer.WaitForNextTickAsync(ct))
+        {
+            try
+            {
+                // ПОЧЕМУ CreateAsyncScope: свежий Scoped DbContext / соединение на каждый цикл.
+                await using var scope = scopeFactory.CreateAsyncScope();
+                var pruner = scope.ServiceProvider.GetRequiredService&lt;IOutboxRetentionPruner&gt;();
+
+                // ПОЧЕМУ цикл по 1000 строк: нет OOM, короткие транзакции, нет скачка WAL,
+                // а SKIP LOCKED позволяет 3 репликам безопасно работать параллельно.
+                int deleted;
+                do
+                {
+                    deleted = await pruner.PruneBatchAsync(DeleteBatchSql, cutoff: DateTime.UtcNow.AddDays(-7), batchSize: 1000, ct);
+                    if (deleted &gt; 0) await Task.Delay(TimeSpan.FromMilliseconds(100), ct); // троттлинг I/O
+                } while (deleted == 1000 &amp;&amp; !ct.IsCancellationRequested);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+            catch (Exception ex)
+            {
+                // ПОЧЕМУ логируем и продолжаем: временный сбой БД не должен ронять хост.
+                logger.LogError(ex, &quot;Outbox retention iteration failed&quot;);
+            }
+        }
+    }
+}</code></pre>
+              </div>
+              <div class="refactor-subhead">Реальный код этого паттерна в ProductsFlow</div>
+              <div class="story-refs">
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxRetentionPruner.cs" target="_blank" rel="noopener noreferrer" title="backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxRetentionPruner.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>PostgresOutboxRetentionPruner.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability.Core/Maintenance/OutboxRetentionCleanupService.cs" target="_blank" rel="noopener noreferrer" title="backend/libs/ProductsFlow.Observability.Core/Maintenance/OutboxRetentionCleanupService.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>OutboxRetentionCleanupService.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Pagination/CatalogCursorCodec.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Pagination/CatalogCursorCodec.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>CatalogCursorCodec.cs</span></a>
+              </div>
             </div>
           </details>
         </div>
 
-        <!-- CR 4 -->
-        <div class="reveal-box">
+        <!-- CR-4 -->
+        <div class="reveal-box cr-item" id="cr-4" data-cr-cat="csharp">
           <span class="pill pill-purple">Code Review #4 · Async, Caching &amp; HttpClient</span>
-          <h3 style="margin-top:6px;">Кэширование витрины и обмен токенов в BFF</h3>
+          <h3 style="margin-top:6px;">Кэширование витрины в Redis и вызов Catalog из BFF</h3>
           <div class="code-block">
-            <div class="code-header"><span>StorefrontClient.cs (найди 4 проблемы)</span><button type="button" class="copy-btn">Копировать</button></div>
-            <pre><code>public async Task&lt;string&gt; GetCatalogJsonAsync(string key)
+            <div class="code-header">
+              <span>ДО рефакторинга · StorefrontClient.cs (найди 4 проблемы)</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code class="language-csharp">public async Task&lt;string&gt; GetCatalogJsonAsync(string key)
 {
     var cached = _redis.GetDatabase().StringGet(key);
     if (cached.HasValue) return cached.ToString();
 
     using var http = new HttpClient();
-    var json = await http.GetStringAsync("http://catalog-api:8080/products");
+    var json = await http.GetStringAsync(&quot;http://catalog-api:8080/products&quot;);
     _redis.GetDatabase().StringSet(key, json, TimeSpan.FromMinutes(5));
     return json;
 }</code></pre>
           </div>
           <details class="reveal-details">
-            <summary>Показать разбор (4 бага)</summary>
+            <summary>Показать поток мыслей, разбор (4 дефектов) и код ПОСЛЕ рефакторинга</summary>
             <div class="reveal-body">
+              <div class="thought-flow">
+                <div class="thought-flow-title">Поток мыслей и ход рассуждений (как проговаривать вслух на интервью)</div>
+                <ul>
+                  <li>1. Вижу синхронные вызовы <code>StringGet</code> / <code>StringSet</code> внутри <code>async</code>-метода — это Sync-over-async. Под нагрузкой потоки ThreadPool встанут в ожидание сокета Redis, и начнётся ThreadPool Starvation.</li>
+                  <li>2. На строке <code>using var http = new HttpClient()</code> сразу фиксирую классический Socket Exhaustion (порты зависнут в <code>TIME_WAIT</code>) и отсутствие пула/таймаутов/DNS-ротации.</li>
+                  <li>3. Думаю про 500 RPS в момент протухания ключа (Cache Stampede): все 500 запросов одновременно получат miss и пробьют Catalog. Нужен Single-Flight (коалесинг по ключу) и TTL с jitter.</li>
+                  <li>4. Думаю про отказ Redis: сейчас падение кэша кинет <code>RedisException</code> и вернёт 500, хотя кэш — опциональная оптимизация. Нужен fail-open fallback + проброс <code>CancellationToken</code>.</li>
+                </ul>
+              </div>
+
+              <div class="refactor-subhead"><span class="pill pill-red">Найдено дефектов: 4</span> Что именно сломается в продакшене</div>
               <ol>
-                <li><strong>Sync-over-async (<code>StringGet</code> / <code>StringSet</code>):</strong> блокирует потоки ThreadPool ASP.NET Core на сетевом I/O к Redis → ThreadPool Starvation! Нужны <code>StringGetAsync</code> / <code>StringSetAsync</code>.</li>
-                <li><strong><code>using var http = new HttpClient()</code> на каждый cache miss:</strong> Socket Exhaustion (порты в <code>TIME_WAIT</code>) и отсутствие таймаутов/Circuit Breaker/Retry Budget.</li>
-                <li><strong>Cache Stampede + падение без Fail-Open:</strong> при протухании ключа 1000 запросов одновременно ударят в Catalog (нет <strong>Single-Flight</strong> и TTL Jitter); а если Redis недоступен — метод кинет <code>RedisConnectionException</code> (500) вместо fail-open чтения каталога.</li>
-                <li><strong>Нет <code>CancellationToken</code></strong> и используется REST вместо внутреннего gRPC <code>:8081</code>.</li>
+                <li><strong>Sync-over-async (<code>StringGet</code> / <code>StringSet</code>):</strong> Блокирует потоки ThreadPool на сетевом I/O → ThreadPool Starvation.</li>
+                <li><strong><code>new HttpClient()</code> в <code>using</code>:</strong> Socket Exhaustion (<code>TIME_WAIT</code>), потеря Keep-Alive и отсутствие таймаутов/resilience.</li>
+                <li><strong>Cache Stampede + падение без Fail-Open:</strong> 1000 запросов при miss пробьют Catalog; отказ Redis положит витрину 500-й ошибкой.</li>
+                <li><strong>Нет <code>CancellationToken</code> и TTL Jitter:</strong> Отмена запроса игнорируется; ключи протухают синхронно волнами.</li>
               </ol>
+
+              <div class="refactor-subhead"><span class="pill pill-green">ПОСЛЕ рефакторинга</span> Чистый вариант с пояснениями в коде</div>
+              <div class="code-block">
+                <div class="code-header">
+                  <span>RedisBffPublicCache.cs (после рефакторинга)</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code class="language-csharp">public sealed class CatalogCacheFacade(
+    IConnectionMultiplexer redis,
+    HttpClient catalogHttp, // ПОЧЕМУ из IHttpClientFactory: переиспользование SocketsHttpHandler и ротация DNS
+    SearchSingleFlightCoordinator singleFlight,
+    ILogger&lt;CatalogCacheFacade&gt; logger)
+{
+    public async Task&lt;string&gt; GetCatalogJsonAsync(string key, CancellationToken ct)
+    {
+        var db = redis.GetDatabase();
+
+        // 1. Fail-Open чтение: Redis упал → логируем предупреждение, но НЕ роняем витрину.
+        try
+        {
+            var cached = await db.StringGetAsync(key); // ПОЧЕМУ Async: не блокируем поток ThreadPool
+            if (cached.HasValue) return cached.ToString();
+        }
+        catch (RedisException ex)
+        {
+            logger.LogWarning(ex, &quot;Redis unavailable on GET {CacheKey}, falling back to origin&quot;, key);
+        }
+
+        // 2. Single-Flight: при cache miss 500 параллельных запросов склеиваются в ОДИН поход в Catalog.
+        return await singleFlight.RunAsync(key, async () =&gt;
+        {
+            using var reqCts = new CancellationTokenSource(TimeSpan.FromSeconds(2)); // жесткий таймаут лидера
+            var json = await catalogHttp.GetStringAsync(&quot;/products&quot;, reqCts.Token);
+
+            // 3. TTL с Jitter (±15%), чтобы сотни ключей не протухли в одну миллисекунду.
+            var ttl = TimeSpan.FromSeconds(300 * (0.85 + Random.Shared.NextDouble() * 0.30));
+            try
+            {
+                await db.StringSetAsync(key, json, ttl);
+            }
+            catch (RedisException ex)
+            {
+                logger.LogWarning(ex, &quot;Redis unavailable on SET {CacheKey}&quot;, key);
+            }
+
+            return json;
+        }, ct); // WaitAsync(ct) внутри singleFlight отменяет только ожидание конкретного клиента!
+    }
+}</code></pre>
+              </div>
+              <div class="refactor-subhead">Реальный код этого паттерна в ProductsFlow</div>
+              <div class="story-refs">
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>RedisBffPublicCache.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>SearchSingleFlightCoordinator.cs</span></a>
+              </div>
             </div>
           </details>
         </div>
 
-        <!-- CR 5 -->
-        <div class="reveal-box">
-          <span class="pill pill-cyan">Code Review #5 · gRPC Error Boundary &amp; Security</span>
-          <h3 style="margin-top:6px;">Перевод ошибок gRPC в HTTP в Storefront</h3>
+        <!-- CR-5 -->
+        <div class="reveal-box cr-item" id="cr-5" data-cr-cat="api">
+          <span class="pill pill-cyan">Code Review #5 · gRPC Error Boundary &amp; Deadlines</span>
+          <h3 style="margin-top:6px;">Перевод ошибок gRPC в HTTP-ответ на периметре BFF</h3>
           <div class="code-block">
-            <div class="code-header"><span>OrderEndpoint.cs (найди 3 проблемы)</span><button type="button" class="copy-btn">Копировать</button></div>
-            <pre><code>try
+            <div class="code-header">
+              <span>ДО рефакторинга · OrderEndpoint.cs (найди 3 проблемы)</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code class="language-csharp">try
 {
     var resp = await grpcClient.CheckoutAsync(req);
     return Results.Ok(resp);
@@ -219,24 +565,91 @@ catch (RpcException ex)
 }</code></pre>
           </div>
           <details class="reveal-details">
-            <summary>Показать разбор (3 бага)</summary>
+            <summary>Показать поток мыслей, разбор (3 дефектов) и код ПОСЛЕ рефакторинга</summary>
             <div class="reveal-body">
+              <div class="thought-flow">
+                <div class="thought-flow-title">Поток мыслей и ход рассуждений (как проговаривать вслух на интервью)</div>
+                <ul>
+                  <li>1. Сразу вижу утечку безопасности: <code>detail: ex.Status.Detail</code> отправляет в браузер сырую строку из внутреннего gRPC-сервиса (там могут быть имена таблиц, SQL-ошибки, внутренние хосты).</li>
+                  <li>2. Смотрю на маппинг статусов: всё, кроме <code>InvalidArgument</code>, схлопывается в <code>500</code>. Бизнес-конфликты (<code>FailedPrecondition</code> / <code>Aborted</code> / <code>AlreadyExists</code> / <code>DeadlineExceeded</code>) потеряются, а фронт не сможет отличить <code>price_changed</code> (409) от поломки сервера (502/504).</li>
+                  <li>3. Смотрю на сам вызов <code>CheckoutAsync(req)</code>: нет <code>deadline</code> и нет <code>cancellationToken</code>. Зависший Order будет бесконечно держать открытый HTTP/2 поток в BFF.</li>
+                </ul>
+              </div>
+
+              <div class="refactor-subhead"><span class="pill pill-red">Найдено дефектов: 3</span> Что именно сломается в продакшене</div>
               <ol>
-                <li><strong>Утечка внутренних деталей (<code>detail: ex.Status.Detail</code>):</strong> наружу в браузер могут утечь внутренние ошибки SQL, имена сервисов и stack traces.</li>
-                <li><strong>Нет парсинга <code>google.rpc.Status</code> (<code>ErrorInfo</code> + <code>BadRequest</code>) и белого списка:</strong> все доменные конфликты (<code>cart_version_conflict</code>, <code>price_changed</code>, <code>idempotency_key_reused</code>) свалятся в <code>500</code>, а неизвестные ошибки нужно закрывать безопасным <code>502 bad_gateway</code>.</li>
-                <li><strong>Нет gRPC deadline (<code>CallOptions(deadline: ...)</code>) и <code>CancellationToken</code>:</strong> зависший апстрим будет держать соединение бесконечно.</li>
+                <li><strong>Утечка внутренних деталей (<code>ex.Status.Detail</code>):</strong> Наружу могут утечь внутренние ошибки SQL и топология микросервисов.</li>
+                <li><strong>Нет allowlist-парсинга <code>google.rpc.Status</code> (<code>ErrorInfo</code>):</strong> Все доменные конфликты (409/422/429/504) превращаются в 500.</li>
+                <li><strong>Нет gRPC Deadline и <code>CancellationToken</code>:</strong> Зависший апстрим держит соединение и слоты Bulkhead бесконечно.</li>
               </ol>
+
+              <div class="refactor-subhead"><span class="pill pill-green">ПОСЛЕ рефакторинга</span> Чистый вариант с пояснениями в коде</div>
+              <div class="code-block">
+                <div class="code-header">
+                  <span>OrderGrpcErrorMapper.cs (после рефакторинга)</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code class="language-csharp">// 1. Всегда задаём жёсткий Deadline + пробрасываем CancellationToken клиента
+var callOptions = new CallOptions(
+    deadline: DateTime.UtcNow.AddSeconds(3),
+    cancellationToken: ct);
+
+try
+{
+    var resp = await grpcClient.CheckoutAsync(req, callOptions);
+    return Results.Ok(resp);
+}
+catch (RpcException ex) when (ex.StatusCode == StatusCode.Cancelled &amp;&amp; ct.IsCancellationRequested)
+{
+    // ПОЧЕМУ 499: клиент сам оборвал соединение — это не 500-я ошибка сервера.
+    return Results.StatusCode(499);
+}
+catch (RpcException ex)
+{
+    // 2. Извлекаем структурированный google.rpc.Status → ErrorInfo.Reason
+    var reason = GrpcRichStatus.TryExtractErrorReason(ex);
+
+    // ПОЧЕМУ белый список (allowlist): наружу уходят ТОЛЬКО явно разрешённые доменные коды,
+    // а сырой ex.Status.Detail пишется только во внутренний лог с traceId!
+    var (httpStatus, publicCode, safeMessage) = (ex.StatusCode, reason) switch
+    {
+        (StatusCode.FailedPrecondition, &quot;cart_version_conflict&quot;) =&gt; (409, &quot;cart_version_conflict&quot;, &quot;Корзина обновилась, проверьте состав.&quot;),
+        (StatusCode.FailedPrecondition, &quot;price_changed&quot;)         =&gt; (409, &quot;price_changed&quot;, &quot;Цена товара изменилась.&quot;),
+        (StatusCode.AlreadyExists, &quot;idempotency_key_conflict&quot;)   =&gt; (409, &quot;idempotency_key_conflict&quot;, &quot;Ключ идемпотентности использован с другими данными.&quot;),
+        (StatusCode.InvalidArgument, _)                          =&gt; (400, &quot;validation_failed&quot;, &quot;Проверьте корректность полей запроса.&quot;),
+        (StatusCode.DeadlineExceeded, _)                         =&gt; (504, &quot;upstream_timeout&quot;, &quot;Сервис заказов не ответил вовремя.&quot;),
+        (StatusCode.ResourceExhausted, _)                        =&gt; (429, &quot;rate_limited&quot;, &quot;Слишком много запросов, повторите позже.&quot;),
+        _                                                        =&gt; (502, &quot;bad_gateway&quot;, &quot;Временная ошибка при обращении к сервису заказов.&quot;)
+    };
+
+    logger.LogWarning(ex, &quot;Order gRPC failed: grpc={Status} reason={Reason}&quot;, ex.StatusCode, reason);
+    return Results.Problem(
+        statusCode: httpStatus,
+        title: publicCode,
+        detail: safeMessage,
+        extensions: new Dictionary&lt;string, object?&gt; { [&quot;traceId&quot;] = Activity.Current?.TraceId.ToString() });
+}</code></pre>
+              </div>
+              <div class="refactor-subhead">Реальный код этого паттерна в ProductsFlow</div>
+              <div class="story-refs">
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Contracts.Grpc/GrpcRichStatus.cs" target="_blank" rel="noopener noreferrer" title="backend/libs/ProductsFlow.Contracts.Grpc/GrpcRichStatus.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>GrpcRichStatus.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Order.Contracts/Grpc/order_customer.proto" target="_blank" rel="noopener noreferrer" title="backend/libs/ProductsFlow.Order.Contracts/Grpc/order_customer.proto"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>order_customer.proto</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Contracts.Grpc/Proto/money.proto" target="_blank" rel="noopener noreferrer" title="backend/libs/ProductsFlow.Contracts.Grpc/Proto/money.proto"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>money.proto</span></a>
+              </div>
             </div>
           </details>
         </div>
 
-        <!-- CR 6 -->
-        <div class="reveal-box">
-          <span class="pill pill-green">Code Review #6 · Distributed Lock / Inventory Oversell</span>
-          <h3 style="margin-top:6px;">Резервирование остатка на складе</h3>
+        <!-- CR-6 -->
+        <div class="reveal-box cr-item" id="cr-6" data-cr-cat="db">
+          <span class="pill pill-green">Code Review #6 · Concurrency &amp; Inventory Oversell</span>
+          <h3 style="margin-top:6px;">Резервирование остатка на складе под параллельными заказами</h3>
           <div class="code-block">
-            <div class="code-header"><span>InventoryRepository.cs (найди 3 проблемы)</span><button type="button" class="copy-btn">Копировать</button></div>
-            <pre><code>public async Task&lt;bool&gt; ReserveAsync(Guid productId, int qty, CancellationToken ct)
+            <div class="code-header">
+              <span>ДО рефакторинга · InventoryRepository.cs (найди 3 проблемы)</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code class="language-csharp">public async Task&lt;bool&gt; ReserveAsync(Guid productId, int qty, CancellationToken ct)
 {
     var stock = await _db.Stocks.FirstOrDefaultAsync(x =&gt; x.ProductId == productId, ct);
     if (stock is null || stock.Available &lt; qty) return false;
@@ -248,19 +661,1512 @@ catch (RpcException ex)
 }</code></pre>
           </div>
           <details class="reveal-details">
-            <summary>Показать разбор (3 бага)</summary>
+            <summary>Показать поток мыслей, разбор (3 дефектов) и код ПОСЛЕ рефакторинга</summary>
             <div class="reveal-body">
+              <div class="thought-flow">
+                <div class="thought-flow-title">Поток мыслей и ход рассуждений (как проговаривать вслух на интервью)</div>
+                <ul>
+                  <li>1. Это классический Check-Then-Act (TOCTOU) под <code>Read Committed</code>: два потока одновременно читают <code>Available = 1</code>, оба проходят <code>if</code>, оба вычитают 1 и оба сохраняют <code>Available = 0</code> — мы продали последний товар дважды!</li>
+                  <li>2. Чтобы закрыть гонку без тяжёлого <code>SERIALIZABLE</code>, есть три пути: атомарный условный <code>UPDATE ... WHERE available &gt;= @qty</code>, пессимистичный <code>SELECT ... FOR UPDATE</code>, или Optimistic Concurrency (<code>xmin</code>/version + retry). Для одиночного инкремента/декремента атомарный условный <code>UPDATE</code> самый быстрый.</li>
+                  <li>3. Думаю о распределённом вызове (At-Least-Once доставка команды резерва): если <code>ReserveAsync</code> вызовется повторно с тем же <code>orderId</code> после сетевого ретрая, без таблицы резервов <code>UNIQUE(order_id, product_id)</code> мы спишем остаток дважды!</li>
+                  <li>4. Проверяю валидацию входа: что будет при <code>qty &lt;= 0</code>? Негативный <code>qty</code> наоборот *прибавит* остаток на склад!</li>
+                </ul>
+              </div>
+
+              <div class="refactor-subhead"><span class="pill pill-red">Найдено дефектов: 3</span> Что именно сломается в продакшене</div>
               <ol>
-                <li><strong>Классический Lost Update / Overselling (TOCTOU):</strong> два параллельных запроса читают <code>Available = 1</code>, оба проходят <code>if</code>, оба вычитают <code>1</code> и оба возвращают <code>true</code> — продали один товар дважды!</li>
-                <li><strong>Правильное решение:</strong> либо атомарный условный SQL <code>UPDATE stocks SET available = available - @qty, reserved = reserved + @qty WHERE product_id = @id AND available &gt;= @qty</code> (проверяем <code>rowsAffected == 1</code>), либо <code>SELECT ... FOR UPDATE</code>, либо Optimistic Concurrency (<code>xmin</code>/<code>Version</code> + retry).</li>
-                <li><strong>Нет идемпотентности по <code>order_id</code>:</strong> при повторной доставке сообщения из Kafka (At-Least-Once) сток спишется дважды! Нужна таблица резервов с <code>UNIQUE (order_id, product_id)</code> в той же транзакции.</li>
+                <li><strong>Lost Update / Overselling (TOCTOU):</strong> Два параллельных запроса оба пройдут <code>stock.Available &lt; qty</code> и продадут один товар дважды.</li>
+                <li><strong>Нет идемпотентности по <code>orderId</code>:</strong> Повторная доставка команды резерва (At-Least-Once) спишет остаток повторно.</li>
+                <li><strong>Нет проверки <code>qty &gt; 0</code> и <code>CHECK (available &gt;= 0)</code> в БД:</strong> Некорректный <code>qty &lt;= 0</code> исказит остатки; БД сама должна страховать инвариант.</li>
               </ol>
+
+              <div class="refactor-subhead"><span class="pill pill-green">ПОСЛЕ рефакторинга</span> Чистый вариант с пояснениями в коде</div>
+              <div class="code-block">
+                <div class="code-header">
+                  <span>PostgresInventoryRepository.cs (после рефакторинга)</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code class="language-csharp">public async Task&lt;ReserveOutcome&gt; ReserveAsync(
+    Guid orderId, Guid productId, int qty, CancellationToken ct)
+{
+    ArgumentOutOfRangeException.ThrowIfNegativeOrZero(qty); // ПОЧЕМУ: запрещаем отрицательный резерв
+
+    await using var tx = await _conn.BeginTransactionAsync(ct);
+
+    // 1. Идемпотентность по (order_id, product_id): UNIQUE constraint в таблице stock_reservations.
+    // Если брокер доставил команду повторно — INSERT вернёт 0 строк, остаток НЕ спишется дважды!
+    const string insertReservationSql = &quot;&quot;&quot;
+        INSERT INTO stock_reservations (order_id, product_id, qty, created_at)
+        VALUES (@orderId, @productId, @qty, NOW())
+        ON CONFLICT (order_id, product_id) DO NOTHING;
+        &quot;&quot;&quot;;
+
+    int inserted = await _conn.ExecuteAsync(
+        new CommandDefinition(insertReservationSql, new { orderId, productId, qty }, tx, cancellationToken: ct));
+
+    if (inserted == 0)
+    {
+        await tx.CommitAsync(ct);
+        return ReserveOutcome.AlreadyReserved; // безопасная идемпотентность
+    }
+
+    // 2. Атомарный условный UPDATE: PostgreSQL берёт row lock и перепроверяет предикат (EPQ)
+    // на актуальной версии строки. Два конкурентных заказа физически не смогут пройти при available = 1.
+    const string updateStockSql = &quot;&quot;&quot;
+        UPDATE inventory_stocks
+        SET available = available - @qty,
+            reserved  = reserved  + @qty,
+            updated_at = NOW()
+        WHERE product_id = @productId AND available &gt;= @qty;
+        &quot;&quot;&quot;;
+
+    int updated = await _conn.ExecuteAsync(
+        new CommandDefinition(updateStockSql, new { productId, qty }, tx, cancellationToken: ct));
+
+    if (updated == 0)
+    {
+        await tx.RollbackAsync(ct); // откатываем и запись резерва
+        return ReserveOutcome.InsufficientStock;
+    }
+
+    await tx.CommitAsync(ct);
+    return ReserveOutcome.Reserved;
+}</code></pre>
+              </div>
+              <div class="refactor-subhead">Реальный код этого паттерна в ProductsFlow</div>
+              <div class="story-refs">
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Infrastructure/Repositories/PostgresInventoryRepository.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Infrastructure/Repositories/PostgresInventoryRepository.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>PostgresInventoryRepository.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaStateMachine.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaStateMachine.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>OrderSagaStateMachine.cs</span></a>
+              </div>
             </div>
           </details>
         </div>
 
-        <!-- ==================== SECTION 2: INCIDENTS ==================== -->
-        <h2 id="incidents">2. Incident Troubleshooting: 5 сценариев «Прод горит, твои действия?»</h2>
+        <!-- CR-7 -->
+        <div class="reveal-box cr-item" id="cr-7" data-cr-cat="csharp">
+          <span class="pill pill-purple">Code Review #7 · C# Память, GC, LOH &amp; Span&lt;T&gt;</span>
+          <h3 style="margin-top:6px;">Парсинг прайс-листа поставщика (185 тыс. строк) в памяти</h3>
+          <div class="code-block">
+            <div class="code-header">
+              <span>ДО рефакторинга · SupplierPriceParser.cs (найди 5 проблем)</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code class="language-csharp">public List&lt;PriceRow&gt; ParseCsv(Stream stream)
+{
+    var reader = new StreamReader(stream);
+    var content = reader.ReadToEnd(); // файл 43 МБ!
+    var lines = content.Split(&#x27;
+&#x27;);
+    var result = new List&lt;PriceRow&gt;();
+
+    foreach (var line in lines)
+    {
+        var cols = line.Split(&#x27;;&#x27;);
+        if (cols.Length &lt; 2) continue;
+        result.Add(new PriceRow(cols[0].Trim(), double.Parse(cols[1])));
+    }
+    return result;
+}</code></pre>
+          </div>
+          <details class="reveal-details">
+            <summary>Показать поток мыслей, разбор (5 дефектов) и код ПОСЛЕ рефакторинга</summary>
+            <div class="reveal-body">
+              <div class="thought-flow">
+                <div class="thought-flow-title">Поток мыслей и ход рассуждений (как проговаривать вслух на интервью)</div>
+                <ul>
+                  <li>1. Сразу считаю память: <code>reader.ReadToEnd()</code> грузит 43 МБ файла в одну строку UTF-16 (~86 МБ) — прямо в <strong>LOH</strong> (&gt; 85 КБ)! Затем <code>content.Split(&#x27;\n&#x27;)</code> создаёт массив из 185 000 строк, и ещё по 3 строки на каждую итерацию (<code>line.Split(&#x27;;&#x27;)</code> + <code>.Trim()</code>) → сотни тысяч мусорных аллокаций и шторм сборок Gen2.</li>
+                  <li>2. Вижу <code>double.Parse(cols[1])</code> для цены: во-первых, <code>double</code> теряет точность в деньгах (нужен <code>decimal</code>), во-вторых, <code>Parse</code> без <code>CultureInfo.InvariantCulture</code> сломается на Linux-контейнере с другой локалью, а битая строка уронит весь импорт исключением.</li>
+                  <li>3. Смотрю на ресурсы и коллекцию: <code>StreamReader</code> не обёрнут в <code>using</code> (утечка буферов); лучше читать построчно асинхронно (<code>IAsyncEnumerable</code> или буферизованный <code>ReadLineAsync</code>) и парсить каждую строку через <code>ReadOnlySpan&lt;char&gt;</code> без <code>string.Split</code>.</li>
+                  <li>4. Для отчёта об ошибках возвращаем не исключение, а счётчик битых строк, чтобы один кривой артикул не сорвал импорт всего прайса.</li>
+                </ul>
+              </div>
+
+              <div class="refactor-subhead"><span class="pill pill-red">Найдено дефектов: 5</span> Что именно сломается в продакшене</div>
+              <ol>
+                <li><strong>Гигантская строка 86 МБ в LOH (<code>ReadToEnd()</code>):</strong> Фрагментация LOH и <code>OOMKilled (Exit 137)</code> в контейнере K8s с лимитом 512 МБ.</li>
+                <li><strong>Взрыв аллокаций Gen0/Gen2 от <code>Split</code> + <code>Trim</code>:</strong> Миллион временных массивов и строк; на 185k строк это 12 секунд и 14 сборок Gen2.</li>
+                <li><strong><code>double.Parse</code> без <code>CultureInfo</code>:</strong> Потеря точности копеек + зависимость от системной локали + падение на битой строке.</li>
+                <li><strong>Нет <code>using</code> для <code>StreamReader</code> и <code>CancellationToken</code>:</strong> Не освобождаются внутренние буферы чтения, импорт нельзя отменить.</li>
+                <li><strong>Блокирующий синхронный I/O (<code>ReadToEnd</code>):</strong> Блокирует поток ThreadPool на чтении файла/S3-стрима.</li>
+              </ol>
+
+              <div class="refactor-subhead"><span class="pill pill-green">ПОСЛЕ рефакторинга</span> Чистый вариант с пояснениями в коде</div>
+              <div class="code-block">
+                <div class="code-header">
+                  <span>StreamingPriceParser.cs (после рефакторинга)</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code class="language-csharp">public static class StreamingPriceParser
+{
+    // ПОЧЕМУ IAsyncEnumerable + StreamReader: потоковое чтение O(1) по памяти,
+    // ноль гигантских строк в LOH даже на прайсах в 500 МБ!
+    public static async IAsyncEnumerable&lt;PriceRow&gt; ParseAsync(
+        Stream stream,
+        [EnumeratorCancellation] CancellationToken ct)
+    {
+        // leaveOpen: true — владелец Stream сам закроет его; using гарантирует возврат буферов reader.
+        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 16_384, leaveOpen: true);
+
+        while (await reader.ReadLineAsync(ct) is { } line)
+        {
+            if (TryParseLine(line.AsSpan(), out var row))
+                yield return row;
+        }
+    }
+
+    // ПОЧЕМУ ReadOnlySpan&lt;char&gt;: НИ ОДНОГО string.Split и промежуточных byte[]/string[] аллокаций!
+    // В лизинге на 185k строк это срезало время с 12с до 1.8с и убрало все 14 сборок Gen2.
+    private static bool TryParseLine(ReadOnlySpan&lt;char&gt; span, out PriceRow row)
+    {
+        int sep = span.IndexOf(&#x27;;&#x27;);
+        if (sep &lt;= 0) { row = default; return false; }
+
+        ReadOnlySpan&lt;char&gt; skuSpan = span[..sep].Trim();
+        ReadOnlySpan&lt;char&gt; priceSpan = span[(sep + 1)..].Trim();
+
+        // ПОЧЕМУ decimal + InvariantCulture + TryParse:
+        // точные деньги без дрейфа double, независимость от локали ОС, битая строка не роняет батч.
+        if (skuSpan.IsEmpty || !decimal.TryParse(priceSpan, NumberStyles.Number, CultureInfo.InvariantCulture, out var price) || price &lt; 0m)
+        {
+            row = default;
+            return false;
+        }
+
+        // readonly record struct — хранится встроенно без отдельной аллокации на обёртку
+        row = new PriceRow(skuSpan.ToString(), price);
+        return true;
+    }
+}
+
+public readonly record struct PriceRow(string Sku, decimal Price);</code></pre>
+              </div>
+              <div class="refactor-subhead">Реальный код этого паттерна в ProductsFlow</div>
+              <div class="story-refs">
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Domain/ValueObjects/Money.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Order/src/Core/ProductsFlow.Order.Domain/ValueObjects/Money.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>Money.cs (readonly record struct)</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Pagination/CatalogCursorCodec.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Pagination/CatalogCursorCodec.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>CatalogCursorCodec.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxTransaction.cs" target="_blank" rel="noopener noreferrer" title="backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxTransaction.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>PostgresOutboxTransaction.cs (IAsyncDisposable)</span></a>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <!-- CR-8 -->
+        <div class="reveal-box cr-item" id="cr-8" data-cr-cat="csharp">
+          <span class="pill pill-indigo">Code Review #8 · Многопоточность, Lock &amp; Channels</span>
+          <h3 style="margin-top:6px;">Асинхронная очередь вебхуков и кэш в памяти</h3>
+          <div class="code-block">
+            <div class="code-header">
+              <span>ДО рефакторинга · WebhookDispatcher.cs (найди 5 проблем)</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code class="language-csharp">public class WebhookDispatcher(HttpClient http)
+{
+    private readonly Dictionary&lt;string, string&gt; _cache = new();
+
+    public async void Enqueue(WebhookEvent evt)
+    {
+        Task.Run(async () =&gt;
+        {
+            if (!_cache.ContainsKey(evt.TenantId))
+                _cache[evt.TenantId] = await LoadEndpointAsync(evt.TenantId);
+
+            await http.PostAsJsonAsync(_cache[evt.TenantId], evt);
+        });
+    }
+}</code></pre>
+          </div>
+          <details class="reveal-details">
+            <summary>Показать поток мыслей, разбор (4 дефектов) и код ПОСЛЕ рефакторинга</summary>
+            <div class="reveal-body">
+              <div class="thought-flow">
+                <div class="thought-flow-title">Поток мыслей и ход рассуждений (как проговаривать вслух на интервью)</div>
+                <ul>
+                  <li>1. Первая же строка сигнатуры — <code>public async void Enqueue</code>: любое необработанное исключение в <code>async void</code> роняет весь процесс .NET, и вызывающий код не может дождаться завершения.</li>
+                  <li>2. Внутри <code>Task.Run</code> без ограничений (fire-and-forget): при всплеске 10 000 событий создадутся 10 000 параллельных задач, которые выжгут ThreadPool, сокеты и RAM без всякого Backpressure.</li>
+                  <li>3. <code>_cache</code> — обычный <code>Dictionary&lt;string, string&gt;</code> при конкурентных записях из разных потоков. В .NET конкурентный <code>Dictionary</code> ломает внутренние бакеты, вызывает <code>InvalidOperationException</code> или бесконечный цикл CPU 100%.</li>
+                  <li>4. Кроме того, при <code>Graceful Shutdown</code> (SIGTERM в K8s) все <code>Task.Run</code> просто оборвутся на полуслове, потеряв события. Правильное решение: <code>BoundedChannel&lt;T&gt;</code> + <code>BackgroundService</code> + <code>ConcurrentDictionary&lt;string, Lazy&lt;Task&lt;string&gt;&gt;&gt;</code>.</li>
+                </ul>
+              </div>
+
+              <div class="refactor-subhead"><span class="pill pill-red">Найдено дефектов: 4</span> Что именно сломается в продакшене</div>
+              <ol>
+                <li><strong><code>async void</code>:</strong> Исключение невозможно поймать через <code>try/catch</code> — оно убивает процесс.</li>
+                <li><strong>Неконтролируемый fire-and-forget <code>Task.Run</code>:</strong> Нет backpressure, нет ограничения параллелизма, потеря задач при <code>SIGTERM</code>.</li>
+                <li><strong>Непотокобезопасный <code>Dictionary</code> под конкурентной записью:</strong> Data race → порча структуры словаря, <code>NullReferenceException</code> или зависание CPU 100%.</li>
+                <li><strong>Неограниченный рост <code>_cache</code> и нет таймаута/отмены:</strong> Потенциальная утечка памяти без eviction/TTL и нет <code>CancellationToken</code>.</li>
+              </ol>
+
+              <div class="refactor-subhead"><span class="pill pill-green">ПОСЛЕ рефакторинга</span> Чистый вариант с пояснениями в коде</div>
+              <div class="code-block">
+                <div class="code-header">
+                  <span>BoundedWebhookDispatcher.cs (после рефакторинга)</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code class="language-csharp">public sealed class BoundedWebhookDispatcher : BackgroundService
+{
+    // ПОЧЕМУ BoundedChannel: фиксированный лимит очереди защищает RAM (backpressure).
+    private readonly Channel&lt;WebhookEvent&gt; _channel = Channel.CreateBounded&lt;WebhookEvent&gt;(
+        new BoundedChannelOptions(capacity: 2048)
+        {
+            FullMode = BoundedChannelFullMode.Wait,
+            SingleReader = false
+        });
+
+    // ПОЧЕМУ ConcurrentDictionary + Lazy&lt;Task&lt;T&gt;&gt;: потокобезопасно И гарантирует,
+    // что LoadEndpointAsync вызовется ровно 1 раз на tenant даже при гонке потоков.
+    private readonly ConcurrentDictionary&lt;string, Lazy&lt;Task&lt;string&gt;&gt;&gt; _endpoints = new(StringComparer.Ordinal);
+    private readonly HttpClient _http;
+    private readonly ILogger&lt;BoundedWebhookDispatcher&gt; _logger;
+
+    public BoundedWebhookDispatcher(HttpClient http, ILogger&lt;BoundedWebhookDispatcher&gt; logger)
+        =&gt; (_http, _logger) = (http, logger);
+
+    // ПОЧЕМУ ValueTask вместо async void: вызывающий код получает честный backpressure и отмену.
+    public ValueTask EnqueueAsync(WebhookEvent evt, CancellationToken ct)
+        =&gt; _channel.Writer.WriteAsync(evt, ct);
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        // ПОЧЕМУ ограниченная степень параллелизма (4 воркера): предсказуемая нагрузка на сеть и CPU.
+        var workers = Enumerable.Range(0, 4).Select(_ =&gt; RunWorkerAsync(stoppingToken));
+        await Task.WhenAll(workers);
+    }
+
+    private async Task RunWorkerAsync(CancellationToken ct)
+    {
+        await foreach (var evt in _channel.Reader.ReadAllAsync(ct))
+        {
+            try
+            {
+                var url = await _endpoints.GetOrAdd(
+                    evt.TenantId,
+                    id =&gt; new Lazy&lt;Task&lt;string&gt;&gt;(() =&gt; LoadEndpointAsync(id), LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+
+                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeoutCts.CancelAfter(TimeSpan.FromSeconds(5));
+                using var resp = await _http.PostAsJsonAsync(url, evt, timeoutCts.Token);
+                resp.EnsureSuccessStatusCode();
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, &quot;Webhook delivery failed for tenant={TenantId}&quot;, evt.TenantId);
+            }
+        }
+    }
+}</code></pre>
+              </div>
+              <div class="refactor-subhead">Реальный код этого паттерна в ProductsFlow</div>
+              <div class="story-refs">
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>SearchSingleFlightCoordinator.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>BffConcurrencyLimiter.cs</span></a>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <!-- CR-9 -->
+        <div class="reveal-box cr-item" id="cr-9" data-cr-cat="arch">
+          <span class="pill pill-amber">Code Review #9 · RabbitMQ / Kafka &amp; Inbox</span>
+          <h3 style="margin-top:6px;">Консьюмер команд бронирования из RabbitMQ</h3>
+          <div class="code-block">
+            <div class="code-header">
+              <span>ДО рефакторинга · PaymentConsumer.cs (найди 4 проблемы)</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code class="language-csharp">await channel.BasicConsumeAsync(&quot;payments.commands&quot;, autoAck: true, consumer: consumer);
+
+consumer.ReceivedAsync += async (_, ea) =&gt;
+{
+    var cmd = JsonSerializer.Deserialize&lt;ChargePaymentCommand&gt;(ea.Body.Span)!;
+    try
+    {
+        await paymentGateway.ChargeAsync(cmd.OrderId, cmd.Amount);
+        await db.SaveChangesAsync();
+    }
+    catch
+    {
+        await channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: true);
+    }
+};</code></pre>
+          </div>
+          <details class="reveal-details">
+            <summary>Показать поток мыслей, разбор (4 дефектов) и код ПОСЛЕ рефакторинга</summary>
+            <div class="reveal-body">
+              <div class="thought-flow">
+                <div class="thought-flow-title">Поток мыслей и ход рассуждений (как проговаривать вслух на интервью)</div>
+                <ul>
+                  <li>1. Сразу вижу <code>autoAck: true</code>! Брокер удалит сообщение в момент отправки по TCP, ДО того как наш код вообще начнёт его обрабатывать. Упадёт под — платёж потерян навсегда (плюс <code>BasicNackAsync</code> при <code>autoAck: true</code> вообще сломает AMQP-канал ошибкой протокола!).</li>
+                  <li>2. Нет <code>BasicQosAsync(prefetchCount)</code>: RabbitMQ зальёт в один под тысячи сообщений сразу и уложит его по OOM.</li>
+                  <li>3. В блоке <code>catch</code> стоит <code>requeue: true</code> на *любую* ошибку — poison pill (битый JSON или невалидный заказ) мгновенно вернётся в голову очереди и создаст бесконечный цикл 100% CPU.</li>
+                  <li>4. Нет Inbox-дедупликации по <code>MessageId</code> и нет ключа идемпотентности при вызове <code>paymentGateway.ChargeAsync</code>: при At-Least-Once доставке мы спишем деньги с карты дважды!</li>
+                </ul>
+              </div>
+
+              <div class="refactor-subhead"><span class="pill pill-red">Найдено дефектов: 4</span> Что именно сломается в продакшене</div>
+              <ol>
+                <li><strong><code>autoAck: true</code> + <code>BasicNackAsync</code>:</strong> Потеря сообщений при падении пода и ошибка AMQP-протокола при попытке Nack уже подтверждённого сообщения.</li>
+                <li><strong><code>requeue: true</code> на любую ошибку:</strong> Poison pill зацикливает очередь бесконечно вместо разделения на Retry (backoff) и DLQ.</li>
+                <li><strong>Нет <code>prefetchCount</code> (<code>BasicQosAsync</code>):</strong> Отсутствует backpressure — один быстрый под может забрать всю очередь в RAM.</li>
+                <li><strong>Нет идемпотентности (Inbox + Idempotency-Key к PSP):</strong> Повторная доставка приведёт к двойному списанию денег.</li>
+              </ol>
+
+              <div class="refactor-subhead"><span class="pill pill-green">ПОСЛЕ рефакторинга</span> Чистый вариант с пояснениями в коде</div>
+              <div class="code-block">
+                <div class="code-header">
+                  <span>RabbitMqPaymentConsumer.cs (после рефакторинга)</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code class="language-csharp">// 1. Ограничиваем unacked-окно (backpressure) и выключаем autoAck!
+await channel.BasicQosAsync(prefetchSize: 0, prefetchCount: 16, global: false, ct);
+await channel.BasicConsumeAsync(&quot;payments.commands&quot;, autoAck: false, consumer: consumer, cancellationToken: ct);
+
+consumer.ReceivedAsync += async (_, ea) =&gt;
+{
+    // 2. Разделяем poison pill (битый JSON) и временные сетевые ошибки:
+    ChargePaymentCommand? cmd;
+    try
+    {
+        cmd = JsonSerializer.Deserialize&lt;ChargePaymentCommand&gt;(ea.Body.Span);
+        if (cmd is null || cmd.MessageId == Guid.Empty) throw new JsonException(&quot;Empty command&quot;);
+    }
+    catch (JsonException)
+    {
+        // ПОЧЕМУ requeue: false → битое сообщение уходит в DLX/DLQ, не вешая очередь!
+        await channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: false, ct);
+        return;
+    }
+
+    int attempt = ReadRetryAttempt(ea.BasicProperties.Headers);
+    try
+    {
+        // 3. Проверяем Inbox (уже обработано?) и передаём детерминированный IdempotencyKey в PSP!
+        if (await inboxRepo.ExistsAsync(cmd.MessageId, ct))
+        {
+            await channel.BasicAckAsync(ea.DeliveryTag, multiple: false, ct);
+            return;
+        }
+
+        await paymentGateway.ChargeAsync(cmd.OrderId, cmd.AmountKopecks, idempotencyKey: cmd.MessageId.ToString(&quot;D&quot;), ct);
+
+        // Фиксируем Inbox + статус платежа в одной транзакции БД
+        await using var tx = await uow.BeginTransactionAsync(ct);
+        await inboxRepo.TryInsertAsync(cmd.MessageId, ct);
+        await paymentRepo.MarkChargedAsync(cmd.OrderId, ct);
+        await tx.CommitAsync(ct);
+
+        await channel.BasicAckAsync(ea.DeliveryTag, multiple: false, ct);
+    }
+    catch (TransientGatewayException) when (attempt &lt; 5)
+    {
+        // ПОЧЕМУ delay-exchange + Ack оригинала: даём апстриму ожить с backoff + jitter.
+        await retryPublisher.PublishDelayedAsync(ea, attempt + 1, ct);
+        await channel.BasicAckAsync(ea.DeliveryTag, multiple: false, ct);
+    }
+    catch (Exception)
+    {
+        // Исчерпаны попытки или бизнес-ошибка → отправляем в DLQ для разбора оператором
+        await channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: false, ct);
+    }
+};</code></pre>
+              </div>
+              <div class="refactor-subhead">Реальный код этого паттерна в ProductsFlow</div>
+              <div class="story-refs">
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.RabbitMq/Consumers/RabbitMqCommandConsumer.cs" target="_blank" rel="noopener noreferrer" title="backend/libs/ProductsFlow.Messaging.RabbitMq/Consumers/RabbitMqCommandConsumer.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>RabbitMqCommandConsumer.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.RabbitMq/Consumers/RabbitMqRetryPublisher.cs" target="_blank" rel="noopener noreferrer" title="backend/libs/ProductsFlow.Messaging.RabbitMq/Consumers/RabbitMqRetryPublisher.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>RabbitMqRetryPublisher.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/EntityFramework/Configurations/CommandInboxRowConfiguration.cs" target="_blank" rel="noopener noreferrer" title="backend/libs/ProductsFlow.Persistence.Postgres/EntityFramework/Configurations/CommandInboxRowConfiguration.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>CommandInboxRowConfiguration.cs</span></a>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <!-- CR-10 -->
+        <div class="reveal-box cr-item" id="cr-10" data-cr-cat="arch">
+          <span class="pill pill-green">Code Review #10 · DDD, Value Objects &amp; Clean Architecture</span>
+          <h3 style="margin-top:6px;">Анемичная доменная модель скидок и расчёта заказа</h3>
+          <div class="code-block">
+            <div class="code-header">
+              <span>ДО рефакторинга · OrderController.cs &amp; OrderEntity.cs (найди 5 проблем)</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code class="language-csharp">public class OrderEntity
+{
+    public Guid Id { get; set; }
+    public string Status { get; set; } = &quot;New&quot;;
+    public double TotalAmount { get; set; }
+    public List&lt;OrderLine&gt; Lines { get; set; } = new();
+}
+
+// Внутри ASP.NET Controller:
+order.TotalAmount = order.Lines.Sum(x =&gt; x.Price * x.Qty) * 0.9;
+if (DateTime.Now &gt; coupon.ExpiresAt) throw new Exception(&quot;Coupon expired&quot;);
+order.Status = &quot;Paid&quot;;
+await _db.SaveChangesAsync();</code></pre>
+          </div>
+          <details class="reveal-details">
+            <summary>Показать поток мыслей, разбор (4 дефектов) и код ПОСЛЕ рефакторинга</summary>
+            <div class="reveal-body">
+              <div class="thought-flow">
+                <div class="thought-flow-title">Поток мыслей и ход рассуждений (как проговаривать вслух на интервью)</div>
+                <ul>
+                  <li>1. Деньги в <code>double</code> (<code>TotalAmount</code>) — классический баг финансового ПО (<code>0.1 + 0.2 != 0.3</code>). Обязателен <code>decimal</code> внутри неизменяемого Value Object <code>Money</code> с явным правилом округления.</li>
+                  <li>2. Все свойства открыты через <code>public set</code> и <code>List&lt;OrderLine&gt;</code> мутируется кем угодно — инварианты агрегата не защищены. Можно выставить <code>Status = &quot;Paid&quot;</code> для отменённого заказа или отрицательную сумму.</li>
+                  <li>3. Статус хранится магическими строками (<code>&quot;New&quot;</code>, <code>&quot;Paid&quot;</code>) вместо строгого <code>enum</code> / <code>Enumeration</code>, а время берётся напрямую из <code>DateTime.Now</code> (зависит от часового пояса сервера и не тестируется без <code>TimeProvider</code>).</li>
+                  <li>4. Бизнес-логика живёт прямо в контроллере, а ожидаемый бизнес-отказ («купон истёк») бросает базовый <code>new Exception(...)</code> → 500 Internal Server Error.</li>
+                </ul>
+              </div>
+
+              <div class="refactor-subhead"><span class="pill pill-red">Найдено дефектов: 4</span> Что именно сломается в продакшене</div>
+              <ol>
+                <li><strong><code>double</code> для денег:</strong> Бинарная погрешность округления в финансовых суммах.</li>
+                <li><strong>Анемичная модель с <code>public set</code> и магическими строками:</strong> Любой код может перевести заказ в невалидное состояние в обход правил домена.</li>
+                <li><strong><code>DateTime.Now</code> вместо <code>TimeProvider</code> / UTC:</strong> Зависимость от локального часового пояса контейнера и невозможность детерминированных юнит-тестов.</li>
+                <li><strong>Бизнес-логика в контроллере + <code>throw new Exception</code>:</strong> Нарушение границ Clean Architecture и 500 вместо доменного <code>Result&lt;T, DomainError&gt;</code>.</li>
+              </ol>
+
+              <div class="refactor-subhead"><span class="pill pill-green">ПОСЛЕ рефакторинга</span> Чистый вариант с пояснениями в коде</div>
+              <div class="code-block">
+                <div class="code-header">
+                  <span>Order.cs &amp; Money.cs (после рефакторинга)</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code class="language-csharp">// 1. Value Object для денег: неизменяемый readonly record struct на decimal (как в ProductsFlow)
+public readonly record struct Money
+{
+    public decimal Value { get; }
+    private Money(decimal value) =&gt; Value = value;
+
+    public static Result&lt;Money, DomainError&gt; Create(decimal amount) =&gt;
+        amount &lt; 0m
+            ? Result.Failure&lt;Money, DomainError&gt;(OrderErrors.InvalidMoney())
+            : Result.Success&lt;Money, DomainError&gt;(new Money(decimal.Round(amount, 2, MidpointRounding.AwayFromZero)));
+
+    public Money ApplyDiscountPercent(decimal percent) =&gt;
+        new(decimal.Round(Value * (1m - percent / 100m), 2, MidpointRounding.AwayFromZero));
+}
+
+// 2. Богатый Агрегат: инварианты проверяются внутри, коллекции закрыты от внешней мутации
+public sealed class Order
+{
+    private readonly List&lt;OrderLine&gt; _lines = [];
+    public Guid Id { get; private set; }
+    public OrderStatus Status { get; private set; } = OrderStatus.Created;
+    public Money Total { get; private set; }
+    public IReadOnlyCollection&lt;OrderLine&gt; Lines =&gt; _lines.AsReadOnly();
+
+    // ПОЧЕМУ принимаем DateTimeOffset nowUtc (из TimeProvider): 100% детерминированный unit-тест.
+    // ПОЧЕМУ возвращаем Result: просроченный купон — ожидаемое бизнес-правило (422), а не 500!
+    public UnitResult&lt;DomainError&gt; ApplyCoupon(Coupon coupon, DateTimeOffset nowUtc)
+    {
+        if (Status != OrderStatus.Created)
+            return UnitResult.Failure(OrderErrors.CannotModifyPaidOrder());
+
+        if (nowUtc &gt; coupon.ExpiresAtUtc)
+            return UnitResult.Failure(OrderErrors.CouponExpired());
+
+        Total = Total.ApplyDiscountPercent(coupon.DiscountPercent);
+        return UnitResult.Success&lt;DomainError&gt;();
+    }
+}</code></pre>
+              </div>
+              <div class="refactor-subhead">Реальный код этого паттерна в ProductsFlow</div>
+              <div class="story-refs">
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Domain/ValueObjects/Money.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Order/src/Core/ProductsFlow.Order.Domain/ValueObjects/Money.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>Money.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Domain/Primitives/Enumeration.cs" target="_blank" rel="noopener noreferrer" title="backend/libs/ProductsFlow.Kernel.Domain/Primitives/Enumeration.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>Enumeration.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Domain/Errors/DomainError.cs" target="_blank" rel="noopener noreferrer" title="backend/libs/ProductsFlow.Kernel.Domain/Errors/DomainError.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>DomainError.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/tests/ProductsFlow.Order.Infrastructure.Tests/OrderArchitectureTests.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Order/tests/ProductsFlow.Order.Infrastructure.Tests/OrderArchitectureTests.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>OrderArchitectureTests.cs</span></a>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <!-- CR-11 -->
+        <div class="reveal-box cr-item" id="cr-11" data-cr-cat="api">
+          <span class="pill pill-red">Code Review #11 · Криптография, JWT &amp; Webhooks</span>
+          <h3 style="margin-top:6px;">Проверка подписи Telegram-вебхука и шифрование сессии</h3>
+          <div class="code-block">
+            <div class="code-header">
+              <span>ДО рефакторинга · SecurityHelper.cs (найди 4 проблемы)</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code class="language-csharp">public bool IsValidWebhook(HttpRequest req, string secret)
+{
+    return req.Headers[&quot;X-Telegram-Bot-Api-Secret-Token&quot;] == secret;
+}
+
+public byte[] EncryptSession(string json, byte[] key)
+{
+    using var aes = Aes.Create(); // AES-CBC по умолчанию!
+    aes.Key = key;
+    aes.IV = new byte[16];        // нулевой статический IV!
+    using var enc = aes.CreateEncryptor();
+    var bytes = Encoding.UTF8.GetBytes(json);
+    return enc.TransformFinalBlock(bytes, 0, bytes.Length);
+}</code></pre>
+          </div>
+          <details class="reveal-details">
+            <summary>Показать поток мыслей, разбор (4 дефектов) и код ПОСЛЕ рефакторинга</summary>
+            <div class="reveal-body">
+              <div class="thought-flow">
+                <div class="thought-flow-title">Поток мыслей и ход рассуждений (как проговаривать вслух на интервью)</div>
+                <ul>
+                  <li>1. В <code>IsValidWebhook</code> сравнение секрета через <code>==</code> уязвимо к timing-атаке: обычное сравнение строк выходит на первом несовпавшем байте. Всегда используем <code>CryptographicOperations.FixedTimeEquals</code> (и проверяем на пустую строку).</li>
+                  <li>2. В <code>EncryptSession</code> три критических дефекта криптографии: (а) <code>Aes.Create()</code> использует режим CBC без аутентификации (нет MAC/Tag → Padding Oracle атака); (б) нулевой статический IV <code>new byte[16]</code> полностью ломает конфиденциальность (одинаковые сессии дают одинаковый шифротекст!); (в) нет версии ключа — невозможно сделать ротацию ключей без разлогинивания всех пользователей.</li>
+                  <li>3. Правильный стандарт в современном .NET — AEAD-шифр <code>AesGcm</code> со свежим криптослучайным <code>nonce</code> (12 байт), 16-байтным <code>tag</code>, и <code>associatedData</code> с версией ключа (как в <code>BffSessionCipher.cs</code>).</li>
+                </ul>
+              </div>
+
+              <div class="refactor-subhead"><span class="pill pill-red">Найдено дефектов: 4</span> Что именно сломается в продакшене</div>
+              <ol>
+                <li><strong>Сравнение секрета через <code>==</code>:</strong> Timing side-channel атака. Нужен <code>CryptographicOperations.FixedTimeEquals</code>.</li>
+                <li><strong>AES-CBC без аутентификации (нет HMAC/Tag):</strong> Уязвимость к подмене шифротекста и Padding Oracle. Нужен AEAD (<code>AesGcm</code>).</li>
+                <li><strong>Нулевой статический IV (<code>new byte[16]</code>):</strong> Одинаковые сессии шифруются в одинаковый шифротекст; раскрывает структуру данных.</li>
+                <li><strong>Нет версионирования ключа:</strong> При утечке ключа нельзя бесшовно ротировать ключи без массового логаута.</li>
+              </ol>
+
+              <div class="refactor-subhead"><span class="pill pill-green">ПОСЛЕ рефакторинга</span> Чистый вариант с пояснениями в коде</div>
+              <div class="code-block">
+                <div class="code-header">
+                  <span>BffSessionCipher &amp; WebhookValidator (после рефакторинга)</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code class="language-csharp">// 1. Constant-time сравнение секретного заголовка (как в ReceiveTelegramWebhookEndpoint.cs)
+public static bool IsValidWebhook(HttpRequest req, string expectedSecret)
+{
+    var provided = req.Headers[&quot;X-Telegram-Bot-Api-Secret-Token&quot;].ToString();
+    if (string.IsNullOrEmpty(provided) || string.IsNullOrEmpty(expectedSecret))
+        return false;
+
+    var left = Encoding.UTF8.GetBytes(provided);
+    var right = Encoding.UTF8.GetBytes(expectedSecret);
+    // ПОЧЕМУ FixedTimeEquals: время сравнения не зависит от позиции первого несовпавшего байта.
+    return left.Length == right.Length &amp;&amp; CryptographicOperations.FixedTimeEquals(left, right);
+}
+
+// 2. AEAD-шифрование AES-256-GCM с уникальным случайным Nonce и версией ключа в AAD
+public static string EncryptSession(string plaintext, byte[] key, string keyVersion)
+{
+    var plainBytes = Encoding.UTF8.GetBytes(plaintext);
+    // ПОЧЕМУ RandomNumberGenerator: каждый вызов получает свежий 96-битный nonce (никогда не повторять!).
+    var nonce = RandomNumberGenerator.GetBytes(12);
+    var ciphertext = new byte[plainBytes.Length];
+    var tag = new byte[16];
+    // ПОЧЕМУ associatedData = keyVersion: версия ключа криптографически защищена от подмены.
+    var aad = Encoding.UTF8.GetBytes(keyVersion);
+
+    using var aes = new AesGcm(key, tagSizeInBytes: 16);
+    aes.Encrypt(nonce, plainBytes, ciphertext, tag, aad);
+
+    return string.Join(&#x27;:&#x27;, keyVersion,
+        Convert.ToBase64String(nonce),
+        Convert.ToBase64String(tag),
+        Convert.ToBase64String(ciphertext));
+}</code></pre>
+              </div>
+              <div class="refactor-subhead">Реальный код этого паттерна в ProductsFlow</div>
+              <div class="story-refs">
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/BffSessionCipher.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/BffSessionCipher.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>BffSessionCipher.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Support/src/Hosts/ProductsFlow.Support.Host.Api/Endpoints/Telegram/ReceiveTelegramWebhookEndpoint.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Support/src/Hosts/ProductsFlow.Support.Host.Api/Endpoints/Telegram/ReceiveTelegramWebhookEndpoint.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>ReceiveTelegramWebhookEndpoint.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Security.Identity/Tokens/JwksAccessTokenVerifier.cs" target="_blank" rel="noopener noreferrer" title="backend/libs/ProductsFlow.Security.Identity/Tokens/JwksAccessTokenVerifier.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>JwksAccessTokenVerifier.cs</span></a>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <!-- CR-12 -->
+        <div class="reveal-box cr-item" id="cr-12" data-cr-cat="arch">
+          <span class="pill pill-cyan">Code Review #12 · Observability, Resilience &amp; K8s Probes</span>
+          <h3 style="margin-top:6px;">Метрики, логирование, ретраи и health-пробы сервиса</h3>
+          <div class="code-block">
+            <div class="code-header">
+              <span>ДО рефакторинга · MetricsAndHealth.cs (найди 4 проблемы)</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code class="language-csharp">// 1. Логи и метрики:
+_logger.LogInformation($&quot;Order {order.Id} created for user {userId} email={email}&quot;);
+_ordersCounter.Add(1, new KeyValuePair&lt;string, object?&gt;(&quot;user_id&quot;, userId));
+
+// 2. Ретраи при 503:
+for (int i = 0; i &lt; 10; i++)
+    try { return await client.CallAsync(); } catch { }
+
+// 3. Liveness probe в Kubernetes:
+app.MapGet(&quot;/health/live&quot;, async (OrderDbContext db) =&gt;
+    await db.Database.CanConnectAsync() ? Results.Ok() : Results.StatusCode(503));</code></pre>
+          </div>
+          <details class="reveal-details">
+            <summary>Показать поток мыслей, разбор (4 дефектов) и код ПОСЛЕ рефакторинга</summary>
+            <div class="reveal-body">
+              <div class="thought-flow">
+                <div class="thought-flow-title">Поток мыслей и ход рассуждений (как проговаривать вслух на интервью)</div>
+                <ul>
+                  <li>1. Смотрю на логи: интерполяция <code>$&quot;...&quot;</code> аллоцирует строку даже если уровень Information выключен, ломает structured logging в Loki, а главное — светит PII (<code>email</code>) в логах!</li>
+                  <li>2. Смотрю на метрику <code>_ordersCounter</code>: тег <code>user_id</code> имеет миллион уникальных значений — это <strong>High Cardinality Explosion</strong>, который положит Prometheus/Mimir по OOM!</li>
+                  <li>3. Цикл из 10 мгновенных ретраев на *любое* исключение без задержки/jitter и Retry Budget создаст <strong>Retry Storm</strong> (умножит трафик на ×10 при деградации апстрима) и будет ретраить даже 400 Bad Request.</li>
+                  <li>4. <code>/health/live</code> ходит в PostgreSQL! Кратковременный failover БД заставит Kubernetes одновременно убить и перезапустить все поды приложения (CrashLoopBackOff). БД проверяется только в <code>/health/ready</code>.</li>
+                </ul>
+              </div>
+
+              <div class="refactor-subhead"><span class="pill pill-red">Найдено дефектов: 4</span> Что именно сломается в продакшене</div>
+              <ol>
+                <li><strong>Интерполяция + PII в логах:</strong> Лишние аллокации, потеря структурированных полей и утечка <code>email</code>.</li>
+                <li><strong><code>user_id</code> в тегах метрики Prometheus:</strong> High Cardinality взрывает число time-series и роняет мониторинг по OOM.</li>
+                <li><strong>10 ретраев без задержки, классификации ошибок и Retry Budget:</strong> Retry Storm добивает деградирующий апстрим и тратит ресурсы на 4xx.</li>
+                <li><strong>Проверка БД в <code>livenessProbe</code>:</strong> Моргание БД запускает массовый рестарт всех подов вместо снятия с балансировщика через <code>readinessProbe</code>.</li>
+              </ol>
+
+              <div class="refactor-subhead"><span class="pill pill-green">ПОСЛЕ рефакторинга</span> Чистый вариант с пояснениями в коде</div>
+              <div class="code-block">
+                <div class="code-header">
+                  <span>ObservabilityAndProbes.cs (после рефакторинга)</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code class="language-csharp">// 1. Source-generated [LoggerMessage]: 0 аллокаций при выключенном уровне + ноль PII
+[LoggerMessage(Level = LogLevel.Information, Message = &quot;Order created: orderId={OrderId} channel={Channel}&quot;)]
+public static partial void LogOrderCreated(this ILogger logger, Guid orderId, string channel);
+
+// 2. Низкокардинальные теги в метриках (5-10 фиксированных значений, НИКОГДА user_id / order_id!)
+_ordersCounter.Add(1,
+    new KeyValuePair&lt;string, object?&gt;(&quot;channel&quot;, channel),   // &quot;web&quot; | &quot;ios&quot;
+    new KeyValuePair&lt;string, object?&gt;(&quot;outcome&quot;, &quot;created&quot;));
+
+// 3. Ретраи только для transient-ошибок + Retry Budget + Exponential Backoff с Jitter
+for (int attempt = 1; ; attempt++)
+{
+    try { return await client.CallAsync(ct); }
+    catch (HttpRequestException ex) when (IsTransient(ex) &amp;&amp; attempt &lt; 3 &amp;&amp; retryBudget.TryConsumeRetry())
+    {
+        var delayMs = (100 * Math.Pow(2, attempt - 1)) + Random.Shared.Next(20, 80);
+        await Task.Delay(TimeSpan.FromMilliseconds(delayMs), ct);
+    }
+}
+
+// 4. Разделяем Liveness (процесс жив) и Readiness (зависимости готовы принимать трафик)
+app.MapHealthChecks(&quot;/health/live&quot;, new HealthCheckOptions { Predicate = _ =&gt; false });
+app.MapHealthChecks(&quot;/health/ready&quot;, new HealthCheckOptions { Predicate = c =&gt; c.Tags.Contains(&quot;ready&quot;) });</code></pre>
+              </div>
+              <div class="refactor-subhead">Реальный код этого паттерна в ProductsFlow</div>
+              <div class="story-refs">
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Inject.cs" target="_blank" rel="noopener noreferrer" title="backend/libs/ProductsFlow.Observability/Inject.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>Observability Inject.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Resilience/BffRetryBudget.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Resilience/BffRetryBudget.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>BffRetryBudget.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/k8s/deployment-api.yaml" target="_blank" rel="noopener noreferrer" title="backend/services/Catalog/k8s/deployment-api.yaml"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>Catalog deployment-api.yaml</span></a>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <!-- ==================== SECTION 2: PRODUCTION BACKEND LAYERS & FULL CYCLE ==================== -->
+        <h2 id="prod-layers">2. Продакшен-код бэкенда: 8 задач по слоям и полный цикл End-to-End</h2>
+        <p class="muted">
+          Реальные слои высоконагруженного .NET-бэкенда от HTTP-периметра до витрины чтения — с разбором границ ответственности,
+          потоком рассуждений и готовым кодом после рефакторинга. Задача #8 собирает все слои в <strong>единый сквозной цикл</strong>.
+        </p>
+
+        <div class="e2e-flow-strip" aria-label="Архитектурные слои полного цикла бэкенда">
+          <span class="e2e-step">1. API / BFF Edge</span>
+          <span class="e2e-arrow">&rarr;</span>
+          <span class="e2e-step">2. Application / CQRS</span>
+          <span class="e2e-arrow">&rarr;</span>
+          <span class="e2e-step">3. Domain / Events</span>
+          <span class="e2e-arrow">&rarr;</span>
+          <span class="e2e-step">4. Postgres + Outbox</span>
+          <span class="e2e-arrow">&rarr;</span>
+          <span class="e2e-step">5. Saga / Brokers</span>
+          <span class="e2e-arrow">&rarr;</span>
+          <span class="e2e-step">6. Read Model / Cache</span>
+          <span class="e2e-arrow">&rarr;</span>
+          <span class="e2e-step">7. Auth / Resilience</span>
+          <span class="e2e-arrow">&rarr;</span>
+          <span class="e2e-step">8. Полный цикл E2E</span>
+        </div>
+
+        <!-- PROD-1 -->
+        <div class="reveal-box prod-layer-item" id="prod-1">
+          <span class="pill pill-blue">Слой 1 · API / Storefront BFF Edge</span>
+          <h3 style="margin-top:6px;">Эндпоинт мутации на периметре BFF: безопасность, валидация, контракты</h3>
+          <div class="code-block">
+            <div class="code-header">
+              <span>ДО рефакторинга · WebCheckoutEndpoint.cs (проблемный Edge-слой)</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code class="language-csharp">app.MapPost(&quot;/api/web/v1/checkout&quot;, async (HttpContext ctx, OrderGrpc.OrderGrpcClient grpc) =&gt;
+{
+    var body = await ctx.Request.ReadFromJsonAsync&lt;CheckoutRequest&gt;();
+    var resp = await grpc.CheckoutAsync(new GrpcCheckoutRequest
+    {
+        UserId = ctx.Request.Headers[&quot;X-User-Id&quot;], // верим заголовку из браузера!
+        CartVersion = body!.CartVersion,
+        PaymentToken = body.PaymentToken
+    });
+    return Results.Ok(resp);
+});</code></pre>
+          </div>
+          <details class="reveal-details">
+            <summary>Разобрать слой: поток мыслей, 3 проблемы и продакшен-код ПОСЛЕ рефакторинга</summary>
+            <div class="reveal-body">
+              <div class="thought-flow">
+                <div class="thought-flow-title">Поток мыслей и ход рассуждений (как проговаривать вслух на интервью)</div>
+                <ul>
+                  <li>1. Edge-слой отвечает за границу доверия (Trust Boundary). Здесь мы взяли <code>X-User-Id</code> из заголовка браузера — любой пользователь может оформить заказ от чужого имени (IDOR / Account Takeover).</li>
+                  <li>2. Нет проверки <code>Origin</code> + <code>X-CSRF-Token</code> (для Web-канала на HttpOnly cookie это критично), нет обязательного <code>Idempotency-Key</code> и нет ограничения размера тела / валидации DTO.</li>
+                  <li>3. Прямой вызов <code>grpc.CheckoutAsync</code> без <code>deadline</code>, без <code>CancellationToken</code>, без <code>BffConcurrencyLimiter</code> (Bulkhead) и без перехвата <code>RpcException</code> в безопасный <code>ProblemDetails</code>.</li>
+                  <li>4. Нет обмена токена на узкий <code>aud</code> (<code>order-api</code>) через Token Exchange — нарушается принцип Zero-Trust.</li>
+                </ul>
+              </div>
+
+              <div class="refactor-subhead"><span class="pill pill-red">Найдено дефектов: 3</span> Что именно сломается в продакшене</div>
+              <ol>
+                <li><strong>Доверие заголовку <code>X-User-Id</code> от клиента (IDOR):</strong> Идентификатор пользователя должен извлекаться ТОЛЬКО из расшифрованной серверной сессии/JWT.</li>
+                <li><strong>Нет CSRF (<code>Origin</code> + <code>X-CSRF-Token</code>) и <code>Idempotency-Key</code>:</strong> Уязвимость к CSRF и дублям заказов при ретраях браузера.</li>
+                <li><strong>Нет валидации входа, Bulkhead и gRPC Deadline:</strong> Битый JSON даст 500, а зависший Order забьёт все слоты BFF.</li>
+              </ol>
+
+              <div class="refactor-subhead"><span class="pill pill-green">ПОСЛЕ рефакторинга</span> Чистый вариант с пояснениями в коде</div>
+              <div class="code-block">
+                <div class="code-header">
+                  <span>WebCheckoutEndpoint.cs (продакшен Edge-слой)</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code class="language-csharp">app.MapPost(&quot;/api/web/v1/checkout&quot;, async (
+        HttpContext ctx,
+        CheckoutHttpRequest body,
+        IBffSessionStore sessionStore,
+        BffOriginCsrfValidator csrf,
+        BffConcurrencyLimiter bulkhead,
+        IOrderCheckoutGateway orderGateway,
+        CancellationToken ct) =&gt;
+    {
+        // 1. Читаем серверную сессию по __Host- cookie (ID пользователя берём ТОЛЬКО из неё!)
+        var session = await sessionStore.TryGetAsync(ctx, ct);
+        if (session is null) return Results.Unauthorized();
+
+        // 2. Проверяем Origin allowlist + constant-time X-CSRF-Token
+        if (csrf.Validate(ctx.Request, session.CsrfToken) is { } csrfErr)
+            return Results.Problem(statusCode: 403, title: csrfErr.Code);
+
+        // 3. Требуем явный Idempotency-Key на мутирующем POST
+        var idemKey = ctx.Request.Headers[&quot;Idempotency-Key&quot;].ToString().Trim();
+        if (string.IsNullOrEmpty(idemKey) || idemKey.Length &gt; 128)
+            return Results.Problem(statusCode: 400, title: &quot;missing_idempotency_key&quot;);
+
+        // 4. Bulkhead: защищаем Storefront от зависания Order (fail-fast 503)
+        await using var lease = await bulkhead.AcquireAsync(&quot;order-checkout&quot;, ct);
+        if (!lease.IsAcquired)
+            return Results.Problem(statusCode: 503, title: &quot;capacity_exceeded&quot;);
+
+        // 5. Вызов Order через шлюз (внутри: Token Exchange, gRPC Deadline 3s, allowlist маппинг ошибок)
+        var outcome = await orderGateway.CheckoutAsync(
+            new OrderCheckoutRequest(session.UserId, idemKey, body.CartVersion, body.PaymentToken), ct);
+
+        return outcome.Match(
+            ok =&gt; Results.Created($&quot;/api/web/v1/orders/{ok.OrderId}&quot;, ok),
+            err =&gt; err.ToSafeProblemDetails(Activity.Current?.TraceId.ToString()));
+    })
+   .RequireRateLimiting(&quot;checkout-strict&quot;);</code></pre>
+              </div>
+              <div class="refactor-subhead">Реальный код этого паттерна в ProductsFlow</div>
+              <div class="story-refs">
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Program.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Program.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>Storefront Program.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Auth/BffOriginCsrfValidator.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Auth/BffOriginCsrfValidator.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>BffOriginCsrfValidator.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>BffConcurrencyLimiter.cs</span></a>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <!-- PROD-2 -->
+        <div class="reveal-box prod-layer-item" id="prod-2">
+          <span class="pill pill-purple">Слой 2 · Application / CQRS &amp; Decorators</span>
+          <h3 style="margin-top:6px;">Обработчик команды: разделение оркестрации и сквозной инфраструктуры</h3>
+          <div class="code-block">
+            <div class="code-header">
+              <span>ДО рефакторинга · CreateProductHandler.cs (перегруженный Application-слой)</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code class="language-csharp">public class CreateProductHandler(AppDbContext db, ILogger&lt;CreateProductHandler&gt; log, Meter meter)
+{
+    public async Task&lt;Guid&gt; Handle(CreateProductCommand cmd)
+    {
+        var sw = Stopwatch.StartNew();
+        log.LogInformation(&quot;Start CreateProduct &quot; + cmd.Name);
+        if (string.IsNullOrWhiteSpace(cmd.Name) || cmd.Price &lt;= 0)
+            throw new ValidationException(&quot;Invalid product&quot;);
+
+        var product = new Product { Id = Guid.NewGuid(), Name = cmd.Name, Price = cmd.Price };
+        db.Products.Add(product);
+        await db.SaveChangesAsync();
+
+        meter.CreateCounter&lt;long&gt;(&quot;products_created&quot;).Add(1); // новый Counter на каждый вызов!
+        log.LogInformation($&quot;Done in {sw.ElapsedMilliseconds}ms&quot;);
+        return product.Id;
+    }
+}</code></pre>
+          </div>
+          <details class="reveal-details">
+            <summary>Разобрать слой: поток мыслей, 3 проблемы и продакшен-код ПОСЛЕ рефакторинга</summary>
+            <div class="reveal-body">
+              <div class="thought-flow">
+                <div class="thought-flow-title">Поток мыслей и ход рассуждений (как проговаривать вслух на интервью)</div>
+                <ul>
+                  <li>1. Сразу вижу критический баг памяти в метриках: <code>meter.CreateCounter&lt;long&gt;(...)</code> вызывается внутри <code>Handle</code> на каждый запрос — инструменты OTel должны создаваться один раз в конструкторе/синглтоне.</li>
+                  <li>2. Внутри бизнес-обработчика смешаны 4 разных ответственности: тайминг/метрики, логирование, валидация входа и сохранение. На 50 командах это превратится в копипасту.</li>
+                  <li>3. Правильный паттерн в ProductsFlow: чистый <code>ICommandHandler&lt;TCommand, TResponse&gt;</code>, а валидация (<code>FluentValidationResultMapper</code>) и метрики (<code>MetricsCommandHandlerDecorator</code>) вынесены в цепочку <strong>Decorators</strong> через DI!</li>
+                </ul>
+              </div>
+
+              <div class="refactor-subhead"><span class="pill pill-red">Найдено дефектов: 3</span> Что именно сломается в продакшене</div>
+              <ol>
+                <li><strong><code>meter.CreateCounter</code> на каждый вызов:</strong> Утечка/деградация инструментов OpenTelemetry; счётчики/гистограммы создаются один раз.</li>
+                <li><strong>Смешивание cross-cutting concerns с бизнес-логикой:</strong> Тайминг, логи, валидация и маппинг ошибок дублируются в каждом хендлере.</li>
+                <li><strong>Исключение для валидации и нет <code>CancellationToken</code>:</strong> Ожидаемые ошибки валидации должны возвращаться через <code>Result&lt;T, DomainError&gt;</code>.</li>
+              </ol>
+
+              <div class="refactor-subhead"><span class="pill pill-green">ПОСЛЕ рефакторинга</span> Чистый вариант с пояснениями в коде</div>
+              <div class="code-block">
+                <div class="code-header">
+                  <span>CreateProductCommandHandler.cs + MetricsCommandHandlerDecorator.cs</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code class="language-csharp">// 1. Чистый Application Handler — ТОЛЬКО оркестрация сценария, ноль инфраструктурного шума
+public sealed class CreateProductCommandHandler(
+    IProductRepository repo,
+    IUnitOfWork uow) : ICommandHandler&lt;CreateProductCommand, Guid&gt;
+{
+    public async Task&lt;Result&lt;Guid, DomainError&gt;&gt; HandleAsync(CreateProductCommand cmd, CancellationToken ct)
+    {
+        var priceRes = Money.Create(cmd.Price);
+        if (priceRes.IsFailure) return Result.Failure&lt;Guid, DomainError&gt;(priceRes.Error);
+
+        var product = Product.Create(cmd.Name, priceRes.Value);
+        await repo.AddAsync(product, ct);
+        await uow.SaveChangesAsync(ct);
+        return Result.Success&lt;Guid, DomainError&gt;(product.Id);
+    }
+}
+
+// 2. Сквозной Decorator: один раз создаёт Histogram и оборачивает ЛЮБОЙ ICommandHandler
+public sealed class MetricsCommandHandlerDecorator&lt;TCommand, TResponse&gt;(
+    ICommandHandler&lt;TCommand, TResponse&gt; inner,
+    IValidator&lt;TCommand&gt;? validator,
+    Meter meter) : ICommandHandler&lt;TCommand, TResponse&gt;
+{
+    // ПОЧЕМУ поле экземпляра: инструмент OTel регистрируется один раз, а не на каждый запрос.
+    private readonly Histogram&lt;double&gt; _durationMs = meter.CreateHistogram&lt;double&gt;(&quot;cqrs.command.duration.ms&quot;);
+
+    public async Task&lt;Result&lt;TResponse, DomainError&gt;&gt; HandleAsync(TCommand cmd, CancellationToken ct)
+    {
+        // Единая точка валидации с маппингом в DomainError (без throw ValidationException!)
+        if (validator is not null)
+        {
+            var validation = await validator.ValidateAsync(cmd, ct);
+            if (!validation.IsValid)
+                return Result.Failure&lt;TResponse, DomainError&gt;(FluentValidationResultMapper.ToDomainError(validation));
+        }
+
+        long start = Stopwatch.GetTimestamp();
+        var result = await inner.HandleAsync(cmd, ct);
+        _durationMs.Record(Stopwatch.GetElapsedTime(start).TotalMilliseconds,
+            new KeyValuePair&lt;string, object?&gt;(&quot;command&quot;, typeof(TCommand).Name),
+            new KeyValuePair&lt;string, object?&gt;(&quot;outcome&quot;, result.IsSuccess ? &quot;ok&quot; : result.Error.Type.ToString()));
+        return result;
+    }
+}</code></pre>
+              </div>
+              <div class="refactor-subhead">Реальный код этого паттерна в ProductsFlow</div>
+              <div class="story-refs">
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Cqrs/ICommandHandler.cs" target="_blank" rel="noopener noreferrer" title="backend/libs/ProductsFlow.Kernel.Platform/Cqrs/ICommandHandler.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>ICommandHandler.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Decorators/MetricsCommandHandlerDecorator.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Decorators/MetricsCommandHandlerDecorator.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>MetricsCommandHandlerDecorator.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Support/src/Core/ProductsFlow.Support.Application/Decorators/SupportCqrsDecorators.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Support/src/Core/ProductsFlow.Support.Application/Decorators/SupportCqrsDecorators.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>SupportCqrsDecorators.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Validation/FluentValidationResultMapper.cs" target="_blank" rel="noopener noreferrer" title="backend/libs/ProductsFlow.Kernel.Platform/Validation/FluentValidationResultMapper.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>FluentValidationResultMapper.cs</span></a>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <!-- PROD-3 -->
+        <div class="reveal-box prod-layer-item" id="prod-3">
+          <span class="pill pill-green">Слой 3 · Domain Layer (Rich Aggregate &amp; Event Sourcing)</span>
+          <h3 style="margin-top:6px;">Агрегат с инвариантами, точными деньгами и доменными событиями</h3>
+          <div class="code-block">
+            <div class="code-header">
+              <span>ДО рефакторинга · PriceAggregate.cs (нарушены границы Domain)</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code class="language-csharp">public class ProductPrice
+{
+    public Guid ProductId { get; set; }
+    public decimal Price { get; set; }
+    public int Version { get; set; }
+
+    public async Task ChangePriceAsync(decimal newPrice, DbContext db, IKafkaProducer kafka)
+    {
+        Price = newPrice; // можно поставить -500 рублей!
+        Version++;
+        await db.SaveChangesAsync();
+        await kafka.SendAsync(&quot;price-changed&quot;, new { ProductId, newPrice });
+    }
+}</code></pre>
+          </div>
+          <details class="reveal-details">
+            <summary>Разобрать слой: поток мыслей, 3 проблемы и продакшен-код ПОСЛЕ рефакторинга</summary>
+            <div class="reveal-body">
+              <div class="thought-flow">
+                <div class="thought-flow-title">Поток мыслей и ход рассуждений (как проговаривать вслух на интервью)</div>
+                <ul>
+                  <li>1. Domain-слой протёк в инфраструктуру: в метод агрегата протащили <code>DbContext</code> и <code>IKafkaProducer</code>. Теперь невозможно тестировать домен без моков БД/Kafka, и нарушается Dependency Rule (NetArchTest сразу покраснеет!).</li>
+                  <li>2. Нет проверки бизнес-инвариантов: <code>newPrice</code> может быть отрицательным, или равным текущей цене (создаст шумное пустое событие), а <code>Version</code> можно вручную переписать извне.</li>
+                  <li>3. В Event Sourcing / Rich DDD агрегат <strong>только</strong> валидирует инвариант и добавляет доменное событие в список некоммиченных событий (<code>RaiseEvent</code>), а сохранение и контроль <code>expectedVersion</code> делает Application + EventStore!</li>
+                </ul>
+              </div>
+
+              <div class="refactor-subhead"><span class="pill pill-red">Найдено дефектов: 3</span> Что именно сломается в продакшене</div>
+              <ol>
+                <li><strong>Зависимость Domain от <code>DbContext</code> и <code>IKafkaProducer</code>:</strong> Ломает Clean Architecture, юнит-тестируемость и порождает Dual-Write.</li>
+                <li><strong>Отсутствуют инварианты цены и защиты <code>Version</code>:</strong> Можно записать отрицательную цену и сломать монотонность версий.</li>
+                <li><strong>Нет идемпотентной проверки «цена не изменилась»:</strong> Плодит бессмысленные события и переиндексации каталога.</li>
+              </ol>
+
+              <div class="refactor-subhead"><span class="pill pill-green">ПОСЛЕ рефакторинга</span> Чистый вариант с пояснениями в коде</div>
+              <div class="code-block">
+                <div class="code-header">
+                  <span>ProductPriceAggregate.cs (чистый Domain-слой)</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code class="language-csharp">// ПОЧЕМУ ноль using Microsoft.EntityFrameworkCore / Kafka:
+// Domain зависит ТОЛЬКО от Kernel.Domain и проверяется в CI через OrderArchitectureTests.cs!
+public sealed class ProductPriceAggregate : EventSourcedAggregate
+{
+    public Money CurrentPrice { get; private set; } = Money.Zero;
+
+    public UnitResult&lt;DomainError&gt; ChangePrice(Money newPrice, DateTimeOffset changedAtUtc)
+    {
+        if (newPrice.Value &lt;= 0m)
+            return UnitResult.Failure(CatalogErrors.InvalidPrice());
+
+        // ПОЧЕМУ проверка равенства: повторная команда с той же ценой не создаёт лишних событий.
+        if (newPrice == CurrentPrice)
+            return UnitResult.Success&lt;DomainError&gt;();
+
+        // Агрегат НЕ ходит в БД и Kafka — он только порождает событие и применяет его к себе.
+        RaiseEvent(new ProductPriceChangedDomainEvent(Id, CurrentPrice.Value, newPrice.Value, changedAtUtc));
+        return UnitResult.Success&lt;DomainError&gt;();
+    }
+
+    // Детерминированный Apply: состояние 100% восстанавливается проигрыванием истории событий.
+    protected override void Apply(IDomainEvent domainEvent)
+    {
+        switch (domainEvent)
+        {
+            case ProductPriceChangedDomainEvent e:
+                CurrentPrice = Money.Create(e.NewPrice).Value;
+                break;
+        }
+    }
+}</code></pre>
+              </div>
+              <div class="refactor-subhead">Реальный код этого паттерна в ProductsFlow</div>
+              <div class="story-refs">
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Domain/Abstractions/EventSourcedAggregate.cs" target="_blank" rel="noopener noreferrer" title="backend/libs/ProductsFlow.Kernel.Domain/Abstractions/EventSourcedAggregate.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>EventSourcedAggregate.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Domain/ValueObjects/Money.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Order/src/Core/ProductsFlow.Order.Domain/ValueObjects/Money.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>Money.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/EventSourcing/PostgresEventStore.cs" target="_blank" rel="noopener noreferrer" title="backend/libs/ProductsFlow.Persistence.Postgres/EventSourcing/PostgresEventStore.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>PostgresEventStore.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/tests/ProductsFlow.Order.Infrastructure.Tests/OrderArchitectureTests.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Order/tests/ProductsFlow.Order.Infrastructure.Tests/OrderArchitectureTests.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>OrderArchitectureTests.cs</span></a>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <!-- PROD-4 -->
+        <div class="reveal-box prod-layer-item" id="prod-4">
+          <span class="pill pill-amber">Слой 4 · Persistence / PostgreSQL &amp; Outbox</span>
+          <h3 style="margin-top:6px;">Батч-обработка Outbox: от N+1 UPDATE к SKIP LOCKED + jsonb_to_recordset</h3>
+          <div class="code-block">
+            <div class="code-header">
+              <span>ДО рефакторинга · NaiveOutboxRepository.cs (узкое место Persistence-слоя)</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code class="language-csharp">public async Task ProcessBatchAsync(CancellationToken ct)
+{
+    var conn = new NpgsqlConnection(_cs); // не в await using!
+    await conn.OpenAsync(ct);
+    var rows = await conn.QueryAsync&lt;OutboxRow&gt;(
+        &quot;SELECT * FROM outbox_messages WHERE published_at IS NULL ORDER BY created_at LIMIT 50&quot;);
+
+    foreach (var row in rows)
+    {
+        await _broker.PublishAsync(row.Topic, row.Payload);
+        // N+1 сетевых round-trip в PostgreSQL!
+        await conn.ExecuteAsync(&quot;UPDATE outbox_messages SET published_at = NOW() WHERE id = @Id&quot;, new { row.Id });
+    }
+}</code></pre>
+          </div>
+          <details class="reveal-details">
+            <summary>Разобрать слой: поток мыслей, 3 проблемы и продакшен-код ПОСЛЕ рефакторинга</summary>
+            <div class="reveal-body">
+              <div class="thought-flow">
+                <div class="thought-flow-title">Поток мыслей и ход рассуждений (как проговаривать вслух на интервью)</div>
+                <ul>
+                  <li>1. Первая проблема — утечка соединений: <code>NpgsqlConnection</code> открыт без <code>await using</code> (<code>IAsyncDisposable</code>), при любом исключении соединение вернётся в пул только через финализатор GC.</li>
+                  <li>2. Вторая проблема — гонка между 4 подами OutboxWorker: обычный <code>SELECT</code> без транзакции и <code>FOR UPDATE SKIP LOCKED</code> выдаст одни и те же 50 строк всем 4 воркерам → 4× дубликатов в Kafka/RabbitMQ.</li>
+                  <li>3. Третья проблема — N+1 <code>UPDATE</code> в цикле: на батч из 50 сообщений мы делаем 50 отдельных round-trip в PostgreSQL вместо ОДНОГО <code>UPDATE ... FROM jsonb_to_recordset(@outcomes)</code> (именно так сделано в <code>PostgresOutboxTransaction.cs</code>!).</li>
+                </ul>
+              </div>
+
+              <div class="refactor-subhead"><span class="pill pill-red">Найдено дефектов: 3</span> Что именно сломается в продакшене</div>
+              <ol>
+                <li><strong>Утечка <code>NpgsqlConnection</code> (нет <code>await using</code>):</strong> Исчерпание пула подключений при исключениях и отменах <code>CancellationToken</code>.</li>
+                <li><strong>Нет <code>FOR UPDATE SKIP LOCKED</code> в транзакции:</strong> Несколько реплик OutboxWorker публикуют один и тот же батч одновременно.</li>
+                <li><strong>50 отдельных <code>UPDATE</code> вместо 1 батчевого запроса:</strong> Лишние round-trip и нагрузка на WAL PostgreSQL.</li>
+              </ol>
+
+              <div class="refactor-subhead"><span class="pill pill-green">ПОСЛЕ рефакторинга</span> Чистый вариант с пояснениями в коде</div>
+              <div class="code-block">
+                <div class="code-header">
+                  <span>PostgresOutboxTransaction.cs (продакшен Persistence-слой)</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code class="language-csharp">public sealed class PostgresOutboxTransaction(
+    NpgsqlConnection connection,
+    NpgsqlTransaction transaction) : IAsyncDisposable
+{
+    private const string ClaimSql = &quot;&quot;&quot;
+        SELECT id, topic, payload, attempts
+        FROM outbox_messages
+        WHERE published_at IS NULL
+          AND (next_attempt_at IS NULL OR next_attempt_at &lt;= NOW())
+        ORDER BY created_at, id
+        LIMIT @batchSize
+        FOR UPDATE SKIP LOCKED;
+        &quot;&quot;&quot;;
+
+    // ПОЧЕМУ jsonb_to_recordset: обновляем ВСЕ 50 строк батча за ОДИН SQL round-trip!
+    private const string UpdateBatchSql = &quot;&quot;&quot;
+        UPDATE outbox_messages AS o
+        SET published_at = v.published_at, attempts = v.attempts, next_attempt_at = v.next_attempt_at
+        FROM jsonb_to_recordset(@outcomes) AS v(
+            id uuid, published_at timestamptz, attempts int, next_attempt_at timestamptz)
+        WHERE o.id = v.id;
+        &quot;&quot;&quot;;
+
+    public async Task UpdateBatchAsync(IReadOnlyCollection&lt;OutboxOutcome&gt; outcomes, CancellationToken ct)
+    {
+        var json = JsonSerializer.Serialize(outcomes);
+        await using var cmd = new NpgsqlCommand(UpdateBatchSql, connection, transaction);
+        cmd.Parameters.AddWithValue(&quot;outcomes&quot;, NpgsqlDbType.Jsonb, json);
+        int affected = await cmd.ExecuteNonQueryAsync(ct);
+        if (affected != outcomes.Count)
+            throw new InvalidOperationException(&quot;Outbox row disappeared inside transaction&quot;);
+    }
+
+    public Task CommitAsync(CancellationToken ct) =&gt; transaction.CommitAsync(ct);
+
+    // ПОЧЕМУ IAsyncDisposable: гарантированно закрывает и транзакцию, и соединение при await using.
+    public async ValueTask DisposeAsync()
+    {
+        await transaction.DisposeAsync();
+        await connection.DisposeAsync();
+    }
+}</code></pre>
+              </div>
+              <div class="refactor-subhead">Реальный код этого паттерна в ProductsFlow</div>
+              <div class="story-refs">
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxTransaction.cs" target="_blank" rel="noopener noreferrer" title="backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxTransaction.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>PostgresOutboxTransaction.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxFactory.cs" target="_blank" rel="noopener noreferrer" title="backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxFactory.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>PostgresOutboxFactory.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.SqlServer/Outbox/SqlServerOutboxTransaction.cs" target="_blank" rel="noopener noreferrer" title="backend/libs/ProductsFlow.Persistence.SqlServer/Outbox/SqlServerOutboxTransaction.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>SqlServerOutboxTransaction.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OutboxEndToEndTests.cs" target="_blank" rel="noopener noreferrer" title="backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OutboxEndToEndTests.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>OutboxEndToEndTests.cs</span></a>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <!-- PROD-5 -->
+        <div class="reveal-box prod-layer-item" id="prod-5">
+          <span class="pill pill-red">Слой 5 · Messaging &amp; Saga Orchestration</span>
+          <h3 style="margin-top:6px;">Оркестрация Order Saga: гонка состояний, зависания без таймаута и компенсация</h3>
+          <div class="code-block">
+            <div class="code-header">
+              <span>ДО рефакторинга · NaiveOrderSaga.cs (хрупкая сага)</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code class="language-csharp">public class NaiveOrderSaga : MassTransitStateMachine&lt;OrderSagaState&gt;
+{
+    public NaiveOrderSaga()
+    {
+        During(ReservingStock,
+            When(StockReserved)
+                .Publish(ctx =&gt; new ChargePayment(ctx.Saga.CorrelationId))
+                .TransitionTo(AwaitingPayment));
+
+        During(AwaitingPayment,
+            When(PaymentSucceeded).TransitionTo(Completed));
+        // А что если оплата упала, зависла на 2 часа, или StockReserved пришёл дважды?
+    }
+}</code></pre>
+          </div>
+          <details class="reveal-details">
+            <summary>Разобрать слой: поток мыслей, 3 проблемы и продакшен-код ПОСЛЕ рефакторинга</summary>
+            <div class="reveal-body">
+              <div class="thought-flow">
+                <div class="thought-flow-title">Поток мыслей и ход рассуждений (как проговаривать вслух на интервью)</div>
+                <ul>
+                  <li>1. Сразу проверяю не-happy-path: в <code>AwaitingPayment</code> вообще нет ветки <code>PaymentFailed</code> и нет таймаута! Если платёжный шлюз не прислал webhook, остаток на складе останется зарезервированным НАВЕЧНО (утечка стока).</li>
+                  <li>2. Смотрю на параллельные события: что если <code>PaymentFailed</code> и <code>PaymentTimedOut</code> придут в одну миллисекунду на два пода? Без Optimistic Concurrency (<code>xmin</code> в <code>OrderSagaMap.cs</code>) один перезапишет состояние другого.</li>
+                  <li>3. Смотрю на дубликаты и опоздавшие события (At-Least-Once): если после перехода в <code>Cancelled</code> долетит опоздавший <code>StockReserved</code>, сага не должна падать в Error Queue — она должна либо скомпенсировать лишний резерв, либо идемпотентно игнорировать дубль.</li>
+                </ul>
+              </div>
+
+              <div class="refactor-subhead"><span class="pill pill-red">Найдено дефектов: 3</span> Что именно сломается в продакшене</div>
+              <ol>
+                <li><strong>Нет компенсации (<code>ReleaseStockReservation</code>) при отказе/таймауте оплаты:</strong> Зарезервированный товар зависает навечно.</li>
+                <li><strong>Нет Optimistic Concurrency (<code>xmin</code>) в маппинге саги:</strong> Параллельные сообщения по одному <code>CorrelationId</code> перетирают состояние.</li>
+                <li><strong>Не обработаны дубликаты и out-of-order события:</strong> Повторная доставка бросает <code>UnhandledEventException</code> и забивает Error Queue.</li>
+              </ol>
+
+              <div class="refactor-subhead"><span class="pill pill-green">ПОСЛЕ рефакторинга</span> Чистый вариант с пояснениями в коде</div>
+              <div class="code-block">
+                <div class="code-header">
+                  <span>OrderSagaStateMachine.cs + OrderSagaMap.cs (продакшен Saga-слой)</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code class="language-csharp">public sealed class OrderSagaStateMachine : MassTransitStateMachine&lt;OrderSagaState&gt;
+{
+    public OrderSagaStateMachine()
+    {
+        InstanceState(x =&gt; x.CurrentState);
+
+        During(ReservingStock,
+            When(StockReserved)
+                .Then(ctx =&gt; ctx.Saga.PaymentDeadlineUtc = DateTime.UtcNow.AddMinutes(15))
+                .Publish(ctx =&gt; new ChargePaymentCommand(ctx.Saga.CorrelationId, ctx.Saga.TotalKopecks))
+                .TransitionTo(AwaitingPayment),
+            When(StockReservationFailed)
+                .Publish(ctx =&gt; new CancelOrderCommand(ctx.Saga.CorrelationId, &quot;out_of_stock&quot;))
+                .TransitionTo(Cancelled));
+
+        During(AwaitingPayment,
+            When(PaymentSucceeded)
+                .Publish(ctx =&gt; new CompleteOrderCommand(ctx.Saga.CorrelationId))
+                .TransitionTo(Completed),
+            // ПОЧЕМУ явная компенсация: и отказ PSP, и истечение SLA-таймаута возвращают остаток на склад!
+            When(PaymentFailed)
+                .Publish(ctx =&gt; new ReleaseStockReservationCommand(ctx.Saga.CorrelationId))
+                .Publish(ctx =&gt; new CancelOrderCommand(ctx.Saga.CorrelationId, &quot;payment_failed&quot;))
+                .TransitionTo(Cancelled),
+            When(PaymentTimedOut)
+                .Publish(ctx =&gt; new ReleaseStockReservationCommand(ctx.Saga.CorrelationId))
+                .Publish(ctx =&gt; new CancelOrderCommand(ctx.Saga.CorrelationId, &quot;payment_timeout&quot;))
+                .TransitionTo(Cancelled));
+
+        // ПОЧЕМУ Ignore в терминальных состояниях: At-Least-Once дубли не ломают сагу.
+        During(Completed, Ignore(StockReserved), Ignore(PaymentSucceeded));
+        During(Cancelled, Ignore(PaymentFailed), Ignore(PaymentTimedOut));
+    }
+}
+// OrderSagaMap.cs: entity.Property&lt;uint&gt;(&quot;xmin&quot;).IsRowVersion(); // защита от гонки по CorrelationId!</code></pre>
+              </div>
+              <div class="refactor-subhead">Реальный код этого паттерна в ProductsFlow</div>
+              <div class="story-refs">
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaStateMachine.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaStateMachine.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>OrderSagaStateMachine.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Persistence/OrderSagaMap.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Persistence/OrderSagaMap.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>OrderSagaMap.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Timeouts/OrderSagaTimeoutWorker.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Timeouts/OrderSagaTimeoutWorker.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>OrderSagaTimeoutWorker.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/MassTransitOrderSagaIntegrationTests.cs" target="_blank" rel="noopener noreferrer" title="backend/tests/ProductsFlow.Infrastructure.IntegrationTests/MassTransitOrderSagaIntegrationTests.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>MassTransitOrderSagaIntegrationTests.cs</span></a>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <!-- PROD-6 -->
+        <div class="reveal-box prod-layer-item" id="prod-6">
+          <span class="pill pill-cyan">Слой 6 · Read Model, Cache &amp; Search Projection</span>
+          <h3 style="margin-top:6px;">Проекция Kafka → MongoDB Read Model и защита поиска от Cache Stampede</h3>
+          <div class="code-block">
+            <div class="code-header">
+              <span>ДО рефакторинга · InventoryProjectionConsumer.cs (уязвимая проекция)</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code class="language-csharp">public async Task OnStockChangedAsync(StockChangedEvent evt)
+{
+    // Слепой ReplaceOne перезапишет НОВУЮ версию СТАРЫМ событием при ребалансировке/реплее!
+    var doc = new InventoryReadDoc
+    {
+        ProductId = evt.ProductId,
+        Available = evt.Available,
+        Version = evt.Version
+    };
+    await _mongo.ReplaceOneAsync(x =&gt; x.ProductId == evt.ProductId, doc, new ReplaceOptions { IsUpsert = true });
+}</code></pre>
+          </div>
+          <details class="reveal-details">
+            <summary>Разобрать слой: поток мыслей, 2 проблемы и продакшен-код ПОСЛЕ рефакторинга</summary>
+            <div class="reveal-body">
+              <div class="thought-flow">
+                <div class="thought-flow-title">Поток мыслей и ход рассуждений (как проговаривать вслух на интервью)</div>
+                <ul>
+                  <li>1. При реплее топика, ретраях из DLQ или сбое сети событие с <code>Version = 10</code> может прийти ПОСЛЕ события с <code>Version = 11</code>. Слепой <code>ReplaceOneAsync</code> откатит витрину остатков назад в прошлое (stale overwrite)!</li>
+                  <li>2. В MongoDB защита простая и железобетонная: в фильтр <code>UpdateOneAsync</code> добавляем условие <code>Version &lt; evt.Version</code> (монотонный upsert / conditional update) и обрабатываем гонку первичной вставки по <code>DuplicateKey (11000)</code>.</li>
+                  <li>3. На стороне чтения этой витрины (как в <code>SearchSingleFlightCoordinator.cs</code>) защищаем OpenSearch/Mongo от Cache Stampede через <code>ConcurrentDictionary + Lazy&lt;Task&gt;</code> + <code>SemaphoreSlim</code> Bulkhead.</li>
+                </ul>
+              </div>
+
+              <div class="refactor-subhead"><span class="pill pill-red">Найдено дефектов: 2</span> Что именно сломается в продакшене</div>
+              <ol>
+                <li><strong>Out-of-order overwrite при ретрае/реплее:</strong> Старое событие затирает более свежую версию документа в MongoDB.</li>
+                <li><strong>Нет <code>CancellationToken</code> и нет защиты от конкурентного <code>Upsert</code>:</strong> Параллельная первичная вставка одного <code>ProductId</code> может выбросить <code>MongoWriteException (E11000)</code>.</li>
+              </ol>
+
+              <div class="refactor-subhead"><span class="pill pill-green">ПОСЛЕ рефакторинга</span> Чистый вариант с пояснениями в коде</div>
+              <div class="code-block">
+                <div class="code-header">
+                  <span>MongoInventoryReadModelStore.cs (продакшен Read-Model слой)</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code class="language-csharp">public async Task UpsertMonotonicAsync(StockChangedEvent evt, CancellationToken ct)
+{
+    // ПОЧЕМУ условие Lt(Version, evt.Version):
+    // если прилетело устаревшее событие из DLQ/ретрая (Version &lt;= текущей), MongoDB проигнорирует его!
+    var filter = Builders&lt;InventoryReadDocument&gt;.Filter.And(
+        Builders&lt;InventoryReadDocument&gt;.Filter.Eq(d =&gt; d.ProductId, evt.ProductId),
+        Builders&lt;InventoryReadDocument&gt;.Filter.Lt(d =&gt; d.Version, evt.Version));
+
+    var update = Builders&lt;InventoryReadDocument&gt;.Update
+        .Set(d =&gt; d.AvailableQty, evt.Available)
+        .Set(d =&gt; d.ReservedQty, evt.Reserved)
+        .Set(d =&gt; d.Version, evt.Version)
+        .Set(d =&gt; d.UpdatedAtUtc, evt.OccurredAtUtc);
+
+    var res = await _collection.UpdateOneAsync(filter, update, cancellationToken: ct);
+    if (res.MatchedCount &gt; 0) return;
+
+    // Если документа ещё нет — пробуем вставить, безопасно глотая E11000 при гонке 2 воркеров
+    try
+    {
+        await _collection.InsertOneAsync(InventoryReadDocument.FromEvent(evt), cancellationToken: ct);
+    }
+    catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
+    {
+        // Параллельный воркер уже вставил документ — повторяем условный апдейт с проверкой версии
+        await _collection.UpdateOneAsync(filter, update, cancellationToken: ct);
+    }
+}</code></pre>
+              </div>
+              <div class="refactor-subhead">Реальный код этого паттерна в ProductsFlow</div>
+              <div class="story-refs">
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>MongoInventoryReadModelStore.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/Documents/InventoryReadDocuments.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/Documents/InventoryReadDocuments.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>InventoryReadDocuments.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>SearchSingleFlightCoordinator.cs</span></a>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <!-- PROD-7 -->
+        <div class="reveal-box prod-layer-item" id="prod-7">
+          <span class="pill pill-indigo">Слой 7 · Infrastructure / Auth &amp; Resilience</span>
+          <h3 style="margin-top:6px;">Межсервисный клиент: Token Exchange, Circuit Breaker и Retry Budget</h3>
+          <div class="code-block">
+            <div class="code-header">
+              <span>ДО рефакторинга · CatalogGateway.cs (хрупкий инфраструктурный клиент)</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code class="language-csharp">public async Task&lt;QuoteDto&gt; GetQuoteAsync(Guid productId, string incomingUserJwt)
+{
+    // 1. Пробрасываем исходный JWT пользователя напрямую (Confused Deputy!)
+    _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(&quot;Bearer&quot;, incomingUserJwt);
+
+    // 2. Безусловные ретраи + модификация shared DefaultRequestHeaders (race condition!)
+    for (int i = 0; i &lt; 5; i++)
+    {
+        try { return (await _http.GetFromJsonAsync&lt;QuoteDto&gt;($&quot;/quotes/{productId}&quot;))!; }
+        catch { await Task.Delay(500); }
+    }
+    throw new Exception(&quot;Catalog failed&quot;);
+}</code></pre>
+          </div>
+          <details class="reveal-details">
+            <summary>Разобрать слой: поток мыслей, 3 проблемы и продакшен-код ПОСЛЕ рефакторинга</summary>
+            <div class="reveal-body">
+              <div class="thought-flow">
+                <div class="thought-flow-title">Поток мыслей и ход рассуждений (как проговаривать вслух на интервью)</div>
+                <ul>
+                  <li>1. Сразу вижу жесткий многопоточный баг: <code>_http.DefaultRequestHeaders.Authorization = ...</code> мутирует общие заголовки singleton/pooled <code>HttpClient</code>! Два параллельных запроса перезапишут чужой JWT → пользователь A пойдёт в Catalog под токеном пользователя B!</li>
+                  <li>2. Проброс сырого пользовательского токена нарушает принцип наименьших привилегий (Confused Deputy): нужен RFC 8693 Token Exchange с узким <code>audience</code> (<code>catalog-checkout</code>).</li>
+                  <li>3. Безусловный цикл <code>for (5)</code> без Circuit Breaker и Retry Budget при деградации Catalog умножит трафик в 5 раз (Retry Storm) и забьёт весь BFF.</li>
+                </ul>
+              </div>
+
+              <div class="refactor-subhead"><span class="pill pill-red">Найдено дефектов: 3</span> Что именно сломается в продакшене</div>
+              <ol>
+                <li><strong>Мутация <code>_http.DefaultRequestHeaders</code> в многопоточной среде:</strong> Гонка потоков: чужой JWT уходит в чужой запрос (критическая уязвимость безопасности!).</li>
+                <li><strong>Проброс широкого JWT вместо Token Exchange:</strong> Нарушение Zero-Trust и риск Confused Deputy.</li>
+                <li><strong>Нет Circuit Breaker, Retry Budget и <code>CancellationToken</code>:</strong> Retry Storm при падении Catalog.</li>
+              </ol>
+
+              <div class="refactor-subhead"><span class="pill pill-green">ПОСЛЕ рефакторинга</span> Чистый вариант с пояснениями в коде</div>
+              <div class="code-block">
+                <div class="code-header">
+                  <span>ResilientCatalogClient.cs (продакшен Infrastructure-слой)</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code class="language-csharp">public sealed class ResilientCatalogClient(
+    HttpClient http,
+    IKeycloakTokenExchange tokenExchange,
+    ProductsFlowCircuitBreaker circuitBreaker,
+    BffRetryBudget retryBudget)
+{
+    public async Task&lt;QuoteDto&gt; GetQuoteAsync(Guid productId, string subjectToken, CancellationToken ct)
+    {
+        // 1. Circuit Breaker: если Catalog уже лежит — не тратим ни мс, сразу fail-fast!
+        if (!circuitBreaker.AllowRequest())
+            throw new DependencyCircuitOpenException(&quot;catalog&quot;);
+
+        // 2. RFC 8693 Token Exchange: меняем входной токен на узкий с aud=&quot;catalog-checkout&quot; (кэшируется)
+        string exchangedJwt = await tokenExchange.ExchangeAsync(subjectToken, targetAudience: &quot;catalog-checkout&quot;, ct);
+
+        for (int attempt = 1; ; attempt++)
+        {
+            // ПОЧЕМУ HttpRequestMessage на каждый вызов: НИКОГДА не мутируем shared DefaultRequestHeaders!
+            using var req = new HttpRequestMessage(HttpMethod.Get, $&quot;/quotes/{productId}&quot;);
+            req.Headers.Authorization = new AuthenticationHeaderValue(&quot;Bearer&quot;, exchangedJwt);
+
+            try
+            {
+                using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                attemptCts.CancelAfter(TimeSpan.FromMilliseconds(800)); // таймаут одной попытки
+
+                using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, attemptCts.Token);
+                resp.EnsureSuccessStatusCode();
+                circuitBreaker.RecordSuccess();
+                return (await resp.Content.ReadFromJsonAsync&lt;QuoteDto&gt;(attemptCts.Token))!;
+            }
+            catch (Exception ex) when (IsTransient(ex) &amp;&amp; attempt &lt; 3 &amp;&amp; retryBudget.TryConsumeRetry())
+            {
+                circuitBreaker.RecordFailure();
+                await Task.Delay(TimeSpan.FromMilliseconds(100 * attempt + Random.Shared.Next(20, 60)), ct);
+            }
+            catch (Exception ex) when (IsTransient(ex))
+            {
+                circuitBreaker.RecordFailure();
+                throw;
+            }
+        }
+    }
+}</code></pre>
+              </div>
+              <div class="refactor-subhead">Реальный код этого паттерна в ProductsFlow</div>
+              <div class="story-refs">
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.IdentityClient/KeycloakIdentityTokenExchange.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.IdentityClient/KeycloakIdentityTokenExchange.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>KeycloakIdentityTokenExchange.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Resilience/ProductsFlowCircuitBreaker.cs" target="_blank" rel="noopener noreferrer" title="backend/libs/ProductsFlow.Kernel.Platform/Resilience/ProductsFlowCircuitBreaker.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>ProductsFlowCircuitBreaker.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Resilience/BffRetryBudget.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Resilience/BffRetryBudget.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>BffRetryBudget.cs</span></a>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <!-- PROD-8 -->
+        <div class="reveal-box prod-layer-item" id="prod-8">
+          <span class="pill pill-green">Слой 8 · ПОЛНЫЙ ЦИКЛ End-to-End (HTTP → Domain → Outbox → Saga → ReadModel)</span>
+          <h3 style="margin-top:6px;">Сквозной рефакторинг монолитного CheckoutController в 5-слойную продакшен-цепочку</h3>
+          <div class="code-block">
+            <div class="code-header">
+              <span>ДО рефакторинга · LegacyCheckoutController.cs (всё свалено в 1 метод — антипаттерн)</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code class="language-csharp">[HttpPost(&quot;/checkout&quot;)]
+public async Task&lt;IActionResult&gt; Checkout([FromBody] CheckoutDto dto)
+{
+    // Всё в одном методе контроллера: HTTP, цены, склад, оплата, Kafka, кэш!
+    var userId = Guid.Parse(Request.Headers[&quot;X-User-Id&quot;]!);
+    var stock = await _db.Stocks.FirstAsync(x =&gt; x.ProductId == dto.ProductId);
+    if (stock.Available &lt; dto.Qty) return BadRequest(&quot;No stock&quot;);
+
+    var paymentOk = await _pspHttp.ChargeAsync(userId, dto.Price * dto.Qty); // цена пришла с фронта!!
+    if (!paymentOk) return StatusCode(502);
+
+    stock.Available -= dto.Qty;
+    var order = new Order { Id = Guid.NewGuid(), UserId = userId, Total = dto.Price * dto.Qty };
+    _db.Orders.Add(order);
+    await _db.SaveChangesAsync(); // если упало здесь — деньги уже списаны, а заказа нет!
+
+    await _kafka.PublishAsync(&quot;orders&quot;, order);
+    _redis.GetDatabase().KeyDelete($&quot;catalog:{dto.ProductId}&quot;);
+    return Ok(order);
+}</code></pre>
+          </div>
+          <details class="reveal-details">
+            <summary>Разобрать слой: поток мыслей, 4 проблемы и продакшен-код ПОСЛЕ рефакторинга</summary>
+            <div class="reveal-body">
+              <div class="thought-flow">
+                <div class="thought-flow-title">Поток мыслей и ход рассуждений (как проговаривать вслух на интервью)</div>
+                <ul>
+                  <li>1. <strong>Безопасность и целостность данных (Edge):</strong> доверие <code>X-User-Id</code> и <code>dto.Price</code> с фронтенда позволяет купить ноутбук за 1 копейку от чужого имени! Цена всегда берётся на сервере из <code>Catalog</code>, пользователь — из серверной сессии/JWT.</li>
+                  <li>2. <strong>Порядок распределённых шагов (Сага vs Синхронная каша):</strong> списание денег в PSP до сохранения заказа и резерва — катастрофа. Если БД упадёт после <code>_pspHttp.ChargeAsync</code>, клиент потерял деньги без заказа. А если <code>stock.Available -= qty</code> не атомарен — словим overselling.</li>
+                  <li>3. <strong>Декомпозиция полного цикла по 5 слоям:</strong></li>
+                  <li>   • <strong>Edge (Storefront BFF):</strong> auth cookie + CSRF + <code>Idempotency-Key</code> + Bulkhead → gRPC в <code>Order</code>.</li>
+                  <li>   • <strong>Application + Domain (<code>Order</code>):</strong> Фаза 1 — берём реальную цену у <code>Catalog</code> вне транзакции; Фаза 2 — создаём богатый агрегат <code>Order</code> (<code>Money</code> в <code>decimal</code>), пишем в одной SQL-транзакции <code>idempotency_keys</code> + <code>orders</code> + <code>outbox_messages</code> (<code>StartOrderSaga</code>).</li>
+                  <li>   • <strong>OutboxWorker → MassTransit Saga:</strong> асинхронно забирает <code>outbox_messages</code> (<code>FOR UPDATE SKIP LOCKED</code>), запускает <code>OrderSagaStateMachine</code> → <code>Inventory</code> делает идемпотентный атомарный резерв → <code>Payment</code> списывает по ключу <code>orderId</code> (при ошибке или таймауте — компенсация резерва!).</li>
+                  <li>   • <strong>Kafka → MongoDB Read Model:</strong> после подтверждения событие улетает в Kafka (ключ <code>OrderId</code>), и монотонный консьюмер обновляет витрину чтения (<code>Version &lt; evt.Version</code>).</li>
+                </ul>
+              </div>
+
+              <div class="refactor-subhead"><span class="pill pill-red">Найдено дефектов: 4</span> Что именно сломается в продакшене</div>
+              <ol>
+                <li><strong>Цена и UserId с клиента (<code>dto.Price</code>, <code>X-User-Id</code>):</strong> Покупка за 1 копейку и IDOR.</li>
+                <li><strong>Списание денег ДО сохранения заказа и без компенсации:</strong> При падении БД деньги списаны, заказа нет, возврат не запущен.</li>
+                <li><strong>Oversell склада (TOCTOU) + Dual-Write в Kafka + Sync Redis:</strong> Потеря обновлений остатка, рассинхрон БД/Kafka, блокировка ThreadPool.</li>
+                <li><strong>Монолитная связность всех 5 слоёв в одном контроллере:</strong> Невозможно изолировать отказы (Bulkhead), протестировать домен и масштабировать воркеры.</li>
+              </ol>
+
+              <div class="refactor-subhead"><span class="pill pill-green">ПОСЛЕ рефакторинга</span> Чистый вариант с пояснениями в коде</div>
+              <div class="code-block">
+                <div class="code-header">
+                  <span>EndToEndCheckoutFlow.cs (полный продакшен-цикл по всем 5 слоям)</span>
+                  <button type="button" class="copy-btn">Копировать</button>
+                </div>
+                <pre><code class="language-csharp">// === [1. EDGE / BFF] Приём запроса: сессия, CSRF, Idempotency-Key, Bulkhead ===
+// Storefront валидирует __Host- cookie + Origin/CSRF + RateLimit и шлёт gRPC в Order.
+
+// === [2. APPLICATION + 3. DOMAIN] 3-фазный Checkout в Order ===
+public async Task&lt;Result&lt;OrderCreatedDto, DomainError&gt;&gt; CheckoutAsync(CheckoutCommand cmd, CancellationToken ct)
+{
+    // Фаза 1 (ВНЕ транзакции): актуальная цена ТОЛЬКО с сервера Catalog (не верим dto.Price!)
+    var quote = await _catalogGrpc.GetQuoteAsync(cmd.ProductId, ct);
+    var orderRes = Order.Create(cmd.AuthenticatedUserId, cmd.ProductId, cmd.Qty, quote.UnitPrice);
+    if (orderRes.IsFailure) return Result.Failure&lt;OrderCreatedDto, DomainError&gt;(orderRes.Error);
+
+    // Фаза 2 (короткая ACID-транзакция ~4 мс): Idempotency + Order + Outbox АТОМАРНО
+    await using var tx = await _uow.BeginTransactionAsync(ct);
+    var idem = await _idempotency.TryAcquireAsync(cmd.TenantId, cmd.IdempotencyKey, cmd.FingerprintV2, ct);
+    if (idem.AlreadyExists) return idem.MatchOrConflict(cmd.FingerprintV2);
+
+    await _orders.AddAsync(orderRes.Value, ct);
+    await _outbox.EnqueueAsync(new StartOrderSagaCommand(orderRes.Value.Id, cmd.ProductId, cmd.Qty, orderRes.Value.TotalKopecks), ct);
+    await tx.CommitAsync(ct);
+
+    return Result.Success&lt;OrderCreatedDto, DomainError&gt;(new(orderRes.Value.Id, &quot;PendingReservation&quot;));
+}
+
+// === [4. PERSISTENCE WORKER + SAGA] Outbox → MassTransit Saga → Inventory → Payment ===
+// OutboxWorker (FOR UPDATE SKIP LOCKED + jsonb_to_recordset) публикует StartOrderSagaCommand.
+// Inventory выполняет идемпотентный атомарный UPDATE stocks SET available = available - @qty WHERE available &gt;= @qty.
+// Затем Saga вызывает Payment (с idempotencyKey = orderId); при отказе/таймауте шлёт ReleaseStockReservationCommand!
+
+// === [5. KAFKA → READ MODEL] Проекция витрины (MongoDB / OpenSearch) ===
+// Событие OrderCompleted (Partition Key = OrderId) обновляет витрину с фильтром Version &lt; evt.Version,
+// а публичный кэш витрины обновляется с TTL Jitter + Single-Flight защитой.</code></pre>
+              </div>
+              <div class="refactor-subhead">Реальный код этого паттерна в ProductsFlow</div>
+              <div class="story-refs">
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Program.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Program.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>Storefront Program.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>CheckoutCommandHandler.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxTransaction.cs" target="_blank" rel="noopener noreferrer" title="backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxTransaction.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>PostgresOutboxTransaction.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaStateMachine.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaStateMachine.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>OrderSagaStateMachine.cs</span></a>
+                <a class="story-ref-chip" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs" target="_blank" rel="noopener noreferrer" title="backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs"><span class="story-ref-icon" aria-hidden="true">&#128196;</span><span>MongoInventoryReadModelStore.cs</span></a>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <!-- ==================== SECTION 3: INCIDENTS ==================== -->
+        <h2 id="incidents">3. Incident Troubleshooting: 5 сценариев «Прод горит, твои действия?»</h2>
         <p class="muted">Интервьюер оценивает системность мышления: <strong>(1) Смягчить удар / локализовать blast radius → (2) Диагностика по метрикам/трейсам/логам → (3) Root cause → (4) Долгосрочный фикс + guardrail</strong>.</p>
 
         <div class="reveal-box">
@@ -346,8 +2252,8 @@ catch (RpcException ex)
           </details>
         </div>
 
-        <!-- ==================== SECTION 3: STAR ==================== -->
-        <h2 id="star">3. Behavioral &amp; Architecture Review: 5 готовых STAR-историй из ProductsFlow</h2>
+        <!-- ==================== SECTION 4: STAR ==================== -->
+        <h2 id="star">4. Behavioral &amp; Architecture Review: 5 готовых STAR-историй из ProductsFlow</h2>
         <p class="muted">Метод <strong>STAR</strong> (Situation → Task → Action → Result) позволяет отвечать на поведенческие вопросы чётко за 2 минуты без «воды».</p>
 
         <div class="card">
@@ -400,8 +2306,8 @@ catch (RpcException ex)
           </div>
         </div>
 
-        <!-- ==================== SECTION 4: MOCK INTERVIEW EXAM (15 Qs) ==================== -->
-        <h2 id="mock-exam">4. Mock Interview Exam: 15 сценарных вопросов уровня Senior / Staff</h2>
+        <!-- ==================== SECTION 5: MOCK INTERVIEW EXAM (15 Qs) ==================== -->
+        <h2 id="mock-exam">5. Mock Interview Exam: 15 сценарных вопросов уровня Senior / Staff</h2>
         <p class="muted">Пройди этот экзамен без подсказок. Цель для уверенного Senior-интервью — минимум <strong>13 из 15</strong>.</p>
         <div class="quiz-header-row">
           <div class="callout tabular" id="quizScore" style="font-weight:640;margin:0;flex:1;">Результат: ответьте на вопросы ниже (0 из 15)</div>
@@ -671,13 +2577,28 @@ attempted_increments=2, final_value=2, invariant=True</code></pre>
         </section>
 
         <div class="chapter-footer">
-          <a class="btn" href="interview-system-design.html">← Глава 43: System Design и Pitch</a>
-          <a class="btn btn-primary" href="index.html">На главную</a>
+          <a class="btn" href="algorithms-backend-csharp.html">← Глава 40: Алгоритмы Backend на C#</a>
+          <a class="btn btn-primary" href="interview-leasing.html">Глава 42: Мой опыт и лизинговый кейс →</a>
         </div>
       </div>
     </main>
   </div>
 
   <script src="assets/app.js"></script>
+  <script>
+    (function () {
+      const btns = Array.from(document.querySelectorAll("[data-cr-filter]"));
+      const items = Array.from(document.querySelectorAll("[data-cr-cat]"));
+      btns.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const filter = btn.dataset.crFilter;
+          btns.forEach((b) => b.classList.toggle("active", b === btn));
+          items.forEach((el) => {
+            el.hidden = filter !== "all" && el.dataset.crCat !== filter;
+          });
+        });
+      });
+    })();
+  </script>
 </body>
 </html>
