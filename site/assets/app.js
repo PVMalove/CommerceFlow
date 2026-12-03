@@ -1858,6 +1858,15 @@
     document.head.append(script);
   }
 
+  function loadYoutubeShorts() {
+    const page = document.body.dataset.page;
+    if (!page || page === "404" || page === "knowledge-base") return;
+
+    const script = document.createElement("script");
+    script.src = new URL("youtube-shorts.js", siteAssets).href;
+    document.head.append(script);
+  }
+
   function syncChapterMeta() {
     const currentId = document.body.dataset.page || "index";
     const idx = CHAPTERS.findIndex((c) => c.id === currentId);
@@ -1889,6 +1898,7 @@
     renderInterviewExamples();
     loadChapterTheory();
     loadChapterStories();
+    loadYoutubeShorts();
     initTopbar();
     initCommandPalette();
     linkifyCodeHeaders();
