@@ -1867,6 +1867,15 @@
     document.head.append(script);
   }
 
+  function loadVoiceReader() {
+    const page = document.body.dataset.page;
+    if (!page || page === "404") return;
+
+    const script = document.createElement("script");
+    script.src = new URL("voice-reader.js", siteAssets).href;
+    document.head.append(script);
+  }
+
   function syncChapterMeta() {
     const currentId = document.body.dataset.page || "index";
     const idx = CHAPTERS.findIndex((c) => c.id === currentId);
@@ -1899,6 +1908,7 @@
     loadChapterTheory();
     loadChapterStories();
     loadYoutubeShorts();
+    loadVoiceReader();
     initTopbar();
     initCommandPalette();
     linkifyCodeHeaders();
