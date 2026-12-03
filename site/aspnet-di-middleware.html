@@ -95,13 +95,13 @@
                   <td><strong><code>Scoped</code></strong></td>
                   <td><code>RequestScope.ResolvedServices</code></td>
                   <td>В конце HTTP/gRPC-запроса или <code>CreateAsyncScope()</code></td>
-                  <td><code>OrderDbContext</code>, <code>ICheckoutUnitOfWork</code>, <code>ICommandHandler</code></td>
+                  <td><code>OrderDbContext</code>, <code>OrderSagaDbContext</code>, <code>IOrderRepository</code>, <code>OrderTransactionContext</code></td>
                 </tr>
                 <tr>
                   <td><strong><code>Transient</code></strong></td>
                   <td>Не кэшируется (кроме <code>_disposables</code>!)</td>
                   <td>В конце <strong>текущего scope</strong> (риск утечки в Root!)</td>
-                  <td>Лёгкие stateless-адаптеры без <code>IDisposable</code></td>
+                  <td><code>ICommandHandler&lt;,&gt;</code> (stateless поверх Singleton-фабрики UoW), Typed <code>HttpClient</code>, <code>PostgresSagaOutboxPublisher</code></td>
                 </tr>
               </tbody>
             </table>
@@ -119,10 +119,17 @@ services.Scan(scan =&gt; scan
     .AsImplementedInterfaces()
     .WithSingletonLifetime());
 
-// Обработчики команд работают с Scoped UnitOfWork -&gt; Scoped + Scrutor Decorators:
-services.Decorate&lt;ICommandHandler&lt;TCommand, TResponse&gt;, ValidationCommandHandlerDecorator&lt;TCommand, TResponse&gt;&gt;();
-services.Decorate&lt;ICommandHandler&lt;TCommand, TResponse&gt;, MetricsCommandHandlerDecorator&lt;TCommand, TResponse&gt;&gt;();
-services.Decorate&lt;ICommandHandler&lt;TCommand, TResponse&gt;, LoggingCommandHandlerDecorator&lt;TCommand, TResponse&gt;&gt;();</code></pre>
+// Обработчики stateless (принимают Singleton ICheckoutUnitOfWorkFactory) -&gt; Transient + Scrutor Decorators:
+services.AddTransient&lt;ICommandHandler&lt;CheckoutCommand, OrderView&gt;, CheckoutCommandHandler&gt;();
+services.Decorate&lt;ICommandHandler&lt;CheckoutCommand, OrderView&gt;, ValidationCommandHandlerDecorator&lt;CheckoutCommand, OrderView&gt;&gt;();
+services.Decorate&lt;ICommandHandler&lt;CheckoutCommand, OrderView&gt;, MetricsCommandHandlerDecorator&lt;CheckoutCommand, OrderView&gt;&gt;();
+services.Decorate&lt;ICommandHandler&lt;CheckoutCommand, OrderView&gt;, LoggingCommandHandlerDecorator&lt;CheckoutCommand, OrderView&gt;&gt;();</code></pre>
+          </div>
+
+          <div class="callout info">
+            <div class="callout-title">Полный разбор всех жизненных циклов DI на коде CommerceFlow</div>
+            Подробную матрицу 12 реальных сервисов проекта (<code>NpgsqlDataSource</code>, <code>AddPooledDbContextFactory</code>, <code>OrderDbContext</code> vs <code>OrderSagaDbContext</code>, <code>IServiceScopeFactory.CreateAsyncScope()</code>, <code>IHttpClientFactory</code>, <code>IOptionsMonitor</code>) с объяснением «почему именно так» смотри в новом конспекте
+            <a href="kb-dotnet-di-lifetimes-scope-pooling-practice.html"><strong>K9: Жизненные циклы DI в .NET 10 на реальном коде CommerceFlow →</strong></a>.
           </div>
 
           <div class="callout danger">

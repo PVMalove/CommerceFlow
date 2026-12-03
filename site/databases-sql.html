@@ -52,6 +52,7 @@
             <a href="#t5-4">5.4 EF Core vs Dapper и N+1</a>
             <a href="#t5-5">5.5 Пулы Npgsql и Read-Replica</a>
             <a href="#t5-6">5.6 Zero-Downtime миграции</a>
+            <a href="#t5-7">5.7 EF Core 10 &amp; Infrastructure в CommerceFlow</a>
           </div>
         </section>
 
@@ -446,6 +447,87 @@ await ExecuteNonQueryAsync(
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Hosts/ProductsFlow.Order.Host.Migrator/OrderMigrationRunner.cs" target="_blank" rel="noopener">OrderMigrationRunner.cs</a>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Identity/src/Hosts/ProductsFlow.Identity.Host.Migrator/IdentityMigrationRunner.cs" target="_blank" rel="noopener">IdentityMigrationRunner.cs</a>
             <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Migrations/002_bff_checkout_and_cart_version.sql" target="_blank" rel="noopener">002_bff_checkout_and_cart_version.sql</a>
+          </div>
+        </section>
+
+        <!-- ==================== TOPIC 5.7 ==================== -->
+        <section class="topic" id="t5-7">
+          <div class="topic-head">
+            <span class="topic-badge">Тема 5.7</span>
+            <h2>EF Core 10 и Infrastructure-слой в CommerceFlow: Bulkhead БД, <code>Leased Outbox</code> и <code>fillfactor = 80</code></h2>
+          </div>
+          <div class="topic-question">
+            <strong>Вопрос на собеседовании:</strong> Как организовать <code>DbContext</code> и инфраструктурный слой под 20 000 RPS: как изолировать саги от API, убрать шум SQL-логов, настроить HOT-обновления и частичную фиксацию Outbox?
+          </div>
+
+          <div class="theory-box">
+            <h4>8 продакшен-принципов работы с EF Core 10 и <code>src/Infrastructure</code> в ProductsFlow</h4>
+            <ol>
+              <li><strong>EF Core 10 — только для Write, Dapper/ReadStore — для Read:</strong> Change Tracker используется исключительно при записи агрегатов, миграциях и Outbox/Inbox. Горячие чтения витрины и проекций идут мимо Change Tracker через Dapper, прямой <code>NpgsqlCommand</code> и витрины PostgreSQL / OpenSearch / MongoDB.</li>
+              <li><strong>Физический Bulkhead контекстов и БД:</strong> внутри <code>Order</code> разведены два независимых <code>DbContext</code> и две БД — <code>OrderDbContext</code> (<code>order-db</code>: корзины, заказы, идемпотентность) и <code>OrderSagaDbContext</code> (<code>order-saga-db</code>: состояние MassTransit Saga + собственный Bus/Consumer Outbox). Поллинг саги не конкурирует с API за соединения и I/O.</li>
+              <li><strong>Тюнинг логирования (Zero-Allocation):</strong> на всех хостах зафиксировано <code>"Logging:LogLevel:Microsoft.EntityFrameworkCore.Database.Command": "Warning"</code>. Это срезает <strong>70–85% холостых Gen0-аллокаций</strong> (~190 МБ каждые 6 мин на поллинге) и <strong>~90% шума в Grafana Loki</strong>.</li>
+              <li><strong>3-фазный Checkout (2–3 мс в транзакции):</strong> сетевой gRPC-запрос цен к Catalog идёт до открытия транзакции; короткая транзакция через <code>OrderDbContext</code> атомарно проверяет <code>cart_version</code>, сохраняет <code>Idempotency-Key</code> (HMAC), заказ и строку <code>outbox_messages</code>.</li>
+              <li><strong><code>Leased Outbox</code> с частичной фиксацией префикса:</strong> <code>OutboxPublisher</code> захватывает пачку (<code>FOR UPDATE SKIP LOCKED</code> / <code>UPDLOCK, READPAST</code>), публикует в брокер вне SQL-транзакции и при обрыве в блоке <code>finally</code> (<code>PartialFlushTimeout = 5s</code>) фиксирует только подтверждённый брокером префикс.</li>
+              <li><strong>Чистый Domain + <code>IEntityTypeConfiguration&lt;T&gt;</code> + Architecture Guardrails:</strong> <code>src/Core</code> не имеет ссылок на EF Core/Npgsql; маппинги лежат в <code>Persistence/Configurations</code>; автотесты <code>dotnet test</code> проверяют границы слоёв и сборку DI с <code>ValidateScopes = true, ValidateOnBuild = true</code>.</li>
+              <li><strong><code>fillfactor = 80..85</code> (HOT-обновления) + per-table <code>autovacuum</code> + частичные индексы:</strong> на горячих партициях <code>inventory</code> задано <code>fillfactor = 80</code> и <code>autovacuum_vacuum_scale_factor = 0.02</code>, а на <code>outbox_messages</code> — фильтрованные индексы <code>WHERE published_at IS NULL</code> и <code>WHERE published_at IS NOT NULL</code>.</li>
+              <li><strong>PreSync-миграторы (DDL) vs API (DML) и отказ от <code>EF InMemory</code>:</strong> <code>Database.Migrate()</code> в API запрещён (работают отдельные K8s PreSync Jobs <code>*-migrator</code> с правами DDL, API ограничены DML); интеграционные тесты запускаются строго на <strong>Testcontainers</strong> (PostgreSQL 18 и MS SQL Server 2022).</li>
+            </ol>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/libs/ProductsFlow.Kernel.Platform/Outbox/OutboxPublisher.cs">Leased Outbox: частичная фиксация префикса пачки в OutboxPublisher.cs</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>// Захватываем пачку на время аренды (lease_until), SQL-транзакция закрывается ДО публикации в брокер
+var claimed = await leases.ClaimAsync(batchSize, now, leaseId, leaseUntil, cancellationToken);
+var completed = new List&lt;OutboxMessage&gt;(claimed.Count);
+var interrupted = false;
+try
+{
+    for (var i = 0; i &lt; claimed.Count; i++)
+        completed.Add(await PublishAsync(claimed[i], cancellationToken));
+}
+catch { interrupted = true; throw; }
+finally
+{
+    // При обрыве брокера или SIGTERM фиксируем только фактически подтверждённый префикс!
+    if (completed.Count &gt; 0)
+    {
+        using var flushTimeout = interrupted ? new CancellationTokenSource(PartialFlushTimeout) : null;
+        await leases.CompleteAsync(leaseId, completed, flushTimeout?.Token ?? cancellationToken);
+    }
+}</code></pre>
+          </div>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span data-repo-path="backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Infrastructure/Migrations/003_highload_versions_and_autovacuum.sql">PostgreSQL 18 Highload-миграция: fillfactor = 80 (HOT) и частичные индексы Outbox</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>-- Частичные индексы Outbox (мгновенная выборка неотправленных и retention-чистка)
+CREATE INDEX IF NOT EXISTS ix_outbox_messages_unpublished_age
+    ON outbox_messages (occurred_at, id) WHERE published_at IS NULL;
+CREATE INDEX IF NOT EXISTS ix_outbox_messages_published_retention
+    ON outbox_messages (published_at, id) WHERE published_at IS NOT NULL;
+
+-- 20% резерва на 8 КБ странице под HOT-обновления остатков без перезаписи B-Tree индексов
+ALTER TABLE inventory SET (
+    fillfactor = 80,
+    autovacuum_vacuum_scale_factor = 0.02,
+    autovacuum_vacuum_threshold = 100,
+    autovacuum_analyze_scale_factor = 0.01
+);</code></pre>
+          </div>
+
+          <div class="topic-sources">
+            <span class="topic-sources-label">Код в репозитории:</span>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Persistence/OrderDbContext.cs" target="_blank" rel="noopener">OrderDbContext.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Persistence/Configurations/OrderConfiguration.cs" target="_blank" rel="noopener">OrderConfiguration.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Inject.cs" target="_blank" rel="noopener">Order.Sagas/Inject.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Inject.cs" target="_blank" rel="noopener">Catalog.Infrastructure/Inject.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Outbox/OutboxPublisher.cs" target="_blank" rel="noopener">OutboxPublisher.cs</a>
+            <a class="repo-link" href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Infrastructure/Migrations/003_highload_versions_and_autovacuum.sql" target="_blank" rel="noopener">003_highload_versions_and_autovacuum.sql</a>
           </div>
         </section>
 
