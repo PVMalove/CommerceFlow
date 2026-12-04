@@ -16,6 +16,12 @@
 - Исчерпывающий **кортежный pattern matching** (`(Status, outcome) switch { ... }`) для описания таблицы переходов конечного автомата агрегата.
 - Явная передача детерминированного UTC-времени (`DateTimeOffset occurredAtUtc`) во все мутирующие методы агрегата (подготовка домена к работе с `TimeProvider` на Application-слое без скрытого `DateTimeOffset.UtcNow`).
 - Nullable Reference Types и работа с `Result<T, DomainError>` / `UnitResult<DomainError>` без исключений в бизнес-сценариях.
+>#### 1. Иерархия событий и защита секретов
+>`abstract record` + `sealed record` дают неизменяемость, предсказуемый состав событий и единый контракт `IDomainEvent`. Чтобы секреты не утекли в логи или Outbox, скрывайте чувствительные поля в `PrintMembers`/`ToString()` (например, маской `***`) и явно собирайте безопасный набор полей в `ToPayload()`.
+>#### 2. Кортежный `switch` для конечного автомата
+>Сопоставление пары `(Status, outcome)` через кортежный `switch` собирает все переходы агрегата в одном месте, помогает проверять границу Pivot и с помощью компилятора отслеживать непокрытые комбинации состояний и исходов.
+>#### 3. NRT и `Result` / `UnitResult` без исключений
+>Nullable Reference Types явно отделяют обязательные значения от `null` на этапе компиляции. `Result<T, DomainError>` и `UnitResult<DomainError>` возвращают предсказуемые бизнес-ошибки как значения вместо исключений, оставляя исключения для реальных сбоев инфраструктуры и багов.
 
 ### Шаг 1. Привязка к теории и чтение текущего кода (15–20 мин)
 Не начинай сразу писать код.
@@ -29,6 +35,15 @@
 
 ### Бизнес-риск и цена ошибки
 В платежах **таймаут HTTP-запроса к PSP никогда не означает «деньги не списались / не захолдировались»**. Пакет мог дойти до эквайера, банк клиента заморозил сумму на карте, а ответ оборвался по пути назад.
+
+>#### В карточных и эквайринговых сценариях оплата часто делится на три шага:
+>- **Authorize** (авторизация / холд) — банк проверяет карту и замораживает («холдит») нужную сумму на счёте клиента. Деньги ещё не списаны окончательно, но для клиента они уже недоступны.
+>- **Capture** (подтверждение списания) — команда банку реально списать ранее захолдированные деньги (например, когда заказ подтверждён, договор прошёл проверку или техника готова к выдаче).
+>- **Void** (отмена авторизации) — команда снять холд и разморозить деньги на карте клиента, если заказ отменили или сделка сорвалась до списания.
+>#### Ключевые статусы и неопределённые состояния:
+>- **Declined** (отклонён) — финальный бизнес-отказ банка или шлюза (недостаточно средств, лимит, антифрод, ошибка карты/3DS). Деньги не захолдированы и не списаны; повторять тот же запрос бессмысленно, сага может запускать компенсации до Pivot.
+>- **AuthorizationUnknown** — состояние после таймаута или сбоя сети на этапе `Authorize`, когда неизвестно, поставил банк холд или нет. Требует сверки по стабильному ключу операции перед решением о переходе к `Capture`, `Void` или новой попытке (без слепого дубля холда).
+>- **CaptureUnknown** — состояние после таймаута или сбоя сети на этапе `Capture`, когда неизвестно, произошло ли фактическое списание денег. Требует сверки по стабильному ключу операции, так как от этого зависит прохождение границы Pivot (если списание является необратимым фактом, сделку уже нельзя откатывать как незавершённую).
 
 В текущем [`PaymentAuthorization.cs`](../../../backend/services/Payment/src/Core/ProductsFlow.Payment.Domain/Aggregates/PaymentAuthorization.cs) уже закрыта сверка для списания (`CaptureUnknown → ReconcileCapture`), но остались **две критичные продакшен-дыры**:
 1. **Тупик `AuthorizationUnknown`:** если при `Authorize` случился `Timeout`, агрегат попадает в `AuthorizationUnknown`, из которого сейчас **нет выхода** — ни сверки, ни последующего `Capture`, ни `Void`. В продакшене это превращается в **зависшие заказы и «призрачные» холды** на картах клиентов на 7–30 дней, шквал обращений в поддержку, ручные разборы в ЛК эквайера и прямую потерю конверсии. А если сервис вместо сверки «оптимистично» создаст новую попытку оплаты с новым ключом — клиент получит **двойную блокировку средств** и высокий риск чарджбэка.
@@ -53,6 +68,8 @@
 Не пролистывай этот блок как «просто теорию» — он задаёт смысл каждого инварианта в коде:
 - **До начала кода:** проговори своими словами, **что именно сломается в проде прямо сейчас**, если выкатить сервис без этих изменений, и какую цену за это заплатит бизнес (зависшие холды, дубликаты в Outbox, утечка токена).
 - **После того как код принят на ревью:** сформулируй своими словами в 4–5 предложениях мини-питч по каркасу (*Контекст и риск → Решение → Подводный камень → Эффект*) — как будто отвечаешь на интервью: *«Расскажи про сложную задачу с идемпотентностью и сбоями внешних провайдеров»*. Пришли мне этот мини-питч — я дам короткую обратную связь по формулировкам.
+
+>##### *Задача: «Расскажи про сложную задачу с идемпотентностью и сбоями внешних провайдеров»*
 
 ---
 
@@ -206,3 +223,104 @@
 - **C# / .NET приёмы:** какие конструкции языка/библиотеки применил (`record`, кортежный `switch`, явный `DateTimeOffset`, инкапсуляция коллекции и т. д.) и что они упростили или защитили на этапе компиляции.
 - **Грабли и краевые случаи:** на чём споткнулся при реализации или тестировании, чтобы не повторить это в реальном проекте.
 - **Готовый питч (4–5 предложений):** финальная версия рассказа для архитектурного ревью и интервью (*Контекст и риск → Решение → Подводный камень → Эффект*).
+
+---
+## Design Review: конечный автомат `PaymentAuthorization`, события и инварианты
+
+### 1. Полная таблица переходов
+
+Обозначения ключа:
+- `sameKey` — пришёл тот же идемпотентный ключ текущей операции (`AuthorizedKey` / `CaptureKey` / `VoidKey` — в зависимости от стадии).
+- `newKey` — пришёл новый ключ (отличный от зафиксированного для текущей фазы).
+- `anyKey` — ключ не меняет исход (например, при уже завершённом состоянии или проверке статуса).
+
+| Текущий статус | Действие / Outcome | Ключ | Новый статус \| Ошибка | Событие (`0` или тип) |
+| :--- | :--- | :--- | :--- | :--- |
+| `None` (создание) | `Authorize(Succeeded)` | `anyKey` | `Authorized` | `PaymentAuthorized` |
+| `None` (создание) | `Authorize(Declined)` | `anyKey` | `Declined` | `PaymentAuthorizationDeclined` |
+| `None` (создание) | `Authorize(TimedOut / Unknown)` | `anyKey` | `AuthorizationUnknown` | `PaymentAuthorizationUnknown` |
+| `Authorized` | `Authorize` (повтор/ретрай) | `sameKey` | `Authorized` (идемпотентно) | `0` |
+| `Authorized` | `Authorize` (новая попытка) | `newKey` | Ошибка: `authorization_already_active` | `0` |
+| `Authorized` | `Capture(Succeeded)` | `anyKey` | `Captured` | `PaymentCaptured` |
+| `Authorized` | `Capture(Declined / Failed)` | `anyKey` | `Authorized` (остаётся холд) \| Ошибка: `capture_declined` | `PaymentCaptureFailed` |
+| `Authorized` | `Capture(TimedOut / Unknown)` | `anyKey` | `CaptureUnknown` | `PaymentCaptureUnknown` |
+| `Authorized` | `Void(Succeeded)` | `anyKey` | `Voided` | `PaymentAuthorizationVoided` |
+| `Authorized` | `Void(Failed / TimedOut)` | `anyKey` | `Authorized` \| Ошибка: `void_failed` (или `VoidUnknown`) | `0` (или `PaymentVoidFailed`) |
+| `Declined` | `Authorize` | `sameKey` | `Declined` (идемпотентно) | `0` |
+| `Declined` | `Authorize` | `newKey` | Ошибка: `authorization_declined_final` | `0` |
+| `Declined` | `Capture` / `Void` | `anyKey` | Ошибка: `invalid_authorization_state` | `0` |
+| `AuthorizationUnknown` | `Reconcile(Authorized)` (сверка: холд есть) | `sameKey` | `Authorized` | `PaymentAuthorized` *(если ещё не эмитилось)* |
+| `AuthorizationUnknown` | `Reconcile(NotFound / Declined)` (сверка: холда нет) | `sameKey` | `Declined` | `PaymentAuthorizationDeclined` |
+| `AuthorizationUnknown` | `Reconcile(StillUnknown / Timeout)` | `sameKey` | `AuthorizationUnknown` | `0` |
+| `AuthorizationUnknown` | `Authorize` | `sameKey` | `AuthorizationUnknown` | `0` |
+| `AuthorizationUnknown` | `Authorize` | `newKey` | Ошибка: `authorization_reconciliation_required` | `0` |
+| `AuthorizationUnknown` | `Capture` / `Void` | `anyKey` | Ошибка: `authorization_pending_reconciliation` | `0` |
+| `CaptureUnknown` | `Reconcile(Captured)` (сверка: списание прошло) | `sameKey` | `Captured` | `PaymentCaptured` *(если ещё не эмитилось)* |
+| `CaptureUnknown` | `Reconcile(NotCaptured / Released)` (сверка: списания не было) | `sameKey` | `Authorized` | `PaymentCaptureFailed` |
+| `CaptureUnknown` | `Reconcile(StillUnknown / Timeout)` | `sameKey` | `CaptureUnknown` | `0` |
+| `CaptureUnknown` | `Capture` | `sameKey` | `CaptureUnknown` | `0` |
+| `CaptureUnknown` | `Capture` | `newKey` | Ошибка: `capture_pending_reconciliation` | `0` |
+| `CaptureUnknown` | `Void` | `anyKey` | Ошибка: `capture_pending_reconciliation` *(нельзя отменить холд до выяснения судьбы списания)* | `0` |
+| `Captured` | `Capture` | `sameKey` | `Captured` (идемпотентно) | `0` |
+| `Captured` | `Capture` | `newKey` | Ошибка: `already_captured` | `0` |
+| `Captured` | `Authorize` / `Void` | `anyKey` | Ошибка: `invalid_authorization_state` | `0` |
+| `Voided` | `Void` | `sameKey` | `Voided` (идемпотентно) | `0` |
+| `Voided` | `Authorize` / `Capture` / `Void(newKey)` | `anyKey` | Ошибка: `invalid_authorization_state` | `0` |
+
+---
+
+### 2. Предварительные ответы на «Вопросы на подумать»
+
+#### 1. Clock Skew и проверка `occurredAtUtc >= CreatedAt`
+
+- **Стоит ли требовать строгое `occurredAtUtc >= CreatedAt` в доменном методе?**
+  Нет, жёстко запрещать переход из-за `occurredAtUtc < CreatedAt` в домене опасно. В распределённой системе `occurredAtUtc` — это метка времени события или факта (или прихода ответа), а `CreatedAt` — локальное время создания сущности или агрегата.
+- **Что произойдёт в Kubernetes при `Create` на поде A и `Capture` через 20 мс на поде B с отставанием часов на 50 мс?**
+  Если `Create` случился в `12:00:00.100Z` на поде A, а `Capture` через 20 мс попал на под B, чьи часы отстают на 50 мс (`12:00:00.070Z`), то проверка `occurredAtUtc < CreatedAt` ложно забракует валидный переход (`0.070 < 0.100`). В реальном кластере Kubernetes дрейф часов между узлами в десятки миллисекунд — нормальное явление даже при настроенном NTP/chrony.
+- **Как сделать правильно:**
+  Доверять порядку состояний и переходов конечного автомата (и ключам идемпотентности / версиям), а не сравнивать сырые часы разных узлов с точностью до миллисекунд. Грубые расхождения часов лучше отслеживать метриками и алертами.
+
+#### 2. `CaptureUnknown` vs `AuthorizationUnknown`: ошибки и реакция саги
+
+- **Зачем `capture_pending_reconciliation` при `CaptureUnknown` + новый ключ:**
+  На этапе `Capture` мы уже вплотную подошли к границе необратимости (`Pivot` — фактическое списание денег). Пока исход `Capture` не выяснен, нельзя открывать новую ветку списания с другим ключом или делать `Void`, иначе легко получить двойное списание или расхождение с банком. `capture_pending_reconciliation` явно сигнализирует, что сначала нужно завершить сверку текущего `Capture` по старому ключу.
+- **Общий `invalid_authorization_state` или отдельная ошибка при `AuthorizationUnknown` + `Capture`/`Void`:**
+  Для оркестратора саги полезнее выделять состояние незавершённой сверки, чтобы не запускать преждевременную компенсацию или ошибочный отказ.
+- **Как реагирует клиент / оркестратор саги:**
+  На `*_pending_reconciliation` при команде `Capture` или `Void` сага не должна считать это фатальным провалом сделки и сразу компенсировать заказ, а также не должна долбить команду без сверки — нужно дождаться результата сверки по стабильному ключу. На финальный отказ (`Declined`) сага идёт по ветке компенсаций до `Pivot`.
+
+#### 3. Защита `DomainEvents` от мутации снаружи в C#
+
+Если вернуть наружу `IReadOnlyList<IDomainEvent>`, внутри которого лежит приватный `List<IDomainEvent>`, вызывающий код может привести коллекцию к `List<IDomainEvent>` и попытаться вызвать `.Add(...)` или `.Clear()` в обход контракта агрегата.
+
+Как защитить на уровне C#:
+1. Хранить внутри приватный `List<IDomainEvent> _domainEvents = [];`, а наружу отдавать обёртку `ReadOnlyCollection<IDomainEvent>` через `_domainEvents.AsReadOnly()`.
+2. Очистку событий (`ClearDomainEvents()`) разрешать только явным методом самого агрегата после фиксации событий в Outbox/UnitOfWork.
+
+```csharp
+private readonly List<IDomainEvent> _domainEvents = [];
+
+// Возвращает ReadOnlyCollection<IDomainEvent>, а не сам List<T>:
+// каст к List<IDomainEvent> не даст доступа к внутреннему списку.
+public IReadOnlyList<IDomainEvent> DomainEvents => _domainEvents.AsReadOnly();
+
+protected void RaiseDomainEvent(IDomainEvent domainEvent) =>
+    _domainEvents.Add(domainEvent);
+
+public void ClearDomainEvents() =>
+    _domainEvents.Clear();
+```
+
+---
+
+### 3. Зафиксированные решения по Design Review (до написания кода)
+
+1. **`AuthorizationUnknown` + `Capture` / `Void` → ошибка `authorization_pending_reconciliation`:**
+   - Выделяем отдельный код ошибки вместо общего `invalid_authorization_state`.
+   - Сага и вызывающий сервис по этому коду понимают, что авторизация в неопределённом состоянии и требует сверки по стабильному ключу, а не немедленного провала всей сделки или ошибочной компенсации.
+2. **`Declined` + `Authorize` с `newKey` → ошибка `authorization_declined_final` (новая попытка / агрегат):**
+   - На текущем агрегате повторную авторизацию с новым ключом запрещаем и возвращаем `authorization_declined_final`.
+   - Новая попытка оплаты с новым идемпотентным ключом оформляется как новая попытка/агрегат, сохраняя аудит и историю отклонений без смешивания состояний.
+3. **Команда `Authorize` / `Capture` с `sameKey` в состоянии `*Unknown` → остаёмся в `*Unknown`, сверка снаружи агрегата:**
+   - Агрегат не ходит в платёжный шлюз сам: доменная модель остаётся чистой, детерминированной и не зависит от сетевых вызовов.
+   - При повторной команде с `sameKey` агрегат остаётся в `AuthorizationUnknown` / `CaptureUnknown` и не порождает дублирующих событий (`0` событий), а проверку у провайдера выполняет фоновый воркер сверки / оркестратор саги.
