@@ -1,6 +1,6 @@
 # Многопоточность в .NET: ThreadPool Starvation, `lock` vs `SemaphoreSlim` и `Task` vs `ValueTask`
 
-Конспект по внутренностям многопоточности и асинхронности в C#/.NET: голодание пула потоков (Sync-over-Async), дедлоки, диагностика дампов, запрет `await` внутри `lock`, асинхронные критические секции на `SemaphoreSlim`, неблокирующий I/O (IOCP/epoll) и выбор между `Task` и `ValueTask`.
+Конспект по внутренностям многопоточности и асинхронности в C#/.NET: голодание пула потоков (Sync-over-Async), дедлоки, диагностика дампов, запрет `await` внутри `lock`, асинхронные критические секции на `SemaphoreSlim` (облегчённый семафор — суффикс Slim в .NET означает быструю управляемую реализацию внутри одного процесса с поддержкой WaitAsync), неблокирующий I/O (IOCP/epoll) и выбор между `Task` и `ValueTask` (задача-структура — приставка Value предупреждает, что это struct (нельзя await'ить дважды!), экономящий аллокацию при быстром синхронном пути).
 
 ## 1. ThreadPool Starvation и Sync-over-Async
 
@@ -30,12 +30,12 @@ public IActionResult GetData()
 
 ### Классический Deadlock vs пулы ресурсов
 
-- **Старый .NET Framework / UI (`SynchronizationContext`).** Однопоточный контекст синхронизации давал мгновенный deadlock даже на одном запросе: `.Result` держит контекст, а продолжение пытается вернуться в него же. В ASP.NET Core `SynchronizationContext == null`, поэтому один запрос проходит, а падение наступает под нагрузкой через Starvation.
+- **Старый .NET Framework / UI (`SynchronizationContext` (контекст выполнения — «рюкзак» логического потока, который CLR переносит через await (Activity/TraceId, Culture, Principal))).** Однопоточный контекст синхронизации давал мгновенный deadlock даже на одном запросе: `.Result` держит контекст, а продолжение пытается вернуться в него же. В ASP.NET Core `SynchronizationContext == null`, поэтому один запрос проходит, а падение наступает под нагрузкой через Starvation.
 - **Deadlock на `SemaphoreSlim` / Bulkhead.** Если внутри захваченного семафора происходит синхронное ожидание или повторный захват того же семафора — слоты исчерпываются и сервис встаёт.
 
 ### Кейс из лизинговой ERP и диагностика
 
-В адаптере совместимости legacy вызывался `.GetAwaiter().GetResult()`. При замедлении API поставщика до 10–15 секунд кабинет перестал отвечать даже на главную страницу. Исправление: сквозной `async`/`await` с пробросом `CancellationToken`, изоляция поставщика через Bulkhead + Circuit Breaker и 5% Retry Budget.
+В адаптере совместимости legacy вызывался `.GetAwaiter().GetResult()`. При замедлении API поставщика до 10–15 секунд кабинет перестал отвечать даже на главную страницу. Исправление: сквозной `async`/`await` с пробросом `CancellationToken` (токен отмены — разделение на Source (кто командует отменой) и Token (кто только слушает сигнал) защищает вызывающий код), изоляция поставщика через Bulkhead + Circuit Breaker и 5% Retry Budget.
 
 **Индикаторы на продакшене:**
 
@@ -96,7 +96,7 @@ public class SafeAsyncCache
 ### Подводные камни `SemaphoreSlim`
 
 - **Не реентерабелен (Non-Reentrant).** В отличие от `lock`, повторный вход в тот же `SemaphoreSlim(1, 1)` из вложенного метода вызывает мгновенный самодедлок.
-- **Размещение `WaitAsync(ct)` строго до `try`.** Если поставить `WaitAsync` внутри `try`, при отмене токена (`OperationCanceledException`) сработает `finally` с лишним `Release()`, что выбросит `SemaphoreFullException` или сломает эксклюзивность секции.
+- **Размещение `WaitAsync(ct)` строго до `try`.** Если поставить `WaitAsync` (асинхронно дождаться задачи с личным CancellationToken — в отличие от синхронного .Wait(), не блокирует поток) внутри `try`, при отмене токена (`OperationCanceledException`) сработает `finally` с лишним `Release()`, что выбросит `SemaphoreFullException` или сломает эксклюзивность секции.
 - **Таймауты и изоляция.** Глобальный семафор поверх сетевого вызова без таймаута заблокирует всех ожидающих при деградации зависимости.
 
 ## 3. Неблокирующий I/O, контексты и ловушки `async`/`await`
@@ -107,7 +107,7 @@ public class SafeAsyncCache
 
 ### `ExecutionContext` vs `SynchronizationContext` и `ConfigureAwait(false)`
 
-- **`ExecutionContext`** переносит логический контекст (`AsyncLocal<T>`, культуру, W3C `traceparent`) через все `await` по умолчанию.
+- **`ExecutionContext`** переносит логический контекст (`AsyncLocal<T>`, культуру, W3C `traceparent` (стандартный заголовок W3C для сквозного трейсинга — связывает HTTP, gRPC, SQL, RabbitMQ и Kafka в одно дерево в Tempo/Grafana)) через все `await` по умолчанию.
 - **`SynchronizationContext`** управляет тем, на какой поток вернуть продолжение (UI-поток в WPF/WinForms, `HttpContext` в старом ASP.NET). В ASP.NET Core `SynchronizationContext == null`.
 - **`ConfigureAwait(false)`** обязателен в библиотеках общего назначения (защита от дедлоков у UI-потребителей); в ASP.NET Core не обязателен, но иногда используется на горячих путях ради снижения накладных расходов.
 

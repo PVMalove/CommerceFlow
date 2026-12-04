@@ -100,10 +100,10 @@
 <h2 id="sec-2"><span>2. GoF-паттерны в .NET (без избыточного оверинжиниринга)</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><strong>Decorator (через <code>Scrutor</code>):</strong> оборачивает <code>ICommandHandler</code> / <code>IQueryHandler</code> конвейером сквозной логики (валидация → логирование → метрики → обработчик) без MediatR и без скрытой рефлексии на каждом вызове.</li>
+  <li><strong>Decorator (через <code>Scrutor</code>):</strong> оборачивает <code>ICommandHandler</code> (обработчик команды CQRS — разделение ICommandHandler (запись) и IQueryHandler (чтение) позволяет вешать разные цепочки декораторов) / <code>IQueryHandler</code> конвейером сквозной логики (валидация → логирование → метрики → обработчик) без MediatR и без скрытой рефлексии на каждом вызове.</li>
   <li><strong>Strategy:</strong> инкапсулирует взаимозаменяемый алгоритм (расчёт графика платежей, выбор адаптера PSP, политика retry).</li>
   <li><strong>Adapter / Facade:</strong> изолирует внешний контракт (Keycloak Admin API, платёжный шлюз, COM-модуль VB6) за стабильным доменным интерфейсом.</li>
-  <li><strong>Repository + Unit of Work:</strong> репозиторий скрывает детали SQL/ORM за коллекцией агрегатов, а <code>IUnitOfWork</code> фиксирует границу одной локальной транзакции вместе с Outbox.</li>
+  <li><strong>Repository + Unit of Work:</strong> репозиторий скрывает детали SQL/ORM за коллекцией агрегатов, а <code>IUnitOfWork</code> (фабрика Unit of Work для PostgreSQL — суффикс Factory объясняет, почему класс зарегистрирован как Singleton: он сам создаёт новый AsyncScope на каждую транзакцию) фиксирует границу одной локальной транзакции вместе с Outbox.</li>
   <li><strong>Антипаттерны, которые ловят на ревью:</strong><ul><li><em>Service Locator</em> (передача <code>IServiceProvider</code> в бизнес-сервис и скрытый <code>GetRequiredService</code> вместо конструктора);</li><li><em>Anemic Domain</em> (все инварианты размазаны по сервисам, а сущности — пустые наборы <code>public set</code>);</li><li><em>God Object / Fat Controller</em> (бизнес-логика, SQL и маппинг свалены в один HTTP-контроллер).</li></ul></li>
 </ul>
 

@@ -1,10 +1,10 @@
 # Сквозная наблюдаемость (стек Grafana): OpenTelemetry, W3C `traceparent`, Loki, Tempo и Prometheus
 
-Конспект на стыке SRE/Resilience и Observability: как связать срабатывания Circuit Breaker со сквозным трейсингом, пробросить W3C `traceparent` через OpenTelemetry в структурированные логи Grafana Loki, настроить переход в Grafana Tempo и защитить Prometheus от взрыва кардинальности (Cardinality Explosion).
+Конспект на стыке SRE/Resilience и Observability: как связать срабатывания Circuit Breaker со сквозным трейсингом, пробросить W3C `traceparent` (стандартный заголовок W3C для сквозного трейсинга — связывает HTTP, gRPC, SQL, RabbitMQ и Kafka в одно дерево в Tempo/Grafana) через OpenTelemetry в структурированные логи Grafana Loki, настроить переход в Grafana Tempo и защитить Prometheus от взрыва кардинальности (Cardinality Explosion).
 
 ## 1. Суть: три столпа наблюдаемости
 
-При срабатывании Circuit Breaker (`Open` / `503 Service Unavailable`) событие фиксируется в спане OpenTelemetry, а стандартный заголовок **W3C `traceparent`** автоматически обогащает структурированные логи в **Grafana Loki**, обеспечивая переход «лог ↔ трейс» в один клик (**Grafana Tempo**). При этом в метриках **Prometheus** хранятся только низкокардинальные лейблы (`target_service`, `state`, `reason`), а динамические идентификаторы (`deal_id`, `user_id`, `trace_id`, `vin`) уходят строго в логи и трейсы.
+При срабатывании Circuit Breaker (`Open` / `503 Service Unavailable`) событие фиксируется в спане OpenTelemetry, а стандартный заголовок **W3C `traceparent`** автоматически обогащает структурированные логи в **Grafana Loki**, обеспечивая переход «лог ↔ трейс» в один клик (**Grafana Tempo**). При этом в метриках **Prometheus** хранятся только низкокардинальные лейблы (`target_service`, `state`, `reason`), а динамические идентификаторы (`deal_id` (идентификатор сделки/брони — явное имя сущности перед Id предотвращает перепутывание двух Guid-параметров местами), `user_id`, `trace_id`, `vin`) уходят строго в логи и трейсы.
 
 ## 2. W3C Trace Context и проброс `traceparent` в .NET
 
@@ -92,7 +92,7 @@ resilience_circuit_breaker_events_total{target_service="CatalogPricingService", 
 ## 6. Компромиссы и отказ узла
 
 - **Сэмплирование трейсов (Tail-based Sampling):** на 10 000+ RPS сохранять 100% трейсов слишком дорого. Быстрые успешные запросы сохраняют с вероятностью 1%, а все запросы с `ActivityStatusCode.Error`, высоким p99 или срабатыванием Circuit Breaker — со **100%** вероятностью.
-- **Асинхронный `BatchActivityExportProcessor`:** при внезапном `OOMKilled` / `SIGKILL` последние буферизованные спаны могут не успеть уйти в коллектор — критичные ошибки обязательно дублируются в `ILogger`.
+- **Асинхронный `BatchActivityExportProcessor`:** при внезапном `OOMKilled` (убит ядром Linux за превышение лимита RAM (код 137) — при этом graceful shutdown и finally НЕ успевают выполниться) / `SIGKILL` последние буферизованные спаны могут не успеть уйти в коллектор — критичные ошибки обязательно дублируются в `ILogger`.
 - **Микроаллокации контекста:** используйте переиспользуемый `ActivitySource` и избегайте тяжёлых вычислений в тегах, если `!activity.IsAllDataRequested`.
 
 ## 7. Как это выглядит в данных мониторинга (пример корреляции одного инцидента)

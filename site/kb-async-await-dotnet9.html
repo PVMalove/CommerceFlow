@@ -45,7 +45,7 @@
                 </div>
                 <h1>Как работает <code>async</code>/<code>await</code> в .NET 9</h1>
                 <p class="hero-lead">
-                  Шпаргалка для собеседования Senior .NET. Основной сценарий — C# в Release, стандартный <code>AsyncTaskMethodBuilder</code> и обычные <code>await</code> над <code>Task</code> или <code>ValueTask</code>. Имена внутренних полей и оптимизации относятся к реализации рантайма.
+                  Шпаргалка для собеседования Senior .NET. Основной сценарий — C# в Release, стандартный <code>AsyncTaskMethodBuilder</code> и обычные <code>await</code> над <code>Task</code> или <code>ValueTask</code> (задача-структура — приставка Value предупреждает, что это struct (нельзя await'ить дважды!), экономящий аллокацию при быстром синхронном пути). Имена внутренних полей и оптимизации относятся к реализации рантайма.
                 </p>
               </header>
 
@@ -924,7 +924,7 @@ int second = await sharedRead;</code></pre>
 
                 <p><strong>Почему десять приостановок обычно дают один box?</strong> Ссылка на box записывается в <code>m_task</code> до копирования структуры. Поэтому билдер внутри скопированной машины уже содержит ссылку на её box. Каждая следующая приостановка меняет состояние, сохраняет свой awaiter и регистрирует продолжение для того же объекта. Отдельно учитываются аллокации ожидаемых операций и окружающего кода.</p>
 
-                <p><strong>Теряется ли <code>AsyncLocal&lt;T&gt;</code> из-за <code>UnsafeOnCompleted</code> или <code>ConfigureAwait(false)</code>?</strong> При стандартном <code>await</code> билдер переносит <code>ExecutionContext</code>, в котором течёт <code>AsyncLocal&lt;T&gt;</code>. Суффикс <code>Unsafe</code> касается регистрации на уровне awaiter, а <code>ConfigureAwait(false)</code> касается выбора контекста планирования.</p>
+                <p><strong>Теряется ли <code>AsyncLocal&lt;T&gt;</code> из-за <code>UnsafeOnCompleted</code> или <code>ConfigureAwait(false)</code>?</strong> При стандартном <code>await</code> билдер переносит <code>ExecutionContext</code> (контекст выполнения — «рюкзак» логического потока, который CLR переносит через await (Activity/TraceId, Culture, Principal)), в котором течёт <code>AsyncLocal&lt;T&gt;</code>. Суффикс <code>Unsafe</code> касается регистрации на уровне awaiter, а <code>ConfigureAwait(false)</code> касается выбора контекста планирования.</p>
 
                 <p><strong>Как получить асинхронный <code>ValueTask&lt;T&gt;</code> без нового <code>Task</code>?</strong> Вернуть <code>ValueTask&lt;T&gt;</code> с переиспользуемым <code>IValueTaskSource&lt;T&gt;</code> и версией операции. Это экономит объект задачи при наличии свободного источника. Результат нужно потребить один раз, после чего реализация может вернуть источник в пул.</p>
               </div>

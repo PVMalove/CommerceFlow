@@ -94,9 +94,9 @@
               <!-- ===== 1. Saga и Pivot ===== -->
               <h2 id="sec-1"><span>1. Saga и Pivot</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел 1">#</a></h2>
 
-              <p><strong>Суть.</strong> Checkout фиксирует намерение подтвердить сделку. Saga доводит процесс до бизнес-результата через независимые локальные транзакции. Сервис сделок отвечает за черновик и статус сделки, сервис активов — за допустимость брони, платёжный сервис — за состояние платежа, СЭД — за результат регистрации договора. Каждая операция фиксируется у своего владельца.</p>
+              <p><strong>Суть.</strong> Checkout фиксирует намерение подтвердить сделку. Saga доводит процесс до бизнес-результата через независимые локальные транзакции. Сервис сделок отвечает за черновик и статус сделки, сервис активов — за допустимость брони, платёжный сервис — за состояние платежа, СЭД — за результат регистрации договора, а сервис уведомлений — за доставку статуса клиенту и менеджеру (Email, SMS, Push, SignalR) как независимый пост-эффект. Каждая операция фиксируется у своего владельца.</p>
 
-              <p><strong>Механика.</strong> Компенсация — новая бизнес-операция со своей записью и результатом. Пример — <code>ReleaseAssetReservation</code>, переводящий конкретную бронь в <code>Released</code>. В примере Pivot — <strong>подтверждённая юридически значимая регистрация договора в СЭД</strong>. <code>AwaitingCapture</code> можно использовать как имя состояния ожидания, а момент пересечения определяется подтверждённым фактом у владельца операции. Если в конкретном процессе необратимым действием является capture, модель должна считать Pivot подтверждение capture и обработать регистрацию договора по правилам этой модели.</p>
+              <p><strong>Механика.</strong> Компенсация — новая бизнес-операция со своей записью и результатом. Пример — <code>ReleaseAssetReservation</code> (освободить резервирование актива — от глагола release «высвобождать/снимать блокировку» + asset «актив/средство» + reservation «бронь/резерв»), переводящий конкретную бронь в <code>Released</code> (освобождена / разблокирована — причастие прошедшего времени от release). В примере Pivot — <strong>подтверждённая юридически значимая регистрация договора в СЭД</strong>. <code>AwaitingCapture</code> (в ожидании подтверждения списания/оплаты — форма Awaiting* показывает, что сага ждёт внешний асинхронный ответ) можно использовать как имя состояния ожидания, а момент пересечения определяется подтверждённым фактом у владельца операции. Если в конкретном процессе необратимым действием является capture, модель должна считать Pivot подтверждение capture и обработать регистрацию договора по правилам этой модели.</p>
 
               <div class="table-wrap">
                 <table>
@@ -120,8 +120,8 @@
                     </tr>
                     <tr>
                       <td>После Pivot</td>
-                      <td>Финализировать расчёт, выдать технику, обновить проекции</td>
-                      <td>Повторяемые действия выполняются с идемпотентностью. После исчерпания автоматических попыток вопрос передаётся оператору. Отмена оформляется отдельным бизнес-процессом, если она предусмотрена.</td>
+                      <td>Финализировать расчёт, выдать технику, обновить проекции, отправить уведомления (Email/SMS/Push/SignalR)</td>
+                      <td>Повторяемые действия (retryable) выполняются с идемпотентностью; сделка <strong>не откатывается</strong>. После исчерпания автоматических попыток сообщение уходит в DLQ / к оператору. Отмена оформляется отдельным бизнес-процессом, если она предусмотрена.</td>
                     </tr>
                   </tbody>
                 </table>
@@ -479,7 +479,7 @@ RETURNING version;</code></pre>
 
               <h3 id="sec-3-1"><span>3.1. PostgreSQL: MVCC, <code>xmin</code> и инвариант VIN</span><a class="kb-anchor" href="#sec-3-1" aria-label="Ссылка на подраздел 3.1">#</a></h3>
 
-              <p>При <code>READ COMMITTED</code> второй <code>UPDATE</code> может дождаться первого и затем перепроверить <code>WHERE</code> на обновлённой строке. При несовпадении версии он изменит 0 строк. <code>xmin</code> подходит как непрозрачный токен сравнения. Один XID может быть общим для нескольких версий, записанных одной транзакцией. Для бизнес-версии, порядка событий и долгоживущих внешних контрактов используй отдельный счётчик. Заморозка и wraparound относятся к управлению XID и не дают последовательности бизнес-версий. <a href="https://www.postgresql.org/docs/current/transaction-iso.html" target="_blank" rel="noopener">Изоляция</a> · <a href="https://www.postgresql.org/docs/current/ddl-system-columns.html" target="_blank" rel="noopener">Системные столбцы</a> · <a href="https://www.npgsql.org/efcore/modeling/concurrency.html" target="_blank" rel="noopener">Npgsql</a></p>
+              <p>При <code>READ COMMITTED</code> второй <code>UPDATE</code> может дождаться первого и затем перепроверить <code>WHERE</code> на обновлённой строке. При несовпадении версии он изменит 0 строк. <code>xmin</code> (системный ID транзакции создания версии строки в PostgreSQL — используется как бесплатный токен оптимистической блокировки (IsRowVersion)) подходит как непрозрачный токен сравнения. Один XID может быть общим для нескольких версий, записанных одной транзакцией. Для бизнес-версии, порядка событий и долгоживущих внешних контрактов используй отдельный счётчик. Заморозка и wraparound относятся к управлению XID и не дают последовательности бизнес-версий. <a href="https://www.postgresql.org/docs/current/transaction-iso.html" target="_blank" rel="noopener">Изоляция</a> · <a href="https://www.postgresql.org/docs/current/ddl-system-columns.html" target="_blank" rel="noopener">Системные столбцы</a> · <a href="https://www.npgsql.org/efcore/modeling/concurrency.html" target="_blank" rel="noopener">Npgsql</a></p>
 
               <div class="code-block">
                 <div class="code-header">
@@ -502,7 +502,7 @@ modelBuilder.Entity&lt;Deal&gt;()
     WHERE status = 'Active';</code></pre>
               </div>
 
-              <p><code>vin</code> хранится в каноническом виде и объявляется <code>NOT NULL</code>. Если два Checkout создали разные сделки с одним VIN, версии их черновиков независимы. Частичный индекс допускает максимум одну активную бронь. Вставка может дождаться исхода конкурентной транзакции и при подтверждённом конфликте получить <code>23505</code>. Обрабатывай именно ожидаемый индекс. Истечение <code>expires_at</code> само по себе не освобождает VIN. Владелец резерва обновляет состояние просроченной брони условной записью. <a href="https://www.postgresql.org/docs/current/indexes-partial.html" target="_blank" rel="noopener">Частичные индексы PostgreSQL</a></p>
+              <p><code>vin</code> хранится в каноническом виде и объявляется <code>NOT NULL</code>. Если два Checkout создали разные сделки с одним VIN, версии их черновиков независимы. Частичный индекс допускает максимум одну активную бронь. Вставка может дождаться исхода конкурентной транзакции и при подтверждённом конфликте получить <code>23505</code>. Обрабатывай именно ожидаемый индекс. Истечение <code>expires_at</code> (время публикации — суффикс _at в SQL означает timestamptz (NULL = ещё не опубликовано), заменяя пару is_published + date) само по себе не освобождает VIN. Владелец резерва обновляет состояние просроченной брони условной записью. <a href="https://www.postgresql.org/docs/current/indexes-partial.html" target="_blank" rel="noopener">Частичные индексы PostgreSQL</a></p>
 
               <h3 id="sec-3-2"><span>3.2. SQL Server: <code>rowversion</code>, EF Core и Dapper</span><a class="kb-anchor" href="#sec-3-2" aria-label="Ссылка на подраздел 3.2">#</a></h3>
 
@@ -523,7 +523,7 @@ OUTPUT inserted.RowVersion
 WHERE Id = @id AND RowVersion = @original_row_version;</code></pre>
               </div>
 
-              <p><code>rowversion</code> не измеряет время и не задаёт порядок коммитов. Для клиента это токен равенства. При обычном tracked update EF Core подставляет исходную версию и при неожиданном отсутствии обновлённых строк выбрасывает <code>DbUpdateConcurrencyException</code>. Для detached-сущности нужно задать исходный токен из запроса. В Dapper проверку выполняет вызывающий код по числу изменённых строк или наличию новой версии из <code>OUTPUT</code>. Конфликт уникальности на <code>INSERT</code> приходит как ошибка провайдера. RCSI меняет видимость чтений, сохраняя необходимость условных записей. <a href="https://learn.microsoft.com/en-us/sql/t-sql/data-types/rowversion-transact-sql" target="_blank" rel="noopener">rowversion</a> · <a href="https://learn.microsoft.com/en-us/sql/relational-databases/sql-server-transaction-locking-and-row-versioning-guide" target="_blank" rel="noopener">Версионирование SQL Server</a> · <a href="https://learn.microsoft.com/en-us/ef/core/modeling/concurrency" target="_blank" rel="noopener">EF Core Concurrency</a></p>
+              <p><code>rowversion</code> (версия корзины — монотонный счётчик для оптимистической проверки, что состав корзины не изменился до Checkout) не измеряет время и не задаёт порядок коммитов. Для клиента это токен равенства. При обычном tracked update EF Core подставляет исходную версию и при неожиданном отсутствии обновлённых строк выбрасывает <code>DbUpdateConcurrencyException</code>. Для detached-сущности нужно задать исходный токен из запроса. В Dapper проверку выполняет вызывающий код по числу изменённых строк или наличию новой версии из <code>OUTPUT</code>. Конфликт уникальности на <code>INSERT</code> приходит как ошибка провайдера. RCSI меняет видимость чтений, сохраняя необходимость условных записей. <a href="https://learn.microsoft.com/en-us/sql/t-sql/data-types/rowversion-transact-sql" target="_blank" rel="noopener">rowversion</a> · <a href="https://learn.microsoft.com/en-us/sql/relational-databases/sql-server-transaction-locking-and-row-versioning-guide" target="_blank" rel="noopener">Версионирование SQL Server</a> · <a href="https://learn.microsoft.com/en-us/ef/core/modeling/concurrency" target="_blank" rel="noopener">EF Core Concurrency</a></p>
 
               <h3 id="sec-3-3"><span>3.3. Event Sourcing: <code>expected_version</code> потока</span><a class="kb-anchor" href="#sec-3-3" aria-label="Ссылка на подраздел 3.3">#</a></h3>
 
@@ -562,7 +562,7 @@ VALUES (@id, @expected_version + 1, @event_data);</code></pre>
 
               <p><strong>Суть.</strong> <code>CheckoutInitiated</code> означает, что локальная транзакция принята и запуск саги сохранён в Outbox. Подтверждение резерва приходит отдельным сообщением от владельца актива.</p>
 
-              <p>В этом варианте Checkout записывает <code>DealCheckoutInitiated</code> в Bus Outbox. Saga принимает событие, сохраняет <code>AwaitingAssetReservation</code> и отправляет <code>ReserveAssetCommand</code> через свой Consumer Outbox. Так у команды резерва один отправитель. Если Checkout отправляет эту команду напрямую, состояние ожидания и обработку ответа нужно предусмотреть в том варианте запуска. Команда адресована владельцу операции (<code>Send</code>), событие сообщает о факте нескольким подписчикам (<code>Publish</code>). <a href="https://masstransit.io/documentation/patterns/saga/state-machine" target="_blank" rel="noopener">MassTransit Saga State Machines</a> · <a href="https://masstransit.io/documentation/patterns/transactional-outbox" target="_blank" rel="noopener">MassTransit Outbox</a></p>
+              <p>В этом варианте Checkout записывает <code>DealCheckoutInitiated</code> в Bus Outbox. Saga принимает событие, сохраняет <code>AwaitingAssetReservation</code> и отправляет <code>ReserveAssetCommand</code> (команда «зарезервировать актив» — глагол reserve «временно закрепить ресурс» + объект asset + суффикс Command) через свой Consumer Outbox. Так у команды резерва один отправитель. Если Checkout отправляет эту команду напрямую, состояние ожидания и обработку ответа нужно предусмотреть в том варианте запуска. Команда адресована владельцу операции (<code>Send</code>), событие сообщает о факте нескольким подписчикам (<code>Publish</code>). <a href="https://masstransit.io/documentation/patterns/saga/state-machine" target="_blank" rel="noopener">MassTransit Saga State Machines</a> · <a href="https://masstransit.io/documentation/patterns/transactional-outbox" target="_blank" rel="noopener">MassTransit Outbox</a></p>
 
               <figure class="diagram-card">
                 <div class="diagram-title">
@@ -648,7 +648,7 @@ VALUES (@id, @expected_version + 1, @event_data);</code></pre>
                 </details>
               </figure>
 
-              <p>При PostgreSQL можно использовать <code>INSERT … ON CONFLICT (vin) WHERE status = 'Active' DO NOTHING RETURNING id</code> и сохранить отказ в Outbox при отсутствии возвращённой строки. Если вместо этого ловишь <code>23505</code>, сначала выйди из аварийной транзакции через rollback или откат к savepoint. При повторе того же <code>OperationId</code> сначала воспроизводится ранее сохранённый исход. Иначе сервис может принять собственную бронь предыдущей попытки за чужой конфликт.</p>
+              <p>При PostgreSQL можно использовать <code>INSERT … ON CONFLICT (vin) WHERE status = 'Active' DO NOTHING RETURNING id</code> и сохранить отказ в Outbox при отсутствии возвращённой строки. Если вместо этого ловишь <code>23505</code>, сначала выйди из аварийной транзакции через rollback или откат к savepoint. При повторе того же <code>OperationId</code> (идентификатор сделки/брони — явное имя сущности перед Id предотвращает перепутывание двух Guid-параметров местами) сначала воспроизводится ранее сохранённый исход. Иначе сервис может принять собственную бронь предыдущей попытки за чужой конфликт.</p>
 
               <p>Фрагмент DSL показывает отказ <strong>до вызова платежей</strong>. <code>ReserveOperationId</code> идентифицирует активную попытку. События коррелируют по <code>DealId</code> для процесса с одним экземпляром на сделку. При нескольких независимых запусках Checkout на одну сделку сценарий может использовать отдельный <code>SagaId</code>. Обработчики прочих состояний и регистрация репозитория опущены.</p>
 
@@ -849,6 +849,53 @@ During(ReservationRejected, Ignore(AssetReservationFailed));</code></pre>
                 <li>Сделка переходит в <code>CancelledByDocumentError</code> после подтверждения обязательных компенсаций. Клиенту сообщают фактический платёжный статус. Подтверждение возврата эквайером и зачисление денег на счёт клиента могут происходить в разное время.</li>
               </ol>
 
+              <h3 id="sec-5-1">5.1. Сбой сервиса уведомлений: фиксировать сделку или откатывать?</h3>
+              <p><strong>Главное правило:</strong> если сервис уведомлений (<code>NotificationService</code>: Email, SMS, Push, SignalR/WebSocket) недоступен или падает с ошибкой, <strong>мы фиксируем сделку и НЕ откатываем ни Checkout, ни сагу</strong>. Компенсирующие действия (отмена оплаты, снятие резерва VIN, аннулирование договора) <strong>не выполняются</strong>.</p>
+              <p><strong>Что происходит с Checkout и со сделкой:</strong></p>
+              <ul>
+                <li><strong>Checkout (HTTP/gRPC-запрос)</strong> вообще не зависит от сервиса уведомлений: он завершается ещё на 3-й фазе (<code>202 Accepted</code> после короткого коммита <code>CheckoutInitiated</code> + Outbox) и никогда не держит синхронный вызов в <code>NotificationService</code>.</li>
+                <li><strong>Сделка и сага</strong> фиксируются в целевом бизнес-статусе (<code>Confirmed</code> / <code>Completed</code> (завершён — терминальный статус конечного автомата, из которого дальнейшие переходы закрыты) после прохождения Pivot, либо <code>ReservationRejected</code> / <code>CancelledByDocumentError</code> при бизнес-отказе). Источником истины является БД сервиса сделок, а не доставленное письмо или push: клиент всегда увидит актуальный статус при обновлении экрана или в личном кабинете.</li>
+                <li><strong>Почему нельзя откатывать:</strong> отправка уведомления — это <strong>побочный retryable-шаг после Pivot</strong> (или полностью отвязанный downstream-подписчик на событие <code>DealStatusChanged</code> / <code>DealConfirmed</code>). Откатывать валидную, оплаченную и зарегистрированную в СЭД сделку из-за падения SMTP/SMS-шлюза — архитектурная ошибка: бизнес теряет выручку, клиент получает неожиданный возврат денег, а юридический документ уже зафиксирован. Кроме того, сам факт «письмо не ушло» не требует обратной компенсации — его нужно <strong>доотправить вперёд (forward recovery)</strong>.</li>
+              </ul>
+
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Сбой в сервисе уведомлений</th>
+                      <th>Что делаем вместо компенсации (Forward Recovery)</th>
+                      <th>Влияние на Checkout и сделку</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>Сервис уведомлений временно недоступен / таймаут</td>
+                      <td>Событие <code>DealConfirmed</code> / <code>DealStatusChanged</code> уже зафиксировано в <strong>Transactional Outbox</strong> сервиса сделок и лежит в отдельной очереди брокера (независимая Consumer Group). Сага завершается, а брокер/воркер повторяет доставку с <strong>exponential backoff + jitter</strong>.</td>
+                      <td><strong>Никакого:</strong> сделка уже зафиксирована (<code>Confirmed</code>), Checkout давно вернул <code>202</code>.</td>
+                    </tr>
+                    <tr>
+                      <td>Повторная доставка события (риск спама двумя письмами)</td>
+                      <td>В <code>NotificationService</code> используется <strong>Transactional Inbox</strong> или уникальный ключ доставки <code>(DealId, EventType, Channel, Recipient)</code> — повторное сообщение не отправляет дубликат SMS/Email.</td>
+                      <td><strong>Никакого:</strong> клиент получает уведомление ровно один раз (at-least-once доставка + дедупликация).</td>
+                    </tr>
+                    <tr>
+                      <td>Падение внешнего провайдера (SMTP/SMS-шлюз)</td>
+                      <td><strong>Circuit Breaker</strong> останавливает шторм запросов к упавшему шлюзу; при необходимости срабатывает <strong>fallback-канал</strong> (например, Push → Email/SMS) либо отложенная повторная отправка (<code>delayed redelivery</code>).</td>
+                      <td><strong>Никакого:</strong> статус сделки корректен в UI и API.</td>
+                    </tr>
+                    <tr>
+                      <td>Исчерпаны все попытки (невалидный email, длительная авария)</td>
+                      <td>Сообщение переносится в <strong>DLQ (<code>_error</code>)</strong> с метрикой и алертом. После починки провайдера или исправления контакта события перепроигрываются (<strong>replay</strong>) из DLQ без перезапуска Checkout и саги.</td>
+                      <td><strong>Никакого:</strong> повторная отправка уведомления изолирована от денежного и договорного контура.</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <blockquote>
+                <p><strong>Единственное исключение (уточнение для интервью):</strong> если бизнес-требование или закон обязывает доставить сообщение <strong>до</strong> заключения сделки (например, одноразовый код подтверждения OTP / 3DS / акцепт оферты, без которого договор юридически не может быть заключён), то это отдельный шаг <strong>до Pivot</strong>. При его сбое сделка просто не переходит к резерву/оплате и остаётся в черновике — это не отказ посткассового уведомления о результате Checkout.</p>
+              </blockquote>
+
               <aside class="kb-related" aria-label="Связанные страницы справочника">
                 <span class="kb-related-label">См. также на сайте</span>
                 <a href="masstransit-deep-dive.html#t16-5">Гонка поздних ответов и CompensationVersion</a>
@@ -933,6 +980,8 @@ During(ReservationRejected, Ignore(AssetReservationFailed));</code></pre>
                 <p><strong>Что делать при таймауте в момент Pivot?</strong> Сверить исход по идентификатору операции, потому что подтверждение могло потеряться после успешной регистрации. Подтверждённый отказ до Pivot позволяет начать компенсацию. Подтверждённое прохождение Pivot запускает завершение следующих шагов или ручное разрешение сбоя.</p>
 
                 <p><strong>Гарантирует ли Saga ровно одну отправку или ровно один возврат?</strong> Outbox позволяет доставить сохранённое намерение и допускает повторы. Inbox и бизнес-идентификаторы делают локальные обработчики идемпотентными. Внешний возврат требует стабильного ключа у эквайера и сверки при неизвестном результате.</p>
+
+                <p><strong>Что делать, если упал сервис уведомлений: откатывать Checkout/сделку или фиксировать?</strong> Фиксировать сделку и не запускать компенсирующий откат. Checkout не ждёт уведомлений синхронно, а само уведомление — это независимый retryable-шаг после Pivot (подписчик на <code>DealConfirmed</code> / <code>DealStatusChanged</code> через Outbox). Вместо компенсации применяют forward recovery: ретраи с backoff и jitter, дедупликацию по ключу <code>(DealId, EventType, Channel)</code>, fallback-канал при необходимости и DLQ с последующим replay и алертом.</p>
               </div>
 
               <aside class="kb-related" aria-label="Связанные страницы справочника">
@@ -1089,6 +1138,11 @@ During(ReservationRejected, Ignore(AssetReservationFailed));</code></pre>
                         <td>Оркестрация vs Хореография</td>
                         <td>«Почему для Checkout выбрали оркестрацию (MassTransit Saga), а не хореографию по событиям?»</td>
                         <td>В процессе с 4+ шагами, компенсациями, таймаутами и точкой Pivot оркестратор даёт единую точку видимости состояния и исключает циклические зависимости между сервисами.</td>
+                      </tr>
+                      <tr>
+                        <td>Сбой <code>NotificationService</code></td>
+                        <td>«Сделка оплачена и зарегистрирована в СЭД, но упал сервис уведомлений (Email/SMS) — какие компенсации делаем и откатываем ли Checkout?»</td>
+                        <td>Никаких компенсаций и никакого отката: сделка уже прошла Pivot и фиксируется в <code>Confirmed</code>, а Checkout завершился ещё на коммите намерения (<code>202</code>). Уведомления отвязаны через Outbox + отдельную очередь и догоняются через forward recovery (retry с backoff, идемпотентный ключ доставки, fallback-канал, DLQ + replay).</td>
                       </tr>
                     </tbody>
                   </table>

@@ -44,7 +44,7 @@
                   <span class="kb-meta-chip">System Design · Edge</span>
                 </div>
                 <h1>System Design кейсы: Распределённый Rate Limiter и приёмник Webhooks</h1>
-                <p class="hero-lead">Практический разбор двух самых популярных архитектурных задач на <strong>System Design</strong> интервью для Senior .NET-инженеров: 1) проектирование распределённого Rate Limiter на 20+ подах с Redis Lua и Fail-Open деградацией; 2) проектирование отказоустойчивого приёмника и отправителя Webhooks (HMAC-верификация, <code>webhook_inbox</code>, <code>SKIP LOCKED</code>, защита от Replay-атак и штормов).</p>
+                <p class="hero-lead">Практический разбор двух самых популярных архитектурных задач на <strong>System Design</strong> интервью для Senior .NET-инженеров: 1) проектирование распределённого Rate Limiter на 20+ подах с Redis Lua и Fail-Open деградацией; 2) проектирование отказоустойчивого приёмника и отправителя Webhooks (HMAC-верификация, <code>webhook_inbox</code> (таблица исходящих сообщений (Outbox) — почтовая метафора Outbox/Inbox сразу задаёт направление потока и гарантию доставки), <code>SKIP LOCKED</code>, защита от Replay-атак и штормов).</p>
               </header>
 
               <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
@@ -104,7 +104,7 @@
 <ul>
   <li>Если делать из C# два отдельных вызова <code>GET</code> → проверка → <code>INCR</code>, между ними на 20 подах случится гонка (TOCTOU Race Condition) и лимит пробьётся.</li>
   <li><strong>Решение:</strong> одноатомарный <strong>Lua-скрипт (<code>EVALSHA</code>)</strong> в Redis (выполняется в главном потоке Redis без прерываний за ~50 мкс): читает <code>tokens</code> и <code>last_ts</code>, доливает токены по времени Redis (<code>redis.call(&#x27;TIME&#x27;)</code>, чтобы не зависеть от Clock Skew подов!), списывает 1 токен, обновляет <code>EXPIRE</code> и возвращает <code>[allowed, remaining, retry_after_ms]</code>.</li>
-  <li><strong>Ответ клиенту:</strong> при отказе всегда возвращаем <code>429 Too Many Requests</code> + заголовки <code>Retry-After</code>, <code>X-RateLimit-Limit</code>, <code>X-RateLimit-Remaining</code>.</li>
+  <li><strong>Ответ клиенту:</strong> при отказе всегда возвращаем <code>429 Too Many Requests</code> + заголовки <code>Retry-After</code> (стандартный HTTP-заголовок задержки перед повтором — сообщает клиенту точное окно ожидания при 429 Too Many Requests), <code>X-RateLimit-Limit</code>, <code>X-RateLimit-Remaining</code>.</li>
   <li><strong>Fail-Open vs Fail-Closed при падении Redis:</strong><ul><li>Для публичной витрины / каталога: <strong>Fail-Open с локальным fallback-лимитом в памяти пода</strong> (<code>RateLimit / PodCount * 1.5</code>), чтобы падение Redis не положило весь бизнес.</li><li>Для SMS/оплат/логина (защита от перебора паролей и списания денег): <strong>Fail-Closed</strong> или жёсткий локальный лимит.</li></ul></li>
   <li><strong>Проблема 20 000 RPS в один Redis:</strong> если каждый HTTP-запрос делает RTT в Redis, это лишние 1–2 мс и нагрузка на Redis. Для очень больших RPS применяют <strong>Local Quota Batching</strong> — под раз в 200 мс «выкупает» у Redis пачку из 50 токенов и раздаёт локально за наносекунды!</li>
 </ul>

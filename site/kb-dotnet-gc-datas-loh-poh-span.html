@@ -44,7 +44,7 @@
                   <span class="kb-meta-chip">.NET Runtime &amp; Память</span>
                 </div>
                 <h1>Память и рантайм .NET: Server GC, DATAS, LOH, POH и <code>Span&lt;T&gt;</code></h1>
-                <p class="hero-lead">Конспект по управлению памятью в современном .NET (CoreCLR / .NET 8–10): Server GC vs Workstation GC, адаптация DATAS в Kubernetes, сегменты LOH и POH, zero-allocation структуры <code>Span&lt;T&gt;</code> / <code>Memory&lt;T&gt;</code>, <code>ArrayPool&lt;T&gt;</code> и блиц-ответы по фундаменту CLR.</p>
+                <p class="hero-lead">Конспект по управлению памятью в современном .NET (CoreCLR / .NET 8–10): Server GC vs Workstation GC, адаптация DATAS в Kubernetes, сегменты LOH и POH, zero-allocation структуры <code>Span&lt;T&gt;</code> / <code>Memory&lt;T&gt;</code>, <code>ArrayPool&lt;T&gt;</code> (пул массивов — методы Rent/Return (арендовать/вернуть) напоминают, что буфер чужой и его обязан вернуть владелец в finally) и блиц-ответы по фундаменту CLR.</p>
               </header>
 
               <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
@@ -134,7 +134,7 @@
 
 <h2 id="sec-5"><span>2. LOH, POH, <code>Span&lt;T&gt;</code> и <code>Memory&lt;T&gt;</code></span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
 
-<p><strong>Суть.</strong> Мелкие объекты живут в поколениях Gen0/Gen1/Gen2; крупные (≥ 85 000 байт) — в <strong>LOH (Large Object Heap)</strong>; закреплённые буферы для нативного I/O — в <strong>POH (Pinned Object Heap)</strong>. <code>Span&lt;T&gt;</code> и <code>ReadOnlySpan&lt;T&gt;</code> — это <code>ref struct</code> для работы с непрерывными участками памяти без аллокаций в куче, а <code>Memory&lt;T&gt;</code> позволяет безопасно передавать буферы через асинхронные границы <code>await</code>.</p>
+<p><strong>Суть.</strong> Мелкие объекты живут в поколениях Gen0/Gen1/Gen2; крупные (≥ 85 000 байт) — в <strong>LOH (Large Object Heap)</strong>; закреплённые буферы для нативного I/O — в <strong>POH (Pinned Object Heap)</strong>. <code>Span&lt;T&gt;</code> и <code>ReadOnlySpan&lt;T&gt;</code> (срез памяти только для чтения без копирования — Span означает «окно» поверх существующего буфера без новых аллокаций в куче) — это <code>ref struct</code> для работы с непрерывными участками памяти без аллокаций в куче, а <code>Memory&lt;T&gt;</code> позволяет безопасно передавать буферы через асинхронные границы <code>await</code>.</p>
 
 <h3 id="sec-6"><span>2.1. LOH (Large Object Heap)</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h3>
 
@@ -198,10 +198,10 @@ finally
 <h2 id="sec-11"><span>3. Блиц по фундаменту C# / .NET</span><a class="kb-anchor" href="#sec-11" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><strong><code>IDisposable</code>, <code>SafeHandle</code> и финализаторы.</strong> <code>IDisposable</code> освобождает неуправляемые ресурсы детерминированно (<code>using</code>). Рукописный финализатор (<code>~MyClass()</code>) переводит объект в очередь финализации и заставляет пережить лишнее поколение GC. В современном .NET неуправляемые дескрипторы оборачивают в наследников <code>SafeHandle</code>.</li>
-  <li><strong><code>System.Threading.Channels</code> (<code>Channel&lt;T&gt;</code>).</strong> Потокобезопасная асинхронная очередь Producer-Consumer с поддержкой backpressure: в <code>BoundedChannel</code> метод <code>WriteAsync</code> асинхронно приостанавливает продюсера без блокировки потока ThreadPool.</li>
+  <li><strong><code>IDisposable</code> (контракт асинхронного освобождения ресурсов — суффикс -able в C# обозначает способность объекта (поддержка await using)), <code>SafeHandle</code> и финализаторы.</strong> <code>IDisposable</code> освобождает неуправляемые ресурсы детерминированно (<code>using</code>). Рукописный финализатор (<code>~MyClass()</code>) переводит объект в очередь финализации и заставляет пережить лишнее поколение GC. В современном .NET неуправляемые дескрипторы оборачивают в наследников <code>SafeHandle</code>.</li>
+  <li><strong><code>System.Threading.Channels</code> (<code>Channel&lt;T&gt;</code>).</strong> Потокобезопасная асинхронная очередь Producer-Consumer с поддержкой backpressure: в <code>BoundedChannel</code> (ограниченный асинхронный канал — слово Bounded гарантирует backpressure и защищает RAM от переполнения при всплеске) метод <code>WriteAsync</code> асинхронно приостанавливает продюсера без блокировки потока ThreadPool.</li>
   <li><strong>Примитивы синхронизации.</strong> <code>Interlocked.Increment</code> / <code>CompareExchange</code> — lock-free CPU CAS без блокировки потока; <code>System.Threading.Lock</code> (C# 13 / .NET 9) — специализированная лёгкая блокировка вместо <code>Monitor</code> на <code>object</code>; <code>AsyncLocal&lt;T&gt;</code> — перенос логического контекста (<code>TraceId</code>, метаданные) через границы <code>await</code>.</li>
-  <li><strong><code>IHttpClientFactory</code> и пулы сокетов.</strong> <code>new HttpClient()</code> на запрос ведёт к Socket Exhaustion (<code>TIME_WAIT</code>), а вечный singleton <code>HttpClient</code> игнорирует изменения DNS. <code>IHttpClientFactory</code> управляет пулом <code>HttpMessageHandler</code> с ротацией (по умолчанию 2 минуты).</li>
+  <li><strong><code>IHttpClientFactory</code> (транспортный пул сокетов для HttpClient — управляет PooledConnectionLifetime, предотвращая TIME_WAIT и устаревший DNS) и пулы сокетов.</strong> <code>new HttpClient()</code> на запрос ведёт к Socket Exhaustion (<code>TIME_WAIT</code> (стандартный HTTP-заголовок задержки перед повтором — сообщает клиенту точное окно ожидания при 429 Too Many Requests)), а вечный singleton <code>HttpClient</code> игнорирует изменения DNS. <code>IHttpClientFactory</code> управляет пулом <code>HttpMessageHandler</code> с ротацией (по умолчанию 2 минуты).</li>
 </ul>
 
 <h2 id="sec-12"><span>4. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-12" aria-label="Ссылка на раздел">#</a></h2>

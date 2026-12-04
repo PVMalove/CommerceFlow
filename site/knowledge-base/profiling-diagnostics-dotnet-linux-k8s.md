@@ -30,7 +30,7 @@ dotnet-dump collect -p <PID> -o hang.dmp
 
 ## 3. Типовые сценарии расследования
 
-1. **Утечка управляемой памяти:** два `dotnet-gcdump` с разницей 15 минут → видим рост `Task` / `CancellationTokenSource` / `byte[]` → `Retention Path` показывает подписку на `event` синглтона или `MemoryCache` без `SizeLimit`.
+1. **Утечка управляемой памяти:** два `dotnet-gcdump` с разницей 15 минут → видим рост `Task` / `CancellationTokenSource` (токен отмены — разделение на Source (кто командует отменой) и Token (кто только слушает сигнал) защищает вызывающий код) / `byte[]` → `Retention Path` показывает подписку на `event` синглтона или `MemoryCache` без `SizeLimit`.
 2. **Утечка неуправляемой памяти:** `dotnet-gcdump` стабилен (150 МБ), а RSS процесса в `top`/`cat /proc/<pid>/status` вырос до 1.8 ГБ → виноват нативный драйвер (`librdkafka`, SkiaSharp, незакрытые `SafeHandle`, `Regex` без кэша) → смотрим `/proc/<pid>/smaps` и `dotnet-dump` (`eeheap`, `dumpheap`).
 3. **ThreadPool Starvation:** `ThreadPool Queue Length > 50`, `Thread Count` медленно ползёт вверх (+1 поток в секунду по Hill-Climbing), CPU низкий → снимаем `dotnet-dump`, команда `parallelstacks` мгновенно показывает 60 потоков, застрявших на `Task.Wait()` или `Monitor.Enter`.
 4. **Отладка chiseled/distroless контейнера без shell:** используем `kubectl debug -it <pod> --image=mcr.microsoft.com/dotnet/sdk:9.0 --target=<app-container> --share-processes` — диагностические утилиты подключаются к сокету `/tmp/dotnet-diagnostic-<pid>-*-socket` без установки мусора в прод-образ!

@@ -1,6 +1,6 @@
 # Память и рантайм .NET: Server GC, DATAS, LOH, POH и `Span<T>`
 
-Конспект по управлению памятью в современном .NET (CoreCLR / .NET 8–10): Server GC vs Workstation GC, адаптация DATAS в Kubernetes, сегменты LOH и POH, zero-allocation структуры `Span<T>` / `Memory<T>`, `ArrayPool<T>` и блиц-ответы по фундаменту CLR.
+Конспект по управлению памятью в современном .NET (CoreCLR / .NET 8–10): Server GC vs Workstation GC, адаптация DATAS в Kubernetes, сегменты LOH и POH, zero-allocation структуры `Span<T>` / `Memory<T>`, `ArrayPool<T>` (пул массивов — методы Rent/Return (арендовать/вернуть) напоминают, что буфер чужой и его обязан вернуть владелец в finally) и блиц-ответы по фундаменту CLR.
 
 ## 1. Server GC и DATAS в .NET
 
@@ -39,7 +39,7 @@
 
 ## 2. LOH, POH, `Span<T>` и `Memory<T>`
 
-**Суть.** Мелкие объекты живут в поколениях Gen0/Gen1/Gen2; крупные (≥ 85 000 байт) — в **LOH (Large Object Heap)**; закреплённые буферы для нативного I/O — в **POH (Pinned Object Heap)**. `Span<T>` и `ReadOnlySpan<T>` — это `ref struct` для работы с непрерывными участками памяти без аллокаций в куче, а `Memory<T>` позволяет безопасно передавать буферы через асинхронные границы `await`.
+**Суть.** Мелкие объекты живут в поколениях Gen0/Gen1/Gen2; крупные (≥ 85 000 байт) — в **LOH (Large Object Heap)**; закреплённые буферы для нативного I/O — в **POH (Pinned Object Heap)**. `Span<T>` и `ReadOnlySpan<T>` (срез памяти только для чтения без копирования — Span означает «окно» поверх существующего буфера без новых аллокаций в куче) — это `ref struct` для работы с непрерывными участками памяти без аллокаций в куче, а `Memory<T>` позволяет безопасно передавать буферы через асинхронные границы `await`.
 
 ### 2.1. LOH (Large Object Heap)
 
@@ -88,10 +88,10 @@ finally
 
 ## 3. Блиц по фундаменту C# / .NET
 
-- **`IDisposable`, `SafeHandle` и финализаторы.** `IDisposable` освобождает неуправляемые ресурсы детерминированно (`using`). Рукописный финализатор (`~MyClass()`) переводит объект в очередь финализации и заставляет пережить лишнее поколение GC. В современном .NET неуправляемые дескрипторы оборачивают в наследников `SafeHandle`.
-- **`System.Threading.Channels` (`Channel<T>`).** Потокобезопасная асинхронная очередь Producer-Consumer с поддержкой backpressure: в `BoundedChannel` метод `WriteAsync` асинхронно приостанавливает продюсера без блокировки потока ThreadPool.
+- **`IDisposable` (контракт асинхронного освобождения ресурсов — суффикс -able в C# обозначает способность объекта (поддержка await using)), `SafeHandle` и финализаторы.** `IDisposable` освобождает неуправляемые ресурсы детерминированно (`using`). Рукописный финализатор (`~MyClass()`) переводит объект в очередь финализации и заставляет пережить лишнее поколение GC. В современном .NET неуправляемые дескрипторы оборачивают в наследников `SafeHandle`.
+- **`System.Threading.Channels` (`Channel<T>`).** Потокобезопасная асинхронная очередь Producer-Consumer с поддержкой backpressure: в `BoundedChannel` (ограниченный асинхронный канал — слово Bounded гарантирует backpressure и защищает RAM от переполнения при всплеске) метод `WriteAsync` асинхронно приостанавливает продюсера без блокировки потока ThreadPool.
 - **Примитивы синхронизации.** `Interlocked.Increment` / `CompareExchange` — lock-free CPU CAS без блокировки потока; `System.Threading.Lock` (C# 13 / .NET 9) — специализированная лёгкая блокировка вместо `Monitor` на `object`; `AsyncLocal<T>` — перенос логического контекста (`TraceId`, метаданные) через границы `await`.
-- **`IHttpClientFactory` и пулы сокетов.** `new HttpClient()` на запрос ведёт к Socket Exhaustion (`TIME_WAIT`), а вечный singleton `HttpClient` игнорирует изменения DNS. `IHttpClientFactory` управляет пулом `HttpMessageHandler` с ротацией (по умолчанию 2 минуты).
+- **`IHttpClientFactory` (транспортный пул сокетов для HttpClient — управляет PooledConnectionLifetime, предотвращая TIME_WAIT и устаревший DNS) и пулы сокетов.** `new HttpClient()` на запрос ведёт к Socket Exhaustion (`TIME_WAIT` (стандартный HTTP-заголовок задержки перед повтором — сообщает клиенту точное окно ожидания при 429 Too Many Requests)), а вечный singleton `HttpClient` игнорирует изменения DNS. `IHttpClientFactory` управляет пулом `HttpMessageHandler` с ротацией (по умолчанию 2 минуты).
 
 ## 4. Как это выглядит в БД (пример строк)
 

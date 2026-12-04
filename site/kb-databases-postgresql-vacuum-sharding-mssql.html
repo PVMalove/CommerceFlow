@@ -124,7 +124,7 @@
 <ul>
   <li><strong>В .NET (Npgsql / EF Core):</strong> запросы встают в очередь пула и через <code>ConnectionTimeout</code> (15 с) падают с <code>NpgsqlException: The connection pool has been exhausted</code>.</li>
   <li><strong>В PostgreSQL:</strong> каждое соединение — отдельный процесс ОС (<code>idle in transaction</code>), удерживающий память и <strong>строковые блокировки</strong> (например, от <code>UPDATE</code> или <code>FOR UPDATE</code>) на все 150–1000 мс.</li>
-  <li><strong>Table Bloat:</strong> старейший открытый <code>xmin</code> не позволяет <code>VACUUM</code> удалять мёртвые кортежи во всей базе.</li>
+  <li><strong>Table Bloat:</strong> старейший открытый <code>xmin</code> (системный ID транзакции создания версии строки в PostgreSQL — используется как бесплатный токен оптимистической блокировки (IsRowVersion)) не позволяет <code>VACUUM</code> удалять мёртвые кортежи во всей базе.</li>
 </ul>
 
 <h3 id="sec-4"><span>Правильный паттерн: «Короткие транзакции + Outbox»</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h3>
@@ -168,7 +168,7 @@
 
 <h3 id="sec-7"><span>Кейс Outbox и защита от bloat</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h3>
 
-<p>При 500 000 сообщений/сутки и ежедневном <code>DELETE</code> таблица <code>outbox_messages</code> раздулась с 200 МБ до 40–45 ГБ при 5 000 живых строк.</p>
+<p>При 500 000 сообщений/сутки и ежедневном <code>DELETE</code> таблица <code>outbox_messages</code> (таблица исходящих сообщений (Outbox) — почтовая метафора Outbox/Inbox сразу задаёт направление потока и гарантию доставки) раздулась с 200 МБ до 40–45 ГБ при 5 000 живых строк.</p>
 
 <ul>
   <li><strong>Тюнинг <code>autovacuum</code> для горячей таблицы:</strong></li>
@@ -247,7 +247,7 @@ DROP TABLE outbox_messages_2026_11;</code></pre>
 <h3 id="sec-13"><span>Устранение N+1 и <code>Key Lookup</code> (кейс на парк из 30–40 машин)</span><a class="kb-anchor" href="#sec-13" aria-label="Ссылка на раздел">#</a></h3>
 
 <ul>
-  <li><strong>В EF Core:</strong> явный <code>Include()</code> / <code>ThenInclude()</code>, проекция <code>Select(...)</code> в плоский DTO и <code>AsSplitQuery()</code> против Cartesian Explosion при нескольких коллекциях <code>1:N</code>.</li>
+  <li><strong>В EF Core:</strong> явный <code>Include()</code> / <code>ThenInclude()</code>, проекция <code>Select(...)</code> в плоский DTO и <code>AsSplitQuery()</code> (разделённый SQL-запрос в EF Core — устраняет Cartesian Explosion при нескольких Include, отправляя 2–3 отдельных SELECT) против Cartesian Explosion при нескольких коллекциях <code>1:N</code>.</li>
   <li><strong>В Dapper / T-SQL + покрывающий индекс:</strong></li>
 </ul>
 
@@ -362,7 +362,7 @@ VALUES (@streamId, @expectedVersion + 1, @eventType, @payloadJson);</code></pre>
   <p><strong>2. PostgreSQL: MVCC, <code>VACUUM</code> и защита от Bloat (~1 мин).</strong> «В PostgreSQL механизм MVCC не перезаписывает строки на месте: каждый <code>UPDATE</code> и <code>DELETE</code> создаёт мёртвые кортежи (dead tuples). Обычный фоновый <strong><code>autovacuum</code></strong> помечает освободившееся место в Free Space Map для переиспользования, обновляет Visibility Map (без него невозможен быстрый <code>Index-Only Scan</code>) и замораживает старые XID, защищая базу от катастрофического <strong>XID Wraparound</strong>. При этом <code>VACUUM FULL</code> в проде на горячих таблицах запрещён — он берёт <code>AccessExclusiveLock</code> и останавливает весь сервис. Для высокоинтенсивных таблиц вроде Outbox мы либо тюним <code>autovacuum</code> и чистим пачками (<code>PostgresOutboxRetentionPruner.cs</code>), либо делаем дневное <code>RANGE</code>-партиционирование с мгновенным <code>DROP TABLE</code>».</p>
   <p><strong>3. Масштабирование PostgreSQL: партиционирование и шардирование (~1 мин).</strong> «Важно не путать партиционирование (разбиение большой таблицы внутри <strong>одного</strong> сервера ради pruning, локальных индексов и быстрого удаления старых партиций) с горизонтальным шардированием (распределение данных по <strong>разным</strong> узлам, например через Citus или шардирование на уровне приложения). Шардирование — крайняя мера после оптимизации индексов, CQRS и read-реплик, потому что кросс-шардовые <code>JOIN</code> и распределённые транзакции резко усложняют систему».</p>
   <p><strong>4. MS SQL Server: диагностика N+1, RCSI и покрывающие индексы (~1 мин).</strong> «В MS SQL Server мы ловили и чинили классический кейс N+1 при расчёте лизингового графика на парк из 30–40 машин: цикл одиночных запросов заменили на один пакетный запрос (<code>WHERE id IN (...)</code> / TVP / <code>STRING_SPLIT</code> с учётом лимита 2100 параметров, аналогично <code>GetCheckoutQuotesBatchQueryHandler.cs</code>). По Actual Execution Plan и <code>SET STATISTICS IO, TIME ON</code> увидели <code>Key Lookup</code> в кластерный индекс и закрыли его покрывающим некластерным индексом с <code>INCLUDE (price, vat, effective_date)</code>. Плюс включили <strong>RCSI</strong>, чтобы читатели не блокировали писателей через версионирование строк в <code>tempdb</code>, помня, что RCSI не заменяет оптимистическую проверку записи».</p>
-  <p><strong>5. Event Sourcing в MS SQL Server (~1 мин).</strong> «Для каталога техники и истории цен, где требовался строгий финансовый аудит на любую дату в прошлом, мы внедрили <strong>Event Sourcing</strong> (<code>SqlServerEventStore.cs</code>): append-only таблица событий с кластерным <code>PK (stream_id, version)</code>, где уникальность ключа механически гарантирует оптимистический append по <code>expected_version</code>. Чтобы не проигрывать тысячи событий при чтении, каждые 50–100 событий сохраняем <strong>Snapshot</strong>, эволюцию форматов закрываем слоем <strong>Upcasting</strong>, а витрины для поиска и доски кормим асинхронно как CQRS Read Models».</p>
+  <p><strong>5. Event Sourcing в MS SQL Server (~1 мин).</strong> «Для каталога техники и истории цен, где требовался строгий финансовый аудит на любую дату в прошлом, мы внедрили <strong>Event Sourcing</strong> (<code>SqlServerEventStore.cs</code>): append-only таблица событий с кластерным <code>PK (stream_id, version)</code>, где уникальность ключа механически гарантирует оптимистический append по <code>expected_version</code> (версия корзины — монотонный счётчик для оптимистической проверки, что состав корзины не изменился до Checkout). Чтобы не проигрывать тысячи событий при чтении, каждые 50–100 событий сохраняем <strong>Snapshot</strong>, эволюцию форматов закрываем слоем <strong>Upcasting</strong>, а витрины для поиска и доски кормим асинхронно как CQRS Read Models».</p>
 </div>
 
 <h2 id="sec-20"><span>9. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-20" aria-label="Ссылка на раздел">#</a></h2>

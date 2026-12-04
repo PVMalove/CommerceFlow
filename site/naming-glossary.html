@@ -1,0 +1,1608 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Словарь имён и переменных (Почему так названо) — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="naming-glossary">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">Словарь имён и переменных</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav" aria-label="Разделы сайта"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Инженерный нейминг в C#, DDD, SQL и Kubernetes · 76 ключевых имён</div>
+          <h1>Словарь имён и переменных: перевод и «Почему так названо»</h1>
+          <p class="hero-lead">
+            Разбор хода мысли Senior-разработчика при выборе имён команд, статусов конечных автоматов, классов, колонок БД и HTTP-заголовков.
+            Нажмите на любое имя переменной на <strong>этой или любой другой странице сайта</strong> — откроется всплывающая подсказка
+            с переводом, разбором по словам и объяснением <strong>«Почему так названо»</strong>.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#naming-rules">6 правил нейминга</a>
+            <a class="btn" href="#naming-catalog">Каталог имён (76)</a>
+            <a class="btn" href="glossary.html">Инженерный глоссарий A–Z</a>
+          </div>
+        </section>
+
+        <section class="topic" id="naming-rules">
+          <div class="topic-head">
+            <span class="topic-badge">Шпаргалка</span>
+            <h2>6 золотых правил инженерного нейминга в C#, DDD и SQL</h2>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Категория</th>
+                  <th>Грамматическая схема</th>
+                  <th>Примеры из ProductsFlow</th>
+                  <th>Ход мысли при выборе</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Команды и методы</strong></td>
+                  <td><code>Verb + Noun</code> (повелительное наклонение)</td>
+                  <td><code>ReleaseAssetReservation</code>, <code>ReserveAssetCommand</code>, <code>CapturePayment</code></td>
+                  <td>Сразу читается бизнес-намерение («сделай»). <code>Release</code> вместо <code>Delete</code> — снимаем блокировку, а не удаляем запись.</td>
+                </tr>
+                <tr>
+                  <td><strong>Статусы и события</strong></td>
+                  <td><code>Past Participle</code> (прошедшее время)</td>
+                  <td><code>Released</code>, <code>Reserved</code>, <code>Completed</code>, <code>ReservationExpired</code></td>
+                  <td>Фиксируют свершившийся факт («уже сделано»), чётко отделяя результат от команды-приказа.</td>
+                </tr>
+                <tr>
+                  <td><strong>Ожидание в саге</strong></td>
+                  <td><code>Awaiting*</code> / <code>*-ing</code> (длительное)</td>
+                  <td><code>AwaitingCapture</code>, <code>AwaitingPayment</code>, <code>Compensating</code></td>
+                  <td>Сразу видно, что автомат в промежуточном шаге и ждёт внешний ответ или таймер.</td>
+                </tr>
+                <tr>
+                  <td><strong>Безопасные попытки</strong></td>
+                  <td><code>Try + Verb (+ Async)</code></td>
+                  <td><code>TryAcquireAsync</code>, <code>TryDecrypt</code>, <code>TryConsumeRetry</code></td>
+                  <td>Контракт .NET: ожидаемый отказ вернётся значением, а не дорогим исключением <code>throw</code>.</td>
+                </tr>
+                <tr>
+                  <td><strong>Колонки времени SQL</strong></td>
+                  <td><code>snake_case + _at / _until</code></td>
+                  <td><code>published_at</code>, <code>next_attempt_at</code>, <code>lease_until</code></td>
+                  <td>Nullable <code>timestamptz</code> заменяет <code>is_published</code>: даёт и факт (<code>IS NOT NULL</code>), и момент времени для метрик и частичных индексов.</td>
+                </tr>
+                <tr>
+                  <td><strong>Роли классов и DI</strong></td>
+                  <td>Точная роль вместо <code>Manager/Helper</code></td>
+                  <td><code>BffSessionCipher</code>, <code>BffRetryBudget</code>, <code>SearchSingleFlightCoordinator</code></td>
+                  <td><code>Cipher</code> (двусторонний шифр), <code>Verifier</code> (крипто-подпись), <code>Factory</code> (создаёт <code>AsyncScope</code>) — имя само документирует контракт и lifetime.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="topic" id="naming-catalog">
+          <div class="topic-head">
+            <span class="topic-badge">Каталог</span>
+            <h2>Все переменные и имена (76 карточек · клик по имени открывает подсказку)</h2>
+          </div>
+
+          <div class="kb-hub-controls">
+            <input type="search" id="ngSearch" class="kb-hub-search" placeholder="Поиск по имени, переводу или правилу (ReleaseAssetReservation, Released, published_at, Cipher, Monitor...)" aria-label="Поиск по словарю имён" />
+            <span class="muted tabular" id="ngCount" style="font-size:13px;">Показано 76 из 76</span>
+          </div>
+
+          <div class="filter-bar" role="group" aria-label="Фильтр по категориям нейминга">
+            <button type="button" class="filter-btn active" data-ng-cat="all">Все (76)</button> <button type="button" class="filter-btn" data-ng-cat="commands">Команды и методы (Verb + Noun) (17)</button> <button type="button" class="filter-btn" data-ng-cat="states">Статусы и события (State Machine) (9)</button> <button type="button" class="filter-btn" data-ng-cat="classes">Классы, фабрики и DDD-роли (18)</button> <button type="button" class="filter-btn" data-ng-cat="clr">Типы .NET, память и потоки (15)</button> <button type="button" class="filter-btn" data-ng-cat="db">Колонки БД, таблицы и SQL (10)</button> <button type="button" class="filter-btn" data-ng-cat="infra">HTTP, Security, K8s и OTel (7)</button>
+          </div>
+
+          <div class="naming-grid" id="ngGrid">
+          <article class="card naming-card" id="term-ReleaseAssetReservation" data-ng-item="commands" data-ng-search="releaseassetreservation releaseassetreservationcommand releasestockreservationcommand освободить резервирование актива release (высвобождать, снимать блокировку) + asset (актив, имущество/техника) + reservation (бронь, резерв) в c# и ddd методы и команды называют в повелительном наклонении по схеме глагол + объект (verb + noun), чтобы сразу читалось намерение (intent) бизнес-действия. слово release выбрано вместо cancel или delete, потому что деньги/актив не «удаляются» и не обязательно «отменяются» — с них снимается временная блокировка, и они снова становятся доступными для других операций. verb + noun (повелительное наклонение) команды и методы (verb + noun)">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="ReleaseAssetReservation" title="Нажмите для всплывающей карточки «Почему так названо»">
+                ReleaseAssetReservation
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Команды и методы (Verb + Noun)</span>
+                <span class="pill pill-purple">Verb + Noun (повелительное наклонение)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Освободить резервирование актива</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> release (высвобождать, снимать блокировку) + asset (актив, имущество/техника) + reservation (бронь, резерв)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>В C# и DDD методы и команды называют в повелительном наклонении по схеме Глагол + Объект (Verb + Noun), чтобы сразу читалось намерение (intent) бизнес-действия. Слово Release выбрано вместо Cancel или Delete, потому что деньги/актив не «удаляются» и не обязательно «отменяются» — с них снимается временная блокировка, и они снова становятся доступными для других операций.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не Cancel (отмена касается сделки целиком) и не Delete (мы не стираем запись из истории аудита, а снимаем удержание ресурса).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">ReleaseAssetReservationCommand</code> <code class="naming-alias-chip">ReleaseStockReservationCommand</code></div>
+          </article>
+          <article class="card naming-card" id="term-ReserveAssetCommand" data-ng-item="commands" data-ng-search="reserveassetcommand reservestockcommand reserveasset команда: зарезервировать актив / остаток reserve (зарезервировать, закрепить на время) + asset/stock (актив/остаток) + command (команда-намерение) в cqrs команды выражают приказ изменить состояние системы и всегда начинаются с глагола. суффикс command сразу отделяет сообщение-приказ (адресованное одному обработчику) от доменного события event (уведомления о прошлом факте). verb + noun + command команды и методы (verb + noun)">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="ReserveAssetCommand" title="Нажмите для всплывающей карточки «Почему так названо»">
+                ReserveAssetCommand
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Команды и методы (Verb + Noun)</span>
+                <span class="pill pill-purple">Verb + Noun + Command</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Команда: зарезервировать актив / остаток</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> reserve (зарезервировать, закрепить на время) + asset/stock (актив/остаток) + Command (команда-намерение)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>В CQRS команды выражают приказ изменить состояние системы и всегда начинаются с глагола. Суффикс Command сразу отделяет сообщение-приказ (адресованное одному обработчику) от доменного события Event (уведомления о прошлом факте).</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не LockAsset (lock — технический термин БД/потоков, а в бизнес-домене актив именно резервируют) и не BuyAsset (покупка ещё не завершена).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">ReserveStockCommand</code> <code class="naming-alias-chip">ReserveAsset</code></div>
+          </article>
+          <article class="card naming-card" id="term-AllocateStock" data-ng-item="commands" data-ng-search="allocatestock applyallocationresultcommand выделить / окончательно закрепить товар на складе allocate (распределить, окончательно выделить) + stock (складской остаток) в складской логистике различают мягкий временный резерв (reserve — до оплаты) и твёрдое выделение под комплектацию/отгрузку (allocate — точка невозврата / pivot). разные глаголы закрепляют разные бизнес-гарантии прямо в коде. verb + noun (pivot-действие) команды и методы (verb + noun)">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="AllocateStock" title="Нажмите для всплывающей карточки «Почему так названо»">
+                AllocateStock
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Команды и методы (Verb + Noun)</span>
+                <span class="pill pill-purple">Verb + Noun (Pivot-действие)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Выделить / окончательно закрепить товар на складе</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> allocate (распределить, окончательно выделить) + stock (складской остаток)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>В складской логистике различают мягкий временный резерв (Reserve — до оплаты) и твёрдое выделение под комплектацию/отгрузку (Allocate — точка невозврата / Pivot). Разные глаголы закрепляют разные бизнес-гарантии прямо в коде.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не Reserve (временный холд с TTL) и не Deduct (просто арифметическое вычитание числа, теряющее бизнес-смысл).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">ApplyAllocationResultCommand</code></div>
+          </article>
+          <article class="card naming-card" id="term-CapturePayment" data-ng-item="commands" data-ng-search="capturepayment applycaptureresultcommand списать ранее замороженные средства (клиринг) capture (захватить/списать удержанную сумму) + payment (платёж) в двухстадийной оплате (эквайринг/psp) сначала делают authorize (заморозка суммы на карте — hold), а затем capture (фактический перевод денег). использование точного термина индустрии платежей исключает путаницу между холдом и списанием. verb + noun (платёжный термин) команды и методы (verb + noun)">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="CapturePayment" title="Нажмите для всплывающей карточки «Почему так названо»">
+                CapturePayment
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Команды и методы (Verb + Noun)</span>
+                <span class="pill pill-purple">Verb + Noun (платёжный термин)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Списать ранее замороженные средства (клиринг)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> capture (захватить/списать удержанную сумму) + payment (платёж)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>В двухстадийной оплате (эквайринг/PSP) сначала делают Authorize (заморозка суммы на карте — hold), а затем Capture (фактический перевод денег). Использование точного термина индустрии платежей исключает путаницу между холдом и списанием.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не Pay (слишком размыто) и не Withdraw (вывод средств на счёт, а не завершение карточной авторизации).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">ApplyCaptureResultCommand</code></div>
+          </article>
+          <article class="card naming-card" id="term-CheckoutCommand" data-ng-item="commands" data-ng-search="checkoutcommand checkoutversionedcommand команда оформления заказа checkout (оформление покупки на кассе) + command (cqrs-команда) checkout — устоявшийся термин предметной области e-commerce (ubiquitous language из ddd), объединяющий проверку корзины, фиксацию цены и старт оплаты. версионированный вариант checkoutversionedcommand явно сигнализирует об оптимистической проверке версии корзины. domain action + command команды и методы (verb + noun)">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="CheckoutCommand" title="Нажмите для всплывающей карточки «Почему так названо»">
+                CheckoutCommand
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Команды и методы (Verb + Noun)</span>
+                <span class="pill pill-purple">Domain Action + Command</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Команда оформления заказа</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> checkout (оформление покупки на кассе) + Command (CQRS-команда)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Checkout — устоявшийся термин предметной области e-commerce (Ubiquitous Language из DDD), объединяющий проверку корзины, фиксацию цены и старт оплаты. Версионированный вариант CheckoutVersionedCommand явно сигнализирует об оптимистической проверке версии корзины.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не CreateOrderRequest (HTTP-термин Request относится к API-слою, а не к прикладной CQRS-команде).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">CheckoutVersionedCommand</code></div>
+          </article>
+          <article class="card naming-card" id="term-TryAcquireAsync" data-ng-item="commands" data-ng-search="tryacquireasync tryinsertasync trydecrypt tryconsumeretry попытаться захватить ресурс без выброса исключения try (попытаться безопасно) + acquire (получить/захватить владение) + async (асинхронная операция) в .net префикс try — строгий контракт: метод не бросает исключение при ожидаемом отказе (ключ уже занят, токен невалиден, бюджет ретраев исчерпан), а возвращает bool или структуру исхода. суффикс async обязателен по гайдлайнам .net для методов, возвращающих task/valuetask. try + verb + async (c# try-паттерн) команды и методы (verb + noun)">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="TryAcquireAsync" title="Нажмите для всплывающей карточки «Почему так названо»">
+                TryAcquireAsync
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Команды и методы (Verb + Noun)</span>
+                <span class="pill pill-purple">Try + Verb + Async (C# Try-паттерн)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Попытаться захватить ресурс без выброса исключения</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Try (попытаться безопасно) + Acquire (получить/захватить владение) + Async (асинхронная операция)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>В .NET префикс Try — строгий контракт: метод НЕ бросает исключение при ожидаемом отказе (ключ уже занят, токен невалиден, бюджет ретраев исчерпан), а возвращает bool или структуру исхода. Суффикс Async обязателен по гайдлайнам .NET для методов, возвращающих Task/ValueTask.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не GetOrThrow (исключения на горячем пути дороги и маскируют штатную конкуренцию под аварию).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">TryInsertAsync</code> <code class="naming-alias-chip">TryDecrypt</code> <code class="naming-alias-chip">TryConsumeRetry</code></div>
+          </article>
+          <article class="card naming-card" id="term-ExecuteUpdateAsync" data-ng-item="commands" data-ng-search="executeupdateasync executedeleteasync выполнить массовый update/delete напрямую в бд execute (немедленно выполнить команду) + update/delete (sql-операция) + async команда ef core специально назвала методы executeupdateasync / executedeleteasync (а не просто updaterange/removerange), чтобы разработчик видел: операция немедленно улетает в бд прямым sql и не проходит через changetracker и savechangesasync. execute + sql-verb + async команды и методы (verb + noun)">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="ExecuteUpdateAsync" title="Нажмите для всплывающей карточки «Почему так названо»">
+                ExecuteUpdateAsync
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Команды и методы (Verb + Noun)</span>
+                <span class="pill pill-purple">Execute + SQL-Verb + Async</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Выполнить массовый UPDATE/DELETE напрямую в БД</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Execute (немедленно выполнить команду) + Update/Delete (SQL-операция) + Async</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Команда EF Core специально назвала методы ExecuteUpdateAsync / ExecuteDeleteAsync (а не просто UpdateRange/RemoveRange), чтобы разработчик видел: операция немедленно улетает в БД прямым SQL и НЕ проходит через ChangeTracker и SaveChangesAsync.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не UpdateBatch (скрыло бы, что ChangeTracker не обновляется и SaveChanges не нужен).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">ExecuteDeleteAsync</code></div>
+          </article>
+          <article class="card naming-card" id="term-AsNoTracking" data-ng-item="commands" data-ng-search="asnotracking asnotrackingwithidentityresolution assplitquery выполнить запрос без отслеживания в change tracker as (в режиме / как) + notracking (без отслеживания изменений) в linq и ef core префикс as (asnotracking, assplitquery, asenumerable, asspan) обозначает дешёвую смену представления или режима выполнения запроса, не меняющую сами данные. as + mode (fluent-модификатор запроса) команды и методы (verb + noun)">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="AsNoTracking" title="Нажмите для всплывающей карточки «Почему так названо»">
+                AsNoTracking
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Команды и методы (Verb + Noun)</span>
+                <span class="pill pill-purple">As + Mode (fluent-модификатор запроса)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Выполнить запрос без отслеживания в Change Tracker</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> As (в режиме / как) + NoTracking (без отслеживания изменений)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>В LINQ и EF Core префикс As (AsNoTracking, AsSplitQuery, AsEnumerable, AsSpan) обозначает дешёвую смену представления или режима выполнения запроса, не меняющую сами данные.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не DisableTracking (звучало бы как мутация глобального состояния всего DbContext, а не одного IQueryable).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">AsNoTrackingWithIdentityResolution</code> <code class="naming-alias-chip">AsSplitQuery</code></div>
+          </article>
+          <article class="card naming-card" id="term-FixedTimeEquals" data-ng-item="commands" data-ng-search="fixedtimeequals equalsconstanttime сравнить байты за константное время fixedtime (фиксированное/постоянное время) + equals (равенство) обычный equals/sequenceequal останавливается на первом несовпавшем байте — атакующий по микросекундам подбирает секрет побайтово. имя fixedtimeequals делает криптографическую гарантию самодокументируемой при каждом code review. property + verb (криптографическая гарантия) команды и методы (verb + noun)">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="FixedTimeEquals" title="Нажмите для всплывающей карточки «Почему так названо»">
+                FixedTimeEquals
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Команды и методы (Verb + Noun)</span>
+                <span class="pill pill-purple">Property + Verb (криптографическая гарантия)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Сравнить байты за константное время</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> FixedTime (фиксированное/постоянное время) + Equals (равенство)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Обычный Equals/SequenceEqual останавливается на первом несовпавшем байте — атакующий по микросекундам подбирает секрет побайтово. Имя FixedTimeEquals делает криптографическую гарантию самодокументируемой при каждом Code Review.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не SecureEquals (слово «secure» не объясняет, от какого именно класса атак идёт защита).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">EqualsConstantTime</code></div>
+          </article>
+          <article class="card naming-card" id="term-ValidateOnBuild" data-ng-item="commands" data-ng-search="validateonbuild validatescopes проверить граф di в момент сборки контейнера validate (проверить корректность) + onbuild (при вызове build/старте приложения) в .net булевы опции жизненного цикла часто строятся как глагол + on + событие (validateonbuild, validateonstart), чтобы из названия сразу было понятно, когда сработает проверка. verb + preposition + lifecycleevent команды и методы (verb + noun)">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="ValidateOnBuild" title="Нажмите для всплывающей карточки «Почему так названо»">
+                ValidateOnBuild
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Команды и методы (Verb + Noun)</span>
+                <span class="pill pill-purple">Verb + Preposition + LifecycleEvent</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Проверить граф DI в момент сборки контейнера</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Validate (проверить корректность) + OnBuild (при вызове Build/старте приложения)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>В .NET булевы опции жизненного цикла часто строятся как Глагол + On + Событие (ValidateOnBuild, ValidateOnStart), чтобы из названия сразу было понятно, КОГДА сработает проверка.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не StrictMode (непонятно, что именно проверяется и в какой момент — на старте или в рантайме).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">ValidateScopes</code></div>
+          </article>
+          <article class="card naming-card" id="term-CreateAsyncScope" data-ng-item="commands" data-ng-search="createasyncscope createscope создать di-область с асинхронным освобождением create (создать) + async (поддержка iasyncdisposable) + scope (область жизни сервисов) обратите внимание: async стоит не в конце (сам метод создания синхронный и не возвращает task!), а перед scope — он возвращает структуру asyncservicescope, которую можно безопасно закрыть через await using без блокировки threadpool. create + async + noun (фабричный метод) команды и методы (verb + noun)">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="CreateAsyncScope" title="Нажмите для всплывающей карточки «Почему так названо»">
+                CreateAsyncScope
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Команды и методы (Verb + Noun)</span>
+                <span class="pill pill-purple">Create + Async + Noun (фабричный метод)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Создать DI-область с асинхронным освобождением</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Create (создать) + Async (поддержка IAsyncDisposable) + Scope (область жизни сервисов)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Обратите внимание: Async стоит НЕ в конце (сам метод создания синхронный и не возвращает Task!), а перед Scope — он возвращает структуру AsyncServiceScope, которую можно безопасно закрыть через await using без блокировки ThreadPool.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не CreateScopeAsync (было бы ложью: создание скоупа не делает I/O, асинхронным является именно его DisposeAsync).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">CreateScope</code></div>
+          </article>
+          <article class="card naming-card" id="term-WaitAsync" data-ng-item="commands" data-ng-search="waitasync waitfornexttickasync асинхронно ждать завершения с отдельной отменой wait (ждать) + async (не блокируя поток threadpool) синхронный task.wait() вешает поток ос. task.waitasync(ct) позволяет одному клиенту перестать ждать общую задачу (например в single-flight), не отменяя саму задачу лидера для остальных 199 клиентов. verb + async (неблокирующее ожидание) команды и методы (verb + noun)">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="WaitAsync" title="Нажмите для всплывающей карточки «Почему так названо»">
+                WaitAsync
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Команды и методы (Verb + Noun)</span>
+                <span class="pill pill-purple">Verb + Async (неблокирующее ожидание)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Асинхронно ждать завершения с отдельной отменой</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Wait (ждать) + Async (не блокируя поток ThreadPool)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Синхронный Task.Wait() вешает поток ОС. Task.WaitAsync(ct) позволяет одному клиенту перестать ждать общую задачу (например в Single-Flight), не отменяя саму задачу лидера для остальных 199 клиентов.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не AwaitWithTimeout (WaitAsync универсальнее: принимает и TimeSpan, и CancellationToken).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">WaitForNextTickAsync</code></div>
+          </article>
+          <article class="card naming-card" id="term-UseForwardedHeaders" data-ng-item="commands" data-ng-search="useforwardedheaders useratelimiter useexceptionhandler подключить middleware обработки заголовков прокси use (встроить в http-конвейер) + forwardedheaders (заголовки x-forwarded-for/proto от ingress) в asp.net core жёсткое соглашение префиксов: add* регистрирует сервисы в di, use* добавляет слой в http-конвейер middleware, map* привязывает маршруты/эндпоинты. по первому слову сразу ясно, на каком этапе запуска происходит вызов. use + feature (конвенция asp.net core middleware) команды и методы (verb + noun)">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="UseForwardedHeaders" title="Нажмите для всплывающей карточки «Почему так названо»">
+                UseForwardedHeaders
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Команды и методы (Verb + Noun)</span>
+                <span class="pill pill-purple">Use + Feature (конвенция ASP.NET Core Middleware)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Подключить middleware обработки заголовков прокси</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Use (встроить в HTTP-конвейер) + ForwardedHeaders (заголовки X-Forwarded-For/Proto от Ingress)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>В ASP.NET Core жёсткое соглашение префиксов: Add* регистрирует сервисы в DI, Use* добавляет слой в HTTP-конвейер Middleware, Map* привязывает маршруты/эндпоинты. По первому слову сразу ясно, на каком этапе запуска происходит вызов.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не AddForwardedHeaders (Add* — это DI-регистрация, а не шаг обработки запроса).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">UseRateLimiter</code> <code class="naming-alias-chip">UseExceptionHandler</code></div>
+          </article>
+          <article class="card naming-card" id="term-ClaimAsync" data-ng-item="commands" data-ng-search="claimasync claimunpublishedasync claimbatchasync захватить пачку сообщений в эксклюзивную работу claim (заявить права, забрать в работу под аренду/блокировку) + async в распределённых очередях и outbox слово get или read обманчиво — оно звучит как чтение без побочных эффектов. глагол claim сразу предупреждает: операция мутирует состояние (ставит lock или lease_id), чтобы другие воркеры не взяли те же строки. verb + async (конкурентный захват задач) команды и методы (verb + noun)">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="ClaimAsync" title="Нажмите для всплывающей карточки «Почему так названо»">
+                ClaimAsync
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Команды и методы (Verb + Noun)</span>
+                <span class="pill pill-purple">Verb + Async (конкурентный захват задач)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Захватить пачку сообщений в эксклюзивную работу</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Claim (заявить права, забрать в работу под аренду/блокировку) + Async</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>В распределённых очередях и Outbox слово Get или Read обманчиво — оно звучит как чтение без побочных эффектов. Глагол Claim сразу предупреждает: операция МУТИРУЕТ состояние (ставит lock или lease_id), чтобы другие воркеры не взяли те же строки.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не GetPendingMessages (скрыло бы, что запрос берёт строковую блокировку или записывает lease_until).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">ClaimUnpublishedAsync</code> <code class="naming-alias-chip">ClaimBatchAsync</code></div>
+          </article>
+          <article class="card naming-card" id="term-Released" data-ng-item="states" data-ng-search="released stockreleased освобождена / разблокирована released — причастие прошедшего времени от глагола release (высвобождать) статусы конечного автомата (state machine) и доменные события фиксируют свершившийся факт, поэтому в c# для enum-статусов используют форму прошедшего времени (pending → reserved → released / captured). это чётко отделяет команду/действие (release... — «сделай») от результата/состояния (released — «уже сделано»). past participle (причастие прошедшего времени) статусы и события (state machine)">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="Released" title="Нажмите для всплывающей карточки «Почему так названо»">
+                Released
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Статусы и события (State Machine)</span>
+                <span class="pill pill-purple">Past Participle (причастие прошедшего времени)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Освобождена / разблокирована</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> released — причастие прошедшего времени от глагола release (высвобождать)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Статусы конечного автомата (State Machine) и доменные события фиксируют свершившийся факт, поэтому в C# для enum-статусов используют форму прошедшего времени (Pending → Reserved → Released / Captured). Это чётко отделяет команду/действие (Release... — «сделай») от результата/состояния (Released — «уже сделано»).</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не Release (это глагол-команда) и не Free (слишком общее слово, не отражающее, что ресурс ранее был в брони и прошёл через освобождение).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">StockReleased</code></div>
+          </article>
+          <article class="card naming-card" id="term-Reserved" data-ng-item="states" data-ng-search="reserved stockreserved зарезервирован (удерживается под сделку) reserved — причастие прошедшего времени от reserve (зарезервировать) как и released, статус reserved описывает устойчивое состояние после успешного выполнения команды reserve. в паре reservestock → stockreserved грамматика английского сама различает приказ и факт. past participle (состояние после действия) статусы и события (state machine)">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="Reserved" title="Нажмите для всплывающей карточки «Почему так названо»">
+                Reserved
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Статусы и события (State Machine)</span>
+                <span class="pill pill-purple">Past Participle (состояние после действия)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Зарезервирован (удерживается под сделку)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> reserved — причастие прошедшего времени от reserve (зарезервировать)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Как и Released, статус Reserved описывает устойчивое состояние после успешного выполнения команды Reserve. В паре ReserveStock → StockReserved грамматика английского сама различает приказ и факт.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не Reserving (форма -ing означает процесс прямо сейчас, а не завершённую бронь).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">StockReserved</code></div>
+          </article>
+          <article class="card naming-card" id="term-AwaitingCapture" data-ng-item="states" data-ng-search="awaitingcapture awaitingpayment ожидает списания / оплаты awaiting (находящийся в ожидании) + capture/payment (списание/оплата) в masstransit state machine причастие настоящего времени с awaiting (awaitingpayment, awaitingcapture) или -ing (reservingstock, compensating) сразу показывает инженеру на дашборде: сага сейчас не в финале, а ждёт внешнего сообщения или таймера. awaiting + noun (состояние ожидания внешнего ответа) статусы и события (state machine)">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="AwaitingCapture" title="Нажмите для всплывающей карточки «Почему так названо»">
+                AwaitingCapture
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Статусы и события (State Machine)</span>
+                <span class="pill pill-purple">Awaiting + Noun (состояние ожидания внешнего ответа)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Ожидает списания / оплаты</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> awaiting (находящийся в ожидании) + capture/payment (списание/оплата)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>В MassTransit State Machine причастие настоящего времени с Awaiting (AwaitingPayment, AwaitingCapture) или -ing (ReservingStock, Compensating) сразу показывает инженеру на дашборде: сага сейчас НЕ в финале, а ждёт внешнего сообщения или таймера.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не WaitingForPaymentAsync (состояния саги — это пассивные значения в БД, а не выполняющиеся C#-методы).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">AwaitingPayment</code></div>
+          </article>
+          <article class="card naming-card" id="term-Compensating" data-ng-item="states" data-ng-search="compensating reservingstock в процессе компенсации (отката шагов саги) compensating — длительная форма от compensate (выполнять семантическую компенсацию) окончание -ing (reservingstock, compensating) в конечных автоматах сигнализирует о переходном состоянии. если заказ «застрял» в compensating на 10 минут — это сразу повод для алерта (компенсирующая команда не дошла или упала в dlq). present participle (-ing · переходное состояние) статусы и события (state machine)">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="Compensating" title="Нажмите для всплывающей карточки «Почему так названо»">
+                Compensating
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Статусы и события (State Machine)</span>
+                <span class="pill pill-purple">Present Participle (-ing · переходное состояние)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> В процессе компенсации (отката шагов саги)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> compensating — длительная форма от compensate (выполнять семантическую компенсацию)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Окончание -ing (ReservingStock, Compensating) в конечных автоматах сигнализирует о переходном состоянии. Если заказ «застрял» в Compensating на 10 минут — это сразу повод для алерта (компенсирующая команда не дошла или упала в DLQ).</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не RollingBack (в распределённой саге нет SQL ROLLBACK — мы выполняем новую компенсирующую операцию).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">ReservingStock</code></div>
+          </article>
+          <article class="card naming-card" id="term-Pending" data-ng-item="states" data-ng-search="pending pendingreservation в ожидании обработки pending (отложенный / ожидающий решения, ещё не начатый) pending — универсальный статус для только что созданной записи (заказа, платежа, задачи outbox), которая зафиксирована в бд, но ещё не перешла к активному шагу. adjective (начальное состояние очереди/заказа) статусы и события (state machine)">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="Pending" title="Нажмите для всплывающей карточки «Почему так названо»">
+                Pending
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Статусы и события (State Machine)</span>
+                <span class="pill pill-purple">Adjective (начальное состояние очереди/заказа)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> В ожидании обработки</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> pending (отложенный / ожидающий решения, ещё не начатый)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Pending — универсальный статус для только что созданной записи (заказа, платежа, задачи Outbox), которая зафиксирована в БД, но ещё не перешла к активному шагу.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не New (слово New — зарезервированное ключевое слово в C#, часто требует экранирования, и хуже отражает ожидание очереди).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">PendingReservation</code></div>
+          </article>
+          <article class="card naming-card" id="term-Completed" data-ng-item="states" data-ng-search="completed cancelled purchased failedpayment успешно завершён (терминальный статус) completed (полностью выполненный), cancelled (отменённый), purchased (выкупленный) терминальные статусы в прошедшем времени (completed, cancelled, purchased) ясно отделяют закрытые жизненные циклы: в masstransit на них вешают ignore(...) для запоздалых дублей сообщений. past participle (терминальное состояние) статусы и события (state machine)">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="Completed" title="Нажмите для всплывающей карточки «Почему так названо»">
+                Completed
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Статусы и события (State Machine)</span>
+                <span class="pill pill-purple">Past Participle (терминальное состояние)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Успешно завершён (терминальный статус)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> completed (полностью выполненный), cancelled (отменённый), purchased (выкупленный)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Терминальные статусы в прошедшем времени (Completed, Cancelled, Purchased) ясно отделяют закрытые жизненные циклы: в MassTransit на них вешают Ignore(...) для запоздалых дублей сообщений.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не Done или OK (неформально и неоднозначно в аудите и отчётах).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">Cancelled</code> <code class="naming-alias-chip">Purchased</code> <code class="naming-alias-chip">FailedPayment</code></div>
+          </article>
+          <article class="card naming-card" id="term-ReservationExpired" data-ng-item="states" data-ng-search="reservationexpired paymenttimedout paymentsucceeded paymentfailed событие: срок брони истёк reservation (бронь) + expired (истекла — прошедшее время) в event-driven architecture и ddd события — это неизменяемая летопись прошлого, поэтому они всегда именуются в past tense (reservationexpired, paymentsucceeded, paymenttimedout), в отличие от команд в повелительном наклонении (releaseassetreservation). noun + past-tense verb (доменное событие) статусы и события (state machine)">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="ReservationExpired" title="Нажмите для всплывающей карточки «Почему так названо»">
+                ReservationExpired
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Статусы и события (State Machine)</span>
+                <span class="pill pill-purple">Noun + Past-Tense Verb (доменное событие)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Событие: срок брони истёк</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Reservation (бронь) + Expired (истекла — прошедшее время)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>В Event-Driven Architecture и DDD события — это неизменяемая летопись прошлого, поэтому они всегда именуются в Past Tense (ReservationExpired, PaymentSucceeded, PaymentTimedOut), в отличие от команд в повелительном наклонении (ReleaseAssetReservation).</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не ExpireReservation (это было бы командой, а таймер сообщает именно о наступившем факте).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">PaymentTimedOut</code> <code class="naming-alias-chip">PaymentSucceeded</code> <code class="naming-alias-chip">PaymentFailed</code></div>
+          </article>
+          <article class="card naming-card" id="term-HalfOpen" data-ng-item="states" data-ng-search="halfopen closed open полуоткрыт (пробный режим предохранителя) half (наполовину) + open (разомкнут — в электротехнике open = ток не идёт, closed = цепь замкнута и ток идёт!) название пришло напрямую из электротехники (автоматический выключатель). частая ловушка новичков: в circuit breaker состояние closed означает «всё хорошо, трафик идёт» (цепь замкнута), open — «авария, трафик отсечён» (цепь разомкнута), а halfopen — пропускаем 1 пробный запрос, чтобы проверить оживление сервиса. electrical switch metaphor (circuit breaker) статусы и события (state machine)">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="HalfOpen" title="Нажмите для всплывающей карточки «Почему так названо»">
+                HalfOpen
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Статусы и события (State Machine)</span>
+                <span class="pill pill-purple">Electrical Switch Metaphor (Circuit Breaker)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Полуоткрыт (пробный режим предохранителя)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Half (наполовину) + Open (разомкнут — в электротехнике Open = ток НЕ идёт, Closed = цепь замкнута и ток идёт!)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Название пришло напрямую из электротехники (автоматический выключатель). Частая ловушка новичков: в Circuit Breaker состояние Closed означает «всё хорошо, трафик идёт» (цепь замкнута), Open — «авария, трафик отсечён» (цепь разомкнута), а HalfOpen — пропускаем 1 пробный запрос, чтобы проверить оживление сервиса.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не Paused / Retrying (устоявшийся паттерн Майкла Найгарда из «Release It!» известен всем инженерам именно как Closed / Open / HalfOpen).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">Closed</code> <code class="naming-alias-chip">Open</code></div>
+          </article>
+          <article class="card naming-card" id="term-OrderSagaStateMachine" data-ng-item="classes" data-ng-search="ordersagastatemachine ordersagastate ordersagamap конечный автомат оркестрации саги заказа order (домен) + saga (распределённый процесс) + statemachine (конечный автомат переходов) три суффикса разделяют три ответственности: statemachine — только граф переходов (логика), state — только сохраняемая строка состояния (данные), map — только ef core конфигурация таблицы и xmin-блокировки. domain + pattern role классы, фабрики и ddd-роли">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="OrderSagaStateMachine" title="Нажмите для всплывающей карточки «Почему так названо»">
+                OrderSagaStateMachine
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Классы, фабрики и DDD-роли</span>
+                <span class="pill pill-purple">Domain + Pattern Role</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Конечный автомат оркестрации саги заказа</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Order (домен) + Saga (распределённый процесс) + StateMachine (конечный автомат переходов)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Три суффикса разделяют три ответственности: StateMachine — только граф переходов (логика), State — только сохраняемая строка состояния (данные), Map — только EF Core конфигурация таблицы и xmin-блокировки.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не OrderManager (антипаттерн God-object: слово Manager ничего не говорит о роли класса).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">OrderSagaState</code> <code class="naming-alias-chip">OrderSagaMap</code></div>
+          </article>
+          <article class="card naming-card" id="term-OrderSagaTimeoutWorker" data-ng-item="classes" data-ng-search="ordersagatimeoutworker ordersagatimeoutdispatcher фоновый воркер опроса таймаутов саги ordersaga + timeout (просроченные таймеры) + worker (фоновый цикл backgroundservice) vs dispatcher (разовая отправка) разделение на worker (тонкий singleton-цикл periodictimer + createasyncscope) и dispatcher (scoped бизнес-шаг) решает captive dependency и позволяет легко тестировать dispatcher в юнит-тестах без запуска бесконечного цикла. domain + responsibility + worker / dispatcher классы, фабрики и ddd-роли">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="OrderSagaTimeoutWorker" title="Нажмите для всплывающей карточки «Почему так названо»">
+                OrderSagaTimeoutWorker
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Классы, фабрики и DDD-роли</span>
+                <span class="pill pill-purple">Domain + Responsibility + Worker / Dispatcher</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Фоновый воркер опроса таймаутов саги</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> OrderSaga + Timeout (просроченные таймеры) + Worker (фоновый цикл BackgroundService) vs Dispatcher (разовая отправка)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Разделение на Worker (тонкий Singleton-цикл PeriodicTimer + CreateAsyncScope) и Dispatcher (Scoped бизнес-шаг) решает Captive Dependency и позволяет легко тестировать Dispatcher в юнит-тестах без запуска бесконечного цикла.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не TimeoutService (непонятно, это фоновый процесс или вызываемый по запросу сервис).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">OrderSagaTimeoutDispatcher</code></div>
+          </article>
+          <article class="card naming-card" id="term-OutboxPublisher" data-ng-item="classes" data-ng-search="outboxpublisher ileasedoutbox postgresoutboxtransaction публикатор сообщений из таблицы outbox outbox (исходящий ящик) + publisher (тот, кто публикует в брокер); leased (взятый в аренду на время) прилагательное leased (арендованный) в ileasedoutbox сразу раскрывает архитектурный паттерн: воркер берёт строки в аренду (lease_id + lease_until) и закрывает sql-транзакцию до сетевого вызова в брокер. pattern + agent role (publisher / transaction) классы, фабрики и ddd-роли">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="OutboxPublisher" title="Нажмите для всплывающей карточки «Почему так названо»">
+                OutboxPublisher
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Классы, фабрики и DDD-роли</span>
+                <span class="pill pill-purple">Pattern + Agent Role (Publisher / Transaction)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Публикатор сообщений из таблицы Outbox</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Outbox (исходящий ящик) + Publisher (тот, кто публикует в брокер); Leased (взятый в аренду на время)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Прилагательное Leased (арендованный) в ILeasedOutbox сразу раскрывает архитектурный паттерн: воркер берёт строки в аренду (lease_id + lease_until) и закрывает SQL-транзакцию ДО сетевого вызова в брокер.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не OutboxSender (в терминологии брокеров сообщения в топики/exchange именно Publish, а не Send).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">ILeasedOutbox</code> <code class="naming-alias-chip">PostgresOutboxTransaction</code></div>
+          </article>
+          <article class="card naming-card" id="term-BffSessionCipher" data-ng-item="classes" data-ng-search="bffsessioncipher redisbffsessionstore redisbffpubliccache шифратор браузерных сессий bff bff (backend for frontend) + session (веб-сессия) + cipher (шифр/шифратор в обе стороны: encrypt + trydecrypt) в криптографии слово cipher означает двусторонний алгоритм шифрования/расшифровки (aes-gcm), тогда как hasher — необратимое хеширование (sha-256/argon2), а signer — подпись (hmac). имя сразу исключает путаницу механизмов. layer + entity + crypto/storage role классы, фабрики и ddd-роли">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="BffSessionCipher" title="Нажмите для всплывающей карточки «Почему так названо»">
+                BffSessionCipher
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Классы, фабрики и DDD-роли</span>
+                <span class="pill pill-purple">Layer + Entity + Crypto/Storage Role</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Шифратор браузерных сессий BFF</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Bff (Backend for Frontend) + Session (веб-сессия) + Cipher (шифр/шифратор в обе стороны: Encrypt + TryDecrypt)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>В криптографии слово Cipher означает двусторонний алгоритм шифрования/расшифровки (AES-GCM), тогда как Hasher — необратимое хеширование (SHA-256/Argon2), а Signer — подпись (HMAC). Имя сразу исключает путаницу механизмов.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не SessionEncoder (encoding вроде Base64 не даёт криптографической защиты!) и не SessionEncryptor (скрывало бы парную операцию TryDecrypt).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">RedisBffSessionStore</code> <code class="naming-alias-chip">RedisBffPublicCache</code></div>
+          </article>
+          <article class="card naming-card" id="term-BffOriginCsrfValidator" data-ng-item="classes" data-ng-search="bfforigincsrfvalidator checkoutfingerprintv2 ownerbarrierproof валидатор заголовков origin и csrf-токена bff + origin + csrf + validator (проверяющий корректность без побочных эффектов) слово validator говорит читателю, что класс только проверяет входные данные и возвращает ошибку или null/result, не меняя бд. в имени перечислены оба проверяемых механизма (origin + csrf), потому что оба критичны для web-канала на cookie. context + target + validator / proof классы, фабрики и ddd-роли">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="BffOriginCsrfValidator" title="Нажмите для всплывающей карточки «Почему так названо»">
+                BffOriginCsrfValidator
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Классы, фабрики и DDD-роли</span>
+                <span class="pill pill-purple">Context + Target + Validator / Proof</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Валидатор заголовков Origin и CSRF-токена</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Bff + Origin + Csrf + Validator (проверяющий корректность без побочных эффектов)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Слово Validator говорит читателю, что класс только проверяет входные данные и возвращает ошибку или null/Result, не меняя БД. В имени перечислены ОБА проверяемых механизма (Origin + CSRF), потому что оба критичны для Web-канала на cookie.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не SecurityMiddleware (валидатор — переиспользуемый доменный компонент, независимый от способа подключения в конвейер).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">CheckoutFingerprintV2</code> <code class="naming-alias-chip">OwnerBarrierProof</code></div>
+          </article>
+          <article class="card naming-card" id="term-BffRetryBudget" data-ng-item="classes" data-ng-search="bffretrybudget bffconcurrencylimiter productsflowcircuitbreaker бюджет повторов (ограничение доли ретраев) bff + retry (повторная попытка) + budget (лимитированный бюджет, например ≤ 5–20% от общего трафика) в отличие от наивного maxretries = 3 (который при аварии умножает трафик на ×3 по всем запросам сразу), retrybudget — устоявшийся sre-термин: ретраям выделен общий «бюджет» в процентах от трафика, после исчерпания которого включается fail-fast. resilience pattern name классы, фабрики и ddd-роли">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="BffRetryBudget" title="Нажмите для всплывающей карточки «Почему так названо»">
+                BffRetryBudget
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Классы, фабрики и DDD-роли</span>
+                <span class="pill pill-purple">Resilience Pattern Name</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Бюджет повторов (ограничение доли ретраев)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Bff + Retry (повторная попытка) + Budget (лимитированный бюджет, например ≤ 5–20% от общего трафика)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>В отличие от наивного MaxRetries = 3 (который при аварии умножает трафик на ×3 по всем запросам сразу), RetryBudget — устоявшийся SRE-термин: ретраям выделен общий «бюджет» в процентах от трафика, после исчерпания которого включается fail-fast.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не RetryCounter (счётчик лишь считает, а Budget управляет квотой и отказывает при перерасходе).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">BffConcurrencyLimiter</code> <code class="naming-alias-chip">ProductsFlowCircuitBreaker</code></div>
+          </article>
+          <article class="card naming-card" id="term-SearchSingleFlightCoordinator" data-ng-item="classes" data-ng-search="searchsingleflightcoordinator singleflight координатор склейки параллельных поисковых запросов search (поиск) + singleflight («один полёт» — 1 общий запрос вместо 200 дублей) + coordinator (координатор потоков) термин single-flight (пришедший из go `singleflight` и системного дизайна) точно описывает идею: на один ключ в воздухе одновременно находится ровно один «полёт» к базе/поиску, остальные запросы подсаживаются к его результату. суффикс coordinator подчёркивает синхронизацию конкурентных потоков. domain + concurrency pattern + coordinator классы, фабрики и ddd-роли">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="SearchSingleFlightCoordinator" title="Нажмите для всплывающей карточки «Почему так названо»">
+                SearchSingleFlightCoordinator
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Классы, фабрики и DDD-роли</span>
+                <span class="pill pill-purple">Domain + Concurrency Pattern + Coordinator</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Координатор склейки параллельных поисковых запросов</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Search (поиск) + SingleFlight («один полёт» — 1 общий запрос вместо 200 дублей) + Coordinator (координатор потоков)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Термин Single-Flight (пришедший из Go `singleflight` и системного дизайна) точно описывает идею: на один ключ в воздухе одновременно находится ровно один «полёт» к базе/поиску, остальные запросы подсаживаются к его результату. Суффикс Coordinator подчёркивает синхронизацию конкурентных потоков.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не SearchCache (сам класс ничего не кэширует после завершения запроса — он координирует только активные in-flight вызовы).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">SingleFlight</code></div>
+          </article>
+          <article class="card naming-card" id="term-JwksAccessTokenVerifier" data-ng-item="classes" data-ng-search="jwksaccesstokenverifier keycloakidentitytokenexchange проверяющий подпись access-токена по ключам jwks jwks (json web key set — набор публичных ключей) + accesstoken + verifier (криптографическая проверка подлинности) в безопасности различают validation (проверка формата/полей — например «email не пустой») и verification (криптографическая проверка подлинности подписи и издателя). слово verifier подчёркивает криптографическую природу операции. mechanism + artifact + verifier классы, фабрики и ddd-роли">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="JwksAccessTokenVerifier" title="Нажмите для всплывающей карточки «Почему так названо»">
+                JwksAccessTokenVerifier
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Классы, фабрики и DDD-роли</span>
+                <span class="pill pill-purple">Mechanism + Artifact + Verifier</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Проверяющий подпись Access-токена по ключам JWKS</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Jwks (JSON Web Key Set — набор публичных ключей) + AccessToken + Verifier (криптографическая проверка подлинности)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>В безопасности различают Validation (проверка формата/полей — например «email не пустой») и Verification (криптографическая проверка подлинности подписи и издателя). Слово Verifier подчёркивает криптографическую природу операции.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не TokenParser (парсер просто декодирует Base64 без проверки подписи — опасная путаница!).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">KeycloakIdentityTokenExchange</code></div>
+          </article>
+          <article class="card naming-card" id="term-EventSourcedAggregate" data-ng-item="classes" data-ng-search="eventsourcedaggregate domainerror money catalogcursorcodec агрегат, состояние которого строится из событий eventsourced (восстанавливаемый из потока событий) + aggregate (единица транзакционной согласованности в ddd) имя прямо указывает на архитектурный стиль хранения: состояние нельзя изменить напрямую сеттером — оно полностью выводится из истории событий. точно так же в `catalogcursorcodec` слово codec (coder + decoder) означает симметричное кодирование и декодирование курсора. ddd building block классы, фабрики и ddd-роли">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="EventSourcedAggregate" title="Нажмите для всплывающей карточки «Почему так названо»">
+                EventSourcedAggregate
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Классы, фабрики и DDD-роли</span>
+                <span class="pill pill-purple">DDD Building Block</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Агрегат, состояние которого строится из событий</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> EventSourced (восстанавливаемый из потока событий) + Aggregate (единица транзакционной согласованности в DDD)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Имя прямо указывает на архитектурный стиль хранения: состояние нельзя изменить напрямую сеттером — оно полностью выводится из истории событий. Точно так же в `CatalogCursorCodec` слово Codec (Coder + Decoder) означает симметричное кодирование и декодирование курсора.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не BaseEntity (скрывало бы механизм Event Sourcing и журнал некоммиченных событий).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">DomainError</code> <code class="naming-alias-chip">Money</code> <code class="naming-alias-chip">CatalogCursorCodec</code></div>
+          </article>
+          <article class="card naming-card" id="term-PostgresCheckoutUnitOfWorkFactory" data-ng-item="classes" data-ng-search="postgrescheckoutunitofworkfactory iunitofwork postgrescatalogunitofworkfactory фабрика изолированных транзакций (unit of work) в postgresql postgres (реализация под pg) + checkout (сценарий) + unitofwork (единица транзакционной работы) + factory (создаёт свежий экземпляр) суффикс factory в di — важный маркер жизненного цикла: сам unitofwork короткоживущий (scoped/per-transaction), поэтому в singleton или stateless-хендлер инжектят именно factory. provider + scope + pattern + factory классы, фабрики и ddd-роли">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="PostgresCheckoutUnitOfWorkFactory" title="Нажмите для всплывающей карточки «Почему так названо»">
+                PostgresCheckoutUnitOfWorkFactory
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Классы, фабрики и DDD-роли</span>
+                <span class="pill pill-purple">Provider + Scope + Pattern + Factory</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Фабрика изолированных транзакций (Unit of Work) в PostgreSQL</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Postgres (реализация под PG) + Checkout (сценарий) + UnitOfWork (единица транзакционной работы) + Factory (создаёт свежий экземпляр)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Суффикс Factory в DI — важный маркер жизненного цикла: сам UnitOfWork короткоживущий (Scoped/per-transaction), поэтому в Singleton или stateless-хендлер инжектят именно Factory.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не CheckoutDbHelper (слово Helper — антипаттерн, не объясняющий ни владение транзакцией, ни lifetime).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">IUnitOfWork</code> <code class="naming-alias-chip">PostgresCatalogUnitOfWorkFactory</code></div>
+          </article>
+          <article class="card naming-card" id="term-ICommandHandler" data-ng-item="classes" data-ng-search="icommandhandler iqueryhandler metricscommandhandlerdecorator интерфейс обработчика cqrs-команды i (интерфейс в c#) + command (мутирующая команда) + handler (обработчик) в c# префикс i строго маркирует интерфейс. разведение icommandhandler и iqueryhandler даёт возможность через scrutor оборачивать команды в транзакции/метрики записи, а запросы — в кэширование, не смешивая их. суффикс decorator явно указывает на паттерн gof. i + cqrs role (+ decorator) классы, фабрики и ddd-роли">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="ICommandHandler" title="Нажмите для всплывающей карточки «Почему так названо»">
+                ICommandHandler
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Классы, фабрики и DDD-роли</span>
+                <span class="pill pill-purple">I + CQRS Role (+ Decorator)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Интерфейс обработчика CQRS-команды</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> I (интерфейс в C#) + Command (мутирующая команда) + Handler (обработчик)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>В C# префикс I строго маркирует интерфейс. Разведение ICommandHandler и IQueryHandler даёт возможность через Scrutor оборачивать команды в транзакции/метрики записи, а запросы — в кэширование, не смешивая их. Суффикс Decorator явно указывает на паттерн GoF.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не IOrderService (раздувается до 30 методов и нарушает ISP и SRP из SOLID).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">IQueryHandler</code> <code class="naming-alias-chip">MetricsCommandHandlerDecorator</code></div>
+          </article>
+          <article class="card naming-card" id="term-TimeProvider" data-ng-item="classes" data-ng-search="timeprovider periodictimer backgroundservice абстракция источника времени (вместо datetime.utcnow) time (время) + provider (поставщик системного или тестового времени faketimeprovider) прямой вызов datetime.utcnow прибивает код гвоздями к системным часам. в .net 8 появился стандартный timeprovider (инжектится как singleton timeprovider.system), делающий тесты таймаутов и ttl мгновенными и детерминированными. abstraction + provider (.net 8+) классы, фабрики и ddd-роли">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="TimeProvider" title="Нажмите для всплывающей карточки «Почему так названо»">
+                TimeProvider
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Классы, фабрики и DDD-роли</span>
+                <span class="pill pill-purple">Abstraction + Provider (.NET 8+)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Абстракция источника времени (вместо DateTime.UtcNow)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Time (время) + Provider (поставщик системного или тестового времени FakeTimeProvider)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Прямой вызов DateTime.UtcNow прибивает код гвоздями к системным часам. В .NET 8 появился стандартный TimeProvider (инжектится как Singleton TimeProvider.System), делающий тесты таймаутов и TTL мгновенными и детерминированными.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не IClock (раньше каждый проект изобретал свой IClock, теперь TimeProvider — стандартная часть BCL).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">PeriodicTimer</code> <code class="naming-alias-chip">BackgroundService</code></div>
+          </article>
+          <article class="card naming-card" id="term-ReadOnlySpan" data-ng-item="clr" data-ng-search="readonlyspan span неизменяемый срез непрерывной памяти без аллокаций readonly (только чтение — защита от мутации) + span (отрезок/диапазон памяти на стеке или поверх массива/строки) слово span («пролёт, отрезок») выбрано вместо slice или view, потому что это легковесная структура из двух полей (ссылка на начало + длина), живущая строго на стеке (`ref struct`). приставка readonly позволяет безопасно оборачивать неизменяемые `string`. accessmodifier + memory concept (ref struct) типы .net, память и потоки">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="ReadOnlySpan" title="Нажмите для всплывающей карточки «Почему так названо»">
+                ReadOnlySpan
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Типы .NET, память и потоки</span>
+                <span class="pill pill-purple">AccessModifier + Memory Concept (ref struct)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Неизменяемый срез непрерывной памяти без аллокаций</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> ReadOnly (только чтение — защита от мутации) + Span (отрезок/диапазон памяти на стеке или поверх массива/строки)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Слово Span («пролёт, отрезок») выбрано вместо Slice или View, потому что это легковесная структура из двух полей (ссылка на начало + длина), живущая строго на стеке (`ref struct`). Приставка ReadOnly позволяет безопасно оборачивать неизменяемые `string`.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не Substring (всегда выделяет новую строку в куче) и не ArraySegment (работает только с управляемыми массивами, а не со строками и stackalloc).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">Span</code></div>
+          </article>
+          <article class="card naming-card" id="term-IAsyncDisposable" data-ng-item="clr" data-ng-search="iasyncdisposable idisposable интерфейс асинхронного освобождения ресурсов i (интерфейс) + async (асинхронно, без блокировки потока) + disposable (освобождаемый, от dispose «утилизировать/закрыть») в .net интерфейсы-способности традиционно оканчиваются на -able (idisposable, icomparable, iequatable, ienumerable). приставка async добавлена для сетевых и файловых ресурсов (npgsqlconnection, npgsqltransaction, dbcontext), закрытие которых требует сброса буферов по сети без блокировки threadpool. i + async + -able (контракт возможности) типы .net, память и потоки">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="IAsyncDisposable" title="Нажмите для всплывающей карточки «Почему так названо»">
+                IAsyncDisposable
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Типы .NET, память и потоки</span>
+                <span class="pill pill-purple">I + Async + -able (контракт возможности)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Интерфейс асинхронного освобождения ресурсов</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> I (интерфейс) + Async (асинхронно, без блокировки потока) + Disposable (освобождаемый, от dispose «утилизировать/закрыть»)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>В .NET интерфейсы-способности традиционно оканчиваются на -able (IDisposable, IComparable, IEquatable, IEnumerable). Приставка Async добавлена для сетевых и файловых ресурсов (NpgsqlConnection, NpgsqlTransaction, DbContext), закрытие которых требует сброса буферов по сети без блокировки ThreadPool.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не IClosable (Close подразумевает возможность открыть заново, а Dispose означает окончательное завершение жизни ресурса).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">IDisposable</code></div>
+          </article>
+          <article class="card naming-card" id="term-CancellationToken" data-ng-item="clr" data-ng-search="cancellationtoken cancellationtokensource токен кооперативной отмены операции cancellation (отмена) + token (передаваемый знак/жетон только для чтения, в отличие от source — источника отмены) разделение на cancellationtokensource (право отменить) и cancellationtoken (право только проверить отмену) — классический принцип разделения прав (capability pattern): вложенный метод не может случайно отменить токен всего http-запроса. action + token (кооперативный сигнал отмены) типы .net, память и потоки">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="CancellationToken" title="Нажмите для всплывающей карточки «Почему так названо»">
+                CancellationToken
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Типы .NET, память и потоки</span>
+                <span class="pill pill-purple">Action + Token (кооперативный сигнал отмены)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Токен кооперативной отмены операции</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Cancellation (отмена) + Token (передаваемый знак/жетон только для чтения, в отличие от Source — источника отмены)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Разделение на CancellationTokenSource (право ОТМЕНИТЬ) и CancellationToken (право только ПРОВЕРИТЬ отмену) — классический принцип разделения прав (Capability Pattern): вложенный метод не может случайно отменить токен всего HTTP-запроса.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не AbortFlag (в .NET отмена кооперативная, а не насильственное убийство потока Thread.Abort).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">CancellationTokenSource</code></div>
+          </article>
+          <article class="card naming-card" id="term-ValueTask" data-ng-item="clr" data-ng-search="valuetask task асинхронная задача-структура (0 аллокаций при синхронном кэш-хите) value (тип значения — struct, без аллокации класса в куче) + task (асинхронная операция) обычный task — это class в куче. приставка value прямо сигнализирует разработчику об устройстве типа (struct) и его ограничении: valuetask нельзя кешировать и ждать повторно, как ссылочный task. storage-qualifier + concept типы .net, память и потоки">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="ValueTask" title="Нажмите для всплывающей карточки «Почему так названо»">
+                ValueTask
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Типы .NET, память и потоки</span>
+                <span class="pill pill-purple">Storage-Qualifier + Concept</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Асинхронная задача-структура (0 аллокаций при синхронном кэш-хите)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Value (тип значения — struct, без аллокации класса в куче) + Task (асинхронная операция)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Обычный Task — это class в куче. Приставка Value прямо сигнализирует разработчику об устройстве типа (struct) и его ограничении: ValueTask нельзя кешировать и ждать повторно, как ссылочный Task.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не FastTask (не предупредило бы про семантику значения и запрет повторного await).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">Task</code></div>
+          </article>
+          <article class="card naming-card" id="term-SemaphoreSlim" data-ng-item="clr" data-ng-search="semaphoreslim boundedchannel concurrentdictionary облегчённый семафор с поддержкой async/await semaphore (счётчик одновременных пропусков, как железнодорожный семафор) + slim (лёгкий, без тяжёлого ядра ос) в .net суффикс slim (semaphoreslim, readerwriterlockslim, manualreseteventslim) обозначает современную лёгкую версию без системного объекта ядра ос. обычный `semaphore` умеет синхронизировать разные процессы ос, но тяжёлый и не поддерживает `waitasync`. primitive + slim (лёгкая user-mode реализация) типы .net, память и потоки">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="SemaphoreSlim" title="Нажмите для всплывающей карточки «Почему так названо»">
+                SemaphoreSlim
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Типы .NET, память и потоки</span>
+                <span class="pill pill-purple">Primitive + Slim (лёгкая user-mode реализация)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Облегчённый семафор с поддержкой async/await</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Semaphore (счётчик одновременных пропусков, как железнодорожный семафор) + Slim (лёгкий, без тяжёлого ядра ОС)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>В .NET суффикс Slim (SemaphoreSlim, ReaderWriterLockSlim, ManualResetEventSlim) обозначает современную лёгкую версию без системного объекта ядра ОС. Обычный `Semaphore` умеет синхронизировать разные процессы ОС, но тяжёлый и не поддерживает `WaitAsync`.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не AsyncLock (семафор умеет пускать N потоков, например `maxConcurrentLoads = 64` для Bulkhead, а не только 1).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">BoundedChannel</code> <code class="naming-alias-chip">ConcurrentDictionary</code></div>
+          </article>
+          <article class="card naming-card" id="term-ArrayPool" data-ng-item="clr" data-ng-search="arraypool socketshttphandler npgsqldatasource пул переиспользуемых массивов (против мусора в loh) array (массив) + pool (общий резервуар для аренды rent и возврата return) имя pool в паре с методами rent (арендовать) и return (вернуть) формирует чёткую ментальную модель проката: взятый массив может содержать старые данные, быть больше запрошенного размера и обязан вернуться в пул. resource + pool (переиспользование дорогих объектов) типы .net, память и потоки">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="ArrayPool" title="Нажмите для всплывающей карточки «Почему так названо»">
+                ArrayPool
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Типы .NET, память и потоки</span>
+                <span class="pill pill-purple">Resource + Pool (переиспользование дорогих объектов)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Пул переиспользуемых массивов (против мусора в LOH)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Array (массив) + Pool (общий резервуар для аренды Rent и возврата Return)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Имя Pool в паре с методами Rent (арендовать) и Return (вернуть) формирует чёткую ментальную модель проката: взятый массив может содержать старые данные, быть больше запрошенного размера и обязан вернуться в пул.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не ArrayCache (кэш хранит готовые вычисленные значения по ключу, а пул выдаёт пустые переиспользуемые буферы).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">SocketsHttpHandler</code> <code class="naming-alias-chip">NpgsqlDataSource</code></div>
+          </article>
+          <article class="card naming-card" id="term-ExecutionContext" data-ng-item="clr" data-ng-search="executioncontext synchronizationcontext контекст логического потока выполнения (переносит asynclocal / traceid) execution (выполнение) + context (окружение/данные, текущие вместе с задачей через await) различие двух «контекстов» критично на интервью: executioncontext переносит данные (asynclocal, traceparent) и течёт автоматически, а synchronizationcontext управляет тем, на какой поток вернуться после await (в asp.net core его нет, чтобы не терять производительность). scope + context (контекст потока исполнения) типы .net, память и потоки">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="ExecutionContext" title="Нажмите для всплывающей карточки «Почему так названо»">
+                ExecutionContext
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Типы .NET, память и потоки</span>
+                <span class="pill pill-purple">Scope + Context (контекст потока исполнения)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Контекст логического потока выполнения (переносит AsyncLocal / TraceId)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Execution (выполнение) + Context (окружение/данные, текущие вместе с задачей через await)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Различие двух «контекстов» критично на интервью: ExecutionContext переносит ДАННЫЕ (AsyncLocal, traceparent) и течёт автоматически, а SynchronizationContext управляет ТЕМ, НА КАКОЙ ПОТОК вернуться после await (в ASP.NET Core его нет, чтобы не терять производительность).</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не ThreadContext (после await продолжение часто бежит уже на другом физическом потоке ThreadPool).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">SynchronizationContext</code></div>
+          </article>
+          <article class="card naming-card" id="term-IOptionsMonitor" data-ng-item="clr" data-ng-search="ioptionsmonitor ioptionssnapshot ioptions singleton-наблюдатель живой конфигурации с onchange ioptions (настройки) + monitor (постоянно следит за изменениями в реальном времени, в отличие от snapshot — снимка на 1 запрос) три имени идеально кодируют 3 времени жизни di: `ioptions` — статично на старте (singleton); `ioptionssnapshot` — фиксированный «снимок» на один http-запрос (scoped, чтобы настройки не менялись посреди одного запроса); `ioptionsmonitor` — singleton-наблюдатель для фоновых воркеров и синглтонов вроде `bffsessioncipher`. ioptions + lifecycle role (monitor vs snapshot) типы .net, память и потоки">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="IOptionsMonitor" title="Нажмите для всплывающей карточки «Почему так названо»">
+                IOptionsMonitor
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Типы .NET, память и потоки</span>
+                <span class="pill pill-purple">IOptions + Lifecycle Role (Monitor vs Snapshot)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Singleton-наблюдатель живой конфигурации с OnChange</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> IOptions (настройки) + Monitor (постоянно следит за изменениями в реальном времени, в отличие от Snapshot — снимка на 1 запрос)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Три имени идеально кодируют 3 времени жизни DI: `IOptions` — статично на старте (Singleton); `IOptionsSnapshot` — фиксированный «снимок» на один HTTP-запрос (Scoped, чтобы настройки не менялись посреди одного запроса); `IOptionsMonitor` — Singleton-наблюдатель для фоновых воркеров и синглтонов вроде `BffSessionCipher`.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не IDynamicOptions (не разделяло бы Scoped-снимок на запрос и Singleton-подписку OnChange).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">IOptionsSnapshot</code> <code class="naming-alias-chip">IOptions</code></div>
+          </article>
+          <article class="card naming-card" id="term-AddPooledDbContextFactory" data-ng-item="clr" data-ng-search="addpooleddbcontextfactory adddbcontextfactory dbcontext регистрация пулируемой фабрики экземпляров dbcontext add (регистрация в di) + pooled (переиспользование экземпляров со сбросом состояния) + dbcontext + factory каждое слово в длинном имени метода .net несёт конкретную семантику: `add` — кладём в iservicecollection; `pooled` — контекст переиспользуется (нельзя хранить per-request поля без сброса); `factory` — безопасно создавать короткие контексты из singleton-воркеров и параллельных задач. add + pooled + target + factory типы .net, память и потоки">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="AddPooledDbContextFactory" title="Нажмите для всплывающей карточки «Почему так названо»">
+                AddPooledDbContextFactory
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Типы .NET, память и потоки</span>
+                <span class="pill pill-purple">Add + Pooled + Target + Factory</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Регистрация пулируемой фабрики экземпляров DbContext</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Add (регистрация в DI) + Pooled (переиспользование экземпляров со сбросом состояния) + DbContext + Factory</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Каждое слово в длинном имени метода .NET несёт конкретную семантику: `Add` — кладём в IServiceCollection; `Pooled` — контекст переиспользуется (нельзя хранить per-request поля без сброса); `Factory` — безопасно создавать короткие контексты из Singleton-воркеров и параллельных задач.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не AddFastDbContext (не предупредило бы о главном ограничении пулирования — запрете пользовательского состояния в полях).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">AddDbContextFactory</code> <code class="naming-alias-chip">DbContext</code></div>
+          </article>
+          <article class="card naming-card" id="term-ProblemDetails" data-ng-item="clr" data-ng-search="problemdetails google.rpc.status стандартизованный формат описания http-ошибки problem (проблема/ошибка) + details (структурированные детали: type, title, status, detail, traceid) имя взято напрямую из стандарта ietf rfc 7807 / rfc 9457 «problem details for http apis». единое имя контракта в asp.net core гарантирует, что фронтенд и мобильные клиенты парсят ошибки всех микросервисов одинаково. rfc 9457 standard contract типы .net, память и потоки">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="ProblemDetails" title="Нажмите для всплывающей карточки «Почему так названо»">
+                ProblemDetails
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Типы .NET, память и потоки</span>
+                <span class="pill pill-purple">RFC 9457 Standard Contract</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Стандартизованный формат описания HTTP-ошибки</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Problem (проблема/ошибка) + Details (структурированные детали: type, title, status, detail, traceId)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Имя взято напрямую из стандарта IETF RFC 7807 / RFC 9457 «Problem Details for HTTP APIs». Единое имя контракта в ASP.NET Core гарантирует, что фронтенд и мобильные клиенты парсят ошибки всех микросервисов одинаково.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не ErrorDto (у каждого сервиса получился бы свой несовместимый формат полей).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">google.rpc.Status</code></div>
+          </article>
+          <article class="card naming-card" id="term-cart_version" data-ng-item="db" data-ng-search="cart_version expected_version rowversion монотонная версия корзины / агрегата cart (корзина) / expected (ожидаемая клиентом) + version (счётчик изменений) в postgresql для колонок принят `snake_case`. приставка `expected_` в `expected_version` ясно отделяет версию, которую клиент *ожидает* увидеть, от фактической `version` в бд (при расхождении возвращаем `409 conflict`). snake_case + _version (оптимистическая блокировка) колонки бд, таблицы и sql">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="cart_version" title="Нажмите для всплывающей карточки «Почему так названо»">
+                cart_version
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Колонки БД, таблицы и SQL</span>
+                <span class="pill pill-purple">snake_case + _version (оптимистическая блокировка)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Монотонная версия корзины / агрегата</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> cart (корзина) / expected (ожидаемая клиентом) + version (счётчик изменений)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>В PostgreSQL для колонок принят `snake_case`. Приставка `expected_` в `expected_version` ясно отделяет версию, которую клиент *ожидает* увидеть, от фактической `version` в БД (при расхождении возвращаем `409 Conflict`).</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не cart_updated_at (метки времени имеют погрешность, могут совпасть в одну миллисекунду и зависят от синхронизации часов NTP).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">expected_version</code> <code class="naming-alias-chip">rowversion</code></div>
+          </article>
+          <article class="card naming-card" id="term-published_at" data-ng-item="db" data-ng-search="published_at next_attempt_at expires_at processed_at момент публикации / следующей попытки / истечения (timestamp) published / next_attempt / expires + _at (точная точка во времени utc; null = ещё не случилось) золотое правило проектирования бд: вместо boolean `is_published` используют nullable-дату `published_at` (`_at` = точка во времени utc). одно поле сразу отвечает и на «опубликовано ли?» (`is not null`), и на «когда именно?» (нужно для retention и метрик лага), плюс идеально ложится на частичный индекс `where published_at is null`! snake_case + _at (метка времени события в sql) колонки бд, таблицы и sql">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="published_at" title="Нажмите для всплывающей карточки «Почему так названо»">
+                published_at
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Колонки БД, таблицы и SQL</span>
+                <span class="pill pill-purple">snake_case + _at (метка времени события в SQL)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Момент публикации / следующей попытки / истечения (timestamp)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> published / next_attempt / expires + _at (точная точка во времени UTC; NULL = ещё не случилось)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Золотое правило проектирования БД: вместо boolean `is_published` используют nullable-дату `published_at` (`_at` = точка во времени UTC). Одно поле сразу отвечает и на «опубликовано ли?» (`IS NOT NULL`), и на «когда именно?» (нужно для retention и метрик лага), плюс идеально ложится на частичный индекс `WHERE published_at IS NULL`!</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не is_published (теряется время события — невозможно считать задержку и чистить записи старше 7 дней).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">next_attempt_at</code> <code class="naming-alias-chip">expires_at</code> <code class="naming-alias-chip">processed_at</code></div>
+          </article>
+          <article class="card naming-card" id="term-lease_id" data-ng-item="db" data-ng-search="lease_id lease_until идентификатор и срок временной аренды пачки outbox lease (временная аренда) + _id (кто владеет) / _until (до какого момента utc аренда действительна) в распределённых системах слово `lease` (аренда) точнее `lock`: аренда всегда имеет конечный срок (`lease_until`), после которого зависший или упавший по oom воркер автоматически теряет права, и другой под безопасно подхватывает пачку. distributed lease pair (владелец + срок) колонки бд, таблицы и sql">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="lease_id" title="Нажмите для всплывающей карточки «Почему так названо»">
+                lease_id
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Колонки БД, таблицы и SQL</span>
+                <span class="pill pill-purple">Distributed Lease Pair (владелец + срок)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Идентификатор и срок временной аренды пачки Outbox</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> lease (временная аренда) + _id (кто владеет) / _until (до какого момента UTC аренда действительна)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>В распределённых системах слово `lease` (аренда) точнее `lock`: аренда всегда имеет конечный срок (`lease_until`), после которого зависший или упавший по OOM воркер автоматически теряет права, и другой под безопасно подхватывает пачку.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не locked_by (наводит на мысль о вечной блокировке, которую нужно снимать вручную при падении пода).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">lease_until</code></div>
+          </article>
+          <article class="card naming-card" id="term-outbox_messages" data-ng-item="db" data-ng-search="outbox_messages command_inbox webhook_inbox asset_reservations таблица исходящих событий (outbox) / входящих (inbox) outbox (ящик исходящих) / inbox (ящик входящих для дедупликации) + messages / command / webhook почтовая метафора (outbox — что мы обязаны отправить наружу после коммита; inbox — что мы уже приняли и дедуплицировали по message_id) мгновенно понятна любому backend-инженеру. plural / role snake_case table name колонки бд, таблицы и sql">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="outbox_messages" title="Нажмите для всплывающей карточки «Почему так названо»">
+                outbox_messages
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Колонки БД, таблицы и SQL</span>
+                <span class="pill pill-purple">Plural / Role snake_case Table Name</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Таблица исходящих событий (Outbox) / входящих (Inbox)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> outbox (ящик исходящих) / inbox (ящик входящих для дедупликации) + messages / command / webhook</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Почтовая метафора (Outbox — что мы обязаны отправить наружу после коммита; Inbox — что мы уже приняли и дедуплицировали по message_id) мгновенно понятна любому backend-инженеру.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не pending_events (не отражает транзакционную связь с бизнес-таблицей и паттерн Outbox).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">command_inbox</code> <code class="naming-alias-chip">webhook_inbox</code> <code class="naming-alias-chip">asset_reservations</code></div>
+          </article>
+          <article class="card naming-card" id="term-idempotency_key" data-ng-item="db" data-ng-search="idempotency_key idempotency-key fingerprint_v2 ключ идемпотентности и версионированный hmac-отпечаток idempotency (неизменность результата при повторе) + key (уникальный ключ запроса); fingerprint_v2 (криптоотпечаток формата v2) слово `fingerprint` (отпечаток пальца) точнее `hash`: оно подчёркивает, что мы сравниваем каноническую «личность» payload (сумму, валюту, корзину, токен) при повторном использовании того же `idempotency-key`. суффикс `v2` заложен заранее для безболезненной эволюции формата без поломки активных ключей. client-supplied key + versioned fingerprint колонки бд, таблицы и sql">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="idempotency_key" title="Нажмите для всплывающей карточки «Почему так названо»">
+                idempotency_key
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Колонки БД, таблицы и SQL</span>
+                <span class="pill pill-purple">Client-Supplied Key + Versioned Fingerprint</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Ключ идемпотентности и версионированный HMAC-отпечаток</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> idempotency (неизменность результата при повторе) + key (уникальный ключ запроса); fingerprint_v2 (криптоотпечаток формата v2)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Слово `fingerprint` (отпечаток пальца) точнее `hash`: оно подчёркивает, что мы сравниваем каноническую «личность» payload (сумму, валюту, корзину, токен) при повторном использовании того же `Idempotency-Key`. Суффикс `v2` заложен заранее для безболезненной эволюции формата без поломки активных ключей.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не request_id (Request-Id уникален на КАЖДУЮ сетевую попытку для логов, а Idempotency-Key ОДИНАКОВ для всех ретраев одной бизнес-операции!).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">Idempotency-Key</code> <code class="naming-alias-chip">fingerprint_v2</code></div>
+          </article>
+          <article class="card naming-card" id="term-xmin" data-ng-item="db" data-ng-search="xmin fillfactor autovacuum системная колонка id транзакции вставки строки в postgresql x (transaction, xid) + min (минимальный xid, начиная с которого версия строки видима в mvcc) в postgresql каждая версия строки (tuple) уже несёт в заголовке 32-битный `xmin` (кем вставлена) и `xmax` (кем удалена/обновлена). использование `xmin` как concurrency token в ef core экономит лишнюю колонку, а `fillfactor` буквально означает «коэффициент заполнения 8 кб страницы» (80% данных + 20% резерва под hot-обновления). postgresql system column / storage parameter колонки бд, таблицы и sql">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="xmin" title="Нажмите для всплывающей карточки «Почему так названо»">
+                xmin
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Колонки БД, таблицы и SQL</span>
+                <span class="pill pill-purple">PostgreSQL System Column / Storage Parameter</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Системная колонка ID транзакции вставки строки в PostgreSQL</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> x (transaction, XID) + min (минимальный XID, начиная с которого версия строки видима в MVCC)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>В PostgreSQL каждая версия строки (tuple) уже несёт в заголовке 32-битный `xmin` (кем вставлена) и `xmax` (кем удалена/обновлена). Использование `xmin` как concurrency token в EF Core экономит лишнюю колонку, а `fillfactor` буквально означает «коэффициент заполнения 8 КБ страницы» (80% данных + 20% резерва под HOT-обновления).</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не row_id (`xmin` меняется при каждом `UPDATE`, что и делает его токеном версии).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">fillfactor</code> <code class="naming-alias-chip">autovacuum</code></div>
+          </article>
+          <article class="card naming-card" id="term-DealId" data-ng-item="db" data-ng-search="dealid reservationid operationid deal_id идентификатор сделки / брони / операции deal (сделка) / reservation (бронь) / operation (операция) + id (уникальный идентификатор) в методе с двумя `guid` (`guid id1, guid id2`) легко перепутать порядок аргументов — компилятор не заметит. называя параметры и value objects строго по бизнес-сущности (`dealid`, `reservationid`, `operationid`), мы исключаем класс багов «передали id заказа вместо id брони». entity + id (типизированный идентификатор) колонки бд, таблицы и sql">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="DealId" title="Нажмите для всплывающей карточки «Почему так названо»">
+                DealId
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Колонки БД, таблицы и SQL</span>
+                <span class="pill pill-purple">Entity + Id (типизированный идентификатор)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Идентификатор сделки / брони / операции</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Deal (сделка) / Reservation (бронь) / Operation (операция) + Id (уникальный идентификатор)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>В методе с двумя `Guid` (`Guid id1, Guid id2`) легко перепутать порядок аргументов — компилятор не заметит. Называя параметры и Value Objects строго по бизнес-сущности (`DealId`, `ReservationId`, `OperationId`), мы исключаем класс багов «передали ID заказа вместо ID брони».</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не просто Id или Guid (теряется контекст при чтении сигнатуры и логов).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">ReservationId</code> <code class="naming-alias-chip">OperationId</code> <code class="naming-alias-chip">deal_id</code></div>
+          </article>
+          <article class="card naming-card" id="term-traceparent" data-ng-item="infra" data-ng-search="traceparent trace_id стандартный заголовок сквозной распределённой трассировки trace (сквозной путь запроса через все сервисы) + parent (идентификатор родительского шага/спана) имя `traceparent` закреплено стандартом w3c trace context (`00-{trace_id}-{parent_span_id}-{flags}`). использование стандарта вместо самописного `x-my-correlation-id` позволяет opentelemetry, envoy, nginx, kafka и grafana tempo склеивать вызовы автоматически. w3c trace context standard header http, security, k8s и otel">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="traceparent" title="Нажмите для всплывающей карточки «Почему так названо»">
+                traceparent
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">HTTP, Security, K8s и OTel</span>
+                <span class="pill pill-purple">W3C Trace Context Standard Header</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Стандартный заголовок сквозной распределённой трассировки</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> trace (сквозной путь запроса через все сервисы) + parent (идентификатор родительского шага/спана)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Имя `traceparent` закреплено стандартом W3C Trace Context (`00-{trace_id}-{parent_span_id}-{flags}`). Использование стандарта вместо самописного `X-My-Correlation-Id` позволяет OpenTelemetry, Envoy, Nginx, Kafka и Grafana Tempo склеивать вызовы автоматически.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не X-Request-Id (Request-Id обычно живёт на одном HTTP-хопе, а traceparent несёт и общий trace_id, и иерархию parent span).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">trace_id</code></div>
+          </article>
+          <article class="card naming-card" id="term-livenessProbe" data-ng-item="infra" data-ng-search="livenessprobe readinessprobe prestop проба «живости» процесса (liveness) vs готовности к трафику (readiness) liveness (жив ли процесс — при провале k8s перезапускает под) vs readiness (готов ли принимать трафик — при провале k8s снимает под с service); prestop (хук перед sigterm) разница двух английских существительных критична для отказоустойчивости: `liveness` («живой ли?») лечится рестартом контейнера (deadlock процесса), а `readiness` («готов ли к работе?») временно убирает под из балансировщика, пока чинится бд, без каскадного рестарта кластера. lifecycle semantics in kubernetes http, security, k8s и otel">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="livenessProbe" title="Нажмите для всплывающей карточки «Почему так названо»">
+                livenessProbe
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">HTTP, Security, K8s и OTel</span>
+                <span class="pill pill-purple">Lifecycle Semantics in Kubernetes</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Проба «живости» процесса (liveness) vs готовности к трафику (readiness)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> liveness (жив ли процесс — при провале K8s ПЕРЕЗАПУСКАЕТ под) vs readiness (готов ли принимать трафик — при провале K8s СНИМАЕТ под с Service); preStop (хук перед SIGTERM)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Разница двух английских существительных критична для отказоустойчивости: `liveness` («живой ли?») лечится рестартом контейнера (deadlock процесса), а `readiness` («готов ли к работе?») временно убирает под из балансировщика, пока чинится БД, без каскадного рестарта кластера.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не healthCheck (одно общее имя смазывает критическую разницу между «перезапустить под» и «убрать из балансировки»).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">readinessProbe</code> <code class="naming-alias-chip">preStop</code></div>
+          </article>
+          <article class="card naming-card" id="term-KnownIPNetworks" data-ng-item="infra" data-ng-search="knownipnetworks forwardlimit x-forwarded-for белый список доверенных подсетей прокси (ingress) known (явно известные/доверенные) + ipnetworks (cidr-подсети, например 10.244.0.0/16); forwardlimit (максимум доверенных хопов) слово `known` (известные нам) в asp.net core подчёркивает принцип allowlist (белого списка): по умолчанию доверяем только loopback, а в k8s явно прописываем cidr нашего ingress + `forwardlimit = 1`, чтобы клиент из интернета не смог подделать свой ip. security allowlist option http, security, k8s и otel">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="KnownIPNetworks" title="Нажмите для всплывающей карточки «Почему так названо»">
+                KnownIPNetworks
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">HTTP, Security, K8s и OTel</span>
+                <span class="pill pill-purple">Security Allowlist Option</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Белый список доверенных подсетей прокси (Ingress)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Known (явно известные/доверенные) + IPNetworks (CIDR-подсети, например 10.244.0.0/16); ForwardLimit (максимум доверенных хопов)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Слово `Known` (известные нам) в ASP.NET Core подчёркивает принцип allowlist (белого списка): по умолчанию доверяем только loopback, а в K8s явно прописываем CIDR нашего Ingress + `ForwardLimit = 1`, чтобы клиент из интернета не смог подделать свой IP.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не AllowedClientIPs (это адреса ПРОКСИ/балансировщиков, а не конечных пользователей!).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">ForwardLimit</code> <code class="naming-alias-chip">X-Forwarded-For</code></div>
+          </article>
+          <article class="card naming-card" id="term-Retry-After" data-ng-item="infra" data-ng-search="retry-after etag sigterm time_wait oomkilled заголовок «повторить через n секунд» / системные сигналы retry-after (через сколько секунд можно повторить после 429/503); etag (entity tag — тег версии ресурса для 304); sigterm (сигнал мягкой остановки); oomkilled (убит ядром linux за нехватку ram — exit 137) использование стандартных протокольных имён (`retry-after`, `etag`, `sigterm`) обеспечивает предсказуемую работу клиентов, cdn, прокси и оркестратора без кастомных договорённостей. standard http / os / k8s signal http, security, k8s и otel">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="Retry-After" title="Нажмите для всплывающей карточки «Почему так названо»">
+                Retry-After
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">HTTP, Security, K8s и OTel</span>
+                <span class="pill pill-purple">Standard HTTP / OS / K8s Signal</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Заголовок «повторить через N секунд» / системные сигналы</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Retry-After (через сколько секунд можно повторить после 429/503); ETag (Entity Tag — тег версии ресурса для 304); SIGTERM (сигнал мягкой остановки); OOMKilled (убит ядром Linux за нехватку RAM — Exit 137)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Использование стандартных протокольных имён (`Retry-After`, `ETag`, `SIGTERM`) обеспечивает предсказуемую работу клиентов, CDN, прокси и оркестратора без кастомных договорённостей.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не X-Wait-Seconds (стандартные HTTP-клиенты и браузеры автоматически понимают именно RFC-заголовок `Retry-After`).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">ETag</code> <code class="naming-alias-chip">SIGTERM</code> <code class="naming-alias-chip">TIME_WAIT</code> <code class="naming-alias-chip">OOMKilled</code></div>
+          </article>
+          <article class="card naming-card" id="term-CheckoutFingerprintV2" data-ng-item="classes" data-ng-search="checkoutfingerprintv2 fingerprint_v2 версионированный hmac-отпечаток параметров checkout (версия 2) checkout (оформление) + fingerprint (криптографический «отпечаток пальца» тела запроса) + v2 (явная версия формата) слово `fingerprint` (отпечаток) подчёркивает цель: убедиться, что повторный запрос с тем же `idempotency-key` имеет идентичные параметры (сумма, валюта, корзина, токен). суффикс `v2` прямо в имени класса позволяет хранить рядом старую и новую логику при переходе формата без поломки активных ключей. scenario + metaphor + version классы, фабрики и ddd-роли">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="CheckoutFingerprintV2" title="Нажмите для всплывающей карточки «Почему так названо»">
+                CheckoutFingerprintV2
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Классы, фабрики и DDD-роли</span>
+                <span class="pill pill-purple">Scenario + Metaphor + Version</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Версионированный HMAC-отпечаток параметров Checkout (версия 2)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Checkout (оформление) + Fingerprint (криптографический «отпечаток пальца» тела запроса) + V2 (явная версия формата)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Слово `Fingerprint` (отпечаток) подчёркивает цель: убедиться, что повторный запрос с тем же `Idempotency-Key` имеет идентичные параметры (сумма, валюта, корзина, токен). Суффикс `V2` прямо в имени класса позволяет хранить рядом старую и новую логику при переходе формата без поломки активных ключей.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не CheckoutHash (непонятно, это хеш заказа, корзины или пароля, и как мигрировать при смене канонической строки).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">fingerprint_v2</code></div>
+          </article>
+          <article class="card naming-card" id="term-BffConcurrencyLimiter" data-ng-item="classes" data-ng-search="bffconcurrencylimiter ограничитель одновременных запросов в bff (bulkhead) bff + concurrency (число одновременных запросов в полёте, а не rps!) + limiter (ограничитель) критическое различие терминов: `ratelimiter` ограничивает частоту (например 100 запросов в секунду), а `concurrencylimiter` ограничивает параллелизм (не более 50 одновременных активных вызовов к медленному апстриму — это паттерн bulkhead). layer + metric + limiter (bulkhead) классы, фабрики и ddd-роли">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="BffConcurrencyLimiter" title="Нажмите для всплывающей карточки «Почему так названо»">
+                BffConcurrencyLimiter
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Классы, фабрики и DDD-роли</span>
+                <span class="pill pill-purple">Layer + Metric + Limiter (Bulkhead)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Ограничитель одновременных запросов в BFF (Bulkhead)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Bff + Concurrency (число одновременных запросов в полёте, а НЕ RPS!) + Limiter (ограничитель)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Критическое различие терминов: `RateLimiter` ограничивает ЧАСТОТУ (например 100 запросов в секунду), а `ConcurrencyLimiter` ограничивает ПАРАЛЛЕЛИЗМ (не более 50 одновременных активных вызовов к медленному апстриму — это паттерн Bulkhead).</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не BffRateLimiter (путало бы защиту от всплеска RPS с защитой от зависания медленного downstream-сервиса).</p>
+            
+          </article>
+          <article class="card naming-card" id="term-ProductsFlowCircuitBreaker" data-ng-item="classes" data-ng-search="productsflowcircuitbreaker circuitbreaker circuitbreakerstate автоматический предохранитель (размыкает цепь при сбоях апстрима) circuit (электрическая цепь) + breaker (размыкатель/автомат защиты от перегрузки) метафора электрического автомата в щитке идеально объясняет поведение: при коротком замыкании (падении платёжного шлюза) автомат сам «выбивает» цепь, чтобы не сгорела вся проводка (весь bff), и спустя паузу пробует замкнуть снова (`halfopen`). domain + electrical safety metaphor классы, фабрики и ddd-роли">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="ProductsFlowCircuitBreaker" title="Нажмите для всплывающей карточки «Почему так названо»">
+                ProductsFlowCircuitBreaker
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Классы, фабрики и DDD-роли</span>
+                <span class="pill pill-purple">Domain + Electrical Safety Metaphor</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Автоматический предохранитель (размыкает цепь при сбоях апстрима)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Circuit (электрическая цепь) + Breaker (размыкатель/автомат защиты от перегрузки)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Метафора электрического автомата в щитке идеально объясняет поведение: при коротком замыкании (падении платёжного шлюза) автомат сам «выбивает» цепь, чтобы не сгорела вся проводка (весь BFF), и спустя паузу пробует замкнуть снова (`HalfOpen`).</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не FailureBlocker (не передаёт трёхфазный цикл Closed → Open → HalfOpen и самовосстановление).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">CircuitBreaker</code> <code class="naming-alias-chip">CircuitBreakerState</code></div>
+          </article>
+          <article class="card naming-card" id="term-Money" data-ng-item="classes" data-ng-search="money moneyminorunits денежная сумма (неизменяемый value object на decimal / копейки) money (деньги в домене) / minorunits (минорные единицы — копейки/центы как целое int64 в protobuf) в ddd примитивы (`decimal`, `long`, `string`) заменяют на value objects (`money`), чтобы запретить невалидные состояния на уровне типов (отрицательная цена, сложение рублей с долларами). в protobuf используют `moneyminorunits` (`int64 minor_units`), потому что в proto3 нет типа `decimal`, а `double` запрещён для денег. ddd value object (ubiquitous language) классы, фабрики и ddd-роли">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="Money" title="Нажмите для всплывающей карточки «Почему так названо»">
+                Money
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Классы, фабрики и DDD-роли</span>
+                <span class="pill pill-purple">DDD Value Object (Ubiquitous Language)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Денежная сумма (неизменяемый Value Object на decimal / копейки)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Money (деньги в домене) / MinorUnits (минорные единицы — копейки/центы как целое int64 в Protobuf)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>В DDD примитивы (`decimal`, `long`, `string`) заменяют на Value Objects (`Money`), чтобы запретить невалидные состояния на уровне типов (отрицательная цена, сложение рублей с долларами). В Protobuf используют `MoneyMinorUnits` (`int64 minor_units`), потому что в proto3 нет типа `decimal`, а `double` запрещён для денег.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не PriceDouble или AmountDecimal (размазывает проверки `&gt;= 0` и `MidpointRounding.AwayFromZero` по десяткам сервисов).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">MoneyMinorUnits</code></div>
+          </article>
+          <article class="card naming-card" id="term-DomainError" data-ng-item="classes" data-ng-search="domainerror errortype ожидаемая ошибка бизнес-домена (для паттерна result) domain (уровень бизнес-правил) + error (структурированный отказ с кодом и типом, а не исключение exception) слово `error` (в отличие от `exception`) в .net-архитектуре с `result` отделяет штатные бизнес-отказы («недостаточно остатка», «купон истёк») от нештатных сбоев инфраструктуры (обрыв сети, `nullreferenceexception`). layer + result error value классы, фабрики и ddd-роли">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="DomainError" title="Нажмите для всплывающей карточки «Почему так названо»">
+                DomainError
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Классы, фабрики и DDD-роли</span>
+                <span class="pill pill-purple">Layer + Result Error Value</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Ожидаемая ошибка бизнес-домена (для паттерна Result)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Domain (уровень бизнес-правил) + Error (структурированный отказ с кодом и типом, а не исключение Exception)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Слово `Error` (в отличие от `Exception`) в .NET-архитектуре с `Result` отделяет штатные бизнес-отказы («недостаточно остатка», «купон истёк») от нештатных сбоев инфраструктуры (обрыв сети, `NullReferenceException`).</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не BusinessException (провоцирует бросать `throw` на каждый ожидаемый отказ и жечь CPU на сборку StackTrace).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">ErrorType</code></div>
+          </article>
+          <article class="card naming-card" id="term-CatalogCursorCodec" data-ng-item="classes" data-ng-search="catalogcursorcodec cursor кодек непрозрачного курсора keyset-пагинации каталога catalog + cursor (указатель позиции последней строки для keyset) + codec (от coder + decoder — кодирование и декодирование) слово `codec` лаконично объединяет парные операции преобразования объекта в транспортную строку и обратно (`encode` / `trydecode`), а `cursor` (вместо `pagenumber`) подчёркивает keyset-пагинацию без `offset`. domain + artifact + codec (coder + decoder) классы, фабрики и ddd-роли">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="CatalogCursorCodec" title="Нажмите для всплывающей карточки «Почему так названо»">
+                CatalogCursorCodec
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Классы, фабрики и DDD-роли</span>
+                <span class="pill pill-purple">Domain + Artifact + Codec (Coder + Decoder)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Кодек непрозрачного курсора Keyset-пагинации каталога</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Catalog + Cursor (указатель позиции последней строки для Keyset) + Codec (от Coder + Decoder — кодирование и декодирование)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Слово `Codec` лаконично объединяет парные операции преобразования объекта в транспортную строку и обратно (`Encode` / `TryDecode`), а `Cursor` (вместо `PageNumber`) подчёркивает Keyset-пагинацию без `OFFSET`.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не PageSerializer (курсор — не просто JSON, а компактный версионированный непрозрачный токен позиции).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">Cursor</code></div>
+          </article>
+          <article class="card naming-card" id="term-AsSplitQuery" data-ng-item="commands" data-ng-search="assplitquery разбить запрос с несколькими include на отдельные sql-запросы as (в режиме) + split (разделённый) + query (sql-запрос) название буквально описывает механизм: вместо одного гигантского `join` с декартовым произведением строк ef core «раскалывает» (split) загрузку на несколько компактных `select`. as + execution strategy (ef core) команды и методы (verb + noun)">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="AsSplitQuery" title="Нажмите для всплывающей карточки «Почему так названо»">
+                AsSplitQuery
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Команды и методы (Verb + Noun)</span>
+                <span class="pill pill-purple">As + Execution Strategy (EF Core)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Разбить запрос с несколькими Include на отдельные SQL-запросы</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> As (в режиме) + Split (разделённый) + Query (SQL-запрос)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Название буквально описывает механизм: вместо одного гигантского `JOIN` с декартовым произведением строк EF Core «раскалывает» (split) загрузку на несколько компактных `SELECT`.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не FastInclude (скрыло бы важный компромисс: между отдельными SELECT на Read Committed нет единого снимка без Repeatable Read).</p>
+            
+          </article>
+          <article class="card naming-card" id="term-ExecuteDeleteAsync" data-ng-item="commands" data-ng-search="executedeleteasync выполнить массовый delete напрямую в бд без загрузки сущностей execute (прямой запуск в бд) + delete (sql delete) + async как и `executeupdateasync`, префикс `execute` предупреждает, что команда бьёт напрямую в sql без `savechangesasync` и не синхронизирует уже загруженные в `changetracker` сущности. execute + sql-verb + async команды и методы (verb + noun)">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="ExecuteDeleteAsync" title="Нажмите для всплывающей карточки «Почему так названо»">
+                ExecuteDeleteAsync
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Команды и методы (Verb + Noun)</span>
+                <span class="pill pill-purple">Execute + SQL-Verb + Async</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Выполнить массовый DELETE напрямую в БД без загрузки сущностей</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Execute (прямой запуск в БД) + Delete (SQL DELETE) + Async</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Как и `ExecuteUpdateAsync`, префикс `Execute` предупреждает, что команда бьёт напрямую в SQL без `SaveChangesAsync` и не синхронизирует уже загруженные в `ChangeTracker` сущности.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не RemoveWhere (выглядело бы как часть обычного ChangeTracker-цикла с `SaveChanges`).</p>
+            
+          </article>
+          <article class="card naming-card" id="term-ValidateScopes" data-ng-item="commands" data-ng-search="validatescopes проверять нарушения областей жизни di (ловить captive dependency) validate (проверять) + scopes (границы scoped vs root/singleton областей) в паре с `validateonbuild` (проверка на сборке графа) флаг `validatescopes` ловит captive dependency даже внутри отложенных лямбда-фабрик при первом резолве. verb + target (di guardrail) команды и методы (verb + noun)">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="ValidateScopes" title="Нажмите для всплывающей карточки «Почему так названо»">
+                ValidateScopes
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Команды и методы (Verb + Noun)</span>
+                <span class="pill pill-purple">Verb + Target (DI Guardrail)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Проверять нарушения областей жизни DI (ловить Captive Dependency)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Validate (проверять) + Scopes (границы Scoped vs Root/Singleton областей)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>В паре с `ValidateOnBuild` (проверка на сборке графа) флаг `ValidateScopes` ловит Captive Dependency даже внутри отложенных лямбда-фабрик при первом резолве.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не CheckLifetimes (`ValidateScopes` точно указывает на проверку вложенности именно DI-скоупов).</p>
+            
+          </article>
+          <article class="card naming-card" id="term-IOptionsSnapshot" data-ng-item="clr" data-ng-search="ioptionssnapshot согласованный снимок настроек на время одного http-запроса (scoped) ioptions + snapshot (снимок — фиксируется один раз на запрос и не меняется до его завершения) слово `snapshot` (снимок) точно объясняет гарантию: если файл конфига обновился посередине обработки запроса, внутри этого запроса все сервисы увидят один согласованный снимок. именно из-за scoped-природы его нельзя инжектить в singleton! ioptions + consistency metaphor (scoped) типы .net, память и потоки">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="IOptionsSnapshot" title="Нажмите для всплывающей карточки «Почему так названо»">
+                IOptionsSnapshot
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Типы .NET, память и потоки</span>
+                <span class="pill pill-purple">IOptions + Consistency Metaphor (Scoped)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Согласованный снимок настроек на время одного HTTP-запроса (Scoped)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> IOptions + Snapshot (снимок — фиксируется один раз на запрос и не меняется до его завершения)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Слово `Snapshot` (снимок) точно объясняет гарантию: если файл конфига обновился посередине обработки запроса, внутри этого запроса все сервисы увидят один согласованный снимок. Именно из-за Scoped-природы его нельзя инжектить в Singleton!</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не IReloadableOptions (не объясняло бы разницу между Scoped-снимком и Singleton-монитором `IOptionsMonitor`).</p>
+            
+          </article>
+          <article class="card naming-card" id="term-BoundedChannel" data-ng-item="clr" data-ng-search="boundedchannel channel асинхронный канал-очередь с жёстким лимитом ёмкости (backpressure) bounded (ограниченный сверху по числу элементов) + channel (потокобезопасная async-очередь производитель-потребитель) в .net специально разделяют `createbounded` и `createunbounded`: явное слово `bounded` заставляет инженера задать максимальную ёмкость и политику переполнения (`wait` / `dropoldest`), не допуская тихого oom. constraint + concurrency primitive типы .net, память и потоки">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="BoundedChannel" title="Нажмите для всплывающей карточки «Почему так названо»">
+                BoundedChannel
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Типы .NET, память и потоки</span>
+                <span class="pill pill-purple">Constraint + Concurrency Primitive</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Асинхронный канал-очередь с жёстким лимитом ёмкости (Backpressure)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Bounded (ограниченный сверху по числу элементов) + Channel (потокобезопасная async-очередь производитель-потребитель)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>В .NET специально разделяют `CreateBounded` и `CreateUnbounded`: явное слово `Bounded` заставляет инженера задать максимальную ёмкость и политику переполнения (`Wait` / `DropOldest`), не допуская тихого OOM.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не AsyncQueue (не отражает наличие backpressure и раздельных контрактов `ChannelWriter` / `ChannelReader`).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">Channel</code></div>
+          </article>
+          <article class="card naming-card" id="term-ConcurrentDictionary" data-ng-item="clr" data-ng-search="concurrentdictionary потокобезопасный хеш-словарь для многопоточного доступа concurrent (безопасный для одновременного доступа потоков) + dictionary (хеш-таблица ключ-значение) пространство имён `system.collections.concurrent` и префикс `concurrent*` прямо отделяют lock-free/striped-lock коллекции от обычных непотокобезопасных `dictionary`/`list`. threadsafety-prefix + collection типы .net, память и потоки">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="ConcurrentDictionary" title="Нажмите для всплывающей карточки «Почему так названо»">
+                ConcurrentDictionary
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Типы .NET, память и потоки</span>
+                <span class="pill pill-purple">ThreadSafety-Prefix + Collection</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Потокобезопасный хеш-словарь для многопоточного доступа</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Concurrent (безопасный для одновременного доступа потоков) + Dictionary (хеш-таблица ключ-значение)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Пространство имён `System.Collections.Concurrent` и префикс `Concurrent*` прямо отделяют lock-free/striped-lock коллекции от обычных непотокобезопасных `Dictionary`/`List`.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не ThreadSafeDictionary (в .NET стандартизован именно префикс `Concurrent*` для всей линейки: `ConcurrentBag`, `ConcurrentQueue`, `ConcurrentDictionary`).</p>
+            
+          </article>
+          <article class="card naming-card" id="term-NpgsqlDataSource" data-ng-item="clr" data-ng-search="npgsqldatasource корневой источник соединений и пул postgresql (npgsql 7+) npgsql (.net-драйвер pg) + datasource (источник данных: владеет пулом tcp-соединений и кэшем типов) в npgsql 7+ `npgsqldatasource` заменил разрозненные строки подключения: имя `datasource` (как в jdbc и `dbdatasource` в ado.net) сигнализирует, что это тяжеловесный **singleton**-ресурс на весь процесс (либо отдельный на primary и read-replica). driver + connection pool root (singleton) типы .net, память и потоки">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="NpgsqlDataSource" title="Нажмите для всплывающей карточки «Почему так названо»">
+                NpgsqlDataSource
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Типы .NET, память и потоки</span>
+                <span class="pill pill-purple">Driver + Connection Pool Root (Singleton)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Корневой источник соединений и пул PostgreSQL (Npgsql 7+)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Npgsql (.NET-драйвер PG) + DataSource (источник данных: владеет пулом TCP-соединений и кэшем типов)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>В Npgsql 7+ `NpgsqlDataSource` заменил разрозненные строки подключения: имя `DataSource` (как в JDBC и `DbDataSource` в ADO.NET) сигнализирует, что это тяжеловесный **Singleton**-ресурс на весь процесс (либо отдельный на Primary и Read-Replica).</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не PostgresConnectionFactory (DataSource — не просто фабрика, он сам владеет пулом и освобождает соединения при `DisposeAsync`).</p>
+            
+          </article>
+          <article class="card naming-card" id="term-SocketsHttpHandler" data-ng-item="clr" data-ng-search="socketshttphandler ihttpclientfactory управляемый http-обработчик с пулом tcp-сокетов и ротацией dns sockets (работает поверх .net sockets без libcurl) + httphandler (нижний слой транспорта под httpclient) имя прямо указывает на слой ответственности: `httpclient` — лишь тонкая обёртка-фасад, а реальным пулом tcp/http2-соединений и временем жизни `pooledconnectionlifetime` управляет именно `socketshttphandler`. transport + handler role типы .net, память и потоки">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="SocketsHttpHandler" title="Нажмите для всплывающей карточки «Почему так названо»">
+                SocketsHttpHandler
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Типы .NET, память и потоки</span>
+                <span class="pill pill-purple">Transport + Handler Role</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Управляемый HTTP-обработчик с пулом TCP-сокетов и ротацией DNS</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Sockets (работает поверх .NET Sockets без libcurl) + HttpHandler (нижний слой транспорта под HttpClient)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Имя прямо указывает на слой ответственности: `HttpClient` — лишь тонкая обёртка-фасад, а реальным пулом TCP/HTTP2-соединений и временем жизни `PooledConnectionLifetime` управляет именно `SocketsHttpHandler`.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не HttpConnectionPool (в .NET вся цепочка делегирующих обработчиков строится на базе `HttpMessageHandler`).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">IHttpClientFactory</code></div>
+          </article>
+          <article class="card naming-card" id="term-readinessProbe" data-ng-item="infra" data-ng-search="readinessprobe prestop проба готовности пода принимать трафик (kubernetes) readiness (готовность к приёму запросов) + probe (периодическая проверка kubelet); prestop (пауза перед sigterm) в отличие от `livenessprobe` (которая убивает под при провале), `readinessprobe` («готов ли ты сейчас обслуживать трафик?») лишь убирает ip пода из endpoints service, пока бд или прогрев кэша восстанавливаются. а `prestop` («до остановки») даёт 5 сек на расхождение правил kube-proxy до `sigterm`. k8s lifecycle hook / probe http, security, k8s и otel">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="readinessProbe" title="Нажмите для всплывающей карточки «Почему так названо»">
+                readinessProbe
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">HTTP, Security, K8s и OTel</span>
+                <span class="pill pill-purple">K8s Lifecycle Hook / Probe</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Проба готовности пода принимать трафик (Kubernetes)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> readiness (готовность к приёму запросов) + Probe (периодическая проверка kubelet); preStop (пауза перед SIGTERM)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>В отличие от `livenessProbe` (которая убивает под при провале), `readinessProbe` («готов ли ты сейчас обслуживать трафик?») лишь убирает IP пода из Endpoints Service, пока БД или прогрев кэша восстанавливаются. А `preStop` («до остановки») даёт 5 сек на расхождение правил kube-proxy до `SIGTERM`.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не aliveCheck (смешивало бы «живой процесс» и «готов к балансировке»).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">preStop</code></div>
+          </article>
+          <article class="card naming-card" id="term-OOMKilled" data-ng-item="infra" data-ng-search="oomkilled sigterm time_wait контейнер принудительно убит ядром linux за нехватку ram (exit 137) oom (out of memory — исчерпан лимит cgroups v2) + killed (убит сигналом sigkill = 128 + 9 = 137) точное имя статуса kubernetes (`oomkilled`) и tcp-состояния (`time_wait` — порт удерживается ос 60 сек после закрытия сокета) мгновенно указывает на первопричину на уровне ядра linux, а не прикладного кода. linux kernel / tcp state name http, security, k8s и otel">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="OOMKilled" title="Нажмите для всплывающей карточки «Почему так названо»">
+                OOMKilled
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">HTTP, Security, K8s и OTel</span>
+                <span class="pill pill-purple">Linux Kernel / TCP State Name</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Контейнер принудительно убит ядром Linux за нехватку RAM (Exit 137)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> OOM (Out Of Memory — исчерпан лимит cgroups v2) + Killed (убит сигналом SIGKILL = 128 + 9 = 137)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Точное имя статуса Kubernetes (`OOMKilled`) и TCP-состояния (`TIME_WAIT` — порт удерживается ОС 60 сек после закрытия сокета) мгновенно указывает на первопричину на уровне ядра Linux, а не прикладного кода.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не MemoryError (C# `OutOfMemoryException` ловится внутри CLR, а `OOMKilled` — мгновенный `SIGKILL` снаружи от ядра ОС).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">SIGTERM</code> <code class="naming-alias-chip">TIME_WAIT</code></div>
+          </article>
+          <article class="card naming-card" id="term-ETag" data-ng-item="infra" data-ng-search="etag тег версии http-ресурса для условного кэширования (304 not modified) e (entity — представление ресурса) + tag (короткая метка/хеш версии, например w/&quot;v42&quot;) аббревиатура `entity tag` закреплена стандартом http (rfc 9110): префикс `w/` означает weak etag (семантически эквивалентно, даже если байты сжатия отличаются). http rfc standard header http, security, k8s и otel">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="ETag" title="Нажмите для всплывающей карточки «Почему так названо»">
+                ETag
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">HTTP, Security, K8s и OTel</span>
+                <span class="pill pill-purple">HTTP RFC Standard Header</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Тег версии HTTP-ресурса для условного кэширования (304 Not Modified)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> E (Entity — представление ресурса) + Tag (короткая метка/хеш версии, например W/&quot;v42&quot;)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Аббревиатура `Entity Tag` закреплена стандартом HTTP (RFC 9110): префикс `W/` означает Weak ETag (семантически эквивалентно, даже если байты сжатия отличаются).</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не ContentVersion (браузеры и CDN автоматически работают именно с парой `ETag` / `If-None-Match`).</p>
+            
+          </article>
+          <article class="card naming-card" id="term-fillfactor" data-ng-item="db" data-ng-search="fillfactor autovacuum процент заполнения 8 кб страницы таблицы при insert (резерв под hot) fill (заполнение) + factor (коэффициент в процентах, например 80 = оставляем 20% пустого места на странице) название буквально задаёт физику хранения: `fillfactor = 80` запрещает `insert` забивать страницу под 100%, оставляя карман для новых версий строк при частых `update` (как на горячих остатках `inventory`). postgresql storage tuning parameter колонки бд, таблицы и sql">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="fillfactor" title="Нажмите для всплывающей карточки «Почему так названо»">
+                fillfactor
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Колонки БД, таблицы и SQL</span>
+                <span class="pill pill-purple">PostgreSQL Storage Tuning Parameter</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Процент заполнения 8 КБ страницы таблицы при INSERT (резерв под HOT)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> fill (заполнение) + factor (коэффициент в процентах, например 80 = оставляем 20% пустого места на странице)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Название буквально задаёт физику хранения: `fillfactor = 80` запрещает `INSERT` забивать страницу под 100%, оставляя карман для новых версий строк при частых `UPDATE` (как на горячих остатках `inventory`).</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не page_reserve (в PostgreSQL параметр задаётся именно как доля заполнения, по умолчанию 100, а не доля резерва).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">autovacuum</code></div>
+          </article>
+          <article class="card naming-card" id="term-next_attempt_at" data-ng-item="db" data-ng-search="next_attempt_at expires_at lease_until момент следующей попытки / истечения / окончания аренды (utc) next_attempt + _at (когда повторить после backoff); expires + _at (когда протухнет); lease + _until (до какого момента аренда активна) суффиксы `_at` (момент события) и `_until` (граница интервала действия) мгновенно сообщают тип колонки (`timestamptz`) и направление сравнения (`next_attempt_at &lt;= now()`, `lease_until &lt; now()`). snake_case + _at / _until (timestamp contract) колонки бд, таблицы и sql">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="next_attempt_at" title="Нажмите для всплывающей карточки «Почему так названо»">
+                next_attempt_at
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Колонки БД, таблицы и SQL</span>
+                <span class="pill pill-purple">snake_case + _at / _until (Timestamp Contract)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Момент следующей попытки / истечения / окончания аренды (UTC)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> next_attempt + _at (когда повторить после backoff); expires + _at (когда протухнет); lease + _until (до какого момента аренда активна)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Суффиксы `_at` (момент события) и `_until` (граница интервала действия) мгновенно сообщают тип колонки (`timestamptz`) и направление сравнения (`next_attempt_at &lt;= NOW()`, `lease_until &lt; NOW()`).</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не retry_delay_sec (относительную задержку невозможно эффективно проиндексировать в SQL-выборке воркера).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">expires_at</code> <code class="naming-alias-chip">lease_until</code></div>
+          </article>
+          <article class="card naming-card" id="term-command_inbox" data-ng-item="db" data-ng-search="command_inbox webhook_inbox asset_reservations таблица дедупликации входящих команд (inbox) command / webhook (тип входящего сообщения) + inbox (входящий ящик с unique message_id) явное разделение `command_inbox` и `webhook_inbox` показывает, от какого канала пришли сообщения и какой ключ уникальности используется (`message_id` из брокера vs `update_id` из telegram). domain + pattern table name (snake_case) колонки бд, таблицы и sql">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="command_inbox" title="Нажмите для всплывающей карточки «Почему так названо»">
+                command_inbox
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Колонки БД, таблицы и SQL</span>
+                <span class="pill pill-purple">Domain + Pattern Table Name (snake_case)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Таблица дедупликации входящих команд (Inbox)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> command / webhook (тип входящего сообщения) + inbox (входящий ящик с UNIQUE message_id)</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Явное разделение `command_inbox` и `webhook_inbox` показывает, от какого канала пришли сообщения и какой ключ уникальности используется (`message_id` из брокера vs `update_id` из Telegram).</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не processed_ids (слишком общо: непонятно, какие сущности дедуплицируются и какой у таблицы жизненный цикл).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">webhook_inbox</code> <code class="naming-alias-chip">asset_reservations</code></div>
+          </article>
+          <article class="card naming-card" id="term-Pivot Transaction" data-ng-item="states" data-ng-search="pivot transaction pivot поворотная транзакция (точка невозврата в саге) pivot (ось/точка перелома, после которой процесс нельзя откатить назад — только дожимать вперёд) + transaction классический термин из теории саг (hector garcia-molina / chris richardson): в каждой саге есть ровно один шаг-перелом (`pivot`). если он упал — откатываем всё до него; если прошёл — сага обязана дойти до конца через ретраи. saga theory term (точка невозврата) статусы и события (state machine)">
+            <div class="naming-card-head">
+              <button type="button" class="naming-card-term-btn" data-naming-trigger="Pivot Transaction" title="Нажмите для всплывающей карточки «Почему так названо»">
+                Pivot Transaction
+              </button>
+              <div class="naming-card-pills">
+                <span class="pill pill-blue">Статусы и события (State Machine)</span>
+                <span class="pill pill-purple">Saga Theory Term (Точка невозврата)</span>
+              </div>
+            </div>
+            <p class="naming-card-ru"><strong>Перевод:</strong> Поворотная транзакция (точка невозврата в саге)</p>
+            <p class="naming-card-parts"><strong>Разбор по словам:</strong> Pivot (ось/точка перелома, после которой процесс нельзя откатить назад — только дожимать вперёд) + Transaction</p>
+            <div class="naming-card-why">
+              <div class="naming-card-why-label">Почему так названо</div>
+              <p>Классический термин из теории Саг (Hector Garcia-Molina / Chris Richardson): в каждой саге есть ровно один шаг-перелом (`Pivot`). Если он упал — откатываем всё до него; если прошёл — сага обязана дойти до конца через ретраи.</p>
+            </div>
+            <p class="naming-card-vs"><strong>Почему не иначе:</strong> Не FinalStep (после Pivot часто ещё есть шаги — например отправка уведомлений, чека, начисление бонусов — но их уже не откатывают, а дожимают).</p>
+            <div class="naming-card-aliases"><span class="muted">Родственные имена:</span> <code class="naming-alias-chip">Pivot</code></div>
+          </article>
+          </div>
+        </section>
+
+        <div class="chapter-footer"></div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script>
+    (function () {
+      const searchEl = document.getElementById("ngSearch");
+      const countEl = document.getElementById("ngCount");
+      const btns = Array.from(document.querySelectorAll("[data-ng-cat]"));
+      const cards = Array.from(document.querySelectorAll("[data-ng-item]"));
+      let activeCat = "all";
+
+      function applyFilter() {
+        const q = (searchEl.value || "").trim().toLowerCase();
+        let shown = 0;
+        cards.forEach((card) => {
+          const okCat = activeCat === "all" || card.dataset.ngItem === activeCat;
+          const okQ = !q || (card.dataset.ngSearch || "").includes(q);
+          const vis = okCat && okQ;
+          card.hidden = !vis;
+          if (vis) shown++;
+        });
+        countEl.textContent = `Показано ${shown} из ${cards.length}`;
+      }
+
+      btns.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          activeCat = btn.dataset.ngCat;
+          btns.forEach((b) => b.classList.toggle("active", b === btn));
+          applyFilter();
+        });
+      });
+      searchEl.addEventListener("input", applyFilter);
+    })();
+  </script>
+</body>
+</html>

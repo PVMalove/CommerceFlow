@@ -44,7 +44,7 @@
                   <span class="kb-meta-chip">.NET Runtime &amp; Concurrency</span>
                 </div>
                 <h1>Многопоточность в .NET: ThreadPool Starvation, <code>lock</code> vs <code>SemaphoreSlim</code> и <code>Task</code> vs <code>ValueTask</code></h1>
-                <p class="hero-lead">Конспект по внутренностям многопоточности и асинхронности в C#/.NET: голодание пула потоков (Sync-over-Async), дедлоки, диагностика дампов, запрет <code>await</code> внутри <code>lock</code>, асинхронные критические секции на <code>SemaphoreSlim</code>, неблокирующий I/O (IOCP/epoll) и выбор между <code>Task</code> и <code>ValueTask</code>.</p>
+                <p class="hero-lead">Конспект по внутренностям многопоточности и асинхронности в C#/.NET: голодание пула потоков (Sync-over-Async), дедлоки, диагностика дампов, запрет <code>await</code> внутри <code>lock</code>, асинхронные критические секции на <code>SemaphoreSlim</code> (облегчённый семафор — суффикс Slim в .NET означает быструю управляемую реализацию внутри одного процесса с поддержкой WaitAsync), неблокирующий I/O (IOCP/epoll) и выбор между <code>Task</code> и <code>ValueTask</code> (задача-структура — приставка Value предупреждает, что это struct (нельзя await&#x27;ить дважды!), экономящий аллокацию при быстром синхронном пути).</p>
               </header>
 
               <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
@@ -127,13 +127,13 @@ public IActionResult GetData()
 <h3 id="sec-4"><span>Классический Deadlock vs пулы ресурсов</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h3>
 
 <ul>
-  <li><strong>Старый .NET Framework / UI (<code>SynchronizationContext</code>).</strong> Однопоточный контекст синхронизации давал мгновенный deadlock даже на одном запросе: <code>.Result</code> держит контекст, а продолжение пытается вернуться в него же. В ASP.NET Core <code>SynchronizationContext == null</code>, поэтому один запрос проходит, а падение наступает под нагрузкой через Starvation.</li>
+  <li><strong>Старый .NET Framework / UI (<code>SynchronizationContext</code> (контекст выполнения — «рюкзак» логического потока, который CLR переносит через await (Activity/TraceId, Culture, Principal))).</strong> Однопоточный контекст синхронизации давал мгновенный deadlock даже на одном запросе: <code>.Result</code> держит контекст, а продолжение пытается вернуться в него же. В ASP.NET Core <code>SynchronizationContext == null</code>, поэтому один запрос проходит, а падение наступает под нагрузкой через Starvation.</li>
   <li><strong>Deadlock на <code>SemaphoreSlim</code> / Bulkhead.</strong> Если внутри захваченного семафора происходит синхронное ожидание или повторный захват того же семафора — слоты исчерпываются и сервис встаёт.</li>
 </ul>
 
 <h3 id="sec-5"><span>Кейс из лизинговой ERP и диагностика</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h3>
 
-<p>В адаптере совместимости legacy вызывался <code>.GetAwaiter().GetResult()</code>. При замедлении API поставщика до 10–15 секунд кабинет перестал отвечать даже на главную страницу. Исправление: сквозной <code>async</code>/<code>await</code> с пробросом <code>CancellationToken</code>, изоляция поставщика через Bulkhead + Circuit Breaker и 5% Retry Budget.</p>
+<p>В адаптере совместимости legacy вызывался <code>.GetAwaiter().GetResult()</code>. При замедлении API поставщика до 10–15 секунд кабинет перестал отвечать даже на главную страницу. Исправление: сквозной <code>async</code>/<code>await</code> с пробросом <code>CancellationToken</code> (токен отмены — разделение на Source (кто командует отменой) и Token (кто только слушает сигнал) защищает вызывающий код), изоляция поставщика через Bulkhead + Circuit Breaker и 5% Retry Budget.</p>
 
 <p><strong>Индикаторы на продакшене:</strong></p>
 
@@ -205,7 +205,7 @@ finally
 
 <ul>
   <li><strong>Не реентерабелен (Non-Reentrant).</strong> В отличие от <code>lock</code>, повторный вход в тот же <code>SemaphoreSlim(1, 1)</code> из вложенного метода вызывает мгновенный самодедлок.</li>
-  <li><strong>Размещение <code>WaitAsync(ct)</code> строго до <code>try</code>.</strong> Если поставить <code>WaitAsync</code> внутри <code>try</code>, при отмене токена (<code>OperationCanceledException</code>) сработает <code>finally</code> с лишним <code>Release()</code>, что выбросит <code>SemaphoreFullException</code> или сломает эксклюзивность секции.</li>
+  <li><strong>Размещение <code>WaitAsync(ct)</code> строго до <code>try</code>.</strong> Если поставить <code>WaitAsync</code> (асинхронно дождаться задачи с личным CancellationToken — в отличие от синхронного .Wait(), не блокирует поток) внутри <code>try</code>, при отмене токена (<code>OperationCanceledException</code>) сработает <code>finally</code> с лишним <code>Release()</code>, что выбросит <code>SemaphoreFullException</code> или сломает эксклюзивность секции.</li>
   <li><strong>Таймауты и изоляция.</strong> Глобальный семафор поверх сетевого вызова без таймаута заблокирует всех ожидающих при деградации зависимости.</li>
 </ul>
 
@@ -218,7 +218,7 @@ finally
 <h3 id="sec-11"><span><code>ExecutionContext</code> vs <code>SynchronizationContext</code> и <code>ConfigureAwait(false)</code></span><a class="kb-anchor" href="#sec-11" aria-label="Ссылка на раздел">#</a></h3>
 
 <ul>
-  <li><strong><code>ExecutionContext</code></strong> переносит логический контекст (<code>AsyncLocal&lt;T&gt;</code>, культуру, W3C <code>traceparent</code>) через все <code>await</code> по умолчанию.</li>
+  <li><strong><code>ExecutionContext</code></strong> переносит логический контекст (<code>AsyncLocal&lt;T&gt;</code>, культуру, W3C <code>traceparent</code> (стандартный заголовок W3C для сквозного трейсинга — связывает HTTP, gRPC, SQL, RabbitMQ и Kafka в одно дерево в Tempo/Grafana)) через все <code>await</code> по умолчанию.</li>
   <li><strong><code>SynchronizationContext</code></strong> управляет тем, на какой поток вернуть продолжение (UI-поток в WPF/WinForms, <code>HttpContext</code> в старом ASP.NET). В ASP.NET Core <code>SynchronizationContext == null</code>.</li>
   <li><strong><code>ConfigureAwait(false)</code></strong> обязателен в библиотеках общего назначения (защита от дедлоков у UI-потребителей); в ASP.NET Core не обязателен, но иногда используется на горячих путях ради снижения накладных расходов.</li>
 </ul>

@@ -71,6 +71,7 @@
 
     // Group 7: Knowledge Base (База знаний — 35 конспектов по порядку от лёгкого к сложному K1 → K35)
     { id: "knowledge-base", num: "KB", href: "knowledge-base.html", group: "knowledge", title: "База знаний: маршрут K1 → K35" },
+    { id: "naming-glossary", num: "NM", href: "naming-glossary.html", group: "knowledge", title: "Словарь имён и переменных (76)" },
     { id: "kb-csharp-basics", num: "K1", href: "kb-csharp-oop-types-collections-linq.html", group: "knowledge", title: "C#: типы, ООП, коллекции, LINQ" },
     { id: "kb-csharp-strings-gc", num: "K2", href: "kb-csharp-strings-exceptions-idisposable-gc-basics.html", group: "knowledge", title: "Строки, исключения, IDisposable, GC" },
     { id: "kb-csharp-delegates", num: "K3", href: "kb-csharp-delegates-events-lambdas-yield-patterns.html", group: "knowledge", title: "Делегаты, event, yield, NRT, Patterns" },
@@ -120,6 +121,7 @@
 
   const SEARCH_INDEX = [
     { title: "База знаний — 35 конспектов по порядку от лёгкого к сложному (K1 → K35)", href: "knowledge-base.html", desc: "Пошаговый маршрут от Junior до System Design & Staff: таблицы БД, реальный код ProductsFlow, 5-минутные ответы и ветки интервью" },
+    { title: "NM. Словарь имён и переменных — перевод и «Почему так названо» (76)", href: "naming-glossary.html", desc: "ReleaseAssetReservation, Released, AwaitingCapture, BffSessionCipher, published_at, livenessProbe — разбор по словам, схемы Verb+Noun, Past Participle, DDD и SQL" },
     { title: "K1. C# фундамент: типы, ООП, коллекции, Generics, IEnumerable vs IQueryable и LINQ", href: "kb-csharp-oop-types-collections-linq.html", desc: "Junior → Middle: struct, record, class, boxing, sealed, override vs new, Equals/GetHashCode, List, Dictionary, FrozenDictionary, замыкания" },
     { title: "K2. Строки, исключения, IDisposable и основы GC в C#", href: "kb-csharp-strings-exceptions-idisposable-gc-basics.html", desc: "Junior → Middle: string immutability, StringBuilder, interning, throw vs throw ex, Result, IAsyncDisposable, SafeHandle, Gen0/1/2, LOH" },
     { title: "K3. Делегаты, event, замыкания, yield return, NRT и Pattern Matching в C#", href: "kb-csharp-delegates-events-lambdas-yield-patterns.html", desc: "Junior → Middle: Action/Func, утечки event, DisplayClass, IAsyncEnumerable, Nullable Reference Types, switch-выражения" },
@@ -128,7 +130,7 @@
     { title: "K6. Git, Docker и базовый Linux для .NET-разработчика", href: "kb-git-docker-linux-cli-basics.html", desc: "Junior → Middle: fetch/pull/rebase/cherry-pick/bisect, multi-stage Dockerfile, chiseled non-root, PID 1 SIGTERM vs SIGKILL, ss, ulimit" },
     { title: "K7. SQL фундамент: JOIN, B-Tree индексы, ACID, уровни изоляции и EXPLAIN ANALYZE", href: "kb-sql-fundamentals-joins-indexes-transactions.html", desc: "Middle: INNER/LEFT JOIN, SARGable, составные индексы, Read Committed, Repeatable Read, Serializable, Write Skew, Deadlock" },
     { title: "K8. EF Core глубоко: Change Tracker, миграции, конкурентность, N+1 и Dapper", href: "kb-efcore-deep-dive-migrations-concurrency-dapper.html", desc: "Middle: DbContextFactory, AsSplitQuery, ExecuteUpdate/ExecuteDelete, TPH/TPT/TPC, Expand-and-Contract миграции, EF vs Dapper" },
-    { title: "K9 · Жизненные циклы DI, Pooling и ScopeFactory", href: "kb-dotnet-di-lifetimes-scope-pooling-practice.html", tags: "di singleton scoped transient captive dependency validateonbuild validatescopes servicescopefactory createasyncscope addpooleddbcontextfactory npgsqldatasource scrutor ihttpclientfactory ioptionsmonitor" },
+    { title: "K9. Жизненные циклы DI, Pooling и ScopeFactory на коде CommerceFlow", href: "kb-dotnet-di-lifetimes-scope-pooling-practice.html", desc: "Middle: Singleton, Scoped, Transient, Captive Dependency, ValidateOnBuild, ValidateScopes, IServiceScopeFactory.CreateAsyncScope, AddPooledDbContextFactory, NpgsqlDataSource, Scrutor, IHttpClientFactory, IOptionsMonitor" },
     { title: "K10. SOLID, паттерны GoF, архитектура и тестирование в .NET (xUnit, Testcontainers)", href: "kb-patterns-solid-testing-git-basics.html", desc: "Middle: SRP/OCP/LSP/ISP/DIP, Decorator, Strategy, Adapter, Repository, Unit vs Integration Tests, FakeTimeProvider, NetArchTest" },
     { title: "K11. ASP.NET Core на практике: Options, BackgroundService, [LoggerMessage] и HttpClientFactory", href: "kb-aspnet-configuration-options-logging-background-services.html", desc: "Middle: IOptions/Snapshot/Monitor, ValidateOnStart, PeriodicTimer, StopHost, Source-Gen Logging, SocketsHttpHandler, DNS rotation" },
     { title: "K12. Многопоточность в .NET: Memory Model, Interlocked, ConcurrentDictionary, Channels", href: "kb-dotnet-multithreading-primitives-channels-parallel.html", desc: "Middle: volatile, Acquire/Release, CAS, GetOrAdd Single-Flight, BoundedChannel Backpressure, Parallel.ForEachAsync, False Sharing" },
@@ -1860,7 +1862,7 @@
 
   function loadYoutubeShorts() {
     const page = document.body.dataset.page;
-    if (!page || page === "404" || page === "knowledge-base") return;
+    if (!page || page === "404" || page === "knowledge-base" || page === "naming-glossary") return;
 
     const script = document.createElement("script");
     script.src = new URL("youtube-shorts.js", siteAssets).href;
@@ -1873,6 +1875,15 @@
 
     const script = document.createElement("script");
     script.src = new URL("voice-reader.js", siteAssets).href;
+    document.head.append(script);
+  }
+
+  function loadNamingGlossary() {
+    const page = document.body.dataset.page;
+    if (!page || page === "404") return;
+
+    const script = document.createElement("script");
+    script.src = new URL("naming-glossary.js", siteAssets).href;
     document.head.append(script);
   }
 
@@ -1909,6 +1920,7 @@
     loadChapterStories();
     loadYoutubeShorts();
     loadVoiceReader();
+    loadNamingGlossary();
     initTopbar();
     initCommandPalette();
     linkifyCodeHeaders();

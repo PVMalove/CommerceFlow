@@ -43,7 +43,7 @@ ENTRYPOINT ["dotnet", "Catalog.Api.dll"]
 - **Кэширование слоёв (Layer Caching):** Docker пересобирает все слои ниже первого изменившегося. Поэтому копирование `.csproj` + `dotnet restore` всегда идёт *до* `COPY . .` — при правке кода пакеты NuGet не качаются заново.
 - **`.dockerignore`:** обязательно исключайте `bin/`, `obj/`, `.git/`, `node_modules/`, секреты `.env` — это ускоряет передачу build context в разы и не допускает утечки секретов в образ.
 - **Безопасность образа:** запуск от non-root (`USER $APP_UID` в .NET 8/9), использование chiseled/distroless образов без `bash`/`curl`, порт 8080 вместо привилегированного 80, отсутствие секретов в `ENV`/`ARG` Dockerfile.
-- **`CMD` vs `ENTRYPOINT` (exec-форма):** всегда используйте JSON-массив `ENTRYPOINT ["dotnet", "App.dll"]`, а не shell-форму `ENTRYPOINT dotnet App.dll`. В shell-форме PID 1 — это `/bin/sh`, который **не пересылает `SIGTERM`** приложению → контейнер при остановке висит 30 секунд и убивается грубым `SIGKILL`!
+- **`CMD` vs `ENTRYPOINT` (exec-форма):** всегда используйте JSON-массив `ENTRYPOINT ["dotnet", "App.dll"]`, а не shell-форму `ENTRYPOINT dotnet App.dll`. В shell-форме PID 1 — это `/bin/sh`, который **не пересылает `SIGTERM` (стандартный HTTP-заголовок задержки перед повтором — сообщает клиенту точное окно ожидания при 429 Too Many Requests)** приложению → контейнер при остановке висит 30 секунд и убивается грубым `SIGKILL`!
 
 ## 3. Базовый Linux в контейнерах и на сервере
 

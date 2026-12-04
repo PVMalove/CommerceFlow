@@ -1,6 +1,6 @@
 # Многопоточность в .NET: Memory Model, `Interlocked`, `ConcurrentDictionary`, `Channels` и `Parallel`
 
-Конспект уровня **Middle → Senior** по многопоточному программированию на C#: почему гонка данных возникает даже на одном `int`, что гарантирует `volatile` и `Interlocked` CAS, скрытые ловушки `ConcurrentDictionary`, когда выбирать `Parallel.ForEachAsync` и как строить конвейеры с Backpressure на `System.Threading.Channels`.
+Конспект уровня **Middle → Senior** по многопоточному программированию на C#: почему гонка данных возникает даже на одном `int`, что гарантирует `volatile` и `Interlocked` CAS, скрытые ловушки `ConcurrentDictionary` (потокобезопасный словарь — защищает от порчи бакетов при конкурентных записях (но фабрика GetOrAdd может вызваться дважды без Lazy!)), когда выбирать `Parallel.ForEachAsync` и как строить конвейеры с Backpressure на `System.Threading.Channels`.
 
 ## 1. Memory Model, переупорядочивание инструкций и `volatile`
 
@@ -28,8 +28,8 @@ public static void UpdateMax(ref long currentMax, long candidate)
 ```
 
 - **Как работает `Interlocked.CompareExchange(ref loc, newVal, comparand)`:** на уровне CPU выполняется атомарная инструкция (`LOCK CMPXCHG` на x86 / `LDXR+STXR` на ARM). Если `loc == comparand`, записывается `newVal`, иначе возвращается актуальное значение, и цикл повторяется.
-- **Где уместен Lock-Free:** счётчики метрик, скользящие окна Retry Budget (`BffRetryBudget`), переходы состояний Circuit Breaker (`Closed → Open → HalfOpen`), генерация sequence ID.
-- **Где НЕ нужен Lock-Free:** сложная бизнес-логика с несколькими инвариантами (ошибки ABA и memory ordering отлаживаются неделями — там проще и надёжнее `Lock` (.NET 9) / `SemaphoreSlim` / `Channel`).
+- **Где уместен Lock-Free:** счётчики метрик, скользящие окна Retry Budget (`BffRetryBudget` (бюджет ретраев — слово Budget (из Google SRE Book) означает ограничение доли повторов от общего потока против Retry Storm)), переходы состояний Circuit Breaker (`Closed → Open → HalfOpen`), генерация sequence ID.
+- **Где НЕ нужен Lock-Free:** сложная бизнес-логика с несколькими инвариантами (ошибки ABA и memory ordering отлаживаются неделями — там проще и надёжнее `Lock` (.NET 9) / `SemaphoreSlim` (облегчённый семафор — суффикс Slim в .NET означает быструю управляемую реализацию внутри одного процесса с поддержкой WaitAsync) / `Channel`).
 
 ## 3. `ConcurrentDictionary` и его главная ловушка
 
@@ -59,14 +59,14 @@ await foreach (var evt in channel.Reader.ReadAllAsync(ct))
 }
 ```
 
-- **Почему `Channel<T>`, а не `BlockingCollection<T>`:** `BlockingCollection` **блокирует поток ThreadPool** при ожидании (вызывает ThreadPool Starvation), а `Channel<T>` полностью асинхронный (`ValueTask`-based), почти без аллокаций и с гибкими стратегиями переполнения (`Wait`, `DropWrite`, `DropOldest`).
+- **Почему `Channel<T>`, а не `BlockingCollection<T>`:** `BlockingCollection` **блокирует поток ThreadPool** при ожидании (вызывает ThreadPool Starvation), а `Channel<T>` полностью асинхронный (`ValueTask` (задача-структура — приставка Value предупреждает, что это struct (нельзя await'ить дважды!), экономящий аллокацию при быстром синхронном пути)-based), почти без аллокаций и с гибкими стратегиями переполнения (`Wait`, `DropWrite`, `DropOldest`).
 - **`Parallel.ForEach` vs `Parallel.ForEachAsync` (.NET 6+):**
   - `Parallel.ForEach` — только для **CPU-bound** синхронных вычислений (разбивает работу по ядрам через `Partitioner`). Никогда не передавайте туда `async` лямбду (получится `async void`!).
   - `Parallel.ForEachAsync` — для **I/O-bound** параллельных задач с обязательным ограничением степени параллелизма `MaxDegreeOfParallelism`, чтобы не положить БД или внешний API шквалом из 500 одновременных запросов.
 
 ## 5. Как это выглядит в БД (пример строк)
 
-Таблица `outbox_messages` (PostgreSQL — многопоточная обработка несколькими воркерами с `lease_id` без гонок благодаря `SKIP LOCKED`):
+Таблица `outbox_messages` (PostgreSQL — многопоточная обработка несколькими воркерами с `lease_id` (идентификатор/срок временной аренды — суффикс _until чётко задаёт верхнюю границу времени владения пачкой) без гонок благодаря `SKIP LOCKED`):
 
 | message_id | event_type | status | lease_id | leased_until | attempt_count |
 | --- | --- | --- | --- | --- | --- |
@@ -96,7 +96,7 @@ await foreach (var evt in channel.Reader.ReadAllAsync(ct))
 > «Чётко разделяю CPU-bound и I/O-bound параллелизм. Для чисто вычислительных задач (сжатие, криптография, расчёт графиков) подходит `Parallel.ForEach`, который делит данные между ядрами. Но для параллельных сетевых или БД-запросов использую `Parallel.ForEachAsync` (или `SemaphoreSlim` Bulkhead, как в `BffConcurrencyLimiter.cs`) с жёстким `MaxDegreeOfParallelism`: без ограничения можно мгновенно исчерпать пул соединений PostgreSQL или получить `429` от внешнего сервиса».
 >
 > **5. Выбор примитива синхронизации (~1 мин).**
-> «Мой чеклист выбора прост: внутри короткой синхронной критической секции — новый `System.Threading.Lock` (.NET 9), если внутри секции нужен `await` — `SemaphoreSlim(1, 1)` с таймаутом и `CancellationToken`, для простых счётчиков и переходов состояния (как в `BffRetryBudget` и `ProductsFlowCircuitBreaker`) — `Interlocked`, а для обмена данными между потоками — ограниченный `Channel<T>`».
+> «Мой чеклист выбора прост: внутри короткой синхронной критической секции — новый `System.Threading.Lock` (.NET 9), если внутри секции нужен `await` — `SemaphoreSlim(1, 1)` с таймаутом и `CancellationToken` (токен отмены — разделение на Source (кто командует отменой) и Token (кто только слушает сигнал) защищает вызывающий код), для простых счётчиков и переходов состояния (как в `BffRetryBudget` и `ProductsFlowCircuitBreaker` (автоматический предохранитель — при серии ошибок размыкает вызовы к упавшему сервису (Open → fail-fast), спасая потоки)) — `Interlocked`, а для обмена данными между потоками — ограниченный `Channel<T>`».
 
 ## 8. Куда может повести разговор интервьюер
 

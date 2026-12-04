@@ -15,8 +15,8 @@
 
 - **Статус-коды, которые нужно знать наизусть:**
   - `200 OK`, `201 Created` (с заголовком `Location`), `202 Accepted` (асинхронная задача принята, например сага), `204 No Content`.
-  - `304 Not Modified` (клиент прислал `If-None-Match` с совпадающим `ETag` — экономим трафик).
-  - `400 Bad Request` (битый JSON/синтаксис), `401 Unauthorized` (не аутентифицирован — нет/протух токен), `403 Forbidden` (аутентифицирован, но нет прав на этот ресурс), `404 Not Found`, `409 Conflict` (версия устарела / дубль), `422 Unprocessable Entity` (валидный JSON, но нарушены бизнес-правила), `429 Too Many Requests` (+ `Retry-After`).
+  - `304 Not Modified` (клиент прислал `If-None-Match` с совпадающим `ETag` (тег версии ресурса HTTP — позволяет клиенту слать If-None-Match и получать лёгкий 304 Not Modified без повторной передачи JSON) — экономим трафик).
+  - `400 Bad Request` (битый JSON/синтаксис), `401 Unauthorized` (не аутентифицирован — нет/протух токен), `403 Forbidden` (аутентифицирован, но нет прав на этот ресурс), `404 Not Found`, `409 Conflict` (версия устарела / дубль), `422 Unprocessable Entity` (валидный JSON, но нарушены бизнес-правила), `429 Too Many Requests` (+ `Retry-After` (стандартный HTTP-заголовок задержки перед повтором — сообщает клиенту точное окно ожидания при 429 Too Many Requests)).
   - `500 Internal Server Error`, `502 Bad Gateway`, `503 Service Unavailable`, `504 Gateway Timeout`.
 
 ## 2. CORS, кэширование (`ETag` / `Cache-Control`) и `ProblemDetails`
@@ -26,11 +26,11 @@
   - `Cache-Control: public, max-age=60, stale-while-revalidate=30` — для публичных каталогов.
   - `Cache-Control: private, no-store` — для персональных и платёжных данных.
   - `ETag: "v42"` + `If-None-Match: "v42"` → сервер возвращает `304 Not Modified` без тела (и тот же `If-Match` используется для Optimistic Concurrency в REST!).
-- **RFC 9457 (`ProblemDetails`):** единый JSON-формат ошибок (`type`, `title`, `status`, `detail`, `traceId`, `errors`), чтобы фронтенд и мобильные клиенты парсили ошибки предсказуемо и никогда не видели сырые stack trace.
+- **RFC 9457 (`ProblemDetails` (единый стандарт ответа об ошибке (RFC 9457) — машиночитаемый JSON вместо произвольных строк)):** единый JSON-формат ошибок (`type`, `title`, `status`, `detail`, `traceId`, `errors`), чтобы фронтенд и мобильные клиенты парсили ошибки предсказуемо и никогда не видели сырые stack trace.
 
 ## 3. `System.Text.Json` и `FluentValidation`
 
-- **Почему `System.Text.Json`, а не `Newtonsoft.Json`:** встроен в .NET, работает поверх `ReadOnlySpan<byte>` / `Utf8JsonReader` прямо в UTF-8 без промежуточных строк UTF-16, аллоцирует в разы меньше памяти и поддерживает **Source Generation** (`[JsonSerializable]`) для AOT и минимального старта.
+- **Почему `System.Text.Json`, а не `Newtonsoft.Json`:** встроен в .NET, работает поверх `ReadOnlySpan<byte>` (срез памяти только для чтения без копирования — Span означает «окно» поверх существующего буфера без новых аллокаций в куче) / `Utf8JsonReader` прямо в UTF-8 без промежуточных строк UTF-16, аллоцирует в разы меньше памяти и поддерживает **Source Generation** (`[JsonSerializable]`) для AOT и минимального старта.
 - **Тонкости сериализации:**
   - Всегда единая политика `JsonNamingPolicy.CamelCase`.
   - Деньги (`decimal`) — следите за точностью; в JSON иногда сериализуют как `decimal` или минорные единицы (`long`), но **никогда** `double`/`float`!
@@ -50,7 +50,7 @@
 
 ## 5. Как это выглядит в БД (пример строк)
 
-Таблица `idempotency_keys` (PostgreSQL — как HTTP-заголовок `Idempotency-Key` делает `POST /checkout` безопасным при повторных сетевых запросах):
+Таблица `idempotency_keys` (PostgreSQL — как HTTP-заголовок `Idempotency-Key` (ключ идемпотентности — защищает от дублей при ретраях; суффикс _v2 в fingerprint_v2 позволяет бесшовно мигрировать алгоритм хеширования) делает `POST /checkout` безопасным при повторных сетевых запросах):
 
 | idempotency_key | user_id | request_hash | status_code | response_body | expires_at |
 | --- | --- | --- | --- | --- | --- |
@@ -77,7 +77,7 @@
 > «В современном .NET стандарт де-факто — `System.Text.Json`, потому что он парсит UTF-8 напрямую поверх `Span<byte>` с минимальными аллокациями и умеет в source generation. Главные практические мелочи: обязательно кэшировать экземпляр `JsonSerializerOptions`, фиксировать `camelCase` и никогда не передавать деньги через `float`/`double`. Входную валидацию команд выносим в `FluentValidation`, а ошибки маппим через `FluentValidationResultMapper` в предсказуемый ответ до того, как данные дойдут до БД или доменного агрегата».
 >
 > **4. Cookies vs JWT на практике (~1 мин).**
-> «Выбор между Cookie и JWT зависит от клиента. Для браузера хранить access/refresh JWT в `localStorage` небезопасно — любая XSS-уязвимость украдёт токен. Поэтому в ProductsFlow браузер общается со Storefront BFF по защищённой cookie (`HttpOnly; Secure; SameSite=Lax`), а сами токены и сессия лежат зашифрованными в Redis (`RedisBffSessionStore`). Это даёт мгновенный отзыв доступа при логауте или блокировке. А JWT как Bearer-токен идеально работает внутри периметра — для межсервисных вызовов после Keycloak Token Exchange, где важна stateless-проверка подписи по JWKS и короткий TTL».
+> «Выбор между Cookie и JWT зависит от клиента. Для браузера хранить access/refresh JWT в `localStorage` небезопасно — любая XSS-уязвимость украдёт токен. Поэтому в ProductsFlow браузер общается со Storefront BFF по защищённой cookie (`HttpOnly; Secure; SameSite=Lax`), а сами токены и сессия лежат зашифрованными в Redis (`RedisBffSessionStore` (шифратор сессий BFF — слово Cipher (в отличие от Hasher) означает обратимое шифрование в обе стороны (AES-256-GCM))). Это даёт мгновенный отзыв доступа при логауте или блокировке. А JWT как Bearer-токен идеально работает внутри периметра — для межсервисных вызовов после Keycloak Token Exchange, где важна stateless-проверка подписи по JWKS и короткий TTL».
 >
 > **5. Эволюция API без поломок (~1 мин).**
 > «Чтобы клиенты не падали при релизах, мы соблюдаем обратную совместимость: добавлять новые опциональные поля можно в текущей версии, а удаление полей, смену типов или семантики выносим в новую версию (`/api/v2/...`) с плавным выводом старой версии из эксплуатации по метрикам трафика».

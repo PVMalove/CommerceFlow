@@ -44,7 +44,7 @@
                   <span class="kb-meta-chip">Безопасность &amp; Периметр</span>
                 </div>
                 <h1>Безопасность и периметр API: Keycloak Token Exchange (RFC 8693) и порядок Middleware</h1>
-                <p class="hero-lead">Конспект по защите внешнего и внутреннего периметра микросервисов на ASP.NET Core: обмен токенов по спецификации RFC 8693, изоляция Web-сессий через BFF и Redis (<code>AES-256-GCM</code>), порядок <code>UseForwardedHeaders</code> строго до <code>UseRateLimiter</code> и защита от DDoS / IP-спуфинга.</p>
+                <p class="hero-lead">Конспект по защите внешнего и внутреннего периметра микросервисов на ASP.NET Core: обмен токенов по спецификации RFC 8693, изоляция Web-сессий через BFF и Redis (<code>AES-256-GCM</code>), порядок <code>UseForwardedHeaders</code> (встроить в конвейер обработку прокси-заголовков — префикс Use* в ASP.NET Core зарезервирован строго за Middleware) строго до <code>UseRateLimiter</code> и защита от DDoS / IP-спуфинга.</p>
               </header>
 
               <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
@@ -119,7 +119,7 @@ grant_type=urn:ietf:params:oauth:grant-type:token-exchange
 
 <ul>
   <li>Keycloak проверяет политики доверия (Permissions) и выпускает новый JWT, где <code>aud = catalog-service</code> (любой другой сервис вернёт <code>401</code>/<code>403</code>), а в клеймах <code>sub</code> и <code>azp</code> / <code>act</code> зафиксированы и исходный пользователь, и посредник.</li>
-  <li><strong>Разделение AuthN и AuthZ:</strong> валидный JWT подтверждает подлинность субъекта (AuthN), а проверку прав на конкретный <code>DealId</code> выполняет целевой сервис.</li>
+  <li><strong>Разделение AuthN и AuthZ:</strong> валидный JWT подтверждает подлинность субъекта (AuthN), а проверку прав на конкретный <code>DealId</code> (идентификатор сделки/брони — явное имя сущности перед Id предотвращает перепутывание двух Guid-параметров местами) выполняет целевой сервис.</li>
 </ul>
 
 <h3 id="sec-4"><span>Кейс в лизинговой ERP</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h3>
@@ -141,7 +141,7 @@ grant_type=urn:ietf:params:oauth:grant-type:token-exchange
 
 <h2 id="sec-6"><span>2. Порядок Middleware: <code>ForwardedHeaders</code> строго до <code>RateLimiter</code></span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
 
-<p><strong>Суть.</strong> В продакшене перед ASP.NET Core (Kestrel) всегда стоит прокси, балансировщик, Cloudflare или Ingress-контроллер Kubernetes. Прямое TCP-соединение к Kestrel устанавливает именно прокси, поэтому <code>HttpContext.Connection.RemoteIpAddress</code> равен внутреннему IP прокси (например, <code>10.244.0.1</code>), а реальный IP клиента передаётся в заголовке <code>X-Forwarded-For</code>. <strong><code>UseForwardedHeaders()</code> обязан стоять строго до <code>UseRateLimiter()</code></strong>, иначе лимитер будет считать квоту по IP прокси.</p>
+<p><strong>Суть.</strong> В продакшене перед ASP.NET Core (Kestrel) всегда стоит прокси, балансировщик, Cloudflare или Ingress-контроллер Kubernetes. Прямое TCP-соединение к Kestrel устанавливает именно прокси, поэтому <code>HttpContext.Connection.RemoteIpAddress</code> равен внутреннему IP прокси (например, <code>10.244.0.1</code>), а реальный IP клиента передаётся в заголовке <code>X-Forwarded-For</code> (доверенные подсети прокси — только от них API принимает заголовок X-Forwarded-For, защищаясь от подделки IP и обхода Rate Limiter). <strong><code>UseForwardedHeaders()</code> обязан стоять строго до <code>UseRateLimiter()</code></strong>, иначе лимитер будет считать квоту по IP прокси.</p>
 
 <h3 id="sec-7"><span>Сравнение порядка в конвейере</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h3>
 

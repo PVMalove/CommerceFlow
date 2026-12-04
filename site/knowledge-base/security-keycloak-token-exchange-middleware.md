@@ -1,6 +1,6 @@
 # Безопасность и периметр API: Keycloak Token Exchange (RFC 8693) и порядок Middleware
 
-Конспект по защите внешнего и внутреннего периметра микросервисов на ASP.NET Core: обмен токенов по спецификации RFC 8693, изоляция Web-сессий через BFF и Redis (`AES-256-GCM`), порядок `UseForwardedHeaders` строго до `UseRateLimiter` и защита от DDoS / IP-спуфинга.
+Конспект по защите внешнего и внутреннего периметра микросервисов на ASP.NET Core: обмен токенов по спецификации RFC 8693, изоляция Web-сессий через BFF и Redis (`AES-256-GCM`), порядок `UseForwardedHeaders` (встроить в конвейер обработку прокси-заголовков — префикс Use* в ASP.NET Core зарезервирован строго за Middleware) строго до `UseRateLimiter` и защита от DDoS / IP-спуфинга.
 
 ## 1. Keycloak Token Exchange (RFC 8693)
 
@@ -29,7 +29,7 @@ grant_type=urn:ietf:params:oauth:grant-type:token-exchange
 ```
 
 - Keycloak проверяет политики доверия (Permissions) и выпускает новый JWT, где `aud = catalog-service` (любой другой сервис вернёт `401`/`403`), а в клеймах `sub` и `azp` / `act` зафиксированы и исходный пользователь, и посредник.
-- **Разделение AuthN и AuthZ:** валидный JWT подтверждает подлинность субъекта (AuthN), а проверку прав на конкретный `DealId` выполняет целевой сервис.
+- **Разделение AuthN и AuthZ:** валидный JWT подтверждает подлинность субъекта (AuthN), а проверку прав на конкретный `DealId` (идентификатор сделки/брони — явное имя сущности перед Id предотвращает перепутывание двух Guid-параметров местами) выполняет целевой сервис.
 
 ### Кейс в лизинговой ERP
 
@@ -46,7 +46,7 @@ grant_type=urn:ietf:params:oauth:grant-type:token-exchange
 
 ## 2. Порядок Middleware: `ForwardedHeaders` строго до `RateLimiter`
 
-**Суть.** В продакшене перед ASP.NET Core (Kestrel) всегда стоит прокси, балансировщик, Cloudflare или Ingress-контроллер Kubernetes. Прямое TCP-соединение к Kestrel устанавливает именно прокси, поэтому `HttpContext.Connection.RemoteIpAddress` равен внутреннему IP прокси (например, `10.244.0.1`), а реальный IP клиента передаётся в заголовке `X-Forwarded-For`. **`UseForwardedHeaders()` обязан стоять строго до `UseRateLimiter()`**, иначе лимитер будет считать квоту по IP прокси.
+**Суть.** В продакшене перед ASP.NET Core (Kestrel) всегда стоит прокси, балансировщик, Cloudflare или Ingress-контроллер Kubernetes. Прямое TCP-соединение к Kestrel устанавливает именно прокси, поэтому `HttpContext.Connection.RemoteIpAddress` равен внутреннему IP прокси (например, `10.244.0.1`), а реальный IP клиента передаётся в заголовке `X-Forwarded-For` (доверенные подсети прокси — только от них API принимает заголовок X-Forwarded-For, защищаясь от подделки IP и обхода Rate Limiter). **`UseForwardedHeaders()` обязан стоять строго до `UseRateLimiter()`**, иначе лимитер будет считать квоту по IP прокси.
 
 ### Сравнение порядка в конвейере
 

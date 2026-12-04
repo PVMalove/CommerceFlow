@@ -44,7 +44,7 @@
                   <span class="kb-meta-chip">Outbox/Inbox &amp; Брокеры</span>
                 </div>
                 <h1>Сообщения и надёжность: Kafka vs RabbitMQ, Leased Outbox (<code>SKIP LOCKED</code>), Inbox и <code>Idempotency-Key</code></h1>
-                <p class="hero-lead">Конспект по архитектуре надёжной доставки в распределённых системах на .NET: зачем в одном проекте используют RabbitMQ и Apache Kafka, настройка ручного коммита offset и защита от Poison Pill в Kafka, пошаговая реализация Leased Outbox с <code>FOR UPDATE SKIP LOCKED</code>, Transactional Inbox и сравнение Inbox с <code>Idempotency-Key</code> на HTTP-периметре.</p>
+                <p class="hero-lead">Конспект по архитектуре надёжной доставки в распределённых системах на .NET: зачем в одном проекте используют RabbitMQ и Apache Kafka, настройка ручного коммита offset и защита от Poison Pill в Kafka, пошаговая реализация Leased Outbox с <code>FOR UPDATE SKIP LOCKED</code>, Transactional Inbox и сравнение Inbox с <code>Idempotency-Key</code> (ключ идемпотентности — защищает от дублей при ретраях; суффикс _v2 в fingerprint_v2 позволяет бесшовно мигрировать алгоритм хеширования) на HTTP-периметре.</p>
               </header>
 
               <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
@@ -111,7 +111,7 @@
 <h3 id="sec-2"><span>Применение в лизинговой ERP и компромисс</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h3>
 
 <ul>
-  <li><strong>RabbitMQ + MassTransit:</strong> оркестрация команд саги (<code>ReserveAssetCommand</code>, <code>ReleaseAssetReservationCommand</code>), точечные ретраи и изоляция poison pills в DLQ.</li>
+  <li><strong>RabbitMQ + MassTransit:</strong> оркестрация команд саги (<code>ReserveAssetCommand</code> (команда «зарезервировать актив» — глагол reserve «временно закрепить ресурс» + объект asset + суффикс Command), <code>ReleaseAssetReservationCommand</code> (освободить резервирование актива — от глагола release «высвобождать/снимать блокировку» + asset «актив/средство» + reservation «бронь/резерв»)), точечные ретраи и изоляция poison pills в DLQ.</li>
   <li><strong>Apache Kafka:</strong> публичный поток фактов <code>leasing.deal-events.v1</code> (<code>DealInitiated</code>, <code>DealConfirmed</code>, <code>AssetAssigned</code>) для независимых групп: витрина доски договоров (PostgreSQL), поиск (OpenSearch), аналитика / Power BI.</li>
   <li><strong>Компромисс:</strong> два брокера удваивают эксплуатационные расходы (мониторинг Kafka lag + очереди/DLQ RabbitMQ). В небольшой системе оправдано ограничиться одним RabbitMQ.</li>
 </ul>
@@ -212,7 +212,7 @@ WHERE status = &#x27;Pending&#x27; OR status = &#x27;Processing&#x27;;</code></p
 <h3 id="sec-8"><span>4 шага работы воркера</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h3>
 
 <ol>
-  <li><strong>Атомарная запись:</strong> договор и команда в <code>outbox_messages</code> сохраняются в одной короткой транзакции.</li>
+  <li><strong>Атомарная запись:</strong> договор и команда в <code>outbox_messages</code> (таблица исходящих сообщений (Outbox) — почтовая метафора Outbox/Inbox сразу задаёт направление потока и гарантию доставки) сохраняются в одной короткой транзакции.</li>
   <li><strong>Конкурентный захват пачки (<code>FOR UPDATE SKIP LOCKED</code>):</strong></li>
 </ol>
 
@@ -266,7 +266,7 @@ WHERE id = ANY(@processedIds)
 <ul>
   <li><strong>Polling vs Debezium CDC:</strong> SQL-polling проще в эксплуатации при допустимом лаге 50–200 мс (не нужен Kafka Connect и мониторинг replication slot).</li>
   <li><strong>Строго At-Least-Once:</strong> при падении между публикацией и шагом 4 событие уйдёт повторно — обязателен идемпотентный потребитель.</li>
-  <li><strong>Table Bloat:</strong> требуется тюнинг <code>autovacuum</code>, фоновая очистка или партиционирование по дням с <code>DROP TABLE</code>.</li>
+  <li><strong>Table Bloat:</strong> требуется тюнинг <code>autovacuum</code> (системный ID транзакции создания версии строки в PostgreSQL — используется как бесплатный токен оптимистической блокировки (IsRowVersion)), фоновая очистка или партиционирование по дням с <code>DROP TABLE</code>.</li>
 </ul>
 
 <h2 id="sec-10"><span>4. Transactional Inbox и сравнение с <code>Idempotency-Key</code> в REST API</span><a class="kb-anchor" href="#sec-10" aria-label="Ссылка на раздел">#</a></h2>
@@ -388,7 +388,7 @@ await consumerContext.Ack(); // ACK строго ПОСЛЕ коммита БД<
 <h2 id="sec-15"><span>7. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-15" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="kb-summary-box">
-  <p><strong>1. Разделение ролей: RabbitMQ vs Apache Kafka (~1 мин).</strong> «В распределённых системах я разделяю транспорт по смыслу сообщений. <strong>RabbitMQ</strong> (с MassTransit) идеально подходит для приватных <em>команд</em> оркестрации саги: брокер маршрутизирует сообщение по Exchange/Queue, удаляет его после <code>ACK</code> и из коробки поддерживает retry-лестницу и DLQ. <strong>Apache Kafka</strong> — это неизменяемый распределённый лог для публичных <em>событий</em>: сообщения хранятся по retention, партиционируются по ключу агрегата (<code>deal_id</code> / <code>order_id</code>, гарантируя порядок внутри одной сделки), и десятки независимых Consumer Groups (витрина доски, поиск OpenSearch, DWH) читают и переигрывают (<code>replay</code>) поток независимо друг от друга».</p>
+  <p><strong>1. Разделение ролей: RabbitMQ vs Apache Kafka (~1 мин).</strong> «В распределённых системах я разделяю транспорт по смыслу сообщений. <strong>RabbitMQ</strong> (с MassTransit) идеально подходит для приватных <em>команд</em> оркестрации саги: брокер маршрутизирует сообщение по Exchange/Queue, удаляет его после <code>ACK</code> и из коробки поддерживает retry-лестницу и DLQ. <strong>Apache Kafka</strong> — это неизменяемый распределённый лог для публичных <em>событий</em>: сообщения хранятся по retention, партиционируются по ключу агрегата (<code>deal_id</code> (идентификатор сделки/брони — явное имя сущности перед Id предотвращает перепутывание двух Guid-параметров местами) / <code>order_id</code>, гарантируя порядок внутри одной сделки), и десятки независимых Consumer Groups (витрина доски, поиск OpenSearch, DWH) читают и переигрывают (<code>replay</code>) поток независимо друг от друга».</p>
   <p><strong>2. Надёжный консьюмер Kafka и RabbitMQ (~1 мин).</strong> «Чтобы не терять сообщения и не ловить «перекос» коммитов, в Kafka мы отключаем <code>EnableAutoCommit</code> и коммитим offset вручную строго <strong>после</strong> фиксации результата в БД или проекции, а на продьюсере (<code>ConfluentKafkaProducer.cs</code>) включаем <code>EnableIdempotence = true</code> и <code>Acks.All</code>. В RabbitMQ (<code>RabbitMqCommandConsumer.cs</code>) включаем Publisher Confirms, ограничиваем <code>prefetch</code> и чётко различаем транзиентные сбои (retry с backoff + jitter) и poison pills (уводим в DLQ/DLT, чтобы одно битое сообщение не заморозило всю партицию)».</p>
   <p><strong>3. Dual-Write и Leased Outbox с <code>SKIP LOCKED</code> (~1 мин).</strong> «Классический баг — сохранить заказ в БД и отдельно вызвать <code>broker.Publish()</code>: если сервис упадёт между двумя шагами или брокер недоступен, данные разъедутся (Dual-Write). Решаем через <strong>Transactional Outbox</strong> (<code>PostgresOutboxFactory.cs</code>): бизнес-сущность и запись события коммитятся в <strong>одной</strong> локальной ACID-транзакции. Чтобы масштабировать публикацию на несколько воркеров без удержания SQL-транзакции на время сетевого I/O, используем <strong>Leased Outbox</strong>: короткая транзакция берёт пачку через <code>SELECT ... FOR UPDATE SKIP LOCKED</code> и ставит <code>lease_id + lease_expires_at</code>, публикация в брокер идёт вне транзакции БД, а затем короткий батч-апдейт закрывает строки с fencing-проверкой <code>WHERE id = ANY(...) AND lease_id = @lease_id</code>».</p>
   <p><strong>4. Transactional Inbox против <code>at-least-once</code> дублей (~1 мин).</strong> «Поскольку Outbox и брокеры дают гарантию <strong>at-least-once</strong> (воркер может упасть сразу после публикации до отметки <code>Sent</code>), потребитель обязан быть идемпотентным. На стороне консьюмера мы ставим <strong>Transactional Inbox</strong> (<code>CommandInboxRowConfiguration.cs</code>): в одной транзакции с бизнес-эффектом делаем оптимистичный <code>INSERT INTO inbox_messages ... ON CONFLICT (message_id, consumer_name) DO NOTHING</code>. Если <code>rowsAffected == 0</code> — это дубль, откатываемся и сразу шлём <code>ACK</code> в брокер; если <code>1</code> — применяем бизнес-эффект, коммитим БД и только потом отправляем <code>ACK</code>. Вместе Outbox + Inbox дают <strong>Effectively-Once</strong>».</p>
