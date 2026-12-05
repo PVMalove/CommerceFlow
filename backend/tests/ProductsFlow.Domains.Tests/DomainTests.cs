@@ -5,6 +5,7 @@ using ProductsFlow.Identity.Domain.Aggregates;
 using ProductsFlow.Identity.Domain.ValueObjects;
 using ProductsFlow.Kernel.Domain.Errors;
 using ProductsFlow.Payment.Domain.Aggregates;
+using ProductsFlow.Payment.Domain.Enums;
 using ProductsFlow.Payment.Domain.ValueObjects;
 using ProductsFlow.Support.Domain.Aggregates;
 using ProductsFlow.Support.Domain.ValueObjects;

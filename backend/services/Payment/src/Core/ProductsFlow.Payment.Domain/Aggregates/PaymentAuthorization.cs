@@ -1,5 +1,6 @@
 using CSharpFunctionalExtensions;
 using ProductsFlow.Kernel.Domain.Errors;
+using ProductsFlow.Payment.Domain.Enums;
 using ProductsFlow.Payment.Domain.Errors;
 using ProductsFlow.Payment.Domain.Snapshots;
 using ProductsFlow.Payment.Domain.ValueObjects;

@@ -1,4 +1,5 @@
 using ProductsFlow.Payment.Domain.Abstractions;
+using ProductsFlow.Payment.Domain.Enums;
 using ProductsFlow.Payment.Domain.ValueObjects;
 
 namespace ProductsFlow.Payment.Infrastructure.Psp;

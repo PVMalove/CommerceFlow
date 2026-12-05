@@ -1,3 +1,4 @@
+using ProductsFlow.Payment.Domain.Enums;
 using ProductsFlow.Payment.Domain.ValueObjects;
 
 namespace Payment.Persistence.Postgres.Persistence.Models;

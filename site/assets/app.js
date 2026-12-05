@@ -71,6 +71,7 @@
 
     // Group 7: Knowledge Base (База знаний — 35 конспектов по порядку от лёгкого к сложному K1 → K35)
     { id: "knowledge-base", num: "KB", href: "knowledge-base.html", group: "knowledge", title: "База знаний: маршрут K1 → K35" },
+    { id: "learn-harness", num: "LH", href: "learn-harness.html", group: "knowledge", title: "LearnHarness: Граф и Тренажёр" },
     { id: "naming-glossary", num: "NM", href: "naming-glossary.html", group: "knowledge", title: "Словарь имён и переменных (76)" },
     { id: "kb-csharp-basics", num: "K1", href: "kb-csharp-oop-types-collections-linq.html", group: "knowledge", title: "C#: типы, ООП, коллекции, LINQ" },
     { id: "kb-csharp-strings-gc", num: "K2", href: "kb-csharp-strings-exceptions-idisposable-gc-basics.html", group: "knowledge", title: "Строки, исключения, IDisposable, GC" },
@@ -121,6 +122,7 @@
 
   const SEARCH_INDEX = [
     { title: "База знаний — 35 конспектов по порядку от лёгкого к сложному (K1 → K35)", href: "knowledge-base.html", desc: "Пошаговый маршрут от Junior до System Design & Staff: таблицы БД, реальный код ProductsFlow, 5-минутные ответы и ветки интервью" },
+    { title: "LH. LearnHarness: Граф знаний (DAG) и активный тренажёр (Measure → Plan → Teach → Practice)", href: "learn-harness.html", desc: "Интерактивный DAG зависимостей K1–K35, диагностика пробелов пререквизитов, активный разбор (170 шагов), слепая практика, Spaced Repetition, 0 токенов + опциональный Ollama/BYOK" },
     { title: "NM. Словарь имён и переменных — перевод и «Почему так названо» (76)", href: "naming-glossary.html", desc: "ReleaseAssetReservation, Released, AwaitingCapture, BffSessionCipher, published_at, livenessProbe — разбор по словам, схемы Verb+Noun, Past Participle, DDD и SQL" },
     { title: "K1. C# фундамент: типы, ООП, коллекции, Generics, IEnumerable vs IQueryable и LINQ", href: "kb-csharp-oop-types-collections-linq.html", desc: "Junior → Middle: struct, record, class, boxing, sealed, override vs new, Equals/GetHashCode, List, Dictionary, FrozenDictionary, замыкания" },
     { title: "K2. Строки, исключения, IDisposable и основы GC в C#", href: "kb-csharp-strings-exceptions-idisposable-gc-basics.html", desc: "Junior → Middle: string immutability, StringBuilder, interning, throw vs throw ex, Result, IAsyncDisposable, SafeHandle, Gen0/1/2, LOH" },
@@ -1862,11 +1864,39 @@
 
   function loadYoutubeShorts() {
     const page = document.body.dataset.page;
-    if (!page || page === "404" || page === "knowledge-base" || page === "naming-glossary") return;
+    if (!page || page === "404" || page === "knowledge-base" || page === "naming-glossary" || page === "learn-harness") return;
 
     const script = document.createElement("script");
     script.src = new URL("youtube-shorts.js", siteAssets).href;
     document.head.append(script);
+  }
+
+  function injectLearnHarnessKbButton() {
+    const page = document.body.dataset.page;
+    if (!page) return;
+    if (page === "knowledge-base") {
+      const heroActions = document.querySelector(".hero .hero-actions");
+      if (heroActions && !heroActions.querySelector(".kb-lh-hub-btn")) {
+        const link = document.createElement("a");
+        link.className = "btn kb-lh-btn kb-lh-hub-btn";
+        link.href = "learn-harness.html";
+        link.textContent = "LearnHarness: Граф DAG и тренажёр →";
+        heroActions.prepend(link);
+      }
+      return;
+    }
+    const chapter = CHAPTERS.find(({ id }) => id === page);
+    if (!chapter || chapter.group !== "knowledge" || !/^K\d+$/.test(chapter.num)) return;
+
+    const toolbarGroups = document.querySelectorAll(".kb-toolbar .kb-toolbar-group");
+    const targetGroup = toolbarGroups.length ? toolbarGroups[toolbarGroups.length - 1] : null;
+    if (!targetGroup || targetGroup.querySelector(".kb-lh-btn")) return;
+
+    const link = document.createElement("a");
+    link.className = "kb-ctrl-btn kb-lh-btn";
+    link.href = `learn-harness.html?topic=${encodeURIComponent(chapter.num)}`;
+    link.textContent = "Проверить в LearnHarness →";
+    targetGroup.prepend(link);
   }
 
   function loadVoiceReader() {
@@ -1915,6 +1945,7 @@
     ensureSkipLink();
     renderSidebar();
     syncChapterMeta();
+    injectLearnHarnessKbButton();
     renderInterviewExamples();
     loadChapterTheory();
     loadChapterStories();

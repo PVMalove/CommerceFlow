@@ -75,16 +75,14 @@
                   <li class="kb-toc-sub"><a href="#sec-4">Конфигурация и цикл обработки (Confluent.K…</a></li>
                   <li class="kb-toc-sub"><a href="#sec-5">Идемпотентная проекция, Poison Pill и реба…</a></li>
                   <li><a href="#sec-6">3. Leased Outbox с FOR UPDATE SKIP LOCKED…</a></li>
-                  <li class="kb-toc-sub"><a href="#sec-7">Схема таблицы и частичный индекс</a></li>
-                  <li class="kb-toc-sub"><a href="#sec-8">4 шага работы воркера</a></li>
-                  <li class="kb-toc-sub"><a href="#sec-9">Компромиссы Outbox</a></li>
-                  <li><a href="#sec-10">4. Transactional Inbox и сравнение с Idemp…</a></li>
-                  <li class="kb-toc-sub"><a href="#sec-11">Схема и оптимистичный INSERT без лишнего S…</a></li>
-                  <li class="kb-toc-sub"><a href="#sec-12">В чём разница между Idempotency-Key (REST…</a></li>
-                  <li><a href="#sec-13">5. Как это выглядит в БД (пример строк)</a></li>
-                  <li><a href="#sec-14">6. Код в проекте ProductsFlow</a></li>
-                  <li><a href="#sec-15">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
-                  <li><a href="#sec-16">8. Куда может повести разговор интервьюер</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-8">Четыре шага работы воркера Outbox</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-13">Компромиссы Outbox</a></li>
+                  <li><a href="#sec-14">4. Transactional Inbox и сравнение с Idemp…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-17">В чём разница между Idempotency-Key (REST…</a></li>
+                  <li><a href="#sec-18">5. Как это выглядит в БД (пример строк)</a></li>
+                  <li><a href="#sec-19">6. Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-20">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                  <li><a href="#sec-21">8. Куда может повести разговор интервьюер</a></li>
                 </ul>
               </details>
 
@@ -185,148 +183,239 @@ WHERE deal_id = @dealId AND version &lt; @eventVersion;</code></pre>
 
 <p><strong>Суть.</strong> Решает проблему <strong>Dual-Write</strong> (невозможно атомарно записать в БД и отправить в брокер без 2PC). Бизнес-сущность и запись события фиксируются в одной локальной SQL-транзакции, а несколько параллельных воркеров разбирают очередь пачками без взаимных блокировок, публикуют в брокер <strong>вне SQL-транзакции</strong> и закрывают строки с проверкой <code>lease_id</code> (fencing token).</p>
 
-<h3 id="sec-7"><span>Схема таблицы и частичный индекс</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h3>
+<h4 id="sec-7">Схема таблицы и частичный индекс</h4>
 
 <div class="code-block">
   <div class="code-header">
     <span>sql</span>
     <button type="button" class="copy-btn">Копировать</button>
   </div>
-  <pre><code>CREATE TABLE outbox_messages (
+  <pre><code>-- Создаём таблицу Outbox для надёжной асинхронной публикации событий/команд из БД
+-- без потери сообщений при сбое брокера сообщений или сети после коммита транзакции.
+CREATE TABLE outbox_messages (
+    -- Уникальный идентификатор сообщения (используется для дедупликации и идемпотентности на стороне потребителя).
     id UUID PRIMARY KEY,
+    -- Тип события или команды (например, &#x27;ContractRegistered&#x27;, &#x27;ReleaseAssetReservation&#x27;),
+    -- чтобы обработчик/relay знал, как маршрутизировать и интерпретировать сообщение.
     event_type VARCHAR(128) NOT NULL,
+    -- Полезная нагрузка сообщения в формате JSONB (данные события, ID сущностей и т.д.):
+    -- позволяет хранить гибкую структуру и при необходимости индексировать поля внутри JSON.
     payload JSONB NOT NULL,
+    -- Время создания записи в часовом поясе (TIMESTAMPTZ): нужно для FIFO-обработки в порядке возникновения
+    -- и для диагностики задержек доставки.
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    -- Текущий жизненный цикл сообщения (&#x27;Pending&#x27; — ждёт отправки, &#x27;Processing&#x27; — захвачено воркером,
+    -- &#x27;Sent&#x27; — успешно отправлено, &#x27;Failed&#x27; — исчерпаны попытки / фатальная ошибка).
     status VARCHAR(32) NOT NULL DEFAULT &#x27;Pending&#x27;, -- &#x27;Pending&#x27;, &#x27;Processing&#x27;, &#x27;Sent&#x27;, &#x27;Failed&#x27;
+    -- Идентификатор текущей «аренды» (захвата) сообщения конкретным воркером:
+    -- защищает от того, что старый зависший воркер перезапишет результат нового воркера.
     lease_id UUID NULL,
+    -- Момент истечения аренды: если воркер упал и не успел завершить обработку,
+    -- другой воркер сможет безопасно перехватить сообщение после этого времени.
     lease_expires_at TIMESTAMPTZ NULL,
+    -- Счётчик уже выполненных попыток отправки: нужен для контроля лимита ретраев
+    -- и перевода проблемного сообщения в &#x27;Failed&#x27; / DLQ.
     retry_count INT NOT NULL DEFAULT 0,
+    -- Время успешного завершения обработки (или финального перевода в &#x27;Failed&#x27;):
+    -- полезно для мониторинга, аудита и очистки/архивации старых записей.
     processed_at TIMESTAMPTZ NULL
 );
-
+-- Частичный индекс для быстрого поиска сообщений, готовых к обработке или перехвату протухшей аренды.
+-- Индексируем только активные статусы (&#x27;Pending&#x27; и &#x27;Processing&#x27;), чтобы индекс был компактным и быстрым,
+-- а уже отправленные (&#x27;Sent&#x27;) записи не засоряли его.
 CREATE INDEX ix_outbox_pending_leased
 ON outbox_messages (created_at ASC)
 WHERE status = &#x27;Pending&#x27; OR status = &#x27;Processing&#x27;;</code></pre>
 </div>
 
-<h3 id="sec-8"><span>4 шага работы воркера</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h3>
+<blockquote>
+  <p>#### Связь с паттерном Saga и Pivot - <strong>Атомарность фиксации шага:</strong> изменение бизнес-состояния и запись в <code>outbox_messages</code> выполняются в одной локальной транзакции БД. - <strong>Устойчивость к зависанию воркеров (<code>lease_id</code> + <code>lease_expires_at</code>):</strong> если воркер упал во время отправки или ожидания ответа, аренда истечёт, и другой экземпляр безопасно перехватит запись. - <strong>Идемпотентность:</strong> из-за ретраев и перехвата аренды сообщение может быть доставлено повторно — потребитель должен дедуплицировать обработку по <code>id</code> сообщения и стабильному идентификатору бизнес-операции.</p>
+</blockquote>
 
-<ol>
-  <li><strong>Атомарная запись:</strong> договор и команда в <code>outbox_messages</code> (таблица исходящих сообщений (Outbox) — почтовая метафора Outbox/Inbox сразу задаёт направление потока и гарантию доставки) сохраняются в одной короткой транзакции.</li>
-  <li><strong>Конкурентный захват пачки (<code>FOR UPDATE SKIP LOCKED</code>):</strong></li>
-</ol>
+<h3 id="sec-8"><span>Четыре шага работы воркера Outbox</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h3>
+
+<h4 id="sec-9">1. Атомарная запись</h4>
+
+<p>Бизнес-сущность (например, договор или состояние сделки) и запись в <code>outbox_messages</code> сохраняются в <strong>одной короткой локальной транзакции</strong> базы данных.</p>
+
+<ul>
+  <li>Если транзакция откатится — не запишется ни состояние сущности, ни сообщение.</li>
+  <li>Если закоммитится — гарантированно зафиксированы оба изменения, без риска потерять команду/событие при сбое брокера или сети сразу после коммита.</li>
+</ul>
+
+<h4 id="sec-10">2. Конкурентный захват пачки (<code>FOR UPDATE SKIP LOCKED</code>)</h4>
+
+<p>Несколько экземпляров воркера могут параллельно опрашивать таблицу: <code>FOR UPDATE SKIP LOCKED</code> блокирует выбранные строки для текущей транзакции, а другие воркеры мгновенно пропускают уже захваченные записи и не ждут снятия блокировок.</p>
 
 <div class="code-block">
   <div class="code-header">
     <span>sql</span>
     <button type="button" class="copy-btn">Копировать</button>
   </div>
-  <pre><code>WITH available_batch AS (
+  <pre><code>-- Шаг 1 CTE: выбираем пачку до 50 сообщений, готовых к обработке, и ставим на них row-level lock.
+WITH available_batch AS (
     SELECT id
     FROM outbox_messages
+    -- Берём новые сообщения или зависшие в &#x27;Processing&#x27;, у которых протух срок аренды
     WHERE status = &#x27;Pending&#x27;
-       OR (status = &#x27;Processing&#x27; AND lease_expires_at &lt; NOW()) -- перехват зависших
+       OR (status = &#x27;Processing&#x27; AND lease_expires_at &lt; NOW())
+    -- Обрабатываем в порядке создания (FIFO) с учётом частичного индекса по created_at
     ORDER BY created_at ASC
     LIMIT 50
+    -- Пропускаем строки, уже захваченные другими воркерами, чтобы избежать ожидания и лишних конфликтов
     FOR UPDATE SKIP LOCKED
 )
+-- Шаг 2: атомарно переводим захваченную пачку в &#x27;Processing&#x27; и выдаём аренду воркеру
 UPDATE outbox_messages o
-SET status = &#x27;Processing&#x27;,
+SET
+    -- Помечаем, что сообщение сейчас в работе
+    status = &#x27;Processing&#x27;,
+    -- Уникальный ID текущей аренды воркера (fencing token для защиты от «зомби»-воркеров)
     lease_id = @currentWorkerLeaseId,
+    -- Время истечения аренды: если воркер упадёт/зависнет, другой воркер перехватит пачку через 15 сек
     lease_expires_at = NOW() + INTERVAL &#x27;15 seconds&#x27;,
+    -- Увеличиваем счётчик попыток, чтобы контролировать ретраи и порог перевода в Failed/DLQ
     retry_count = retry_count + 1
 FROM available_batch b
 WHERE o.id = b.id
+-- Возвращаем захваченные сообщения наружу, чтобы воркер отправил их в брокер
 RETURNING o.id, o.event_type, o.payload;</code></pre>
 </div>
 
-<p><code>SKIP LOCKED</code> позволяет репликам воркера мгновенно пропускать занятые строки без ожидания, а <code>lease_expires_at</code> автоматически возвращает пачку в работу при смерти воркера.</p>
+<h4 id="sec-11">3. Публикация в брокер вне SQL-транзакции</h4>
 
-<ol>
-  <li><strong>Публикация в брокер вне SQL-транзакции:</strong> соединение с PostgreSQL освобождено до сетевого I/O в RabbitMQ/Kafka.</li>
-  <li><strong>Пакетное закрытие с fencing token:</strong></li>
-</ol>
+<p>Транзакция шага 2 закрывается сразу после захвата пачки — соединение с PostgreSQL возвращается в пул <strong>до начала сетевого I/O</strong> в RabbitMQ, Kafka или внешний сервис.</p>
+
+<ul>
+  <li>Медленный или недоступный брокер не держит открытые транзакции и коннекты к БД.</li>
+  <li>Если воркер зависнет дольше <code>lease_expires_at</code> (например, из-за GC-паузы или сетевого зависания), другой воркер сможет перехватить пачку после истечения аренды.</li>
+</ul>
+
+<h4 id="sec-12">4. Пакетное закрытие с fencing token</h4>
+
+<p>После успешной отправки пачки в брокер воркер обновляет статусы <strong>только для тех строк, где всё ещё действует его <code>lease_id</code></strong>. Если аренда уже протухла и строку перехватил другой воркер, старый воркер не затрёт чужую аренду и чужой результат.</p>
 
 <div class="code-block">
   <div class="code-header">
     <span>sql</span>
     <button type="button" class="copy-btn">Копировать</button>
   </div>
-  <pre><code>UPDATE outbox_messages
-SET status = &#x27;Sent&#x27;,
+  <pre><code>-- Закрываем пачку успешно опубликованных сообщений только при совпадении fencing token (lease_id)
+UPDATE outbox_messages
+SET
+    -- Фиксируем успешную отправку сообщения в брокер
+    status = &#x27;Sent&#x27;,
+    -- Сохраняем время завершения обработки для аудита, метрик и ретеншена
     processed_at = NOW(),
+    -- Сбрасываем аренду, так как обработка завершена
     lease_id = NULL,
     lease_expires_at = NULL
 WHERE id = ANY(@processedIds)
-  AND lease_id = @currentWorkerLeaseId; -- защита от гонки после GC-паузы</code></pre>
+  -- Fencing-проверка: защищает от гонки, если воркер «завис» (например, на GC-паузе),
+  -- аренда истекла, другой воркер перехватил запись, а старый воркер очнулся позже
+  AND lease_id = @currentWorkerLeaseId;</code></pre>
 </div>
 
-<h3 id="sec-9"><span>Компромиссы Outbox</span><a class="kb-anchor" href="#sec-9" aria-label="Ссылка на раздел">#</a></h3>
+<hr />
+
+<h3 id="sec-13"><span>Компромиссы Outbox</span><a class="kb-anchor" href="#sec-13" aria-label="Ссылка на раздел">#</a></h3>
 
 <ul>
-  <li><strong>Polling vs Debezium CDC:</strong> SQL-polling проще в эксплуатации при допустимом лаге 50–200 мс (не нужен Kafka Connect и мониторинг replication slot).</li>
-  <li><strong>Строго At-Least-Once:</strong> при падении между публикацией и шагом 4 событие уйдёт повторно — обязателен идемпотентный потребитель.</li>
-  <li><strong>Table Bloat:</strong> требуется тюнинг <code>autovacuum</code> (системный ID транзакции создания версии строки в PostgreSQL — используется как бесплатный токен оптимистической блокировки (IsRowVersion)), фоновая очистка или партиционирование по дням с <code>DROP TABLE</code>.</li>
+  <li><strong>Polling vs Debezium CDC:</strong> опрос по SQL (<code>polling</code>) проще в эксплуатации, дебаге и деплое, когда допустим лаг порядка 50–200 мс — не нужно поднимать и поддерживать Kafka Connect, коннекторы и следить за replication slot в PostgreSQL. CDC лучше подходит для минимальных задержек и высоких потоков, но усложняет инфраструктуру.</li>
+  <li><strong>Строго At-Least-Once:</strong> если воркер упал или потерял сеть уже после публикации в брокер, но до выполнения шага 4 (<code>UPDATE ... status = &#x27;Sent&#x27;</code>), сообщение останется в <code>Processing</code> и после истечения <code>lease_expires_at</code> будет отправлено повторно. Поэтому потребитель обязан быть <strong>идемпотентным</strong> (дедупликация по <code>id</code> сообщения и/или стабильному бизнес-идентификатору операции).</li>
+  <li><strong>Table Bloat:</strong> частые <code>UPDATE</code> в PostgreSQL создают «мёртвые» версии строк (dead tuples), из-за чего таблица и индексы разрастаются (<code>table bloat</code>). Чтобы держать размер и производительность под контролем, настраивают более агрессивный <code>autovacuum</code> на таблицу, удаляют/архивируют старые <code>Sent</code>-записи батчами либо используют партиционирование по дням с быстрым <code>DROP TABLE</code> старых партиций.</li>
 </ul>
 
-<h2 id="sec-10"><span>4. Transactional Inbox и сравнение с <code>Idempotency-Key</code> в REST API</span><a class="kb-anchor" href="#sec-10" aria-label="Ссылка на раздел">#</a></h2>
+<h2 id="sec-14"><span>4. Transactional Inbox и сравнение с <code>Idempotency-Key</code> в REST API</span><a class="kb-anchor" href="#sec-14" aria-label="Ссылка на раздел">#</a></h2>
 
 <p><strong>Суть.</strong> <strong>Transactional Inbox</strong> — зеркальная половина Outbox на стороне потребителя: <code>message_id</code> сохраняется в таблице <code>inbox_messages</code> в той же локальной транзакции, что и бизнес-эффект, обеспечивая <strong>Effectively-Once</strong> поверх <code>at-least-once</code>.</p>
 
-<h3 id="sec-11"><span>Схема и оптимистичный <code>INSERT</code> без лишнего <code>SELECT</code></span><a class="kb-anchor" href="#sec-11" aria-label="Ссылка на раздел">#</a></h3>
+<blockquote>
+  <p>#### Идемпотентный потребитель с таблицей Inbox (<code>inbox_messages</code>) При доставке <strong>At-Least-Once</strong> (например, из Outbox в брокер сообщений) одно и то же событие может прийти в консьюмер дважды. Таблица <code>inbox_messages</code> фиксирует факт обработки конкретного сообщения конкретным потребителем в <strong>одной локальной транзакции</strong> с изменением бизнес-состояния.</p>
+</blockquote>
+
+<h4 id="sec-15">1. Схема и оптимистичный <code>INSERT</code> без лишнего <code>SELECT</code> таблицы <code>inbox_messages</code></h4>
 
 <div class="code-block">
   <div class="code-header">
     <span>sql</span>
     <button type="button" class="copy-btn">Копировать</button>
   </div>
-  <pre><code>CREATE TABLE inbox_messages (
+  <pre><code>-- Таблица Inbox для дедупликации входящих сообщений и обеспечения идемпотентной обработки
+-- в рамках локальной транзакции потребителя (пара &quot;сообщение + консьюмер&quot;).
+CREATE TABLE inbox_messages (
+    -- Уникальный идентификатор входящего сообщения (обычно совпадает с outbox_messages.id
+    -- или стабильным ID события/команды).
     message_id UUID NOT NULL,
+    -- Имя потребителя/обработчика: позволяет разным сервисам или разным хендлерам
+    -- независимо обработать одно и то же событие, но не даёт одному консьюмеру
+    -- повторно выполнить логику для того же message_id.
     consumer_name VARCHAR(128) NOT NULL,
+    -- Время первого получения/фиксации сообщения в Inbox (с учётом часового пояса).
     received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    -- Время успешного завершения бизнес-логики для этого сообщения;
+    -- NULL означает, что запись вставлена, но транзакция ещё не закоммичена (или упала до коммита).
     processed_at TIMESTAMPTZ NULL,
+    -- Составной первичный ключ гарантирует уникальность пары (message_id, consumer_name)
+    -- на уровне БД даже при конкурентной доставке дубликата двумя воркерами.
     PRIMARY KEY (message_id, consumer_name)
 );</code></pre>
 </div>
+
+<h4 id="sec-16">2. Обработчик на C# с атомарной фиксацией и <code>ACK</code> после коммита</h4>
 
 <div class="code-block">
   <div class="code-header">
     <span>csharp</span>
     <button type="button" class="copy-btn">Копировать</button>
   </div>
-  <pre><code>await using var tx = await dbContext.Database.BeginTransactionAsync(ct);
-
+  <pre><code>// Открываем локальную транзакцию БД, чтобы запись в Inbox и применение бизнес-эффекта
+// прошли атомарно (либо оба зафиксируются, либо оба откатятся).
+await using var tx = await dbContext.Database.BeginTransactionAsync(ct);
+// Пытаемся зарегистрировать входящее сообщение для конкретного consumer_name.
+// ON CONFLICT DO NOTHING безопасно отрабатывает при конкурентном дубликате:
+// вернёт 0, если пара (message_id, consumer_name) уже существует.
 var rowsAffected = await dbContext.Database.ExecuteSqlRawAsync(@&quot;
     INSERT INTO inbox_messages (message_id, consumer_name, received_at)
     VALUES (@msgId, @consumer, NOW())
     ON CONFLICT (message_id, consumer_name) DO NOTHING;&quot;,
     msgIdParam, consumerParam, ct);
-
+// Если строка уже была — сообщение уже принято/обработано этим консьюмером ранее.
 if (rowsAffected == 0)
 {
+    // Завершаем пустую транзакцию, подтверждаем брокеру получение дубля и выходим,
+    // не повторяя побочные бизнес-эффекты.
     await tx.RollbackAsync(ct);
     await consumerContext.Ack(); // дубликат — убираем из очереди
     return;
 }
-
+// Выполняем бизнес-операцию (обновляем агрегат/состояние, пишем новый Outbox-шаг саги и т.д.)
+// в контексте той же транзакции БД.
 await ApplyBusinessEffectAsync(eventPayload, ct);
-
+// Отмечаем время успешного применения бизнес-эффекта перед фиксацией транзакции.
 await dbContext.Database.ExecuteSqlRawAsync(@&quot;
     UPDATE inbox_messages
     SET processed_at = NOW()
     WHERE message_id = @msgId AND consumer_name = @consumer;&quot;,
     msgIdParam, consumerParam, ct);
-
+// Фиксируем изменения в БД: теперь и бизнес-состояние, и факт обработки в Inbox видны остальным.
 await tx.CommitAsync(ct);
+// Подтверждаем сообщение брокеру строго ПОСЛЕ успешного коммита в БД:
+// если процесс упадёт до CommitAsync, транзакция откатится, ACK не уйдёт,
+// и брокер безопасно доставит сообщение повторно.
 await consumerContext.Ack(); // ACK строго ПОСЛЕ коммита БД</code></pre>
 </div>
+
+<blockquote>
+  <p>### 3. Ключевые детали и нюансы - <strong>Почему <code>ACK</code> строго после <code>CommitAsync</code>:</strong> если сделать <code>ACK</code> до коммита и упасть при сохранении в БД, брокер посчитает сообщение доставленным, а в БД изменений не будет — произойдёт потеря события. При <code>ACK</code> после коммита возможен только повторная доставка, которую отсечёт <code>ON CONFLICT DO NOTHING</code>. - <strong>Почему <code>consumer_name</code> в первичном ключе:</strong> одно доменное событие могут читать несколько независимых обработчиков (например, обновление проекции и запуск следующего шага саги). Составной ключ <code>(message_id, consumer_name)</code> изолирует их идемпотентность друг от друга. - <strong>Сценарий падения в середине транзакции:</strong> если <code>ApplyBusinessEffectAsync</code> выбросит исключение до <code>CommitAsync</code>, транзакция откатится целиком — удалится и вставка в <code>inbox_messages</code>, и частичные изменения сущности. При повторной доставке сообщение снова пройдёт обработку с чистого листа. - <strong>Очистка и рост таблицы:</strong> как и <code>outbox_messages</code>, таблицу <code>inbox_messages</code> со временем стоит чистить батчами по <code>received_at</code> / <code>processed_at</code> (с учётом максимального TTL/задержки доставки из брокера) или партиционировать, чтобы не рос bloat и размер индексов.</p>
+</blockquote>
 
 <ul>
   <li>При одновременной гонке двух реплик побеждает первая; вторая получает <code>rowsAffected == 0</code> и безопасно откатывается.</li>
   <li>При падении воркера до <code>CommitAsync</code> откатываются и бизнес-эффект, и строка Inbox; сообщение без ACK возвращается в очередь.</li>
 </ul>
 
-<h3 id="sec-12"><span>В чём разница между <code>Idempotency-Key</code> (REST API) и <code>Inbox</code> (брокер)</span><a class="kb-anchor" href="#sec-12" aria-label="Ссылка на раздел">#</a></h3>
+<h3 id="sec-17"><span>В чём разница между <code>Idempotency-Key</code> (REST API) и <code>Inbox</code> (брокер)</span><a class="kb-anchor" href="#sec-17" aria-label="Ссылка на раздел">#</a></h3>
 
 <div class="table-wrap">
   <table>
@@ -344,7 +433,7 @@ await consumerContext.Ack(); // ACK строго ПОСЛЕ коммита БД<
   </table>
 </div>
 
-<h2 id="sec-13"><span>5. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-13" aria-label="Ссылка на раздел">#</a></h2>
+<h2 id="sec-18"><span>5. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-18" aria-label="Ссылка на раздел">#</a></h2>
 
 <p>Таблица <code>outbox_messages</code> (PostgreSQL — Leased Outbox с арендой воркера):</p>
 
@@ -375,7 +464,7 @@ await consumerContext.Ack(); // ACK строго ПОСЛЕ коммита БД<
   </table>
 </div>
 
-<h2 id="sec-14"><span>6. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-14" aria-label="Ссылка на раздел">#</a></h2>
+<h2 id="sec-19"><span>6. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-19" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
   <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Outbox/ILeasedOutbox.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Platform/Outbox/ILeasedOutbox.cs</code></a> — интерфейс Leased Outbox с захватом пачки и fencing-подтверждением по <code>lease_id</code>.</li>
@@ -385,7 +474,7 @@ await consumerContext.Ack(); // ACK строго ПОСЛЕ коммита БД<
   <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.RabbitMq/Consumers/RabbitMqCommandConsumer.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Messaging.RabbitMq/Consumers/RabbitMqCommandConsumer.cs</code></a> — консьюмер команд RabbitMQ с ручным <code>ACK</code>, retry и DLQ.</li>
 </ul>
 
-<h2 id="sec-15"><span>7. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-15" aria-label="Ссылка на раздел">#</a></h2>
+<h2 id="sec-20"><span>7. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-20" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="kb-summary-box">
   <p><strong>1. Разделение ролей: RabbitMQ vs Apache Kafka (~1 мин).</strong> «В распределённых системах я разделяю транспорт по смыслу сообщений. <strong>RabbitMQ</strong> (с MassTransit) идеально подходит для приватных <em>команд</em> оркестрации саги: брокер маршрутизирует сообщение по Exchange/Queue, удаляет его после <code>ACK</code> и из коробки поддерживает retry-лестницу и DLQ. <strong>Apache Kafka</strong> — это неизменяемый распределённый лог для публичных <em>событий</em>: сообщения хранятся по retention, партиционируются по ключу агрегата (<code>deal_id</code> (идентификатор сделки/брони — явное имя сущности перед Id предотвращает перепутывание двух Guid-параметров местами) / <code>order_id</code>, гарантируя порядок внутри одной сделки), и десятки независимых Consumer Groups (витрина доски, поиск OpenSearch, DWH) читают и переигрывают (<code>replay</code>) поток независимо друг от друга».</p>
@@ -395,7 +484,7 @@ await consumerContext.Ack(); // ACK строго ПОСЛЕ коммита БД<
   <p><strong>5. Чем <code>Inbox</code> отличается от <code>Idempotency-Key</code> в REST API (~1 мин).</strong> «На интервью часто просят сравнить <code>Inbox</code> и <code>Idempotency-Key</code>. Оба защищают от повторов, но на разных границах: <code>Inbox</code> стоит на асинхронном брокере (где payload неизменен, а реакция на дубль — тихий <code>ACK</code> и хранение 7–14 дней), а <code>Idempotency-Key</code> — на синхронном REST-периметре (где обязательно сверять HMAC-отпечаток тела запроса, чтобы отдать <code>422</code> при подмене payload, <code>409</code> если первый запрос ещё <code>Processing</code>, и сохранённый JSON-ответ при успешном повторе)».</p>
 </div>
 
-<h2 id="sec-16"><span>8. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-16" aria-label="Ссылка на раздел">#</a></h2>
+<h2 id="sec-21"><span>8. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-21" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="table-wrap">
   <table>
@@ -441,16 +530,14 @@ await consumerContext.Ack(); // ACK строго ПОСЛЕ коммита БД<
                 <li class="kb-toc-sub"><a href="#sec-4">Конфигурация и цикл обработки (Confluent.K…</a></li>
                 <li class="kb-toc-sub"><a href="#sec-5">Идемпотентная проекция, Poison Pill и реба…</a></li>
                 <li><a href="#sec-6">3. Leased Outbox с FOR UPDATE SKIP LOCKED…</a></li>
-                <li class="kb-toc-sub"><a href="#sec-7">Схема таблицы и частичный индекс</a></li>
-                <li class="kb-toc-sub"><a href="#sec-8">4 шага работы воркера</a></li>
-                <li class="kb-toc-sub"><a href="#sec-9">Компромиссы Outbox</a></li>
-                <li><a href="#sec-10">4. Transactional Inbox и сравнение с Idemp…</a></li>
-                <li class="kb-toc-sub"><a href="#sec-11">Схема и оптимистичный INSERT без лишнего S…</a></li>
-                <li class="kb-toc-sub"><a href="#sec-12">В чём разница между Idempotency-Key (REST…</a></li>
-                <li><a href="#sec-13">5. Как это выглядит в БД (пример строк)</a></li>
-                <li><a href="#sec-14">6. Код в проекте ProductsFlow</a></li>
-                <li><a href="#sec-15">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
-                <li><a href="#sec-16">8. Куда может повести разговор интервьюер</a></li>
+                <li class="kb-toc-sub"><a href="#sec-8">Четыре шага работы воркера Outbox</a></li>
+                <li class="kb-toc-sub"><a href="#sec-13">Компромиссы Outbox</a></li>
+                <li><a href="#sec-14">4. Transactional Inbox и сравнение с Idemp…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-17">В чём разница между Idempotency-Key (REST…</a></li>
+                <li><a href="#sec-18">5. Как это выглядит в БД (пример строк)</a></li>
+                <li><a href="#sec-19">6. Код в проекте ProductsFlow</a></li>
+                <li><a href="#sec-20">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                <li><a href="#sec-21">8. Куда может повести разговор интервьюер</a></li>
               </ul>
             </div>
 

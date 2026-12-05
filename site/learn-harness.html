@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>LearnHarness: Граф знаний (DAG) и активный тренажёр — ProductsFlow</title>
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="learn-harness">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="btn menu-toggle" id="menuToggle">Меню</button>
+      <a class="brand" href="index.html">
+        <span class="brand-logo">PF</span>
+        <span>ProductsFlow</span>
+        <span class="brand-sub">LH · LearnHarness</span>
+      </a>
+    </div>
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input class="search-input" id="siteSearch" type="search" aria-label="Поиск по разделам" placeholder="Поиск по разделам (Ctrl+K)" autocomplete="off" />
+      </div>
+      <button type="button" class="btn" id="themeToggle">Тема</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav id="sidebarNav" aria-label="Разделы сайта"></nav>
+    </aside>
+
+    <main class="main" id="main-content">
+      <div class="content">
+        <section class="hero">
+          <div class="hero-eyebrow">Активный когнитивный тренажёр · 35 узлов DAG · 170 шагов Teach · 176 проверочных зондов · 0 токенов</div>
+          <h1>LearnHarness: Граф знаний и тренажёр</h1>
+          <p class="hero-lead">
+            Встроенная реализация методики <strong>Measure &rarr; Plan (DAG) &rarr; Teach &rarr; Practice</strong> поверх всех 35 конспектов базы знаний ProductsFlow.
+            Работает <strong>100% локально и бесплатно (0 токенов)</strong>: находит пробелы в пререквизитах, строит топологический маршрут до выбранной цели,
+            проводит через активное предсказание перед объяснением и планирует интервальное повторение.
+          </p>
+          <div class="lh-goal-bar">
+            <label for="lhGoalSelect" class="lh-goal-label">Целевой узел графа:</label>
+            <select id="lhGoalSelect" class="lh-goal-select" aria-label="Выбрать целевую тему в графе"></select>
+            <a class="btn" href="knowledge-base.html">Все конспекты K1–K35</a>
+          </div>
+        </section>
+
+        <section class="lh-stats-grid" id="lhStats" aria-label="Статистика освоения графа"></section>
+
+        <section class="topic lh-dag-section" id="dag-map">
+          <div class="topic-head">
+            <span class="topic-badge">Интерактивный DAG</span>
+            <h2>Карта зависимостей K1 &rarr; K35 (нажмите на любой узел, чтобы выбрать цель)</h2>
+          </div>
+
+          <div class="lh-legend" aria-label="Легенда статусов узлов">
+            <span class="lh-legend-item"><span class="lh-swatch lh-sw-unmeasured"></span>Не проверено</span>
+            <span class="lh-legend-item"><span class="lh-swatch lh-sw-gap"></span>Пробел (закрыть сначала)</span>
+            <span class="lh-legend-item"><span class="lh-swatch lh-sw-learning"></span>В процессе</span>
+            <span class="lh-legend-item"><span class="lh-swatch lh-sw-mastered"></span>Освоено</span>
+            <span class="lh-legend-item"><span class="lh-swatch lh-sw-due"></span>Пора повторить</span>
+          </div>
+
+          <div class="lh-dag-card">
+            <div class="lh-dag-scroll" id="lhDagWrap"></div>
+          </div>
+        </section>
+
+        <section class="topic lh-workspace-section" id="workspace">
+          <div class="lh-tabs" role="tablist" aria-label="Этапы цикла LearnHarness">
+            <button type="button" class="lh-tab active" role="tab" aria-selected="true" data-lh-tab="measure">1. Measure (Диагностика)</button>
+            <button type="button" class="lh-tab" role="tab" aria-selected="false" data-lh-tab="plan">2. Plan (Маршрут DAG)</button>
+            <button type="button" class="lh-tab" role="tab" aria-selected="false" data-lh-tab="teach">3. Teach (Активный разбор)</button>
+            <button type="button" class="lh-tab" role="tab" aria-selected="false" data-lh-tab="practice">4. Practice (Слепая практика)</button>
+            <button type="button" class="lh-tab" role="tab" aria-selected="false" data-lh-tab="knowledge">Мой граф и AI-настройки</button>
+          </div>
+
+          <div id="lhWorkspace" role="tabpanel" aria-live="polite"></div>
+        </section>
+
+        <footer class="chapter-footer"></footer>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+  <script src="assets/learn-harness-data.js"></script>
+  <script src="assets/learn-harness.js"></script>
+</body>
+</html>

@@ -1,4 +1,5 @@
 using ProductsFlow.Payment.Domain.Aggregates;
+using ProductsFlow.Payment.Domain.Enums;
 using ProductsFlow.Payment.Domain.ValueObjects;
 
 namespace ProductsFlow.Domains.Tests;

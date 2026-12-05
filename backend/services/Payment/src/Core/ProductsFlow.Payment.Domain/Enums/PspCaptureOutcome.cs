@@ -1,4 +1,4 @@
-namespace ProductsFlow.Payment.Domain.ValueObjects;
+namespace ProductsFlow.Payment.Domain.Enums;
 
 /// <summary>
 /// Допустимые состояния или результаты доменной операции.
