@@ -54,8 +54,11 @@
             <a href="#rec-3-experience">3. Опыт C# и .NET: боевой кейс из лизинга</a>
             <a href="#rec-4-inbox-kafka">4. Брокеры: Kafka и Transactional Inbox</a>
             <a href="#rec-5-sql">5. PostgreSQL и MySQL: UPDATE, FOR UPDATE, Keyset</a>
-            <a href="#practice-reserve">6. Практика: рефакторинг Reserve и тест</a>
-            <a href="#checklist-attempt2">7. Чеклист перед Попыткой 2</a>
+            <a href="#rec-6-redis">6. Redis: кэш, Stampede, Eviction и Pub/Sub</a>
+            <a href="#rec-7-resilience">7. Resilience: Rate Limiter, Bulkhead, Circuit Breaker</a>
+            <a href="#rec-8-keyset-indexes">8. Индексы (B-Tree, INCLUDE, SARGable) и Keyset</a>
+            <a href="#practice-reserve">9. Практика: рефакторинг Reserve и тест</a>
+            <a href="#checklist-attempt2">10. Чеклист перед Попыткой 2</a>
           </div>
         </section>
 
@@ -1152,7 +1155,571 @@ COMMIT;</code></pre>
           </div>
         </section>
 
-        <!-- ==================== SECTION 6: PRACTICAL TASK RESERVE ==================== -->
+        <!-- ==================== REC 6: REDIS ==================== -->
+        <section class="topic" id="rec-6-redis">
+          <div class="topic-head">
+            <span class="topic-badge">Доптема 6 · Кэширование и Redis</span>
+            <h2>Redis: кэш, Cache Stampede, политики вытеснения, Pub/Sub и отказоустойчивость</h2>
+          </div>
+
+          <h3>1. Теория: как устроен Redis и почему его легко сломать в проде</h3>
+          <p>
+            Redis хранит данные в оперативной памяти (RAM) и выполняет команды в одном основном потоке (event loop). Благодаря отсутствию блокировок и дисковых переключений на каждую операцию простые команды (<code>GET</code>, <code>SET</code>, <code>INCR</code>, <code>HGET</code>) отрабатывают за доли миллисекунды. Но однопоточность создаёт главное ограничение: любая медленная команда вроде <code>KEYS *</code> или выгрузки огромной коллекции замораживает обработку всех остальных запросов.
+          </p>
+
+          <div class="grid-2">
+            <article class="card">
+              <span class="pill pill-green">1 · Cache-Aside</span>
+              <h4>Базовая схема работы с кэшем</h4>
+              <p>Сервис сначала читает ключ из Redis. При промахе (cache miss) он идёт в PostgreSQL, записывает результат в Redis с TTL и отдаёт ответ. Авторитетным источником истины всегда остаётся БД, а Redis выступает ускорителем.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-red">2 · Cache Stampede (горячий ключ)</span>
+              <h4>Шторм запросов в момент истечения TTL</h4>
+              <p>Когда истекает TTL популярного ключа (например, каталога техники или тарифов), сотни одновременных запросов видят промах и всей толпой бьют в PostgreSQL. Защита состоит из двух шагов: <strong>Single-Flight</strong> (один поток идёт в БД, остальные ждут его <code>Task</code> с учётом своего <code>CancellationToken</code>) и <strong>TTL jitter</strong> (случайный разброс времени жизни, чтобы ключи не протухали одновременно).</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-amber">3 · Eviction (вытеснение при нехватке RAM)</span>
+              <h4><code>allkeys-lru</code> против <code>noeviction</code></h4>
+              <p>Для кэша витрины и карточек ставят <code>allkeys-lru</code> (или <code>allkeys-lfu</code>): Redis вытесняет старые ключи, чтобы кэш не падал. Для сессий авторизации и ключей блокировок ставят отдельный инстанс или политику <code>noeviction</code>, чтобы Redis не выкинул живую сессию пользователя. Смешивать сессии и кэш в одном Redis с LRU опасно.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-blue">4 · Fail-Open против Fail-Closed</span>
+              <h4>Поведение сервиса при падении Redis</h4>
+              <p>Если Redis упал, для публичного кэша каталога включаем <strong>fail-open</strong>: пропускаем запрос к БД под защитой Rate Limiter и Bulkhead, чтобы витрина продолжала работать. Для сессий BFF и проверки токенов включаем <strong>fail-closed</strong> (отдаём <code>503 Service Unavailable</code>), потому что пускать пользователя без проверки сессии нельзя.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-cyan">5 · StackExchange.Redis в .NET</span>
+              <h4>Один <code>Singleton IConnectionMultiplexer</code></h4>
+              <p><code>ConnectionMultiplexer</code> мультиплексирует тысячи параллельных запросов поверх одного TCP-соединения и потокобезопасен. Его регистрируют строго как <code>Singleton</code> на весь процесс. Создавать новое подключение на каждый HTTP-запрос нельзя: это мгновенно исчерпает порты и уронит производительность.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-purple">6 · Redis Pub/Sub и Lua-скрипты</span>
+              <h4>Рассылка событий и атомарные операции</h4>
+              <p>Pub/Sub мгновенно рассылает уведомления между репликами сервиса (например, обновление доски договоров в WebSocket), но <strong>не хранит историю</strong> (fire-and-forget). А Lua-скрипт выполняется в Redis атомарно как одна команда, что удобно для распределённого Rate Limiter и безопасного снятия аренды по <code>lease_id</code>.</p>
+            </article>
+          </div>
+
+          <div class="callout">
+            <strong>Главная ошибка при работе с Redis:</strong> запускать <code>KEYS *</code> в проде (блокирует однопоточный event loop на секунды, вместо него используют <code>SCAN</code> с курсором), смешивать в одном инстансе с <code>allkeys-lru</code> кэш и пользовательские сессии, либо ждать чужой Single-Flight запрос без <code>WaitAsync(callerCt)</code> (клиент давно закрыл вкладку, а поток продолжает ждать).
+          </div>
+
+          <h3>2. Примеры из лизинговой ERP</h3>
+
+          <h4>Пример А: где Redis работал в лизинговой системе</h4>
+          <div class="thought-flow">
+            <div class="thought-flow-title">Три разных сценария Redis в лизинге и разные правила отказа для каждого</div>
+            <ol style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;">
+              <li>Кэш витрины техники и тарифных справочников (Cache-Aside): TTL с случайным jitter плюс Single-Flight на уровне сервиса. При падении Redis работает fail-open с защитой БД через Bulkhead.</li>
+              <li>Сессии личного кабинета и BFF: зашифрованные в AES-256-GCM данные сессии хранятся в Redis (на клиенте только opaque cookie <code>__Host-</code>). Политика <code>noeviction</code>, при падении Redis работает fail-closed (<code>503</code>).</li>
+              <li>Живая доска лизинговых договоров: при изменении статуса договора сервис публикует короткий сигнал в Redis Pub/Sub, и все реплики API рассылают событие подключённым браузерам по WebSocket. Поскольку Pub/Sub не хранит историю, при реконнекте браузер добирает актуальное состояние карточки по REST.</li>
+            </ol>
+          </div>
+
+          <h4>Пример Б: Single-Flight с <code>WaitAsync(callerCt)</code> и TTL jitter в C#</h4>
+          <div class="code-block">
+            <div class="code-header">
+              <span>csharp · Защита от Cache Stampede: Single-Flight + TTL jitter + отмена вызывающего потока</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>public sealed class TariffCacheService(
+    IConnectionMultiplexer redis, // строго Singleton: мультиплексирует все потоки поверх одного соединения
+    ITariffRepository repository)
+{
+    // Храним активные загрузки по ключу, чтобы 100 параллельных запросов не били в БД одновременно
+    private readonly ConcurrentDictionary&lt;string, Lazy&lt;Task&lt;TariffDto?&gt;&gt;&gt; _inFlight = new();
+
+    public async Task&lt;TariffDto?&gt; GetTariffAsync(string key, CancellationToken callerCt)
+    {
+        var db = redis.GetDatabase();
+
+        // 1. Быстрое чтение из кэша (fail-open при недоступности Redis можно обернуть в try/catch с метрикой)
+        var cached = await db.StringGetAsync(key);
+        if (cached.HasValue)
+            return JsonSerializer.Deserialize&lt;TariffDto&gt;(cached.ToString());
+
+        // 2. Single-Flight: ConcurrentDictionary.GetOrAdd может вызвать фабрику дважды,
+        //    поэтому оборачиваем в Lazy&lt;Task&gt; с ExecutionAndPublication, чтобы в БД ушёл ровно ОДИН запрос!
+        var lazyTask = _inFlight.GetOrAdd(
+            key,
+            k =&gt; new Lazy&lt;Task&lt;TariffDto?&gt;&gt;(
+                () =&gt; LoadAndCacheAsync(db, k),
+                LazyThreadSafetyMode.ExecutionAndPublication));
+
+        try
+        {
+            // ПОЧЕМУ WaitAsync(callerCt): если конкретный клиент отменил HTTP-запрос, он выходит сразу,
+            // но НЕ отменяет общую загрузку для остальных 99 клиентов, которые ждут этот же ключ!
+            return await lazyTask.Value.WaitAsync(callerCt);
+        }
+        finally
+        {
+            // Удаляем именно свой завершённый экземпляр, чтобы не стереть новую загрузку
+            _inFlight.TryRemove(new KeyValuePair&lt;string, Lazy&lt;Task&lt;TariffDto?&gt;&gt;&gt;(key, lazyTask));
+        }
+    }
+
+    private async Task&lt;TariffDto?&gt; LoadAndCacheAsync(IDatabase db, string key)
+    {
+        var dto = await repository.FindByKeyAsync(key, CancellationToken.None);
+        if (dto is null)
+            return null;
+
+        // ПОЧЕМУ TTL jitter (+0..20%): ключи не истекут в одну секунду и не создадут лавину в БД
+        var baseSeconds = 300;
+        var jitterSeconds = Random.Shared.Next(0, 60);
+        await db.StringSetAsync(
+            key,
+            JsonSerializer.Serialize(dto),
+            TimeSpan.FromSeconds(baseSeconds + jitterSeconds));
+
+        return dto;
+    }
+}</code></pre>
+          </div>
+
+          <p class="muted">
+            Ссылки на код и теорию:
+            <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs" target="_blank" rel="noopener"><code>RedisBffPublicCache.cs</code> ↗</a> ·
+            <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffSessionStore.cs" target="_blank" rel="noopener"><code>RedisBffSessionStore.cs</code> ↗</a> ·
+            <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs" target="_blank" rel="noopener"><code>SearchSingleFlightCoordinator.cs</code> ↗</a> ·
+            <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Support/src/Infrastructure/ProductsFlow.Support.Infrastructure/Messaging/RedisBoardSignals.cs" target="_blank" rel="noopener"><code>RedisBoardSignals.cs</code> ↗</a> ·
+            <a href="redis-deep-dive.html">Глава 11: Redis глубоко</a>
+          </p>
+
+          <h3>3. Возможные вопросы интервьюера в продолжение темы Redis</h3>
+
+          <details class="reveal-box" open>
+            <summary>1. «Почему в <code>ConcurrentDictionary.GetOrAdd</code> для Single-Flight нужен <code>Lazy&lt;Task&gt;</code>?»</summary>
+            <p>Метод <code>GetOrAdd</code> не блокирует вызов фабричного делегата. Если два потока придут одновременно с одним ключом, делегат выполнится дважды, и в БД уйдёт два запроса (а один из результатов просто выбросится). Обёртка <code>Lazy&lt;Task&gt;</code> гарантирует, что реальная загрузка из БД запустится ровно один раз.</p>
+          </details>
+
+          <details class="reveal-box" open>
+            <summary>2. «Чем отличается <code>RDB</code> от <code>AOF</code> в Redis и что выбрать для кэша?»</summary>
+            <p>RDB делает периодические снимки памяти на диск через <code>fork()</code> (Copy-on-Write, риск кратковременного скачка памяти при активной записи). AOF дописывает каждую команду изменения в журнал (меньше потеря данных, но больше дискового I/O). Для чистого кэша персистентность часто вообще отключают, потому что данные легко прогреть из PostgreSQL. Для сессий включают AOF с политикой <code>everysec</code>.</p>
+          </details>
+
+          <details class="reveal-box">
+            <summary>3. «Почему нельзя использовать Redis Pub/Sub вместо RabbitMQ или Kafka для шагов саги?»</summary>
+            <p>Redis Pub/Sub не сохраняет сообщения на диск, не имеет подтверждений (ACK) и очередей повторов. Если сервис-получатель в момент публикации перезапускался, сообщение исчезнет навсегда. Поэтому Pub/Sub годится только для «живых» UI-сигналов (доска договоров по WebSocket), а для бизнес-шагов саги нужны RabbitMQ, Kafka и Outbox.</p>
+          </details>
+
+          <details class="reveal-box">
+            <summary>4. «Как инвалидировать кэш при обновлении цены техники в каталоге?»</summary>
+            <p>Надёжный способ это явное удаление (или обновление версии) ключа после коммита в БД (например, через событие <code>LISTEN/NOTIFY</code> в PostgreSQL или событие из Outbox), плюс страхующий конечный TTL с jitter. Если событие инвалидации потеряется, данные всё равно обновятся по истечении TTL.</p>
+          </details>
+
+          <details class="reveal-box">
+            <summary>5. «Что такое Cache Penetration (пробитие кэша несуществующими ключами) и как от него защититься?»</summary>
+            <p>Если злоумышленник или баг шлёт тысячи запросов с несуществующими ID, каждый запрос даёт промах в Redis и пробивает кэш до PostgreSQL. Защита: кэшировать короткий маркер «не найдено» (null-object) на 30–60 секунд, валидировать формат ID на входе и ограничивать поток через Rate Limiter.</p>
+          </details>
+
+          <h3>4. Скелет ответа и готовый устный ответ на 2–7 минут (от первого лица, про лизинг)</h3>
+
+          <div class="thought-flow">
+            <div class="thought-flow-title">Скелет ответа (шпаргалка глазами за 5 секунд)</div>
+            <ol style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;">
+              <li>Архитектура Redis: данные в RAM, один основной поток event loop. Быстро (доли мс), но запрещены блокирующие команды вроде <code>KEYS *</code> (используем <code>SCAN</code>). В .NET держим один <code>Singleton IConnectionMultiplexer</code>.</li>
+              <li>Cache-Aside и Cache Stampede: источник истины всегда БД. От лавины на горячем ключе защищают Single-Flight (<code>ConcurrentDictionary</code> плюс <code>Lazy</code> плюс <code>WaitAsync(callerCt)</code>) и случайный TTL jitter.</li>
+              <li>Eviction и изоляция: для кэша <code>allkeys-lru</code> и fail-open при падении. Для сессий BFF отдельный контур с <code>noeviction</code> и fail-closed (<code>503</code>), чтобы кэш не вытеснил живые сессии.</li>
+              <li>Пример из лизинга: кэш справочников и витрины, зашифрованные сессии кабинета и Redis Pub/Sub для живой доски договоров по WebSocket (с добором по REST при реконнекте, потому что Pub/Sub не хранит историю).</li>
+              <li>Инвалидация и граничные случаи: удаление ключа по событию после коммита в БД плюс страхующий TTL, короткое кэширование null-ответов от Cache Penetration, отказ от Pub/Sub для финансовых шагов саги.</li>
+            </ol>
+          </div>
+
+          <p class="muted">Первых двух блоков ниже хватает на уверенный 2-минутный ответ. Третий и четвёртый блоки закрывают изоляцию сессий, Pub/Sub и инвалидацию.</p>
+
+          <div class="interview-answer">
+            <span class="interview-answer-label">0:00 – 1:30 · Ядро: как работает Redis, StackExchange.Redis и Cache-Aside</span>
+            <p>«Redis хранит данные в оперативной памяти и обрабатывает команды в одном основном потоке event loop. За счёт этого базовые операции чтения и записи занимают доли миллисекунды, но любое тяжёлое сканирование вроде <code>KEYS *</code> замораживает весь инстанс, поэтому в проде я всегда использую только курсорный <code>SCAN</code>. В .NET клиент <code>IConnectionMultiplexer</code> из <code>StackExchange.Redis</code> регистрирую строго как <code>Singleton</code>: он потокобезопасен и мультиплексирует все параллельные запросы поверх одного соединения.</p>
+            <p>Для кэширования в лизинговой системе я использую паттерн Cache-Aside. Сервис сначала проверяет Redis, при промахе читает данные из PostgreSQL, кладёт результат в кэш с конечным TTL и отдаёт клиенту. Источником истины всегда остаётся реляционная БД.»</p>
+          </div>
+
+          <div class="interview-answer">
+            <span class="interview-answer-label">1:30 – 3:30 · Защита от Cache Stampede (Single-Flight и TTL jitter)</span>
+            <p>«Главная проблема на горячих ключах (например, популярная витрина техники или общие тарифы) это Cache Stampede. Когда у такого ключа истекает TTL, сотня параллельных запросов одновременно видит промах и всей массой пробивает PostgreSQL.</p>
+            <p>Я закрываю это двумя механизмами. Первый: <strong>Single-Flight</strong> внутри сервиса через <code>ConcurrentDictionary</code> с обёрткой <code>Lazy</code>, чтобы в базу ушёл ровно один запрос, а остальные 99 ждали его завершения. Обязательно вешаю <code>WaitAsync</code> с токеном отмены конкретного клиента: если один пользователь закрыл страницу, он выходит сразу и не отменяет загрузку для остальных. Второй: <strong>TTL jitter</strong> (добавляю случайные 10–20% к времени жизни ключа), чтобы пачка ключей не протухала в одну секунду.»</p>
+          </div>
+
+          <div class="interview-answer">
+            <span class="interview-answer-label">3:30 – 5:30 · Разделение кэша и сессий, Eviction и Fail-Open против Fail-Closed</span>
+            <p>«Критически важно разделять политики вытеснения и отказа для разных задач Redis. Для кэша витрины я ставлю политику <code>allkeys-lru</code> и поведение <strong>fail-open</strong>: если Redis временно недоступен, трафик идёт напрямую в БД под защитой Rate Limiter и Bulkhead, а пользователь продолжает работать.</p>
+            <p>Для сессий личного кабинета (где хранятся зашифрованные в AES-256-GCM данные сессии) политика прямо противоположная: отдельный инстанс или <code>noeviction</code>, чтобы кэш карточек никогда не вытеснил активные сессии, и поведение <strong>fail-closed</strong> (при падении Redis отдаём <code>503</code>, а не пускаем без проверки авторизации).»</p>
+          </div>
+
+          <div class="interview-answer">
+            <span class="interview-answer-label">5:30 – 7:00 · Redis Pub/Sub для доски договоров и инвалидация кэша</span>
+            <p>«В лизинговой ERP мы также использовали Redis Pub/Sub для живой синхронизации доски договоров между репликами API и браузерами по WebSocket. При этом я чётко понимаю его границу: Pub/Sub работает по принципу fire-and-forget и не хранит историю. Поэтому для шагов саги и платежей его использовать нельзя (там нужны RabbitMQ, Kafka и Outbox), а на доске при обрыве WebSocket клиент просто добирает свежую карточку по REST. Инвалидацию кэша после правок в БД мы строим по схеме «явное удаление ключа по событию после коммита плюс страхующий TTL», а от атак несуществующими ID защищаемся коротким кэшированием пустого результата.»</p>
+          </div>
+        </section>
+
+        <!-- ==================== REC 7: RESILIENCE ==================== -->
+        <section class="topic" id="rec-7-resilience">
+          <div class="topic-head">
+            <span class="topic-badge">Доптема 7 · Отказоустойчивость (Resilience &amp; Polly v8)</span>
+            <h2>Rate Limiter, Bulkhead и Circuit Breaker: порядок барьеров, Retry Budget и таймауты</h2>
+          </div>
+
+          <h3>1. Теория: зачем нужны 5 барьеров устойчивости и в каком порядке они стоят</h3>
+          <p>
+            В микросервисной архитектуре падение одного медленного соседа (например, каталога поставщика или СЭД) без защитных барьеров быстро кладёт всю систему по эффекту домино: запросы копятся, забивают пулы потоков и соединений, а слепые повторы (Retry Storm) добивают еле живой сервис. Чтобы локализовать отказ, в ASP.NET Core и <strong>Polly v8</strong> выстраивают цепочку барьеров в строгом порядке.
+          </p>
+
+          <div class="grid-2">
+            <article class="card">
+              <span class="pill pill-blue">1 · Rate Limiter (снаружи на входе)</span>
+              <h4>Ограничивает поток входящих запросов</h4>
+              <p>Отсекает всплески трафика и ботов ещё на границе API (HTTP <code>429 Too Many Requests</code> с заголовком <code>Retry-After</code>) до того, как запрос потратит БД или вызовет соседей. В ASP.NET Core (<code>UseRateLimiter</code>) важно ставить <code>UseForwardedHeaders</code> строго до <code>UseRateLimiter</code>, иначе все клиенты за Ingress разделят один IP прокси.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-purple">2 · Bulkhead (изоляция отсеков)</span>
+              <h4>Ограничивает число одновременных вызовов к зависимости</h4>
+              <p>Как водонепроницаемые переборки на корабле: выделяет отдельный лимит параллельных вызовов (например, <code>ConcurrencyLimiter</code> на 30 слотов) для медленного внешнего API. Если сервис скоринга контрагента завис, он займёт максимум 30 слотов, а остальные эндпоинты лизинговой ERP продолжат работать штатно.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-red">3 · Circuit Breaker (автоматический рубильник)</span>
+              <h4>Мгновенно рубит заведомо битые вызовы (Fail Fast)</h4>
+              <p>Имеет три состояния: <strong>Closed</strong> (пропускает трафик и считает долю ошибок), <strong>Open</strong> (размыкает цепь и мгновенно отдаёт <code>BrokenCircuitException</code> без похода по сети, давая соседу ожить) и <strong>Half-Open</strong> (пропускает пробный запрос после <code>BreakDuration</code>: успех закрывает цепь, сбой снова открывает её).</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-amber">4 · Retry с Full Jitter и Retry Budget (5%)</span>
+              <h4>Повторяет только временные и идемпотентные сбои</h4>
+              <p>Повторяем только <code>5xx</code>, <code>408</code> и сетевые таймауты, но никогда не повторяем <code>400</code>, <code>401</code> или <code>404</code>. Экспоненциальная пауза с <strong>Full Jitter</strong> размазывает повторные запросы во времени. <strong>Retry Budget</strong> (например, не более 5% от общего трафика) останавливает повторы во время массового падения, чтобы не устроить Retry Storm.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-cyan">5 · Timeout (внутренний на попытку + общий)</span>
+              <h4>Ограничивает время ожидания каждой попытки</h4>
+              <p>Внутренний таймаут (<code>TimeoutRejectedException</code>) прерывает одну зависшую попытку (например, 2 секунды), чтобы сработал Retry и учлась ошибка в Circuit Breaker. Внешний общий таймаут ограничивает суммарное время всех попыток (например, 5 секунд), чтобы клиент не ждал минуту.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-green">Правильный порядок в Polly v8</span>
+              <h4>От внешнего слоя к внутреннему</h4>
+              <p><code>Total Timeout</code>, затем <code>Retry (с Budget и Jitter)</code>, затем <code>Circuit Breaker</code>, затем <code>Bulkhead (Concurrency)</code>, затем <code>Attempt Timeout</code>. Каждая неудавшаяся попытка учитывается в статистике поломок, а когда рубильник уже разомкнут (<code>Open</code>), Retry не тратит попытки на <code>BrokenCircuitException</code>.</p>
+            </article>
+          </div>
+
+          <div class="callout">
+            <strong>Главная ошибка при настройке Resilience:</strong> включать автоматический Retry для <strong>неидемпотентных мутаций</strong> (например, списание оплаты или регистрация договора в СЭД без <code>Idempotency-Key</code> и <code>OperationId</code>). При таймауте ответа запрос на стороне банка мог уже пройти, и слепой повтор спишет деньги дважды. Вторая частая ошибка заключается в том, чтобы завязывать <code>livenessProbe</code> Kubernetes на состояние внешнего Circuit Breaker: когда упадёт сосед, Kubernetes начнёт бесконечно перезапускать здоровые поды вашего API.
+          </div>
+
+          <h3>2. Примеры из лизинговой ERP</h3>
+
+          <h4>Пример А: защита 3-фазного Checkout лизинговой сделки от медленного поставщика</h4>
+          <div class="thought-flow">
+            <div class="thought-flow-title">Как барьеры работают вместе при запросе котировок у внешнего каталога</div>
+            <ol style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;">
+              <li>На входе API стоит <code>Rate Limiter</code>: ограничивает частоту запросов на пользователя и IP (после <code>UseForwardedHeaders</code> с доверенными прокси).</li>
+              <li>В фазе 2 Checkout (вне транзакции PostgreSQL) сервис сделок вызывает gRPC-каталог котировок через <code>ResiliencePipeline</code>.</li>
+              <li><code>Bulkhead</code> ограничивает число одновременных запросов к каталогу (например, 40), чтобы зависший каталог не съел все сокеты и потоки сервиса сделок.</li>
+              <li><code>Attempt Timeout</code> (1.5 сек) обрывает зависший вызов. Если операция безопасная (чтение цены), <code>Retry</code> с Full Jitter и 5% Retry Budget делает до 2 повторов.</li>
+              <li>Если доля ошибок превышает порог (например, 50% за 30 секунд), <code>Circuit Breaker</code> переходит в <code>Open</code>, пишет метрику и лог, и следующие запросы сразу получают контролируемую деградацию без ожидания таймаута.</li>
+            </ol>
+          </div>
+
+          <h4>Пример Б: сборка конвейера устойчивости на Polly v8 в C#</h4>
+          <div class="code-block">
+            <div class="code-header">
+              <span>csharp · Polly v8 ResiliencePipeline: Total Timeout, Retry + Jitter, Circuit Breaker, Bulkhead, Attempt Timeout</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>// Регистрация именованного конвейера устойчивости для вызовов каталога котировок (read-only)
+services.AddResiliencePipeline("supplier-quotes", builder =&gt;
+{
+    // 1. Внешний общий таймаут на весь запрос (включая все повторы)
+    builder.AddTimeout(TimeSpan.FromSeconds(5));
+
+    // 2. Повторы ТОЛЬКО для временных сетевых сбоев и идемпотентных операций (НЕ для BrokenCircuitException!)
+    builder.AddRetry(new RetryStrategyOptions
+    {
+        MaxRetryAttempts = 2,
+        BackoffType = DelayBackoffType.Exponential,
+        Delay = TimeSpan.FromMilliseconds(200),
+        UseJitter = true, // Full Jitter размазывает повторные запросы во времени
+        ShouldHandle = new PredicateBuilder()
+            .Handle&lt;HttpRequestException&gt;()
+            .Handle&lt;TimeoutRejectedException&gt;()
+            // Дополнительно проверяем 5% Retry Budget, чтобы не устроить Retry Storm при массовом сбое
+    });
+
+    // 3. Circuit Breaker: при 50% ошибок за 30 сек размыкает цепь на 15 сек (Fail Fast)
+    builder.AddCircuitBreaker(new CircuitBreakerStrategyOptions
+    {
+        FailureRatio = 0.5,
+        MinimumThroughput = 20,
+        SamplingDuration = TimeSpan.FromSeconds(30),
+        BreakDuration = TimeSpan.FromSeconds(15),
+        ShouldHandle = new PredicateBuilder()
+            .Handle&lt;HttpRequestException&gt;()
+            .Handle&lt;TimeoutRejectedException&gt;()
+    });
+
+    // 4. Bulkhead: максимум 40 одновременных вызовов к поставщику (изолируем отсек)
+    builder.AddConcurrencyLimiter(permitLimit: 40, queueLimit: 10);
+
+    // 5. Внутренний таймаут на ОДНУ конкретную попытку
+    builder.AddTimeout(TimeSpan.FromMilliseconds(1500));
+});</code></pre>
+          </div>
+
+          <p class="muted">
+            Ссылки на код и теорию:
+            <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Resilience/ProductsFlowCircuitBreaker.cs" target="_blank" rel="noopener"><code>ProductsFlowCircuitBreaker.cs</code> ↗</a> ·
+            <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowRateLimitPolicies.cs" target="_blank" rel="noopener"><code>ProductsFlowRateLimitPolicies.cs</code> ↗</a> ·
+            <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Resilience/BffRetryBudget.cs" target="_blank" rel="noopener"><code>BffRetryBudget.cs</code> ↗</a> ·
+            <a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html">Конспект K26 (3 SVG)</a>
+          </p>
+
+          <h3>3. Возможные вопросы интервьюера в продолжение темы Resilience</h3>
+
+          <details class="reveal-box" open>
+            <summary>1. «Почему при таймауте мутации (например, оплаты) нельзя просто сделать автоматический Retry?»</summary>
+            <p>Таймаут означает «исход неизвестен» (Ambiguous Timeout): запрос мог дойти до банка, списание прошло, а потерялся только ответ. Слепой повтор без стабильного <code>OperationId</code> / <code>Idempotency-Key</code> спишет деньги второй раз. Для мутаций либо обязательна сквозная идемпотентность на стороне получателя, либо переход в состояние сверки статуса по <code>OperationId</code>.</p>
+          </details>
+
+          <details class="reveal-box" open>
+            <summary>2. «Что произойдёт в состоянии <code>Half-Open</code>, если пробный запрос зависнет?»</summary>
+            <p>Если на пробный запрос не стоит внутренний таймаут, рубильник может зависнуть в <code>Half-Open</code> надолго. Поэтому <code>Attempt Timeout</code> всегда стоит внутри <code>Circuit Breaker</code>: по таймауту проба завершится с <code>TimeoutRejectedException</code>, и рубильник гарантированно вернётся в <code>Open</code> на следующий интервал <code>BreakDuration</code>.</p>
+          </details>
+
+          <details class="reveal-box">
+            <summary>3. «Чем отличается <code>Rate Limiter</code> от <code>Bulkhead</code>?»</summary>
+            <p>Rate Limiter ограничивает <strong>скорость</strong> поступления запросов во времени (например, 100 запросов в секунду на клиента через Token Bucket или Sliding Window). Bulkhead ограничивает <strong>количество одновременных</strong> активных вызовов к конкретной зависимости (например, максимум 40 параллельных вызовов в каталог, независимо от RPS).</p>
+          </details>
+
+          <details class="reveal-box">
+            <summary>4. «Зачем нужен Retry Budget, если уже стоит экспоненциальная пауза и Jitter?»</summary>
+            <p>Если внешний сервис лежит полностью и к нам идёт 1000 RPS, даже с Jitter 3 попытки на каждый запрос превратят 1000 RPS в 3000 RPS. Это не даст упавшему сервису подняться после рестарта. Retry Budget разрешает тратить на повторы не более 5–10% от общего объёма успешного трафика, гарантированно гася Retry Storm.</p>
+          </details>
+
+          <details class="reveal-box">
+            <summary>5. «Как Circuit Breaker связан с Kubernetes <code>livenessProbe</code> и <code>readinessProbe</code>?»</summary>
+            <p><code>livenessProbe</code> проверяет только живость самого процесса (не завис ли под) и <strong>никогда</strong> не должен зависеть от внешних сервисов или состояния Circuit Breaker, иначе падение соседа вызовет каскадный рестарт всех ваших подов. Открытый Circuit Breaker логируют, выводят в метрики и алерты, а в <code>readinessProbe</code> его включают только для абсолютно критичной локальной зависимости (например, собственной БД сервиса).</p>
+          </details>
+
+          <h3>4. Скелет ответа и готовый устный ответ на 2–7 минут (от первого лица, про лизинг)</h3>
+
+          <div class="thought-flow">
+            <div class="thought-flow-title">Скелет ответа (шпаргалка глазами за 5 секунд)</div>
+            <ol style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;">
+              <li>Зачем нужны барьеры: падение одного медленного соседа без изоляции вызывает каскадный отказ всей системы и Retry Storm.</li>
+              <li>Три главных роли: Rate Limiter режет скорость на входе (<code>429</code>, после <code>UseForwardedHeaders</code>). Bulkhead ограничивает число параллельных вызовов к одной зависимости (<code>ConcurrencyLimiter</code>). Circuit Breaker размыкает цепь при массовых ошибках (<code>Closed</code>, <code>Open</code>, <code>Half-Open</code>) для Fail Fast.</li>
+              <li>Порядок в Polly v8: снаружи <code>Total Timeout</code>, затем <code>Retry (Full Jitter и 5% Retry Budget)</code>, затем <code>Circuit Breaker</code>, затем <code>Bulkhead</code>, внутри <code>Attempt Timeout</code>.</li>
+              <li>Границы безопасности: Retry только для временных ошибок и идемпотентных операций (никогда для неидемпотентных списаний без <code>OperationId</code>).</li>
+              <li>Эксплуатация в K8s: никогда не завязывать <code>livenessProbe</code> на внешний Circuit Breaker, иначе Kubernetes перезапустит здоровые поды при сбое соседа.</li>
+            </ol>
+          </div>
+
+          <p class="muted">Первых двух блоков ниже хватает на уверенный 2-минутный ответ. Третий и четвёртый блоки раскрывают Polly v8, Retry Budget, мутации и Kubernetes probes.</p>
+
+          <div class="interview-answer">
+            <span class="interview-answer-label">0:00 – 1:30 · Ядро: роли Rate Limiter, Bulkhead и Circuit Breaker</span>
+            <p>«В распределённой системе вроде нашей лизинговой ERP внешние интеграции (каталог поставщиков, скоринг контрагентов, СЭД) неизбежно тормозят или временно падают. Без защитных барьеров один зависший сервис забивает сокеты и потоки всего API и кладёт даже несвязанные модули.</p>
+            <p>Я развожу три роли. <strong>Rate Limiter</strong> стоит на входе API и ограничивает скорость трафика по клиенту или IP, отдавая <code>429 Too Many Requests</code> до нагрузки на БД. <strong>Bulkhead</strong> (например, <code>ConcurrencyLimiter</code>) выделяет отдельный лимит параллельных вызовов на каждую зависимость, как водонепроницаемые отсеки на корабле: зависший сервис скоринга займёт максимум свои 30 слотов, а оформление остальных заявок продолжит работать. <strong>Circuit Breaker</strong> считает долю ошибок и при превышении порога размыкает цепь (<code>Open</code>), чтобы сразу отдавать быстрый отказ (Fail Fast) без ожидания таймаута и дать соседу время восстановиться, проверяя его через <code>Half-Open</code>.»</p>
+          </div>
+
+          <div class="interview-answer">
+            <span class="interview-answer-label">1:30 – 3:30 · Порядок барьеров в Polly v8 и защита от Retry Storm</span>
+            <p>«Очень важен правильный порядок оборачивания в <code>ResiliencePipeline</code> (Polly v8). Снаружи стоит общий <code>Total Timeout</code> на всю операцию. Под ним <code>Retry</code> с экспоненциальной паузой и Full Jitter, чтобы размазать повторы во времени. Под ним <code>Circuit Breaker</code> и <code>Bulkhead</code>, а самым внутренним слоем стоит <code>Attempt Timeout</code> на одну конкретную попытку.</p>
+            <p>При таком порядке зависшая проба в <code>Half-Open</code> гарантированно обрывается внутренним таймаутом и учитывается рубильником, а когда цепь уже разомкнута, <code>Retry</code> не повторяет <code>BrokenCircuitException</code>. Поверх Jitter я добавляю <strong>Retry Budget</strong> (например, не более 5% от трафика): если сосед упал намертво под нагрузкой, бюджет остановит повторы и не устроит Retry Storm.»</p>
+          </div>
+
+          <div class="interview-answer">
+            <span class="interview-answer-label">3:30 – 5:30 · Идемпотентность при повторах и порядок Middleware</span>
+            <p>«На практике есть две опасные ловушки. Первая касается мутаций: автоматический Retry можно включать только на чтение (например, запрос котировок) или на строго идемпотентные команды со стабильным <code>OperationId</code> / <code>Idempotency-Key</code>. Если при оплате или регистрации договора случился таймаут, мы не угадываем и не повторяем списание вслепую, а переходим в сверку статуса по <code>OperationId</code>.</p>
+            <p>Вторая ловушка касается Rate Limiter в ASP.NET Core за Ingress или балансировщиком: middleware <code>UseForwardedHeaders</code> (с явным списком доверенных сетей) обязан стоять строго до <code>UseRateLimiter</code>. Иначе лимитер увидит IP балансировщика вместо реального клиента и забанит всех пользователей одновременно.»</p>
+          </div>
+
+          <div class="interview-answer">
+            <span class="interview-answer-label">5:30 – 7:00 · Kubernetes Probes и наблюдаемость</span>
+            <p>«Последнее правило касается эксплуатации в Kubernetes. Я никогда не завязываю <code>livenessProbe</code> на состояние внешнего Circuit Breaker или доступность стороннего API. Если упадёт поставщик или СЭД, наш API сам по себе здоров, и Kubernetes не должен в панике перезапускать его поды. Вместо этого переходы <code>Circuit Breaker</code> в <code>Open</code> мы пишем в метрики Prometheus, логируем с <code>traceId</code> OpenTelemetry и выводим на дашборд в Grafana.»</p>
+          </div>
+        </section>
+
+        <!-- ==================== REC 8: KEYSET & INDEXES ==================== -->
+        <section class="topic" id="rec-8-keyset-indexes">
+          <div class="topic-head">
+            <span class="topic-badge">Доптема 8 · SQL, Индексы и Keyset-пагинация</span>
+            <h2>Индексы (B-Tree, Covering, Частичные, SARGable) и Keyset-пагинация в PostgreSQL и MS SQL Server</h2>
+          </div>
+
+          <h3>1. Теория: как работает B-Tree индекс и почему запросы внезапно падают в Seq Scan</h3>
+          <p>
+            B-Tree (сбалансированное дерево поиска) хранит ключи в отсортированном виде и позволяет находить нужные строки за $O(\log N)$ вместо полного перебора таблицы (<code>Seq Scan</code> / <code>Table Scan</code>). Но индекс помогает только тогда, когда запрос написан так, что планировщик БД способен спуститься по этому дереву.
+          </p>
+
+          <div class="grid-2">
+            <article class="card">
+              <span class="pill pill-green">1 · Левый префикс и порядок колонок</span>
+              <h4>Правило <code>Equality → Range / Sort</code></h4>
+              <p>Составной индекс <code>(tenant_id, status, created_at DESC, id DESC)</code> ускоряет запросы по <code>tenant_id</code>, по <code>(tenant_id, status)</code> и по всей четвёрке. Но запрос только по <code>WHERE status = 'Active'</code> без <code>tenant_id</code> этот индекс эффективно не использует. Сначала всегда ставим колонки с точным равенством (<code>=</code>), затем диапазон (<code>&lt;</code>, <code>&gt;</code>) или сортировку (<code>ORDER BY</code>).</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-blue">2 · Covering Index (<code>INCLUDE</code>)</span>
+              <h4>Index-Only Scan без походов в таблицу</h4>
+              <p>Обычно после поиска по индексу БД делает дополнительное чтение страницы таблицы (Heap Fetch в PostgreSQL, Key Lookup в MS SQL Server). Если добавить нужные для <code>SELECT</code> колонки в <code>INCLUDE (contract_number, amount)</code>, БД отдаст ответ прямо из индекса без чтения основной таблицы (в PostgreSQL при актуальной Visibility Map).</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-cyan">3 · Частичный / фильтрованный индекс</span>
+              <h4>Индексируем только горячие 1–5% строк</h4>
+              <p>В таблице Outbox или резервов 99% строк уже завершены. Индекс с условием <code>WHERE published_at IS NULL</code> или <code>WHERE status = 'Active'</code> весит в десятки раз меньше, полностью помещается в RAM и дополнительно защищает бизнес-инвариант (<code>UNIQUE INDEX ... ON asset_reservations (vin) WHERE status = 'Active'</code>).</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-red">4 · SARGable против Non-SARGable</span>
+              <h4>Функция на колонке убивает индекс</h4>
+              <p>Условие <code>WHERE EXTRACT(YEAR FROM created_at) = 2026</code> или <code>WHERE LOWER(vin) = @vin</code> заставляет БД вычислять функцию для каждой строки и сбрасывает план в <code>Seq Scan</code>. Исправление: переписать на диапазон <code>created_at &gt;= '2026-01-01' AND created_at &lt; '2027-01-01'</code> либо создать функциональный индекс по <code>LOWER(vin)</code>.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-amber">5 · Keyset-пагинация поверх B-Tree</span>
+              <h4>Почему <code>(created_at, id) &lt; (@c, @id)</code> обгоняет <code>OFFSET</code></h4>
+              <p><code>OFFSET 100000 LIMIT 20</code> заставляет БД прочитать и выбросить 100 000 строк, а при вставках новые строки сдвигают страницы. Keyset-пагинация использует тот же B-Tree индекс <code>(created_at DESC, id DESC)</code> и сразу спускается к нужной позиции за стабильные 2–5 мс на любой глубине. Уникальный <code>id</code> нужен как tie-breaker при совпадении дат.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-purple">6 · Цена индексов на запись</span>
+              <h4>Write Amplification, Page Splits и HOT Updates</h4>
+              <p>Каждый лишний индекс замедляет <code>INSERT</code> и <code>UPDATE</code> и расходует место и WAL. В MS SQL Server случайный <code>Guid.NewGuid()</code> в Clustered Index вызывает массовую фрагментацию (Page Splits), поэтому вместо него используют <code>Guid.CreateVersion7()</code> (монотонный UUID v7). В PostgreSQL снижение <code>fillfactor = 80</code> оставляет свободное место на странице для HOT-обновлений без перезаписи индексов.</p>
+            </article>
+          </div>
+
+          <div class="callout">
+            <strong>Главная ошибка при работе с индексами:</strong> создавать индекс «на всякий случай» без проверки реального плана выполнения <code>EXPLAIN (ANALYZE, BUFFERS)</code> в PostgreSQL (или <code>SET STATISTICS IO ON</code> в MS SQL), либо класть в составной индекс диапазон раньше равенства. Один лишний неиспользуемый индекс на таблице с активными <code>UPDATE</code> тормозит запись и блокирует HOT-обновления в PostgreSQL.
+          </div>
+
+          <h3>2. Примеры из лизинговой ERP</h3>
+
+          <h4>Пример А: доска лизинговых договоров (составной покрывающий индекс + Keyset-пагинация)</h4>
+          <div class="code-block">
+            <div class="code-header">
+              <span>sql · Покрывающий индекс (Equality → Sort + INCLUDE) и Keyset-запрос в PostgreSQL</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>-- 1. Составной покрывающий индекс для фильтрации по организации/статусу и курсорной ленты:
+--    • tenant_id, status — колонки равенства (Equality) стоят ПЕРВЫМИ
+--    • created_at DESC, id DESC — сортировка и кортеж Keyset стоят ДАЛЬШЕ
+--    • INCLUDE (contract_number, total_amount) — покрывают SELECT без походов в Heap (Index-Only Scan)
+CREATE INDEX ix_lease_deals_board_keyset
+    ON lease_deals (tenant_id, status, created_at DESC, id DESC)
+    INCLUDE (contract_number, total_amount);
+
+-- 2. Запрос следующей страницы (SARGable-условие идёт строго по индексу, стабильные 2–5 мс):
+--    На сервере limit строго ограничен: Math.Clamp(requestedLimit, 1, 100), берём limit + 1 для hasNextPage
+SELECT id, contract_number, total_amount, created_at
+FROM lease_deals
+WHERE tenant_id = :tenant_id
+  AND status = 'Active'
+  AND (created_at, id) &lt; (:cursor_created_at, :cursor_id)
+ORDER BY created_at DESC, id DESC
+LIMIT :limit_plus_one;
+
+-- 3. Частичный уникальный индекс — гарантирует максимум 1 активный резерв на один VIN техники:
+CREATE UNIQUE INDEX uq_active_vin_reservation
+    ON asset_reservations (vin)
+    WHERE status = 'Active';
+
+-- 4. Всегда проверяем план на реальных данных (ищем Index Only Scan и минимум shared hit/read buffers):
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT id, contract_number, total_amount, created_at
+FROM lease_deals
+WHERE tenant_id = :tenant_id
+  AND status = 'Active'
+  AND (created_at, id) &lt; (:cursor_created_at, :cursor_id)
+ORDER BY created_at DESC, id DESC
+LIMIT 21;</code></pre>
+          </div>
+
+          <h4>Пример Б: как чинили медленный запрос в лизинге (Non-SARGable → SARGable)</h4>
+          <div class="code-block">
+            <div class="code-header">
+              <span>sql · Диагностика и ускорение отчёта по платежам (PostgreSQL / MS SQL Server)</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>-- ❌ ПЛОХО: функция на колонке paid_at ломает B-Tree индекс → полный Seq Scan всей таблицы платежей
+SELECT id, deal_id, amount
+FROM lease_payments
+WHERE EXTRACT(YEAR FROM paid_at) = 2026
+  AND EXTRACT(MONTH FROM paid_at) = 12;
+
+-- ✅ ХОРОШО: полуоткрытый диапазон (SARGable) → мгновенный Index Range Scan
+SELECT id, deal_id, amount
+FROM lease_payments
+WHERE paid_at &gt;= TIMESTAMPTZ '2026-12-01 00:00:00+00'
+  AND paid_at &lt;  TIMESTAMPTZ '2027-01-01 00:00:00+00';</code></pre>
+          </div>
+
+          <p class="muted">
+            Ссылки на код и теорию:
+            <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Pagination/Pagination.cs" target="_blank" rel="noopener"><code>Pagination.cs</code> (Base64URL курсор и <code>MaxPageLimit = 100</code>) ↗</a> ·
+            <a href="kb-sql-fundamentals-joins-indexes-transactions.html">Конспект K7: SQL, B-Tree и EXPLAIN</a> ·
+            <a href="kb-databases-postgresql-vacuum-sharding-mssql.html">Конспект K21: PostgreSQL и MS SQL Server</a>
+          </p>
+
+          <h3>3. Возможные вопросы интервьюера в продолжение темы индексов и Keyset</h3>
+
+          <details class="reveal-box" open>
+            <summary>1. «Почему PostgreSQL иногда игнорирует существующий индекс и выбирает <code>Seq Scan</code>?»</summary>
+            <p>Три частые причины: (1) условие не SARGable (функция на колонке, <code>LIKE '%abc'</code> или неявное приведение типов, например строка против <code>uuid</code> или <code>bigint</code>); (2) низкая селективность (запрос выбирает больше 15–20% строк таблицы, и планировщику дешевле прочитать таблицу последовательно); (3) устаревшая статистика таблицы, когда нужно выполнить <code>ANALYZE</code>.</p>
+          </details>
+
+          <details class="reveal-box" open>
+            <summary>2. «Чем отличается Clustered Index в MS SQL Server от таблицы (Heap) в PostgreSQL?»</summary>
+            <p>В MS SQL Server таблица с Clustered Index физически отсортирована и хранится в листьях этого B-Tree (кластерный индекс может быть только один; случайный <code>Guid.NewGuid()</code> вызывает Page Splits, лучше <code>Guid.CreateVersion7()</code>). В PostgreSQL данные всегда лежат в неупорядоченной куче (Heap), а все индексы вторичные и хранят физическую ссылку <code>ctid</code> на версию строки в Heap.</p>
+          </details>
+
+          <details class="reveal-box">
+            <summary>3. «Когда в PostgreSQL стоит поставить <code>GIN</code> вместо <code>B-Tree</code>?»</summary>
+            <p><code>B-Tree</code> работает для сравнений (<code>=</code>, <code>&lt;</code>, <code>&gt;</code>, <code>BETWEEN</code>, <code>ORDER BY</code>, <code>LIKE 'prefix%'</code>). <code>GIN</code> (Generalized Inverted Index) нужен для поиска внутри составных значений: поля в <code>JSONB</code> (оператор <code>@&gt;</code>), массивы и полнотекстовый поиск (<code>tsvector</code>) или <code>pg_trgm</code> для поиска подстрок <code>LIKE '%vin%'</code>. Минус GIN: он существенно дороже при частых обновлениях.</p>
+          </details>
+
+          <details class="reveal-box">
+            <summary>4. «Что такое HOT Update (Heap-Only Tuple) в PostgreSQL и как индексы на него влияют?»</summary>
+            <p>При обновлении строки PostgreSQL создаёт её новую версию (MVCC). Если ни одна <strong>индексируемая</strong> колонка не изменилась и на той же 8-КБ странице таблицы есть свободное место, PostgreSQL делает HOT-обновление: не трогает ни один индекс, а просто ставит внутреннюю ссылку на странице. Поэтому для часто обновляемых таблиц (Outbox, балансы, статусы) задают <code>fillfactor = 80</code> и не добавляют лишних индексов на часто меняемые колонки.</p>
+          </details>
+
+          <details class="reveal-box">
+            <summary>5. «Как добавить индекс на боевой таблице с 50 миллионами строк без простоя?»</summary>
+            <p>В PostgreSQL использовать <code>CREATE INDEX CONCURRENTLY</code> (не блокирует <code>INSERT</code>, <code>UPDATE</code> и <code>DELETE</code>, но выполняется за два прохода и не может запускаться внутри блока транзакции <code>BEGIN ... COMMIT</code>; если упадёт, оставит <code>INVALID</code> индекс, который нужно удалить). В MS SQL Server Enterprise используют <code>WITH (ONLINE = ON)</code>.</p>
+          </details>
+
+          <h3>4. Скелет ответа и готовый устный ответ на 2–7 минут (от первого лица, про лизинг)</h3>
+
+          <div class="thought-flow">
+            <div class="thought-flow-title">Скелет ответа (шпаргалка глазами за 5 секунд)</div>
+            <ol style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;">
+              <li>Как строим B-Tree индекс: правило левого префикса и порядок колонок <code>Equality → Range / Sort</code>. Добавляем <code>INCLUDE</code> (Covering Index) для Index-Only Scan без Key Lookup / Heap Fetch.</li>
+              <li>Почему ломается индекс: Non-SARGable условия (функция на колонке, <code>LIKE '%x'</code>, несовпадение типов) и низкая селективность. Всегда проверяем через <code>EXPLAIN (ANALYZE, BUFFERS)</code>.</li>
+              <li>Частичные индексы в лизинге: <code>WHERE status = 'Active'</code> по VIN (инвариант уникальности и крошечный размер) и <code>WHERE published_at IS NULL</code> для Outbox.</li>
+              <li>Keyset-пагинация вместо <code>OFFSET</code>: индекс <code>(created_at DESC, id DESC)</code>, та же сортировка, кортеж <code>WHERE (created_at, id) &lt; (@createdAt, @id)</code> (в MS SQL через <code>OR</code>), лимит <code>1..100</code>, выборка <code>limit + 1</code> и Base64URL курсор.</li>
+              <li>Цена индексов и прод: write amplification, <code>Guid.CreateVersion7()</code> против Page Splits в MS SQL, <code>fillfactor = 80</code> для HOT-обновлений в PostgreSQL, <code>CREATE INDEX CONCURRENTLY</code> без даунтайма.</li>
+            </ol>
+          </div>
+
+          <p class="muted">Первых двух блоков ниже хватает на 2-минутный ответ. Третий и четвёртый блоки закрывают Covering/частичные индексы, диагностику EXPLAIN и цену на запись.</p>
+
+          <div class="interview-answer">
+            <span class="interview-answer-label">0:00 – 1:30 · Ядро: порядок колонок B-Tree, SARGable и Keyset против OFFSET</span>
+            <p>«При проектировании B-Tree индексов я всегда держу в голове два базовых правила: левый префикс и порядок колонок <strong>сначала равенство (<code>=</code>), затем диапазон или сортировка</strong>. Например, для доски лизинговых договоров, где менеджер фильтрует по организации и статусу и листает ленту по дате, я ставлю составной индекс <code>(tenant_id, status, created_at DESC, id DESC)</code>.</p>
+            <p>Для самой пагинации вместо <code>OFFSET</code> я использую <strong>Keyset-пагинацию</strong>. <code>OFFSET 100000</code> заставляет базу прочитать и выбросить сто тысяч строк, плюс при вставке новых договоров страницы съезжают. В Keyset мы передаём курсор последней записи и фильтруем кортежем <code>WHERE (created_at, id) &lt; (@createdAt, @id)</code> (уникальный <code>id</code> обязателен как tie-breaker при совпадении микросекунд). Размер страницы зажимаю на сервере (от 1 до 100) и прошу <code>limit + 1</code> строку, чтобы узнать наличие следующей страницы без <code>COUNT(*)</code>. В итоге и первая, и пятитысячная страница отрабатывают за 2–5 мс.»</p>
+          </div>
+
+          <div class="interview-answer">
+            <span class="interview-answer-label">1:30 – 3:30 · Покрывающие (INCLUDE) и частичные индексы на примерах из лизинга</span>
+            <p>«Чтобы дополнительно ускорить чтение доски договоров, я делаю индекс <strong>покрывающим</strong>: добавляю пару отображаемых колонок вроде номера договора и суммы в секцию <code>INCLUDE</code>. Тогда PostgreSQL выполняет Index-Only Scan без походов в Heap, а MS SQL Server избавляется от дорогих Key Lookup в кластерный индекс.</p>
+            <p>Отдельный сильный инструмент это <strong>частичные (фильтрованные) индексы</strong>. В таблице резервов техники или Outbox 99% строк уже завершены. Уникальный частичный индекс по <code>vin WHERE status = 'Active'</code> одновременно и весит копейки в RAM, и на уровне самой СУБД гарантирует бизнес-инвариант "одна машина не может быть забронирована в двух активных сделках".»</p>
+          </div>
+
+          <div class="interview-answer">
+            <span class="interview-answer-label">3:30 – 5:30 · Почему индекс может не сработать и как я диагностирую тормоза</span>
+            <p>«Когда запрос тормозит, я не гадаю, а сразу смотрю реальный план выполнения: <code>EXPLAIN (ANALYZE, BUFFERS)</code> в PostgreSQL (смотрю не только время, но и число прочитанных страниц <code>shared hit/read</code>) или <code>STATISTICS IO</code> в MS SQL Server.</p>
+            <p>Чаще всего индекс не работает из-за <strong>Non-SARGable</strong> условий: например, в отчётах писали <code>EXTRACT(YEAR FROM paid_at) = 2026</code> вместо полуоткрытого диапазона по дате, или делали <code>LOWER(vin)</code> без функционального индекса. Иногда причина в неявном приведении типов или в низкой селективности, когда запрос выбирает больше 15–20% таблицы и планировщику выгоднее <code>Seq Scan</code>.»</p>
+          </div>
+
+          <div class="interview-answer">
+            <span class="interview-answer-label">5:30 – 7:00 · Цена индексов на запись и безопасные миграции в проде</span>
+            <p>«Я всегда помню, что индексы не бесплатны: каждый лишний индекс замедляет запись и раздувает WAL. В MS SQL Server мы уходили от случайных <code>Guid.NewGuid()</code> в кластерном индексе к монотонному <code>Guid.CreateVersion7()</code>, чтобы убрать фрагментацию и Page Splits. В PostgreSQL на часто обновляемых таблицах вроде Outbox и балансов мы ставим <code>fillfactor = 80</code> и не индексируем часто меняемые колонки, чтобы работали быстрые HOT-обновления на той же странице.</p>
+            <p>А если нужно добавить индекс на большой боевой таблице без простоя, в PostgreSQL я всегда использую <code>CREATE INDEX CONCURRENTLY</code> (вне транзакции), а в MS SQL опцию <code>ONLINE = ON</code>, чтобы не заблокировать запись на время построения дерева.»</p>
+          </div>
+        </section>
+
+        <!-- ==================== SECTION 9: PRACTICAL TASK RESERVE ==================== -->
         <section class="topic" id="practice-reserve">
           <div class="topic-head">
             <span class="topic-badge">Практическое задание · 9/11 TechCertify</span>
@@ -1523,6 +2090,9 @@ public sealed class AccountReservationConcurrencyTests
               <li><label><input type="checkbox" /> Коммерческий опыт: рассказываю миграцию расчёта графика с VB6 на .NET по четырём опорам (проблема, решение на .NET, отброшенные альтернативы, проверка на golden-наборе и Shadow-Run с 0.00 ₽ расхождений).</label></li>
               <li><label><input type="checkbox" /> Kafka и Inbox: отключаю автокоммит, сохраняю <code>INSERT INTO inbox_messages ... ON CONFLICT DO NOTHING</code> и списание в одной транзакции PostgreSQL, вызываю <code>consumer.Commit</code> строго после <code>COMMIT</code> БД и разбираю сбой в окне между ними.</label></li>
               <li><label><input type="checkbox" /> PostgreSQL и MySQL: оставляю условный <code>UPDATE ... WHERE balance &gt;= @amount</code> с проверкой <code>affected</code>, для <code>SELECT FOR UPDATE</code> явно задаю <code>BEGIN ... COMMIT</code>, а в Keyset называю индекс <code>(created_at DESC, id DESC)</code>, условие <code>WHERE (created_at, id) &lt; (@createdAt, @id)</code> и лимит страницы <code>1..100</code>.</label></li>
+              <li><label><input type="checkbox" /> Redis: один <code>Singleton IConnectionMultiplexer</code>, запрет <code>KEYS *</code> (только <code>SCAN</code>), Single-Flight с <code>Lazy</code> и <code>WaitAsync(callerCt)</code> плюс TTL jitter от Cache Stampede, разделение кэша (<code>allkeys-lru</code> и fail-open) и сессий (<code>noeviction</code> и fail-closed).</label></li>
+              <li><label><input type="checkbox" /> Resilience (Polly v8): <code>UseForwardedHeaders</code> до <code>UseRateLimiter</code>, порядок <code>Total Timeout</code>, <code>Retry (Full Jitter + 5% Budget)</code>, <code>Circuit Breaker</code>, <code>Bulkhead</code>, <code>Attempt Timeout</code>. Никаких слепых повторов на неидемпотентные списания и никаких внешних зависимостей в <code>livenessProbe</code>.</label></li>
+              <li><label><input type="checkbox" /> Индексы и Keyset: правило левого префикса (<code>Equality</code>, затем <code>Range / Sort</code>), покрывающий <code>INCLUDE</code>, частичный индекс <code>WHERE status = 'Active'</code>, SARGable-диапазоны, проверка через <code>EXPLAIN (ANALYZE, BUFFERS)</code>, <code>Guid.CreateVersion7()</code>, <code>fillfactor = 80</code> и <code>CREATE INDEX CONCURRENTLY</code>.</label></li>
               <li><label><input type="checkbox" /> Проверка кода глазами до нажатия «Я ответил»: сверил имя параметра <code>accountId</code>, название метода <code>ExecuteUpdateAsync</code>, сигнатуру <code>UnitResult&lt;DomainError&gt;</code>, наличие <code>CancellationToken</code> и упомянул интеграционный тест в Testcontainers.</label></li>
             </ul>
           </div>
