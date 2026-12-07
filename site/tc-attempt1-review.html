@@ -426,8 +426,20 @@ public sealed class LeaseCardLoader(IDbContextFactory&lt;LeasingDbContext&gt; fa
           </details>
 
           <!-- ===== 4. ОТВЕТ НА 2–7 МИНУТ ===== -->
-          <h3>4. Готовый устный ответ на 2–7 минут (от первого лица, про лизинг)</h3>
-          <p class="muted">Первых двух блоков хватает на уверенный 2-минутный ответ. Если интервьюер слушает дальше, спокойно развивай мысль через блоки 3 и 4.</p>
+          <h3>4. Скелет ответа и готовый устный ответ на 2–7 минут (от первого лица, про лизинг)</h3>
+
+          <div class="thought-flow">
+            <div class="thought-flow-title">Скелет ответа (шпаргалка глазами за 5 секунд)</div>
+            <ol style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;">
+              <li>Вывод сразу: <code>Singleton DbContext</code> падает на двух параллельных запросах с <code>InvalidOperationException</code> (он не потокобезопасен: один <code>ChangeTracker</code>, один TCP-сокет, <code>ConcurrencyDetector</code>, <code>DbTransaction</code>).</li>
+              <li>Две ловушки: <code>AsNoTracking()</code> чистит только трекер и не спасает от гонки. <code>ThreadPool</code> не забивается (<code>DbContext</code> не держит очередь на <code>lock</code>, а на <code>await</code> поток возвращается в пул, Starvation вызывают <code>.Result</code> и <code>.Wait()</code>).</li>
+              <li>Пример из лизинга и стандарт: без гонки в <code>Singleton</code> утечёт память, а <code>SaveChangesAsync()</code> второго менеджера сохранит чужой черновик ставки. Базовый lifetime для HTTP это <code>Scoped</code> (<code>AddDbContext</code>).</li>
+              <li>Параллельность и воркеры: связка <code>AddPooledDbContextFactory</code> плюс <code>AddScoped</code> из того же пула. Для <code>Task.WhenAll</code> и горячих read-only читателей (<code>Singleton</code>-читатель без состояния) берём <code>IDbContextFactory</code>, а для всего графа в <code>BackgroundService</code> открываем scope через <code>IServiceScopeFactory</code>.</li>
+              <li>Компромиссы прода: пулируемый <code>DbContext</code> строго stateless (поля запроса выносим в <code>Scoped</code>-сервис). Внешние HTTP и gRPC выносим за пределы транзакции. <code>ExecuteUpdateAsync</code> работает мимо <code>ChangeTracker</code>.</li>
+            </ol>
+          </div>
+
+          <p class="muted">Первых двух блоков ниже хватает на уверенный 2-минутный ответ. Если интервьюер слушает дальше, спокойно развивай мысль через блоки 3 и 4.</p>
 
           <div class="interview-answer">
             <span class="interview-answer-label">0:00 – 1:30 · Ядро: почему Singleton DbContext сломается сразу</span>
@@ -588,8 +600,20 @@ return UnitResult.Success&lt;DomainError&gt;();</code></pre>
             <p>В хореографии сервисы общаются только событиями без центрального координатора. Это просто на 2–3 шагах, но на 5+ шагах с компенсациями и таймаутами логика размазывается по всему проекту. В оркестрации (например, MassTransit State Machine) есть единый координатор, который хранит состояние сделки, управляет таймаутами и явно задаёт порядок компенсаций. При этом сам оркестратор тоже пишет исходящие команды через Outbox.</p>
           </details>
 
-          <h3>4. Готовый устный ответ на 2–7 минут (от первого лица, про лизинг)</h3>
-          <p class="muted">Первых двух блоков хватает на 2-минутный ответ. Блоки 3 и 4 раскрывают детали воркера, аренды и компромиссов.</p>
+          <h3>4. Скелет ответа и готовый устный ответ на 2–7 минут (от первого лица, про лизинг)</h3>
+
+          <div class="thought-flow">
+            <div class="thought-flow-title">Скелет ответа (шпаргалка глазами за 5 секунд)</div>
+            <ol style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;">
+              <li>Проблема: синхронный вызов Notification Service валит платёж при его падении, а <code>COMMIT</code> плюс сразу <code>Publish</code> даёт Dual-Write и потерю уведомления при сбое.</li>
+              <li>Решение (Transactional Outbox): перевод и событие уведомления пишем в <code>outbox_messages</code> в одной локальной транзакции PostgreSQL, после <code>COMMIT</code> сразу отвечаем клиенту.</li>
+              <li>Сбой сразу после <code>COMMIT</code>: API упал, но задача на уведомление уже сохранена на диске в <code>outbox_messages</code>. Ответ клиенту не зависит от доступности сервиса уведомлений.</li>
+              <li>Фоновый воркер (Leased Outbox): забирает пачку через <code>FOR UPDATE SKIP LOCKED</code>, ставит <code>lease_id</code> и <code>lease_expires_at</code>, публикует в брокер вне SQL-транзакции с повторами и закрывает строки по <code>lease_id</code> (fencing token).</li>
+              <li>Pivot и компромиссы: уведомление стоит после Pivot (сделка не откатывается, фатальные ошибки идут в DLQ). Доставка at-least-once требует Inbox у получателя. Polling проще CDC, а table bloat гасим частичным индексом, <code>autovacuum</code> и очисткой по TTL.</li>
+            </ol>
+          </div>
+
+          <p class="muted">Первых двух блоков ниже хватает на 2-минутный ответ. Блоки 3 и 4 раскрывают детали воркера, аренды и компромиссов.</p>
 
           <div class="interview-answer">
             <span class="interview-answer-label">0:00 – 1:30 · Ядро: почему саге нужен Transactional Outbox и что происходит при сбое</span>
@@ -713,8 +737,20 @@ return UnitResult.Success&lt;DomainError&gt;();</code></pre>
             <p>Переключение шло через feature flag на фасаде (сначала 5% договоров, потом 25%, потом 100%). Пока старый контур оставался в тёплом резерве, откат занимал секунды изменением флага конфигурации без редеплоя. Старый VB6-модуль вывели из эксплуатации только после полного расчётного месяца без инцидентов.</p>
           </details>
 
-          <h3>4. Готовый устный ответ на 2–7 минут (от первого лица, про лизинг)</h3>
-          <p class="muted">Первых двух блоков хватает на чёткий 2-минутный ответ. Третий и четвёртый блоки раскрывают детали Shadow-Run, округления и безопасного переключения.</p>
+          <h3>4. Скелет ответа и готовый устный ответ на 2–7 минут (от первого лица, про лизинг)</h3>
+
+          <div class="thought-flow">
+            <div class="thought-flow-title">Скелет ответа (шпаргалка глазами за 5 секунд)</div>
+            <ol style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;">
+              <li>Проблема: расчёт графика лизинга и пеней жил в VB6 вместе с UI и SQL, без тестов. Правка тарифа занимала дни, а баги округления всплывали в бухгалтерских сверках.</li>
+              <li>Решение на .NET: Strangler Fig в отдельный ASP.NET Core сервис (Clean Architecture, Value Objects на <code>decimal</code> с явным <code>MidpointRounding</code>, <code>TimeProvider</code>, <code>Result</code> вместо исключений).</li>
+              <li>Отброшенные альтернативы: Big-Bang (риск простоя без отката), COM Interop над VB6 DLL (Windows x86, без тестов и Linux), хранимые процедуры SQL (тяжело версионировать и тестировать тарифные ветки).</li>
+              <li>Проверка результата: golden-набор реальных договоров (29 февраля, досрочное погашение) в xUnit с <code>FakeTimeProvider</code> плюс Shadow-Run на боевом трафике без побочных эффектов (отловили разницу в 1 копейку <code>ToEven</code> против <code>AwayFromZero</code>).</li>
+              <li>Переключение и итог: поэтапно через feature flag после 0.00 ₽ расхождений. Правки сократились с дней до часов, компромисс в виде двух контуров на время миграции полностью окупился.</li>
+            </ol>
+          </div>
+
+          <p class="muted">Первых двух блоков ниже хватает на чёткий 2-минутный ответ. Третий и четвёртый блоки раскрывают детали Shadow-Run, округления и безопасного переключения.</p>
 
           <div class="interview-answer">
             <span class="interview-answer-label">0:00 – 1:30 · Ядро: проблема и моё решение на .NET</span>
@@ -904,8 +940,20 @@ public async Task ConsumeOneAsync(IConsumer&lt;string, byte[]&gt; consumer, Canc
             <p>При graceful shutdown (получении <code>SIGTERM</code> в Kubernetes) явный вызов <code>consumer.Close()</code> немедленно сообщает координатору Kafka, что этот консьюмер вышел из группы. Координатор сразу передаёт его партиции живым подам, не дожидаясь истечения <code>session.timeout.ms</code> (обычно 30–45 секунд простоя).</p>
           </details>
 
-          <h3>4. Готовый устный ответ на 2–7 минут (от первого лица, про лизинг)</h3>
-          <p class="muted">Первых двух блоков хватает на 2-минутный ответ. Третий и четвёртый блоки закрывают ребалансировку, DLT и очистку Inbox.</p>
+          <h3>4. Скелет ответа и готовый устный ответ на 2–7 минут (от первого лица, про лизинг)</h3>
+
+          <div class="thought-flow">
+            <div class="thought-flow-title">Скелет ответа (шпаргалка глазами за 5 секунд)</div>
+            <ol style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;">
+              <li>Конфиг Kafka: отключаем автокоммит (<code>EnableAutoCommit = false</code> и <code>EnableAutoOffsetStore = false</code>), чтобы offset не сдвинулся раньше БД.</li>
+              <li>Одна транзакция PostgreSQL: <code>INSERT INTO inbox_messages ... ON CONFLICT DO NOTHING</code> плюс бизнес-списание в одном <code>BEGIN ... COMMIT</code> (без отдельного <code>SELECT</code>).</li>
+              <li>Порядок фиксации: сначала <code>COMMIT</code> в PostgreSQL, и только после него вручную <code>StoreOffset</code> и <code>Commit</code> в Kafka.</li>
+              <li>Сбой между ними: БД уже закоммитила списание и Inbox, но offset не ушёл. После рестарта Kafka пришлёт дубль, <code>INSERT ON CONFLICT</code> вернёт 0 строк, обработчик пропустит списание и дофиксирует offset.</li>
+              <li>Детали прода: Poison Pill отправляем в DLT и сдвигаем offset. При нескольких хендлерах делаем ключ <code>(message_id, consumer_name)</code>. Старый Inbox чистим по TTL, а при остановке вызываем <code>consumer.Close()</code>.</li>
+            </ol>
+          </div>
+
+          <p class="muted">Первых двух блоков ниже хватает на 2-минутный ответ. Третий и четвёртый блоки закрывают ребалансировку, DLT и очистку Inbox.</p>
 
           <div class="interview-answer">
             <span class="interview-answer-label">0:00 – 1:30 · Ядро: порядок транзакции PostgreSQL и коммита offset в Kafka</span>
@@ -1065,8 +1113,20 @@ COMMIT;</code></pre>
             <p>Два правила: держать транзакцию максимально короткой (никаких сетевых вызовов внутри) и при блокировке нескольких строк всегда захватывать их в едином каноническом порядке, например по возрастанию <code>ORDER BY id ASC</code>. Тогда цикл ожидания между двумя транзакциями физически невозможен.</p>
           </details>
 
-          <h3>4. Готовый устный ответ на 2–7 минут (от первого лица, про лизинг)</h3>
-          <p class="muted">Первых двух блоков хватает на 2-минутный ответ. Третий и четвёртый блоки закрывают детали Keyset, `limit + 1`, `REPEATABLE READ` и deadlock.</p>
+          <h3>4. Скелет ответа и готовый устный ответ на 2–7 минут (от первого лица, про лизинг)</h3>
+
+          <div class="thought-flow">
+            <div class="thought-flow-title">Скелет ответа (шпаргалка глазами за 5 секунд)</div>
+            <ol style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;">
+              <li>Базовый резерв: условный <code>UPDATE ... WHERE id = @id AND balance &gt;= @amount</code> плюс проверка <code>rowsAffected == 1</code> (1 запрос, в PostgreSQL Read Committed защищает EPQ).</li>
+              <li>Сложный сценарий (<code>SELECT FOR UPDATE</code>): строго внутри одной явной транзакции <code>BEGIN ... COMMIT</code> от чтения до списания (без <code>BEGIN</code> блокировка сразу исчезает). Несколько строк захватываем в порядке <code>id ASC</code> против deadlock.</li>
+              <li>Почему не <code>OFFSET</code>: БД сканирует и выбрасывает десятки тысяч строк, а при вставке новых договоров страницы съезжают с дублями и пропусками.</li>
+              <li>Курсорная пагинация (Keyset): составной индекс <code>(created_at DESC, id DESC)</code>, та же сортировка, условие следующей страницы <code>WHERE (created_at, id) &lt; (@createdAt, @id)</code> (уникальный <code>id</code> нужен как tie-breaker).</li>
+              <li>Защита и диалекты: ограничиваем размер страницы на сервере (<code>1..100</code>), просим <code>limit + 1</code> для <code>hasNextPage</code> без <code>COUNT(*)</code>, курсор кодируем в Base64URL. В MS SQL Server кортеж раскрываем через <code>OR</code>.</li>
+            </ol>
+          </div>
+
+          <p class="muted">Первых двух блоков ниже хватает на 2-минутный ответ. Третий и четвёртый блоки закрывают детали Keyset, <code>limit + 1</code>, <code>REPEATABLE READ</code> и deadlock.</p>
 
           <div class="interview-answer">
             <span class="interview-answer-label">0:00 – 1:30 · Ядро: условный UPDATE против SELECT FOR UPDATE</span>
