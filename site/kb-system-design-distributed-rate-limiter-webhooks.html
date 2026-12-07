@@ -44,7 +44,7 @@
                   <span class="kb-meta-chip">System Design · Edge</span>
                 </div>
                 <h1>System Design кейсы: Распределённый Rate Limiter и приёмник Webhooks</h1>
-                <p class="hero-lead">Практический разбор двух самых популярных архитектурных задач на <strong>System Design</strong> интервью для Senior .NET-инженеров: 1) проектирование распределённого Rate Limiter на 20+ подах с Redis Lua и Fail-Open деградацией; 2) проектирование отказоустойчивого приёмника и отправителя Webhooks (HMAC-верификация, <code>webhook_inbox</code> (таблица исходящих сообщений (Outbox) — почтовая метафора Outbox/Inbox сразу задаёт направление потока и гарантию доставки), <code>SKIP LOCKED</code>, защита от Replay-атак и штормов).</p>
+                <p class="hero-lead">Разбор двух популярных задач на <strong>System Design</strong> интервью для Senior .NET-инженеров: проектирование распределённого Rate Limiter на 20+ подах с Redis Lua и Fail-Open деградацией, а также отказоустойчивого приёмника и отправителя Webhooks (HMAC-верификация, <code>webhook_inbox</code> (таблица входящих вебхуков Inbox: почтовая метафора Outbox/Inbox сразу задаёт направление потока и гарантию дедупликации), <code>SKIP LOCKED</code>, защита от Replay-атак и штормов).</p>
               </header>
 
               <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
@@ -91,22 +91,64 @@
       <tr><th>Алгоритм</th><th>Плюсы</th><th>Минусы</th><th>Где применять</th></tr>
     </thead>
     <tbody>
-      <tr><td><strong>Fixed Window</strong></td><td>Простейший (<code>INCR</code> + <code>EXPIRE</code>), 8 байт на ключ.</td><td><strong>Boundary Burst:</strong> на стыке 00:59 и 01:00 клиент проталкивает <strong>×2 лимита</strong>.</td><td>Грубые анти-DDoS лимиты, где ×2 всплеск допустим.</td></tr>
+      <tr><td><strong>Fixed Window</strong></td><td>Простейший (<code>INCR</code> + <code>EXPIRE</code>), занимает 8 байт на ключ.</td><td><strong>Boundary Burst:</strong> на стыке 00:59 и 01:00 клиент проталкивает <strong>×2 лимита</strong>.</td><td>Грубые анти-DDoS лимиты, где всплеск ×2 допустим.</td></tr>
       <tr><td><strong>Sliding Window Log</strong></td><td>Абсолютная точность (Redis <code>ZSET</code> с timestamp).</td><td>Дорого по RAM: хранит <strong>каждый</strong> запрос внутри окна.</td><td>Низкие лимиты (например, 5 SMS в час на номер).</td></tr>
-      <tr><td><strong>Sliding Window Counter</strong></td><td>2 счётчика (прошлое + текущее окно) с весовой интерполяцией → ~16 байт, почти без boundary burst.</td><td>Минимальная аппроксимация (~0.1% погрешность).</td><td>Общесистемный API Rate Limit (лучший баланс памяти и точности).</td></tr>
-      <tr><td><strong>Token Bucket</strong></td><td>Разрешает контролируемые короткие всплески (<code>burst</code>) при стабильной средней скорости (<code>refill_rate</code>).</td><td>Чуть сложнее состояние (2 поля: <code>tokens</code>, <code>last_refill</code>).</td><td>Публичные API, клиенты с пачками запросов, квоты партнёров.</td></tr>
+      <tr><td><strong>Sliding Window Counter</strong></td><td>Два счётчика (прошлое и текущее окно) с весовой интерполяцией занимают ~16 байт и почти убирают boundary burst.</td><td>Минимальная аппроксимация (~0.1% погрешности).</td><td>Общесистемный API Rate Limit (лучший баланс памяти и точности).</td></tr>
+      <tr><td><strong>Token Bucket</strong></td><td>Разрешает контролируемые короткие всплески (<code>burst</code>) при стабильной средней скорости (<code>refill_rate</code>).</td><td>Чуть сложнее состояние (два поля: <code>tokens</code> и <code>last_refill</code>).</td><td>Публичные API, клиенты с пачками запросов, квоты партнёров.</td></tr>
     </tbody>
   </table>
 </div>
 
 <h3 id="sec-3"><span>Почему нужен Redis Lua-скрипт (атомарность без гонок)</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h3>
 
+<p>Если C#-код делает отдельные вызовы <code>GET</code>, затем проверку и <code>INCR</code>, между ними на 20 подах возникает гонка (TOCTOU Race Condition), и лимит пробивается.</p>
+
+<p>Проблему снимает атомарный <strong>Lua-скрипт (<code>EVALSHA</code>)</strong> внутри Redis. Главный поток Redis выполняет его без прерываний за ~50 мкс: читает <code>tokens</code> и <code>last_ts</code>, доливает токены по времени самого Redis (<code>redis.call(&#x27;TIME&#x27;)</code>, исключая Clock Skew между подами), списывает 1 токен, обновляет <code>EXPIRE</code> и возвращает <code>[allowed, remaining, retry_after_ms]</code>.</p>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>lua</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>-- Атомарный Token Bucket в Redis (вызывается через EVALSHA).
+-- KEYS[1] — ключ ведра, ARGV[1] — capacity (burst), ARGV[2] — refill_rate (токенов/сек), ARGV[3] — TTL сек.
+local key = KEYS[1]
+local capacity = tonumber(ARGV[1])
+local rate = tonumber(ARGV[2])
+local ttl = tonumber(ARGV[3])
+
+-- Берём единое время сервера Redis, чтобы рассинхрон часов (Clock Skew) на 20 подах не ломал расчёт.
+local time = redis.call(&#x27;TIME&#x27;)
+local now = tonumber(time[1]) + tonumber(time[2]) / 1000000
+
+local data = redis.call(&#x27;HMGET&#x27;, key, &#x27;tokens&#x27;, &#x27;last_ts&#x27;)
+local tokens = tonumber(data[1]) or capacity
+local last_ts = tonumber(data[2]) or now
+
+-- Доливаем токены пропорционально прошедшему времени, но не выше capacity.
+local delta = math.max(0, now - last_ts)
+tokens = math.min(capacity, tokens + delta * rate)
+
+local allowed = 0
+local retry_after_ms = 0
+if tokens &gt;= 1 then
+    allowed = 1
+    tokens = tokens - 1
+else
+    -- Считаем точное окно ожидания для HTTP-заголовка Retry-After.
+    retry_after_ms = math.ceil((1 - tokens) / rate * 1000)
+end
+
+-- Сохраняем новое состояние и обновляем TTL, чтобы неактивные ключи вычищались сами.
+redis.call(&#x27;HMSET&#x27;, key, &#x27;tokens&#x27;, tokens, &#x27;last_ts&#x27;, now)
+redis.call(&#x27;EXPIRE&#x27;, key, ttl)
+return { allowed, math.floor(tokens), retry_after_ms }</code></pre>
+</div>
+
 <ul>
-  <li>Если делать из C# два отдельных вызова <code>GET</code> → проверка → <code>INCR</code>, между ними на 20 подах случится гонка (TOCTOU Race Condition) и лимит пробьётся.</li>
-  <li><strong>Решение:</strong> одноатомарный <strong>Lua-скрипт (<code>EVALSHA</code>)</strong> в Redis (выполняется в главном потоке Redis без прерываний за ~50 мкс): читает <code>tokens</code> и <code>last_ts</code>, доливает токены по времени Redis (<code>redis.call(&#x27;TIME&#x27;)</code>, чтобы не зависеть от Clock Skew подов!), списывает 1 токен, обновляет <code>EXPIRE</code> и возвращает <code>[allowed, remaining, retry_after_ms]</code>.</li>
-  <li><strong>Ответ клиенту:</strong> при отказе всегда возвращаем <code>429 Too Many Requests</code> + заголовки <code>Retry-After</code> (стандартный HTTP-заголовок задержки перед повтором — сообщает клиенту точное окно ожидания при 429 Too Many Requests), <code>X-RateLimit-Limit</code>, <code>X-RateLimit-Remaining</code>.</li>
-  <li><strong>Fail-Open vs Fail-Closed при падении Redis:</strong><ul><li>Для публичной витрины / каталога: <strong>Fail-Open с локальным fallback-лимитом в памяти пода</strong> (<code>RateLimit / PodCount * 1.5</code>), чтобы падение Redis не положило весь бизнес.</li><li>Для SMS/оплат/логина (защита от перебора паролей и списания денег): <strong>Fail-Closed</strong> или жёсткий локальный лимит.</li></ul></li>
-  <li><strong>Проблема 20 000 RPS в один Redis:</strong> если каждый HTTP-запрос делает RTT в Redis, это лишние 1–2 мс и нагрузка на Redis. Для очень больших RPS применяют <strong>Local Quota Batching</strong> — под раз в 200 мс «выкупает» у Redis пачку из 50 токенов и раздаёт локально за наносекунды!</li>
+  <li>При отказе сервис всегда возвращает <code>429 Too Many Requests</code> и заголовки <code>Retry-After</code> (стандартный HTTP-заголовок задержки перед повтором: сообщает клиенту точное окно ожидания при 429 Too Many Requests), <code>X-RateLimit-Limit</code> и <code>X-RateLimit-Remaining</code>.</li>
+  <li>Политика при падении Redis зависит от контура. Для публичной витрины и каталога включают <strong>Fail-Open с локальным fallback-лимитом в памяти пода</strong> (<code>RateLimit / PodCount * 1.5</code>), чтобы сбой Redis не остановил бизнес. Для SMS, оплат и логина (защита от перебора паролей и списания денег) выбирают <strong>Fail-Closed</strong> либо жёсткий локальный лимит.</li>
+  <li>При 20 000 RPS сетевой RTT в Redis на каждый HTTP-запрос добавляет 1-2 мс и перегружает кластер. Под такую нагрузку применяют <strong>Local Quota Batching</strong>: раз в 200 мс под «выкупает» у Redis пачку из 50 токенов и раздаёт её локально за наносекунды.</li>
 </ul>
 
 <h2 id="sec-4"><span>2. Кейс Б: Надёжный приёмник и отправитель Webhooks (платежи / партнёры)</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
@@ -127,19 +169,80 @@
                                                4. Обработка домена / запуск Saga (идемпотентно)</code></pre>
 </div>
 
+<blockquote>
+  <p><strong>Главная ошибка:</strong> выполнять бизнес-логику заказа и синхронные походы в смежные микросервисы прямо в HTTP-обработчике вебхука (либо проверять HMAC после парсинга JSON вместо сырых байтов). Платёжный шлюз оборвёт медленный запрос по таймауту 3-5 секунд и обрушит на сервис шторм повторов. Приёмник должен только проверить подпись, атомарно положить событие в <code>webhook_inbox</code> и мгновенно ответить <code>200 OK</code>.</p>
+</blockquote>
+
 <h3 id="sec-5"><span>Пять критических требований к приёмнику Webhooks</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h3>
 
 <ol>
-  <li><strong>Быстрый <code>200 OK</code> без тяжёлой логики в HTTP-запросе:</strong> платёжные шлюзы держат таймаут 3–5 секунд; если делать тяжёлые запросы или ходить в 3 микросервиса прямо в контроллере, шлюз решит, что доставка упала, и завалит ретраями. Мы только проверяем подпись и <strong>сохраняем сырое событие в <code>webhook_inbox</code></strong> (PostgreSQL) — ответ уходит за 10–20 мс.</li>
-  <li><strong>Криптографическая проверка + Replay-защита:</strong> считаем <code>HMAC-SHA256(secret, timestamp + &quot;.&quot; + rawBody)</code> по <strong>сырым байтам</strong> тела до парсинга JSON, сравниваем через <code>CryptographicOperations.FixedTimeEquals</code> и отклоняем события старше 5 минут (<code>Replay Attack</code>).</li>
-  <li><strong>Идемпотентность по <code>external_event_id</code>:</strong> <code>UNIQUE (provider, external_event_id)</code> + <code>ON CONFLICT DO NOTHING</code> — дубликаты от провайдера мгновенно возвращают <code>200 OK</code> без повторного зачисления платежа!</li>
-  <li><strong>Асинхронная обработка воркерами (<code>SKIP LOCKED</code>) и Out-of-Order:</strong> воркеры забирают события пачками с exponential backoff + full jitter и DLQ после <code>N</code> попыток. Если пришёл <code>payment.refunded</code> раньше <code>payment.succeeded</code>, конечный автомат саги/заказа корректно учитывает порядок переходов.</li>
-  <li><strong>Если Webhooks отправляем МЫ (Outbound):</strong> изолированный пул <code>HttpClient</code>, строгий таймаут 5 с, защита от <strong>SSRF</strong> (запрет <code>127.0.0.1</code>, <code>10.0.0.0/8</code>, <code>169.254.169.254</code> после DNS-резолва), отдельный <strong>Circuit Breaker на каждого партнёра</strong> (чтобы один упавший клиент не забил общую очередь доставки другим!).</li>
+  <li><strong>Быстрый <code>200 OK</code> без тяжёлой логики в HTTP-запросе.</strong> Платёжные шлюзы держат таймаут 3-5 секунд. Если ходить в три микросервиса прямо из контроллера, шлюз посчитает доставку неудачной и завалит сервис ретраями. Edge-контроллер проверяет подпись, <strong>сохраняет сырое событие в <code>webhook_inbox</code></strong> (PostgreSQL) и отдаёт ответ за 10-20 мс.</li>
+  <li><strong>Криптографическая проверка и защита от Replay.</strong> Контроллер вычисляет <code>HMAC-SHA256(secret, timestamp + &quot;.&quot; + rawBody)</code> строго по <strong>сырым байтам</strong> тела до парсинга JSON, сверяет подпись через <code>CryptographicOperations.FixedTimeEquals</code> и отклоняет события старше 5 минут (<code>Replay Attack</code>).</li>
+  <li><strong>Идемпотентность по <code>external_event_id</code>.</strong> Ограничение <code>UNIQUE (provider, external_event_id)</code> вместе с <code>ON CONFLICT DO NOTHING</code> гарантирует, что повторная доставка от провайдера мгновенно получит <code>200 OK</code> без двойного зачисления платежа.</li>
+  <li><strong>Асинхронная обработка воркерами (<code>SKIP LOCKED</code>) и Out-of-Order.</strong> Фоновые воркеры забирают события пачками с exponential backoff, full jitter и переводом в DLQ после <code>N</code> попыток. Если <code>payment.refunded</code> приходит раньше <code>payment.succeeded</code>, конечный автомат саги или заказа корректно учитывает порядок переходов.</li>
+  <li><strong>Исходящие Webhooks (Outbound).</strong> При отправке вебхуков наружу сервис использует изолированный пул <code>HttpClient</code>, жёсткий таймаут 5 с, защиту от <strong>SSRF</strong> (запрет <code>127.0.0.1</code>, <code>10.0.0.0/8</code>, <code>169.254.169.254</code> после DNS-резолва) и отдельный <strong>Circuit Breaker на каждого партнёра</strong>, чтобы один упавший получатель не забил общую очередь доставки другим.</li>
 </ol>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>csharp</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>// Проверка подписи вебхука и защита от Replay Attack до парсинга JSON.
+public bool VerifySignature(string rawBody, long unixTimestamp, string receivedHex, byte[] secretKey)
+{
+    // 1. Отсекаем устаревшие и поддельные перехваченные запросы (окно ±5 минут).
+    var now = _timeProvider.GetUtcNow().ToUnixTimeSeconds();
+    if (Math.Abs(now - unixTimestamp) &gt; 300)
+    {
+        return false;
+    }
+
+    // 2. Считаем HMAC-SHA256 строго по сырому телу: переформатированный JSON сломает подпись.
+    var payloadBytes = Encoding.UTF8.GetBytes($&quot;{unixTimestamp}.{rawBody}&quot;);
+    var expectedHash = HMACSHA256.HashData(secretKey, payloadBytes);
+    var receivedHash = Convert.FromHexString(receivedHex);
+
+    // 3. FixedTimeEquals защищает от timing-атак, когда злоумышленник подбирает подпись побайтово.
+    return CryptographicOperations.FixedTimeEquals(expectedHash, receivedHash);
+}</code></pre>
+</div>
 
 <h2 id="sec-6"><span>3. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
 
-<p>Таблица <code>webhook_inbox</code> (PostgreSQL — дедупликация входящих платёжных событий по <code>UNIQUE (provider, external_event_id)</code> и конкурентная обработка воркерами):</p>
+<p>Схема и пример записей таблицы <code>webhook_inbox</code> (PostgreSQL: дедупликация входящих платёжных событий по <code>UNIQUE (provider, external_event_id)</code> и конкурентная обработка воркерами):</p>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>sql</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>CREATE TABLE webhook_inbox (
+    -- Внутренний идентификатор записи входящего вебхука.
+    id VARCHAR(32) PRIMARY KEY,
+    -- Код внешнего провайдера (&#x27;yookassa&#x27;, &#x27;stripe&#x27;), чтобы ID разных систем не пересекались.
+    provider VARCHAR(32) NOT NULL,
+    -- Идентификатор события на стороне провайдера: ключ дедупликации повторных доставок.
+    external_event_id VARCHAR(128) NOT NULL,
+    -- Тип доменного события провайдера для маршрутизации внутри воркера.
+    event_type VARCHAR(64) NOT NULL,
+    -- Статус жизненного цикла (&#x27;Pending&#x27;, &#x27;Processed&#x27;, &#x27;DeadLetter&#x27;).
+    status VARCHAR(32) NOT NULL DEFAULT &#x27;Pending&#x27;,
+    -- Число выполненных попыток обработки для расчёта exponential backoff и порога DLQ.
+    attempts INT NOT NULL DEFAULT 0,
+    -- Время следующей попытки после транзиентного сбоя (NULL для готовых или финальных записей).
+    next_retry_at TIMESTAMPTZ NULL,
+    -- Время приёма вебхука: используется для FIFO и партиционирования по дате.
+    received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    -- Физическая гарантия идемпотентности для INSERT ... ON CONFLICT DO NOTHING.
+    CONSTRAINT uq_webhook_inbox_provider_event UNIQUE (provider, external_event_id)
+);
+
+-- Частичный индекс держит в памяти только ожидающие обработки вебхуки, игнорируя &#x27;Processed&#x27;.
+CREATE INDEX ix_webhook_inbox_pending_retry
+ON webhook_inbox (next_retry_at NULLS FIRST, received_at ASC)
+WHERE status = &#x27;Pending&#x27;;</code></pre>
+</div>
 
 <div class="table-wrap">
   <table>
@@ -157,20 +260,20 @@
 <h2 id="sec-7"><span>4. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowRateLimitPolicies.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowRateLimitPolicies.cs</code></a> — политики Rate Limiting на периметре API (разделение ключей, burst, <code>429</code> + <code>Retry-After</code>).</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/EntityFramework/Configurations/CommandInboxRowConfiguration.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Persistence.Postgres/EntityFramework/Configurations/CommandInboxRowConfiguration.cs</code></a> — схема таблицы Inbox с уникальным ключом дедупликации (тот же паттерн для <code>webhook_inbox</code>).</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Repositories/PostgresIdempotencyKeyRepository.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Repositories/PostgresIdempotencyKeyRepository.cs</code></a> — безопасная идемпотентная вставка в PostgreSQL без гонок.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Resilience/ProductsFlowCircuitBreaker.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Platform/Resilience/ProductsFlowCircuitBreaker.cs</code></a> — изоляция сбойных внешних получателей через Circuit Breaker.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowRateLimitPolicies.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowRateLimitPolicies.cs</code></a>: политики Rate Limiting на периметре API (разделение ключей, burst, <code>429</code> и <code>Retry-After</code>).</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/EntityFramework/Configurations/CommandInboxRowConfiguration.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Persistence.Postgres/EntityFramework/Configurations/CommandInboxRowConfiguration.cs</code></a>: схема таблицы Inbox с уникальным ключом дедупликации (тот же паттерн для <code>webhook_inbox</code>).</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Repositories/PostgresIdempotencyKeyRepository.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Repositories/PostgresIdempotencyKeyRepository.cs</code></a>: безопасная идемпотентная вставка в PostgreSQL без гонок.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Resilience/ProductsFlowCircuitBreaker.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Platform/Resilience/ProductsFlowCircuitBreaker.cs</code></a>: изоляция сбойных внешних получателей через Circuit Breaker.</li>
 </ul>
 
 <h2 id="sec-8"><span>5. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="kb-summary-box">
-  <p><strong>1. Распределённый Rate Limiter: алгоритмы и границы (~1 мин).</strong> «Если на System Design просят спроектировать распределённый Rate Limiter на 20 подов, я сразу начинаю с алгоритма и точности. Fixed Window дёшев, но пропускает двойной всплеск на границе минуты; Sliding Window Log точен, но жрёт память пропорционально RPS. Поэтому для продакшена обычно выбираю либо <strong>Token Bucket</strong> (если нужны контролируемые burst-всплески), либо <strong>Sliding Window Counter</strong> (два счётчика с интерполяцией — константная память и практически без boundary burst). При превышении возвращаем честный <code>429 Too Many Requests</code> с <code>Retry-After</code> и определяем реальный IP клиента только через доверенный <code>ForwardedHeaders</code>».</p>
-  <p><strong>2. Атомарность в Redis и деградация (~1 мин).</strong> «Чтобы 20 подов не устраивали гонку <code>GET → INCR</code>, вся логика проверки и списания токена выполняется атомарно внутри одного <strong>Redis Lua-скрипта (<code>EVALSHA</code>)</strong> с использованием времени самого Redis (<code>TIME</code>), а не часов приложений. При очень высоком RPS вместо сетевого похода в Redis на каждый запрос применяем локальное квотирование (под забирает пачку токенов на 200 мс вперёд). И обязательно продумываем отказ Redis: для публичного API — <strong>Fail-Open с локальным in-memory fallback-лимитом</strong>, чтобы сбой кэша не уронил сервис, а для чувствительных ручек вроде логина или SMS — Fail-Closed».</p>
-  <p><strong>3. Приёмник Webhooks: быстрый ACK и безопасность (~1 мин).</strong> «Во втором классическом кейсе — приёме платёжных вебхуков — главная ошибка новичков в том, чтобы проводить всю бизнес-логику заказа прямо в HTTP-обработчике. Внешний шлюз имеет жёсткий таймаут и при задержке начинает шторм ретраев. Поэтому наш Edge-эндпоинт делает строго три быстрых шага за 15 мс: проверяет <code>HMAC-SHA256</code> по сырому телу через <code>CryptographicOperations.FixedTimeEquals</code>, отсекает Replay-атаки по окну <code>X-Timestamp</code> (±5 минут) и записывает событие в таблицу <code>webhook_inbox</code> с уникальным индексом <code>(provider, external_event_id)</code> и <code>ON CONFLICT DO NOTHING</code>, сразу отвечая <code>200 OK</code>».</p>
-  <p><strong>4. Асинхронная обработка и идемпотентность (~1 мин).</strong> «Дальше фоновые воркеры (или Outbox → RabbitMQ/MassTransit Saga) забирают новые записи из <code>webhook_inbox</code> через <code>FOR UPDATE SKIP LOCKED</code> с exponential backoff + full jitter. Благодаря уникальному ключу дубли от провайдера абсолютно безвредны, а при устойчивом сбое событие уходит в Dead Letter с алертом дежурному инженеру и возможностью безопасного перепроигрывания после фикса».</p>
-  <p><strong>5. Исходящие Webhooks и изоляция партнёров (~1 мин).</strong> «Если мы сами отправляем вебхуки десяткам партнёров, добавляются две важные вещи: защита от <strong>SSRF</strong> (блокируем приватные подсети и <code>169.254.169.254</code> после DNS-резолва) и <strong>per-tenant изоляция</strong> — отдельный Circuit Breaker (как <code>ProductsFlowCircuitBreaker.cs</code>) и квота очередей на каждого партнёра, чтобы один тормозящий сервер клиента не парализовал доставку всем остальным».</p>
+  <p><strong>1. Распределённый Rate Limiter: алгоритмы и границы (~1 мин).</strong> «Когда на System Design просят спроектировать распределённый Rate Limiter на 20 подов, я начинаю с выбора алгоритма и цены по памяти. Fixed Window дёшев, но пропускает двойной всплеск на границе минуты. Sliding Window Log точен, но тратит RAM пропорционально RPS. Для продакшена я выбираю <strong>Token Bucket</strong> (если нужны контролируемые burst-всплески) либо <strong>Sliding Window Counter</strong> (два счётчика с интерполяцией дают константную память и почти убирают boundary burst). При превышении мы всегда отдаём <code>429 Too Many Requests</code> с <code>Retry-After</code>, а реальный IP клиента определяем строго через доверенный <code>ForwardedHeaders</code>».</p>
+  <p><strong>2. Атомарность в Redis и деградация (~1 мин).</strong> «Чтобы 20 подов не устраивали гонку между <code>GET</code> и <code>INCR</code>, проверку и списание токена выполняет один атомарный <strong>Redis Lua-скрипт (<code>EVALSHA</code>)</strong> по времени самого Redis (<code>TIME</code>), а не по часам приложений. При очень высоком RPS вместо сетевого похода на каждый запрос мы включаем локальное квотирование: под выкупает пачку токенов на 200 мс вперёд. Отказ Redis тоже проектируем заранее: для публичного API работает <strong>Fail-Open с локальным in-memory fallback-лимитом</strong>, чтобы сбой кэша не положил сервис, а для логина или SMS ставим Fail-Closed».</p>
+  <p><strong>3. Приёмник Webhooks: быстрый ACK и безопасность (~1 мин).</strong> «В приёме платёжных вебхуков главная ошибка заключается в выполнении всей бизнес-логики заказа прямо внутри HTTP-обработчика. Внешний шлюз держит жёсткий таймаут и при задержке начинает шторм ретраев. Поэтому наш Edge-эндпоинт делает ровно три быстрых шага за 15 мс: проверяет <code>HMAC-SHA256</code> по сырому телу через <code>CryptographicOperations.FixedTimeEquals</code>, отсекает Replay-атаки по окну <code>X-Timestamp</code> (±5 минут) и пишет событие в <code>webhook_inbox</code> с уникальным индексом <code>(provider, external_event_id)</code> и <code>ON CONFLICT DO NOTHING</code>, сразу отвечая <code>200 OK</code>».</p>
+  <p><strong>4. Асинхронная обработка и идемпотентность (~1 мин).</strong> «Дальше фоновые воркеры (либо Outbox в RabbitMQ и MassTransit Saga) забирают новые записи из <code>webhook_inbox</code> через <code>FOR UPDATE SKIP LOCKED</code> с exponential backoff и full jitter. Уникальный ключ делает дубли от провайдера полностью безвредными. При устойчивом сбое событие уходит в Dead Letter с алертом дежурному инженеру и возможностью безопасно перепроиграть его после фикса».</p>
+  <p><strong>5. Исходящие Webhooks и изоляция партнёров (~1 мин).</strong> «Когда мы сами отправляем вебхуки десяткам партнёров, добавляются два обязательных слоя. Первый: защита от <strong>SSRF</strong> с блокировкой приватных подсетей и <code>169.254.169.254</code> после DNS-резолва. Второй: <strong>per-tenant изоляция</strong> через отдельный Circuit Breaker (как <code>ProductsFlowCircuitBreaker.cs</code>) и квоту очередей на каждого партнёра, чтобы один тормозящий сервер клиента не парализовал доставку всем остальным».</p>
 </div>
 
 <h2 id="sec-9"><span>6. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-9" aria-label="Ссылка на раздел">#</a></h2>
@@ -181,11 +284,11 @@
       <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>Redis Cluster</code> + Lua</td><td>«Как поведёт себя твой Lua-скрипт в Redis Cluster, если он трогает несколько ключей?»</td><td>В Redis Cluster все ключи одного Lua-скрипта обязаны жить в одном hash-слоте — используем hash tags <code>{user:1042}:tokens</code> и <code>{user:1042}:ts</code>.</td></tr>
-      <tr><td><code>X-Forwarded-For</code> спуфинг</td><td>«А что если злоумышленник сам присылает случайный заголовок <code>X-Forwarded-For</code> на каждый запрос, чтобы обойти IP Rate Limit?»</td><td>В ASP.NET Core настраиваем <code>ForwardedHeadersMiddleware</code> со строгим <code>KnownProxies</code>/<code>KnownIPNetworks</code> (только наш Ingress/LB) и <code>ForwardLimit = 1</code>, отбрасывая недоверенные заголовки клиента!</td></tr>
-      <tr><td><code>Webhook</code> порядок событий</td><td>«Что делать, если вебхук <code>payment.refunded</code> пришёл раньше <code>payment.succeeded</code>?»</td><td>Либо в таблице состояния хранить монотонную версию/приоритет статусов, либо в Saga отложить несогласованное событие на короткий retry-интервал, не падая в DLQ сразу.</td></tr>
-      <tr><td><code>webhook_inbox</code> рост таблицы</td><td>«Через полгода в <code>webhook_inbox</code> будет 500 млн строк — что будет с индексами и <code>VACUUM</code>?»</td><td>Дневное/недельное <strong>партиционирование по <code>received_at</code></strong> (<code>DROP TABLE</code> старой партиции за миллисекунду вместо тяжёлого <code>DELETE</code> и bloat), а для дедупликации окна 7 дней — индекс на активных партициях.</td></tr>
-      <tr><td><code>Local Quota Batching</code></td><td>«Какой компромисс у пачечного выкупа токенов у Redis?»</td><td>Небольшая потеря точности (если под упал с неиспользованными 30 токенами или при очень низком лимите 5 req/min batching отключаем и идём в Redis напрямую).</td></tr>
+      <tr><td><code>Redis Cluster</code> + Lua</td><td>«Как поведёт себя твой Lua-скрипт в Redis Cluster, если он трогает несколько ключей?»</td><td>В Redis Cluster все ключи одного Lua-скрипта обязаны лежать в одном hash-слоте. Для этого используем hash tags: <code>{user:1042}:tokens</code> и <code>{user:1042}:ts</code>.</td></tr>
+      <tr><td><code>X-Forwarded-For</code> спуфинг</td><td>«А что если злоумышленник сам присылает случайный заголовок <code>X-Forwarded-For</code> на каждый запрос, чтобы обойти IP Rate Limit?»</td><td>В ASP.NET Core настраиваем <code>ForwardedHeadersMiddleware</code> со строгими <code>KnownProxies</code> и <code>KnownIPNetworks</code> (только наш Ingress или LB) и <code>ForwardLimit = 1</code>, отбрасывая недоверенные заголовки клиента.</td></tr>
+      <tr><td><code>Webhook</code> порядок событий</td><td>«Что делать, если вебхук <code>payment.refunded</code> пришёл раньше <code>payment.succeeded</code>?»</td><td>Храним в таблице состояния монотонную версию и приоритет статусов либо в Saga откладываем несогласованное событие на короткий retry-интервал, не отправляя его сразу в DLQ.</td></tr>
+      <tr><td><code>webhook_inbox</code> рост таблицы</td><td>«Через полгода в <code>webhook_inbox</code> будет 500 млн строк: что будет с индексами и <code>VACUUM</code>?»</td><td>Внедряем дневное или недельное <strong>партиционирование по <code>received_at</code></strong> (<code>DROP TABLE</code> старой партиции за миллисекунду вместо тяжёлого <code>DELETE</code> и bloat), а дедупликацию в окне 7 дней держим индексом на активных партициях.</td></tr>
+      <tr><td><code>Local Quota Batching</code></td><td>«Какой компромисс у пачечного выкупа токенов у Redis?»</td><td>Небольшая потеря точности (например, при падении пода с 30 неиспользованными токенами). Для очень низких лимитов вроде 5 req/min batching отключаем и ходим в Redis напрямую.</td></tr>
     </tbody>
   </table>
 </div>

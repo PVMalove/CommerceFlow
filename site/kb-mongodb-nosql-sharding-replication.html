@@ -44,7 +44,7 @@
                   <span class="kb-meta-chip">NoSQL &amp; MongoDB</span>
                 </div>
                 <h1>MongoDB и NoSQL: BSON, WiredTiger, репликация и шардирование</h1>
-                <p class="hero-lead">Конспект по документоориентированным СУБД в архитектуре микросервисов .NET: когда выбирать реляционную БД, а когда MongoDB (Polyglot Persistence), внутреннее устройство BSON и WiredTiger, атомарный <code>Upsert</code>, отказоустойчивость Replica Set (<code>WriteConcern</code>/<code>ReadConcern</code>, выборы лидера) и горизонтальное масштабирование Sharded Cluster (выбор Shard Key, Ranged vs Hashed, Jumbo Chunks).</p>
+                <p class="hero-lead">Конспект о документоориентированных СУБД в архитектуре микросервисов .NET. Внутри разобраны выбор между реляционной БД и MongoDB (Polyglot Persistence), устройство BSON и WiredTiger, атомарный <code>Upsert</code>, отказоустойчивость Replica Set (<code>WriteConcern</code>, <code>ReadConcern</code>, выборы лидера) и горизонтальное масштабирование в Sharded Cluster (выбор Shard Key, Ranged vs Hashed, Jumbo Chunks).</p>
               </header>
 
               <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
@@ -72,21 +72,22 @@
                   <li><a href="#sec-1">1. Реляционные СУБД vs NoSQL (MongoDB)</a></li>
                   <li class="kb-toc-sub"><a href="#sec-2">Polyglot Persistence в лизинге и ProductsF…</a></li>
                   <li><a href="#sec-3">2. Внутреннее устройство: BSON, WiredTiger…</a></li>
-                  <li><a href="#sec-4">3. Репликация: Replica Set (High Availabil…</a></li>
-                  <li class="kb-toc-sub"><a href="#sec-5">Выборы лидера и Failover</a></li>
-                  <li class="kb-toc-sub"><a href="#sec-6">Write Concern, Read Concern и Read Prefere…</a></li>
-                  <li><a href="#sec-7">4. Шардирование: Sharded Cluster (горизонт…</a></li>
-                  <li class="kb-toc-sub"><a href="#sec-8">Выбор Shard Key: Ranged vs Hashed и Jumbo…</a></li>
-                  <li><a href="#sec-9">5. Как это выглядит в коллекции MongoDB (п…</a></li>
-                  <li><a href="#sec-10">6. Код в проекте ProductsFlow</a></li>
-                  <li><a href="#sec-11">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
-                  <li><a href="#sec-12">8. Куда может повести разговор интервьюер</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-4">Атомарные операторы и Upsert в C# (MongoDB…</a></li>
+                  <li><a href="#sec-5">3. Репликация: Replica Set (High Availabil…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-6">Выборы лидера и Failover</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-7">Write Concern, Read Concern и Read Prefere…</a></li>
+                  <li><a href="#sec-8">4. Шардирование: Sharded Cluster (горизонт…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-9">Выбор Shard Key: Ranged vs Hashed и Jumbo…</a></li>
+                  <li><a href="#sec-10">5. Как это выглядит в коллекции MongoDB (п…</a></li>
+                  <li><a href="#sec-11">6. Код в проекте ProductsFlow</a></li>
+                  <li><a href="#sec-12">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                  <li><a href="#sec-13">8. Куда может повести разговор интервьюер</a></li>
                 </ul>
               </details>
 
               <h2 id="sec-1"><span>1. Реляционные СУБД vs NoSQL (MongoDB)</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
 
-<p><strong>Суть.</strong> Реляционные СУБД (PostgreSQL, MS SQL) строятся вокруг строгой схемы, внешних ключей и многострочных ACID-транзакций — они безальтернативны для финансового ядра, балансов, резервов и Outbox. MongoDB хранит агрегат целиком как иерархический бинарный документ BSON с динамической схемой, гарантируя атомарность в пределах документа и убирая дорогие <code>JOIN</code> и антипаттерн EAV для полиморфных каталогов.</p>
+<p>Реляционные СУБД (PostgreSQL, MS SQL) строятся вокруг строгой схемы, внешних ключей и многострочных ACID-транзакций. Они подходят для финансового ядра, балансов, резервов и Outbox. MongoDB хранит агрегат целиком как иерархический бинарный документ BSON с динамической схемой. Движок гарантирует атомарность в пределах одного документа и избавляет полиморфные каталоги от дорогих <code>JOIN</code> и антипаттерна EAV.</p>
 
 <div class="table-wrap">
   <table>
@@ -94,11 +95,11 @@
       <tr><th>Критерий</th><th>Реляционные СУБД (PostgreSQL / MS SQL)</th><th>NoSQL (MongoDB / WiredTiger)</th></tr>
     </thead>
     <tbody>
-      <tr><td>Схема данных</td><td>Жёсткая (DDL, миграции Expand &amp; Contract).</td><td>Динамическая (Schema-less / полиморфные документы).</td></tr>
-      <tr><td>Единица атомарности</td><td>Произвольная группа строк и таблиц (<code>BEGIN ... COMMIT</code>).</td><td>Ровно один документ (многодокументные транзакции дорогие, лимит 60 с).</td></tr>
-      <tr><td>Связи</td><td>Нативные <code>JOIN</code>, Foreign Keys.</td><td>Вложение (<code>Embedding</code>) или <code>$lookup</code>.</td></tr>
-      <tr><td>Масштабирование</td><td>Преимущественно вертикальное + Read-реплики; шардирование сложнее.</td><td>Горизонтальное шардирование и Replica Sets из коробки.</td></tr>
-      <tr><td>Полиморфизм атрибутов</td><td>EAV-антипаттерн или <code>jsonb</code>.</td><td>Нативно: у каждой категории техники свой набор характеристик.</td></tr>
+      <tr><td>Схема данных</td><td>Жёсткая (DDL, миграции Expand &amp; Contract).</td><td>Динамическая (Schema-less, полиморфные документы).</td></tr>
+      <tr><td>Единица атомарности</td><td>Произвольная группа строк и таблиц (<code>BEGIN ... COMMIT</code>).</td><td>Один документ (многодокументные транзакции дорогие и ограничены 60 с).</td></tr>
+      <tr><td>Связи</td><td>Нативные <code>JOIN</code> и Foreign Keys.</td><td>Вложение (<code>Embedding</code>) или <code>$lookup</code>.</td></tr>
+      <tr><td>Масштабирование</td><td>Преимущественно вертикальное и Read-реплики, шардирование сложнее.</td><td>Горизонтальное шардирование и Replica Sets из коробки.</td></tr>
+      <tr><td>Полиморфизм атрибутов</td><td>Антипаттерн EAV или <code>jsonb</code>.</td><td>Нативный: у каждой категории техники свой набор характеристик.</td></tr>
     </tbody>
   </table>
 </div>
@@ -106,49 +107,63 @@
 <h3 id="sec-2"><span>Polyglot Persistence в лизинге и ProductsFlow</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h3>
 
 <ul>
-  <li><strong>PostgreSQL / MS SQL:</strong> оформление договоров, 3-фазный Checkout, Transactional Outbox, инвариант <code>1 VIN = 1 активная бронь</code>, Event Store цен.</li>
-  <li><strong>MongoDB:</strong> полиморфный каталог техники (у грузовика — колёсная формула и бак, у экскаватора — объём ковша, у станка — напряжение) и денормализованная CQRS Read-модель: карточка целиком читается по <code>_id</code> за 1–2 мс без <code>JOIN</code>.</li>
+  <li>В PostgreSQL и MS SQL лежат оформление договоров, 3-фазный Checkout, Transactional Outbox, инвариант <code>1 VIN = 1 активная бронь</code> и Event Store цен.</li>
+  <li>В MongoDB хранятся полиморфный каталог техники (у грузовика есть колёсная формула и бак, у экскаватора есть объём ковша, у станка есть напряжение) и денормализованная CQRS Read-модель. Сервис читает карточку целиком по <code>_id</code> за 1-2 мс без <code>JOIN</code>.</li>
 </ul>
 
 <h2 id="sec-3"><span>2. Внутреннее устройство: BSON, WiredTiger и Upsert</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><strong>BSON (Binary JSON):</strong> типизированный бинарный формат (<code>Guid</code>, <code>Int64</code>, <code>Decimal128</code>, <code>ISODate</code>, <code>ObjectId</code>) с длиной каждого поля — позволяет перепрыгивать вложенные структуры (offset seeking) без полного парсинга. Поддерживаются B-Tree индексы по вложенным полям (<code>specs.engine_power_hp</code>) и массивам (Multikey Indexes).</li>
-  <li><strong>WiredTiger:</strong><ul><li><strong>Document-Level Locking:</strong> параллельные записи в разные документы одной коллекции не блокируют друг друга.</li><li><strong>WiredTiger Cache:</strong> по умолчанию занимает <code>50% × (Total RAM - 1 GB)</code>. Данные на диске сжаты (Snappy/zlib), в кэше — распакованы.</li><li><strong>Journal (WAL):</strong> коммит в журнал каждые 50–100 мс, чекпоинт на диск раз в 60 с.</li><li><strong>OOM в Kubernetes:</strong> если контейнер имеет лимит 4 GiB на 64 GiB ноде, нужно явно задавать <code>--wiredTigerCacheSizeGB</code>, иначе контейнер получит <strong>OOMKilled (Exit 137)</strong>.</li></ul></li>
-  <li><strong>Атомарные операторы и <code>Upsert</code> в C# (<code>MongoDB.Driver</code>):</strong> вместо перезаписи всего документа используют <code>$set</code>, <code>$inc</code>, <code>$push</code> / <code>$addToSet</code>:</li>
+  <li><strong>BSON (Binary JSON)</strong> хранит типизированные бинарные значения (<code>Guid</code>, <code>Int64</code>, <code>Decimal128</code>, <code>ISODate</code>, <code>ObjectId</code>) вместе с длиной каждого поля. Движок перепрыгивает вложенные структуры (offset seeking) без полного парсинга документа. MongoDB поддерживает B-Tree индексы по вложенным полям (<code>specs.engine_power_hp</code>) и массивам (Multikey Indexes).</li>
+  <li><strong>WiredTiger</strong> использует блокировки на уровне документа (<strong>Document-Level Locking</strong>), поэтому параллельные записи в разные документы одной коллекции не блокируют друг друга.</li>
+  <li>По умолчанию <strong>WiredTiger Cache</strong> занимает <code>50% × (Total RAM - 1 GB)</code>. На диске данные хранятся сжатыми (Snappy или zlib), а в кэше лежат в распакованном виде.</li>
+  <li><strong>Journal (WAL)</strong> фиксирует изменения каждые 50-100 мс, а чекпоинт на диск проходит раз в 60 с.</li>
 </ul>
+
+<blockquote>
+  <p><strong>Главная ошибка:</strong> запускать MongoDB в Kubernetes без явного <code>--wiredTigerCacheSizeGB</code> и складывать в документ бесконечно растущие массивы (Unbounded Arrays). При лимите контейнера 4 GiB на 64 GiB ноде WiredTiger забирает память по размеру физической ноды и получает <strong>OOMKilled (Exit 137)</strong>. А бесконечная история цен или аудита внутри документа вызывает постоянное перемещение документа на диске, фрагментацию I/O и падение по лимиту 16 МБ (<code>BsonMaximumSizeExceededException</code>). Ограничивайте кэш параметром запуска и выносите бесконечные логи в отдельную коллекцию.</p>
+</blockquote>
+
+<h3 id="sec-4"><span>Атомарные операторы и <code>Upsert</code> в C# (<code>MongoDB.Driver</code>)</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h3>
+
+<p>Вместо перезаписи всего документа драйвер позволяет обновлять только нужные поля через атомарные операторы <code>$set</code>, <code>$inc</code>, <code>$push</code> и <code>$addToSet</code>:</p>
 
 <div class="code-block">
   <div class="code-header">
     <span>csharp</span>
     <button type="button" class="copy-btn">Копировать</button>
   </div>
-  <pre><code>var filter = Builders&lt;ProductEntity&gt;.Filter.Eq(x =&gt; x.Sku, product.Sku);
+  <pre><code>// Ищем документ по бизнес-ключу SKU (по этому полю нужен уникальный индекс)
+var filter = Builders&lt;ProductEntity&gt;.Filter.Eq(x =&gt; x.Sku, product.Sku);
+
+// Обновляем только изменяемые поля через $set, не перезаписывая весь документ целиком
 var update = Builders&lt;ProductEntity&gt;.Update
     .Set(x =&gt; x.Title, product.Title)
     .Set(x =&gt; x.Price, product.Price)
+    // Поле CreatedAtUtc запишется один раз (только при вставке нового документа)
     .SetOnInsert(x =&gt; x.CreatedAtUtc, DateTime.UtcNow);
 
-await collection.UpdateOneAsync(filter, update, new UpdateOptions { IsUpsert = true }, ct);</code></pre>
+// IsUpsert = true атомарно вставит документ, если SKU ещё не найден, или обновит существующий
+await collection.UpdateOneAsync(
+    filter,
+    update,
+    new UpdateOptions { IsUpsert = true },
+    ct);</code></pre>
 </div>
 
-<ul>
-  <li><strong>Лимит документа 16 МБ (антипаттерн Unbounded Arrays):</strong> нельзя хранить бесконечную историю цен или аудит в массиве внутри документа — это вызывает постоянное перемещение документа на диске (фрагментация I/O) и <code>BsonMaximumSizeExceededException</code>. Бесконечные логи выносятся в отдельную коллекцию.</li>
-</ul>
+<h2 id="sec-5"><span>3. Репликация: Replica Set (High Availability)</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
 
-<h2 id="sec-4"><span>3. Репликация: Replica Set (High Availability)</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
+<p><strong>Replica Set</strong> (минимум 3 узла для нечётного кворума) обеспечивает отказоустойчивость. Один узел <strong>Primary</strong> принимает запись и пишет операции в <code>local.oplog.rs</code>, а два или больше <strong>Secondary</strong> асинхронно применяют идемпотентные записи из <code>oplog</code>. Арбитр без данных в продакшене не рекомендуется.</p>
 
-<p><strong>Суть.</strong> Replica Set (минимум 3 узла для нечётного кворума) обеспечивает отказоустойчивость: 1 <strong>Primary</strong> принимает запись и пишет в <code>local.oplog.rs</code>, а 2+ <strong>Secondary</strong> асинхронно применяют идемпотентные записи из <code>oplog</code>. Арбитр без данных в продакшене не рекомендуется.</p>
-
-<h3 id="sec-5"><span>Выборы лидера и Failover</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h3>
+<h3 id="sec-6"><span>Выборы лидера и Failover</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h3>
 
 <ul>
-  <li>Heartbeats каждые 2 с; при недоступности Primary &gt; 10 с запускаются выборы (Raft-like консенсус).</li>
-  <li>Побеждает кандидат с большинством голосов (<code>majority</code>) и наиболее свежим <code>oplog</code>. Переключение занимает ~2–5 с.</li>
-  <li>При сетевом разделении (Split-Brain) изолированный старый Primary теряет кворум и сам разжалуется в Secondary; неподтверждённые записи с <code>w: 1</code> откатываются в <code>rollback/</code>.</li>
+  <li>Узлы обмениваются heartbeats каждые 2 с. Если Primary не отвечает дольше 10 с, кластер запускает выборы по Raft-подобному консенсусу.</li>
+  <li>Побеждает кандидат с большинством голосов (<code>majority</code>) и самым свежим <code>oplog</code>. Переключение занимает около 2-5 с.</li>
+  <li>При сетевом разделении (Split-Brain) изолированный старый Primary теряет кворум и сам переходит в роль Secondary. Неподтверждённые записи, выполненные с <code>w: 1</code>, откатываются в каталог <code>rollback/</code>.</li>
 </ul>
 
-<h3 id="sec-6"><span>Write Concern, Read Concern и Read Preference</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h3>
+<h3 id="sec-7"><span>Write Concern, Read Concern и Read Preference</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h3>
 
 <div class="code-block">
   <div class="code-header">
@@ -164,13 +179,13 @@ await collection.UpdateOneAsync(filter, update, new UpdateOptions { IsUpsert = t
 </div>
 
 <ul>
-  <li><code>w: 1</code> — быстро, но при падении Primary до репликации данные теряются.</li>
-  <li><code>w: &quot;majority&quot;</code> + <code>j: true</code> — запись подтверждается только после фиксации в журнале большинства реплик (стандарт для критичных данных).</li>
-  <li><code>ReadConcern: &quot;majority&quot;</code> — защита от чтения данных, которые ещё могут откатиться при failover.</li>
-  <li><code>ReadPreference: secondaryPreferred</code> — разгрузка чтения на реплики ценой возможного <strong>Stale Read</strong> из-за replication lag.</li>
+  <li><code>w: 1</code> подтверждает запись быстро, но при падении Primary до репликации эти данные теряются.</li>
+  <li><code>w: &quot;majority&quot;</code> вместе с <code>j: true</code> подтверждает запись только после фиксации в журнале большинства реплик. Это стандарт для критичных данных.</li>
+  <li><code>ReadConcern: &quot;majority&quot;</code> защищает от чтения данных, которые ещё могут откатиться при failover.</li>
+  <li><code>ReadPreference: secondaryPreferred</code> разгружает чтение на реплики, но допускает <strong>Stale Read</strong> из-за replication lag.</li>
 </ul>
 
-<h2 id="sec-7"><span>4. Шардирование: Sharded Cluster (горизонтальное масштабирование)</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
+<h2 id="sec-8"><span>4. Шардирование: Sharded Cluster (горизонтальное масштабирование)</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="code-block">
   <div class="code-header">
@@ -199,12 +214,12 @@ await collection.UpdateOneAsync(filter, update, new UpdateOptions { IsUpsert = t
 </div>
 
 <ul>
-  <li><strong><code>mongos</code>:</strong> stateless-роутер запросов — направляет запрос на нужные шарды по метаданным.</li>
-  <li><strong>Config Server Replica Set (CSRS):</strong> хранит карту диапазонов и чанков (по умолчанию 64 MB). При потере кворума CSRS текущие чтения/записи работают по кэшу <code>mongos</code>, но миграции чанков и создание коллекций блокируются.</li>
-  <li><strong>Shards:</strong> каждый шард обязан быть полноценным Replica Set. <strong>Balancer</strong> в фоне переносит чанки для выравнивания нагрузки.</li>
+  <li><strong><code>mongos</code></strong> работает как stateless-роутер и направляет запрос на нужные шарды по карте метаданных.</li>
+  <li><strong>Config Server Replica Set (CSRS)</strong> хранит карту диапазонов и чанков (по умолчанию 64 MB). При потере кворума CSRS текущие чтения и записи продолжают работать по кэшу <code>mongos</code>, но миграции чанков и создание коллекций блокируются.</li>
+  <li>Каждый шард обязан быть полноценным Replica Set. Фоновый процесс <strong>Balancer</strong> переносит чанки между шардами для выравнивания нагрузки.</li>
 </ul>
 
-<h3 id="sec-8"><span>Выбор Shard Key: Ranged vs Hashed и Jumbo Chunks</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h3>
+<h3 id="sec-9"><span>Выбор Shard Key: Ranged vs Hashed и Jumbo Chunks</span><a class="kb-anchor" href="#sec-9" aria-label="Ссылка на раздел">#</a></h3>
 
 <div class="table-wrap">
   <table>
@@ -212,20 +227,20 @@ await collection.UpdateOneAsync(filter, update, new UpdateOptions { IsUpsert = t
       <tr><th>Стратегия</th><th>Как работает</th><th>Плюсы и ловушки</th></tr>
     </thead>
     <tbody>
-      <tr><td><strong>Ranged Sharding</strong> (<code>{ created_at: 1 }</code>)</td><td>Делит данные по естественным диапазонам.</td><td>Быстрые диапазонные выборки (Targeted Query). <strong>Ловушка Hotspotting:</strong> монотонно растущий ключ (<code>created_at</code>, <code>ObjectId</code>) отправляет <strong>100% вставок на один последний шард</strong>, пока остальные простаивают.</td></tr>
-      <tr><td><strong>Hashed Sharding</strong> (<code>{ _id: &quot;hashed&quot; }</code>)</td><td>Делит по MD5-хешу ключа.</td><td>Идеально равномерная запись по всем шардам. <strong>Компромисс:</strong> диапазонные запросы превращаются в <strong>Scatter-Gather</strong> (опрос всех шардов и слияние в памяти <code>mongos</code>).</td></tr>
+      <tr><td><strong>Ranged Sharding</strong> (<code>{ created_at: 1 }</code>)</td><td>Делит данные по естественным диапазонам.</td><td>Даёт быстрые диапазонные выборки (Targeted Query). Ловушка Hotspotting: монотонно растущий ключ (<code>created_at</code>, <code>ObjectId</code>) отправляет 100% вставок на один последний шард, пока остальные простаивают.</td></tr>
+      <tr><td><strong>Hashed Sharding</strong> (<code>{ _id: &quot;hashed&quot; }</code>)</td><td>Делит данные по MD5-хешу ключа.</td><td>Распределяет запись равномерно по всем шардам. Компромисс: диапазонные запросы превращаются в <strong>Scatter-Gather</strong> (опрос всех шардов и слияние в памяти <code>mongos</code>).</td></tr>
     </tbody>
   </table>
 </div>
 
 <ul>
-  <li><strong>Jumbo Chunks:</strong> низкая кардинальность ключа (например, <code>status: &quot;Active&quot;</code>) создаёт неразделимый чанк на сотни мегабайт, который балансировщик не может перенести.</li>
-  <li><strong>Кросс-шардовые транзакции (MongoDB 4.2+):</strong> работают поверх 2PC с высоким оверхедом — лучше проектировать операции в пределах одного документа/шарда.</li>
+  <li>Низкая кардинальность ключа (например, <code>status: &quot;Active&quot;</code>) порождает неделимые <strong>Jumbo Chunks</strong> на сотни мегабайт, которые балансировщик не может перенести.</li>
+  <li>Кросс-шардовые транзакции (начиная с MongoDB 4.2) работают поверх 2PC с высоким оверхедом. Лучше проектировать операции так, чтобы они укладывались в один документ или один шард.</li>
 </ul>
 
-<h2 id="sec-9"><span>5. Как это выглядит в коллекции MongoDB (пример документов)</span><a class="kb-anchor" href="#sec-9" aria-label="Ссылка на раздел">#</a></h2>
+<h2 id="sec-10"><span>5. Как это выглядит в коллекции MongoDB (пример документов)</span><a class="kb-anchor" href="#sec-10" aria-label="Ссылка на раздел">#</a></h2>
 
-<p>Коллекция <code>catalog_assets</code> (3 полиморфных документа — разные наборы характеристик <code>specs</code> без EAV и <code>JOIN</code>):</p>
+<p>Коллекция <code>catalog_assets</code> хранит 3 полиморфных документа с разными наборами характеристик <code>specs</code> без EAV и <code>JOIN</code>:</p>
 
 <div class="table-wrap">
   <table>
@@ -240,25 +255,25 @@ await collection.UpdateOneAsync(filter, update, new UpdateOptions { IsUpsert = t
   </table>
 </div>
 
-<h2 id="sec-10"><span>6. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-10" aria-label="Ссылка на раздел">#</a></h2>
+<h2 id="sec-11"><span>6. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-11" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs" target="_blank" rel="noopener"><code>backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs</code></a> — CQRS Read-Model на MongoDB с идемпотентным watermark upsert по версии против out-of-order событий.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/Documents/InventoryReadDocuments.cs" target="_blank" rel="noopener"><code>backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/Documents/InventoryReadDocuments.cs</code></a> — структура денормализованных BSON-документов для быстрого чтения по <code>_id</code> без <code>JOIN</code>.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Infrastructure/Repositories/PostgresInventoryRepository.cs" target="_blank" rel="noopener"><code>backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Infrastructure/Repositories/PostgresInventoryRepository.cs</code></a> — канонический Write-store остатков в PostgreSQL (пример Polyglot Persistence в связке с MongoDB Read-Model).</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs" target="_blank" rel="noopener"><code>backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs</code></a>: CQRS Read-Model на MongoDB с идемпотентным watermark upsert по версии против out-of-order событий.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/Documents/InventoryReadDocuments.cs" target="_blank" rel="noopener"><code>backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/Documents/InventoryReadDocuments.cs</code></a>: структура денормализованных BSON-документов для быстрого чтения по <code>_id</code> без <code>JOIN</code>.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Infrastructure/Repositories/PostgresInventoryRepository.cs" target="_blank" rel="noopener"><code>backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Infrastructure/Repositories/PostgresInventoryRepository.cs</code></a>: канонический Write-store остатков в PostgreSQL (пример Polyglot Persistence в связке с MongoDB Read-Model).</li>
 </ul>
 
-<h2 id="sec-11"><span>7. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-11" aria-label="Ссылка на раздел">#</a></h2>
+<h2 id="sec-12"><span>7. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-12" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="kb-summary-box">
-  <p><strong>1. Polyglot Persistence: зачем MongoDB рядом с PostgreSQL (~1 мин).</strong> «Я никогда не выбираю NoSQL «потому что модно» — всегда отталкиваюсь от паттерна доступа к данным. Финансовое ядро, резервы остатков/VIN и Outbox требуют строгих многострочных ACID-транзакций и остаются в PostgreSQL (<code>PostgresInventoryRepository.cs</code>). А вот полиморфный каталог техники (где у тягача, экскаватора и станка совершенно разные наборы технических характеристик) или денормализованная CQRS Read-Model (<code>MongoInventoryReadModelStore.cs</code>) идеально ложатся на <strong>MongoDB</strong>: вместо 6 <code>JOIN</code> или нечитаемой таблицы EAV мы читаем готовую карточку целиком по <code>_id</code> за 1–2 мс».</p>
-  <p><strong>2. BSON, WiredTiger и ловушки моделирования (~1 мин).</strong> «Под капотом MongoDB хранит бинарный типизированный <strong>BSON</strong> (с нативной поддержкой <code>Decimal128</code> для денег и дат) поверх движка <strong>WiredTiger</strong> с блокировками на уровне документа. В эксплуатации и проектировании держим три железных правила: 1) в Kubernetes обязательно ограничиваем <code>--wiredTigerCacheSizeGB</code>, иначе WiredTiger по умолчанию заберёт половину RAM <em>физической ноды</em> и поймает <code>OOMKill 137</code>; 2) помним про жёсткий лимит документа <strong>16 МБ</strong> — никаких бесконечно растущих массивов логов или комментариев внутри документа (выносим в отдельную коллекцию со ссылкой или Bucket Pattern); 3) проектируем встраивание (embedding) под то, что читается вместе и ограничено по размеру».</p>
-  <p><strong>3. Репликация (Replica Set) и гарантии <code>WriteConcern</code> / <code>ReadConcern</code> (~1 мин).</strong> «Отказоустойчивость строится на <strong>Replica Set</strong> минимум из 3 узлов (Primary + 2 Secondary, всегда нечётное число для кворума выборов лидера без Split-Brain). Если писать с <code>w: 1</code>, подтверждение придёт до репликации на Secondary — при внезапном падении Primary и failover эти данные будут откачены (rollback). Поэтому для важных проекций и документов стандарт — <code>w: &quot;majority&quot;</code> + <code>j: true</code> (запись в журнал WAL), а при чтении — <code>readConcern: &quot;majority&quot;</code>, чтобы не прочитать неподтверждённые «грязные» данные».</p>
-  <p><strong>4. Горизонтальное шардирование и выбор Shard Key (~1 мин).</strong> «Когда коллекция перерастает один сервер, включается <strong>Sharded Cluster</strong> (<code>mongos</code> роутер + Config Server Replica Set + шарды). Выбор <strong>Shard Key</strong> — самое ответственное решение (поменять его на живой базе очень дорого). Главные ловушки: монотонный ключ вроде <code>ObjectId</code> или <code>created_at</code> при Ranged Sharding загонит 100% новых вставок в один последний шард (Write Hotspot); а ключ с низкой кардинальностью вроде <code>status</code> или <code>country</code> породит неделимые <strong>Jumbo Chunks</strong>. Поэтому для равномерного распределения записей берём <strong>Hashed Sharding</strong> или составной ключ <code>(tenant_id, asset_id)</code>, осознавая компромисс: запросы без Shard Key превращаются в дорогой <strong>Scatter-Gather</strong> по всем шардам».</p>
-  <p><strong>5. Защита CQRS-проекции в MongoDB от гонок (~1 мин).</strong> «Поскольку Read-Model в MongoDB наполняется асинхронно из Kafka, события могут приходить повторно или не по порядку. В <code>MongoInventoryReadModelStore.cs</code> мы решаем это атомарным условным upsert с фильтром по монотонной версии (<code>version &lt; incomingVersion</code>): устаревшее событие просто не пройдёт фильтр, а актуальный документ обновится идемпотентно без дополнительных транзакций».</p>
+  <p><strong>1. Polyglot Persistence: зачем MongoDB рядом с PostgreSQL (~1 мин).</strong> «Выбор между реляционной БД и NoSQL всегда зависит от паттерна доступа к данным. Финансовое ядро, резервы остатков или VIN и Outbox требуют строгих многострочных ACID-транзакций, поэтому они остаются в PostgreSQL (<code>PostgresInventoryRepository.cs</code>). Полиморфный каталог техники (где у тягача, экскаватора и станка разные наборы характеристик) и денормализованная CQRS Read-Model (<code>MongoInventoryReadModelStore.cs</code>) хорошо ложатся на <strong>MongoDB</strong>. Вместо 6 <code>JOIN</code> или сложной таблицы EAV сервис читает готовую карточку целиком по <code>_id</code> за 1-2 мс».</p>
+  <p><strong>2. BSON, WiredTiger и ловушки моделирования (~1 мин).</strong> «Под капотом MongoDB хранит бинарный типизированный <strong>BSON</strong> (с нативной поддержкой <code>Decimal128</code> для денег и дат) поверх движка <strong>WiredTiger</strong> с блокировками на уровне документа. В эксплуатации и проектировании нужно помнить три ограничения. Во-первых, в Kubernetes обязательно задаём <code>--wiredTigerCacheSizeGB</code>, иначе WiredTiger заберёт половину RAM <em>физической ноды</em> и поймает <code>OOMKill 137</code>. Во-вторых, действует лимит документа <strong>16 МБ</strong>, поэтому бесконечно растущие массивы логов или комментариев выносим в отдельную коллекцию со ссылкой или через Bucket Pattern. В-третьих, встраивание (embedding) применяем только для данных, которые читаются вместе и ограничены по размеру».</p>
+  <p><strong>3. Репликация (Replica Set) и гарантии <code>WriteConcern</code> и <code>ReadConcern</code> (~1 мин).</strong> «Отказоустойчивость строится на <strong>Replica Set</strong> минимум из 3 узлов (Primary и 2 Secondary). Нечётное число нужно для кворума выборов лидера без Split-Brain. Если писать с <code>w: 1</code>, подтверждение придёт до репликации на Secondary, и при внезапном падении Primary с failover эти данные откатит rollback. Поэтому для важных проекций и документов мы используем <code>w: &quot;majority&quot;</code> с <code>j: true</code> (запись в журнал WAL), а при чтении задаём <code>readConcern: &quot;majority&quot;</code>, чтобы не читать неподтверждённые данные».</p>
+  <p><strong>4. Горизонтальное шардирование и выбор Shard Key (~1 мин).</strong> «Когда коллекция перерастает один сервер, подключается <strong>Sharded Cluster</strong> (роутер <code>mongos</code>, Config Server Replica Set и шарды). Выбор <strong>Shard Key</strong> критичен, потому что менять его на живой базе очень дорого. Монотонный ключ вроде <code>ObjectId</code> или <code>created_at</code> при Ranged Sharding отправит 100% новых вставок в один последний шард (Write Hotspot). Ключ с низкой кардинальностью вроде <code>status</code> или <code>country</code> породит неделимые <strong>Jumbo Chunks</strong>. Для равномерного распределения записей берём <strong>Hashed Sharding</strong> или составной ключ <code>(tenant_id, asset_id)</code>. При этом учитываем компромисс: запросы без Shard Key превращаются в дорогой <strong>Scatter-Gather</strong> по всем шардам».</p>
+  <p><strong>5. Защита CQRS-проекции в MongoDB от гонок (~1 мин).</strong> «Read-Model в MongoDB наполняется асинхронно из Kafka, поэтому события могут приходить повторно или не по порядку. В <code>MongoInventoryReadModelStore.cs</code> мы решаем эту задачу атомарным условным upsert с фильтром по монотонной версии (<code>version &lt; incomingVersion</code>). Устаревшее событие просто не проходит фильтр, а актуальный документ обновляется идемпотентно без дополнительных транзакций».</p>
 </div>
 
-<h2 id="sec-12"><span>8. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-12" aria-label="Ссылка на раздел">#</a></h2>
+<h2 id="sec-13"><span>8. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-13" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="table-wrap">
   <table>
@@ -266,11 +281,11 @@ await collection.UpdateOneAsync(filter, update, new UpdateOptions { IsUpsert = t
       <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>MongoDB</code> транзакции</td><td>«Но ведь с MongoDB 4.0 есть многодокументные ACID-транзакции — почему бы не держать там всё ядро?»</td><td>Многодокументные (и особенно кросс-шардовые) транзакции в MongoDB имеют заметный оверхед на WiredTiger и oplog (ограничение по времени/размеру) — их используют как исключение, а для реляционного транзакционного ядра PostgreSQL естественнее и быстрее.</td></tr>
-      <tr><td><code>Scatter-Gather</code></td><td>«Как узнать, что запрос в шардированной MongoDB делает Scatter-Gather, а не Targeted Query?»</td><td>Через <code>.explain(&quot;executionStats&quot;)</code>: в плане будет стадия <code>SHARD_MERGE</code> по всем шардам вместо одного <code>SINGLE_SHARD</code>.</td></tr>
-      <tr><td><code>WiredTiger</code> + <code>OOMKill</code></td><td>«Кроме кэша WiredTiger, что ещё ест RAM в процессе <code>mongod</code>?»</td><td>Кэш операционной системы (Page Cache для сжатых файлов данных), рабочие буферы сортировок (<code>allowDiskUse</code>), агрегаций и стек на каждое активное клиентское соединение (~1 МБ на коннект — важно настраивать <code>MaxConnectionPoolSize</code> в драйвере C#!).</td></tr>
-      <tr><td><code>TTL-индексы</code></td><td>«Как автоматически удалять старые документы в MongoDB без cron-скриптов?»</td><td>Создать <strong>TTL Index</strong> по полю типа <code>Date</code> (<code>expireAfterSeconds</code>): фоновый поток раз в 60 секунд сам удаляет просроченные документы (отлично для сессий, временных логов и кэша).</td></tr>
-      <tr><td><code>Multikey Index</code></td><td>«Можно ли сделать составной индекс сразу по двум полям-массивам в MongoDB?»</td><td>Нет! MongoDB запрещает индекс по двум параллельным массивам из-за декартова взрыва числа записей в индексе — нужно пересмотреть схему документа.</td></tr>
+      <tr><td><code>MongoDB</code> транзакции</td><td>«Но ведь с MongoDB 4.0 есть многодокументные ACID-транзакции. Почему бы не держать там всё ядро?»</td><td>Многодокументные и особенно кросс-шардовые транзакции в MongoDB создают заметный оверхед на WiredTiger и oplog с жёсткими лимитами по времени и размеру. Их используют как исключение, а для реляционного транзакционного ядра PostgreSQL естественнее и быстрее.</td></tr>
+      <tr><td><code>Scatter-Gather</code></td><td>«Как узнать, что запрос в шардированной MongoDB делает Scatter-Gather, а не Targeted Query?»</td><td>Проверьте план через <code>.explain(&quot;executionStats&quot;)</code>. При Scatter-Gather в плане появится стадия <code>SHARD_MERGE</code> по всем шардам вместо одного <code>SINGLE_SHARD</code>.</td></tr>
+      <tr><td><code>WiredTiger</code> + <code>OOMKill</code></td><td>«Кроме кэша WiredTiger, что ещё ест RAM в процессе <code>mongod</code>?»</td><td>Память расходуют кэш ОС (Page Cache для сжатых файлов данных), буферы сортировок (<code>allowDiskUse</code>), агрегации и стек каждого активного клиентского соединения (около 1 МБ на коннект, поэтому в драйвере C# нужно настраивать <code>MaxConnectionPoolSize</code>).</td></tr>
+      <tr><td><code>TTL-индексы</code></td><td>«Как автоматически удалять старые документы в MongoDB без cron-скриптов?»</td><td>Создайте <strong>TTL Index</strong> по полю типа <code>Date</code> с параметром <code>expireAfterSeconds</code>. Фоновый поток раз в 60 секунд сам удаляет просроченные документы (удобно для сессий, временных логов и кэша).</td></tr>
+      <tr><td><code>Multikey Index</code></td><td>«Можно ли сделать составной индекс сразу по двум полям-массивам в MongoDB?»</td><td>Нет. MongoDB запрещает составной индекс по двум параллельным массивам из-за декартова взрыва числа записей в индексе. В таком случае нужно пересмотреть схему документа.</td></tr>
     </tbody>
   </table>
 </div>
@@ -301,15 +316,16 @@ await collection.UpdateOneAsync(filter, update, new UpdateOptions { IsUpsert = t
                 <li><a href="#sec-1">1. Реляционные СУБД vs NoSQL (MongoDB)</a></li>
                 <li class="kb-toc-sub"><a href="#sec-2">Polyglot Persistence в лизинге и ProductsF…</a></li>
                 <li><a href="#sec-3">2. Внутреннее устройство: BSON, WiredTiger…</a></li>
-                <li><a href="#sec-4">3. Репликация: Replica Set (High Availabil…</a></li>
-                <li class="kb-toc-sub"><a href="#sec-5">Выборы лидера и Failover</a></li>
-                <li class="kb-toc-sub"><a href="#sec-6">Write Concern, Read Concern и Read Prefere…</a></li>
-                <li><a href="#sec-7">4. Шардирование: Sharded Cluster (горизонт…</a></li>
-                <li class="kb-toc-sub"><a href="#sec-8">Выбор Shard Key: Ranged vs Hashed и Jumbo…</a></li>
-                <li><a href="#sec-9">5. Как это выглядит в коллекции MongoDB (п…</a></li>
-                <li><a href="#sec-10">6. Код в проекте ProductsFlow</a></li>
-                <li><a href="#sec-11">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
-                <li><a href="#sec-12">8. Куда может повести разговор интервьюер</a></li>
+                <li class="kb-toc-sub"><a href="#sec-4">Атомарные операторы и Upsert в C# (MongoDB…</a></li>
+                <li><a href="#sec-5">3. Репликация: Replica Set (High Availabil…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-6">Выборы лидера и Failover</a></li>
+                <li class="kb-toc-sub"><a href="#sec-7">Write Concern, Read Concern и Read Prefere…</a></li>
+                <li><a href="#sec-8">4. Шардирование: Sharded Cluster (горизонт…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-9">Выбор Shard Key: Ranged vs Hashed и Jumbo…</a></li>
+                <li><a href="#sec-10">5. Как это выглядит в коллекции MongoDB (п…</a></li>
+                <li><a href="#sec-11">6. Код в проекте ProductsFlow</a></li>
+                <li><a href="#sec-12">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
+                <li><a href="#sec-13">8. Куда может повести разговор интервьюер</a></li>
               </ul>
             </div>
 

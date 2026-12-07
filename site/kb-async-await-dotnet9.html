@@ -45,7 +45,7 @@
                 </div>
                 <h1>Как работает <code>async</code>/<code>await</code> в .NET 9</h1>
                 <p class="hero-lead">
-                  Шпаргалка для собеседования Senior .NET. Основной сценарий — C# в Release, стандартный <code>AsyncTaskMethodBuilder</code> и обычные <code>await</code> над <code>Task</code> или <code>ValueTask</code> (задача-структура — приставка Value предупреждает, что это struct (нельзя await'ить дважды!), экономящий аллокацию при быстром синхронном пути). Имена внутренних полей и оптимизации относятся к реализации рантайма.
+                  Шпаргалка для собеседования Senior .NET. Основной сценарий включает C# в конфигурации Release, стандартный <code>AsyncTaskMethodBuilder</code> и обычные <code>await</code> над <code>Task</code> или <code>ValueTask</code> (задача-структура: приставка Value предупреждает, что это struct, который нельзя ожидать дважды, и он экономит аллокацию на быстром синхронном пути). Имена внутренних полей и оптимизации относятся к текущей реализации рантайма .NET 9.
                 </p>
               </header>
 
@@ -96,11 +96,11 @@
               <!-- ===== 1. Стек, куча и машина состояний ===== -->
               <h2 id="sec-1"><span>1. Стек, куча и машина состояний</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел 1">#</a></h2>
 
-              <p><strong>Суть.</strong> При незавершённом <code>await</code> методу нужно сохранить место продолжения, awaiter и значения, которые понадобятся после возобновления. Фрейм первого вызова <code>MoveNext()</code> к этому моменту уже может исчезнуть.</p>
+              <p>При незавершённом <code>await</code> метод обязан сохранить точку продолжения, awaiter и значения, которые понадобятся после возобновления. К моменту возврата управления стековый фрейм первого вызова <code>MoveNext()</code> уже исчезает.</p>
 
-              <p><strong>Механика.</strong> В Release компилятор обычно генерирует <code>struct</code>, реализующую <code>IAsyncStateMachine</code>. Метод-обёртка создаёт её как локальную переменную, инициализирует билдер и вызывает <code>Start(ref stateMachine)</code>. Первый <code>MoveNext()</code> выполняется синхронно в вызывающем потоке. Полями машины становятся параметры, используемые её кодом, и локальные значения, которые должны пережить приостановку. Локальные, которым переживать её не нужно, могут остаться локальными в <code>MoveNext()</code>.</p>
+              <p>В конфигурации Release компилятор C# обычно генерирует <code>struct</code>, реализующую <code>IAsyncStateMachine</code>. Метод-обёртка создаёт эту структуру как локальную переменную, инициализирует билдер и вызывает <code>Start(ref stateMachine)</code>. Первый <code>MoveNext()</code> запускается синхронно в вызывающем потоке. Компилятор переносит в поля структуры только те параметры и локальные переменные, которые переживают приостановку. Остальные переменные остаются локальными внутри <code>MoveNext()</code>.</p>
 
-              <p><strong>Компромиссы.</strong> <code>struct</code> описывает семантику значения. JIT может разместить локальное значение на стеке или оптимизировать его размещение, а поле структуры может лежать внутри объекта в куче. При выходе из метода освобождается его фрейм логически, без обязательного обнуления памяти. В Debug компилятор может сгенерировать машину состояний как класс.</p>
+              <p>Ключевое слово <code>struct</code> задаёт семантику значения. JIT-компилятор может разместить локальную структуру на стеке, держать её поля в регистрах или перенести их в кучу внутри родительского объекта. При выходе из метода рантайм освобождает фрейм логически, без обязательного обнуления памяти. В конфигурации Debug компилятор обычно генерирует машину состояний как класс (<code>class</code>), чтобы упростить отладку.</p>
 
               <figure class="diagram-card">
                 <div class="diagram-title">
@@ -205,12 +205,16 @@
                 </div>
                 <pre><code>public async Task ProcessOrderAsync(Guid orderId)
 {
+    // orderId попадёт в поле машины состояний, так как нужен на первом входе в MoveNext().
     var order = await _repo.GetAsync(orderId);
+
+    // order появляется после первого await и сразу передаётся во второй await.
+    // Компилятор не хранит order в поле структуры, пока переменная не нужна после оплаты.
     await _paymentClient.PayAsync(order);
 }</code></pre>
               </div>
 
-              <p><code>orderId</code> нужен машине для вызова <code>_repo.GetAsync</code>. Переменная <code>order</code> появляется после первого <code>await</code> и используется до приостановки на втором <code>await</code>. В этом примере сохранять <code>order</code> между вызовами <code>MoveNext()</code> не требуется. Если добавить использование <code>order</code> после оплаты, компилятору понадобится сохранить его.</p>
+              <p>Машина состояний сохраняет <code>orderId</code> в поле, чтобы вызвать <code>_repo.GetAsync</code>. Переменная <code>order</code> появляется после первого <code>await</code> и сразу передаётся в <code>_paymentClient.PayAsync</code> до второй приостановки. В этом примере компилятор не сохраняет <code>order</code> между вызовами <code>MoveNext()</code>. Если использовать <code>order</code> после оплаты, компилятор поднимет переменную в поле структуры.</p>
 
               <div class="table-wrap">
                 <table>
@@ -227,62 +231,70 @@
                     </tr>
                     <tr>
                       <td><code>IsCompleted == true</code></td>
-                      <td>Вызывает <code>GetResult()</code> сразу. Операция уже может быть успешной, отменённой или завершившейся с ошибкой.</td>
+                      <td>Вызывает <code>GetResult()</code> сразу. Операция к этому моменту может быть успешной, отменённой или завершённой с ошибкой.</td>
                     </tr>
                     <tr>
                       <td>Первый <code>await</code> приостанавливает метод</td>
-                      <td>Сохраняет awaiter и <code>state = 0</code>, вызывает <code>AwaitUnsafeOnCompleted(ref awaiter, ref this)</code> и выходит из <code>MoveNext()</code>. Обёртка возвращает вызывающему свой <code>Task</code>.</td>
+                      <td>Сохраняет awaiter и <code>state = 0</code>, вызывает <code>AwaitUnsafeOnCompleted(ref awaiter, ref this)</code> и выходит из <code>MoveNext()</code>. Метод-обёртка возвращает вызывающему свой <code>Task</code>.</td>
                     </tr>
                     <tr>
                       <td>Возобновление с <code>state = 0</code></td>
-                      <td>Восстанавливает сохранённый awaiter, очищает его поле, возвращает <code>state</code> в <code>-1</code> и вызывает <code>GetResult()</code>. Только после этого получает <code>order</code> и вызывает <code>PayAsync(order)</code>.</td>
+                      <td>Восстанавливает сохранённый awaiter, очищает его поле, сбрасывает <code>state</code> в <code>-1</code> и вызывает <code>GetResult()</code>. После этого метод получает <code>order</code> и запускает <code>PayAsync(order)</code>.</td>
                     </tr>
                     <tr>
                       <td>Второй <code>await</code> приостанавливает метод</td>
-                      <td>Сохраняет awaiter оплаты и <code>state = 1</code>. Продолжение позднее вызывает <code>MoveNext()</code> того же box.</td>
+                      <td>Сохраняет awaiter оплаты и <code>state = 1</code>. Позднее продолжение вызывает <code>MoveNext()</code> того же box.</td>
                     </tr>
                     <tr>
                       <td>Успех, <code>state = -2</code></td>
-                      <td><code>builder.SetResult()</code> завершает <code>Task</code> метода. Уже зарегистрированные продолжения вызывающего кода становятся готовы к выполнению.</td>
+                      <td>Билдер вызывает <code>builder.SetResult()</code> и завершает <code>Task</code> метода. Зарегистрированные продолжения вызывающего кода становятся готовы к запуску.</td>
                     </tr>
                     <tr>
                       <td>Необработанное исключение, <code>state = -2</code></td>
-                      <td>Сгенерированный <code>catch</code> передаёт исключение в <code>builder.SetException(ex)</code>. Для <code>OperationCanceledException</code> стандартный билдер завершает задачу как <code>Canceled</code>, для остальных исключений — как <code>Faulted</code>.</td>
+                      <td>Сгенерированный блок <code>catch</code> передаёт исключение в <code>builder.SetException(ex)</code>. Для <code>OperationCanceledException</code> стандартный билдер переводит задачу в <code>Canceled</code>, а для остальных исключений в <code>Faulted</code>.</td>
                     </tr>
                   </tbody>
                 </table>
               </div>
 
-              <p>Значения <code>0</code> и <code>1</code> соответствуют точкам возобновления в этом примере. Возобновление использует сохранённый awaiter и пропускает повторный вызов уже запущенной операции. Исключение ожидаемой задачи наблюдается при <code>GetResult()</code>, а успешный <code>GetResult()</code> на первом шаге выдаёт <code>order</code>.</p>
+              <p>Значения <code>0</code> и <code>1</code> соответствуют точкам возобновления в этом примере. При возобновлении машина использует сохранённый awaiter и пропускает повторный вызов уже запущенной операции. Исключение ожидаемой задачи вылетает именно внутри <code>GetResult()</code>, а успешный <code>GetResult()</code> на первом шаге возвращает <code>order</code>.</p>
 
               <h3 id="sec-2-1"><span>2.1. Как <code>IsCompleted</code> выбирает путь</span><a class="kb-anchor" href="#sec-2-1" aria-label="Ссылка на подраздел 2.1">#</a></h3>
 
-              <p>Компилятор заранее генерирует обе ветки. Какая из них сработает, определяет <strong>значение <code>awaiter.IsCompleted</code> в момент проверки</strong>. Один и тот же <code>await</code> в разных вызовах метода может пройти по разным веткам. Например, операция могла начаться раньше и завершиться как раз к моменту проверки.</p>
+              <p>Компилятор заранее генерирует обе ветки в <code>MoveNext()</code>. Выбор конкретной ветки зависит от <strong>значения <code>awaiter.IsCompleted</code> в момент проверки</strong>. Один и тот же <code>await</code> в разных вызовах метода способен пойти по разным путям. Например, асинхронная операция могла начаться раньше и завершиться точно к моменту проверки.</p>
 
               <div class="code-block">
                 <div class="code-header">
                   <span>csharp</span>
                   <button type="button" class="copy-btn">Копировать</button>
                 </div>
-                <pre><code>// Псевдокод первого входа для стандартного TaskAwaiter&lt;T&gt;.
+                <pre><code>// Псевдокод первого входа в MoveNext() для стандартного TaskAwaiter&lt;T&gt;.
 var awaiter = operation.GetAwaiter();
 
 if (awaiter.IsCompleted)
 {
-    result = awaiter.GetResult(); // Продолжаем в текущем MoveNext.
+    // Fast-Path: операция уже завершилась (успехом, ошибкой или отменой).
+    // Выполняем GetResult() синхронно без выделения box и переключения потока.
+    result = awaiter.GetResult();
 }
 else
 {
+    // Slow-Path: запоминаем индекс точки возобновления и сам awaiter.
     _state = 0;
     _savedAwaiter = awaiter;
+
+    // Билдер при первой приостановке выделяет AsyncStateMachineBox,
+    // копирует туда структуру и подписывает box на завершение операции.
     _builder.AwaitUnsafeOnCompleted(ref awaiter, ref this);
-    return; // Выходим из MoveNext. GetResult вызовется при возобновлении.
+
+    // Возвращаем управление в метод-обёртку; GetResult() вызовется после возобновления.
+    return;
 }</code></pre>
               </div>
 
               <ul>
-                <li><strong>Fast-Path (<code>true</code>).</strong> <code>GetResult()</code> вызывается сразу в текущем потоке. Для <code>Task</code> свойство истинно в любом конечном состоянии: <code>RanToCompletion</code>, <code>Faulted</code> или <code>Canceled</code>. Успех возвращает результат, ошибка и отмена поднимают исключение. Эта ветка не создаёт box. Если метод уже приостанавливался раньше, текущий <code>MoveNext()</code> может выполняться внутри существующего box.</li>
-                <li><strong>Slow-Path (<code>false</code>).</strong> Машина сохраняет точку возобновления и awaiter, регистрирует продолжение и возвращает управление вызывающему коду. Стандартный билдер создаёт box при первой приостановке и использует его повторно при следующих. Операция может завершиться между проверкой и регистрацией. Стандартный awaiter учитывает эту гонку.</li>
+                <li>Fast-Path (<code>true</code>). Машина вызывает <code>GetResult()</code> сразу в текущем потоке. У <code>Task</code> это свойство истинно в любом конечном состоянии: <code>RanToCompletion</code>, <code>Faulted</code> или <code>Canceled</code>. Успешная задача отдаёт результат, а ошибка или отмена выбрасывают исключение. Эта ветка не выделяет box. Если метод уже приостанавливался раньше, текущий <code>MoveNext()</code> выполняется внутри уже созданного box.</li>
+                <li>Slow-Path (<code>false</code>). Машина сохраняет точку возобновления и awaiter, регистрирует продолжение и возвращает управление вызывающему коду. Стандартный билдер выделяет box при первой приостановке и переиспользует его на всех следующих. Если операция завершается между проверкой <code>IsCompleted</code> и регистрацией продолжения, стандартный awaiter корректно обрабатывает эту гонку.</li>
               </ul>
 
               <p><a href="https://devblogs.microsoft.com/dotnet/how-async-await-really-works/" target="_blank" rel="noopener">Разбор сгенерированного кода в .NET Blog</a> · <a href="https://learn.microsoft.com/en-us/dotnet/api/system.runtime.compilerservices.taskawaiter.iscompleted?view=net-9.0" target="_blank" rel="noopener">Контракт <code>TaskAwaiter.IsCompleted</code></a></p>
@@ -302,32 +314,32 @@ else
                     <tr>
                       <td>Кэш или готовая задача</td>
                       <td><code>ValueTask.FromResult(value)</code>, <code>Task.FromResult(value)</code> или <code>Task.CompletedTask</code> уже завершены.</td>
-                      <td>После промаха код дошёл до операции, чей awaiter ещё не завершён.</td>
+                      <td>После промаха кэша код дошёл до операции, чей awaiter ещё не завершён.</td>
                     </tr>
                     <tr>
                       <td>Сеть, БД, HTTP, gRPC или брокер</td>
-                      <td>Библиотека может вернуть результат из собственного буфера или завершить операцию до проверки. Для <code>PipeReader.ReadAsync()</code> данные могут быть уже опубликованы в пайпе.</td>
-                      <td>Библиотека ждёт сетевые данные, доступное соединение или завершение чтения и разбора ответа. Наличие байтов в буфере ОС само по себе не определяет готовность операции <code>ReadAsync()</code>.</td>
+                      <td>Библиотека отдаёт результат из внутреннего буфера или завершает операцию до проверки. Для <code>PipeReader.ReadAsync()</code> данные могут уже лежать в пайпе.</td>
+                      <td>Библиотека ждёт сетевые пакеты, свободное соединение из пула или завершение разбора ответа. Наличие байтов в буфере ОС само по себе не делает <code>ReadAsync()</code> готовым.</td>
                     </tr>
                     <tr>
                       <td>Таймер</td>
-                      <td><code>Task.Delay(0)</code> даёт готовую задачу, если токен не отменён. Ранее начатая задержка тоже может уже истечь.</td>
-                      <td>В момент проверки задержка ещё выполняется.</td>
+                      <td><code>Task.Delay(0)</code> возвращает готовую задачу при неотменённом токене. Ранее запущенная задержка тоже может уже истечь.</td>
+                      <td>В момент проверки таймер ещё тикает.</td>
                     </tr>
                     <tr>
                       <td><code>SemaphoreSlim.WaitAsync()</code></td>
-                      <td>Слот доступен и получен сразу.</td>
-                      <td>Все слоты заняты и ожидание ещё активно.</td>
+                      <td>Свободный слот доступен и захватывается сразу.</td>
+                      <td>Все слоты заняты, и задача встала в очередь ожидания.</td>
                     </tr>
                     <tr>
                       <td><code>ChannelReader&lt;T&gt;.ReadAsync()</code></td>
-                      <td>Элемент уже доступен или канал завершился и чтение сразу сообщает об этом.</td>
-                      <td>Канал открыт, а чтение ещё ждёт элемент.</td>
+                      <td>Элемент уже лежит в канале или канал закрыт и сразу сообщает об этом.</td>
+                      <td>Канал открыт, а читатель ждёт новый элемент.</td>
                     </tr>
                     <tr>
                       <td>Guard clause до первого <code>await</code></td>
-                      <td>Ранний <code>return</code> завершает метод синхронно. В этой ветке проверка <code>IsCompleted</code> вообще не выполняется.</td>
-                      <td>Если валидация прошла, путь определит тот <code>await</code>, до которого дойдёт метод.</td>
+                      <td>Ранний <code>return</code> завершает метод синхронно. Проверка <code>IsCompleted</code> в этой ветке вообще не выполняется.</td>
+                      <td>Валидация прошла, и путь определит первый <code>await</code>, до которого дойдёт выполнение.</td>
                     </tr>
                   </tbody>
                 </table>
@@ -342,11 +354,15 @@ else
                 </div>
                 <pre><code>public async ValueTask&lt;User&gt; GetUserAsync(int id)
 {
+    // Быстрый синхронный путь: при попадании в кэш ValueTask&lt;User&gt; вернёт ссылку User напрямую,
+    // не выделяя в куче объект Task&lt;User&gt; и не создавая AsyncStateMachineBox.
     if (_cache.TryGetValue&lt;User&gt;(id, out var cached) &amp;&amp; cached is not null)
     {
         return cached;
     }
 
+    // При промахе кэша идём в БД. Если awaiter не завершён, стандартный билдер
+    // создаст box (Task&lt;User&gt;) и обернёт его в возвращаемый ValueTask&lt;User&gt;.
     User user = await _db.QueryUserAsync(id);
     _cache.Set(id, user);
     return user;
@@ -456,24 +472,24 @@ else
                   <tbody>
                     <tr>
                       <td>Попадание в кэш, возвращается ненулевой <code>User</code></td>
-                      <td>Для обычного ссылочного типа <code>User</code> билдер создаёт завершённый <code>Task&lt;User&gt;</code>.</td>
-                      <td><code>User</code> хранится прямо в возвращаемом <code>ValueTask&lt;User&gt;</code>. Для представления результата объект задачи не нужен.</td>
+                      <td>Для обычного ссылочного типа <code>User</code> билдер выделяет завершённый <code>Task&lt;User&gt;</code>.</td>
+                      <td><code>User</code> хранится прямо внутри структуры <code>ValueTask&lt;User&gt;</code>. Отдельный объект задачи не выделяется.</td>
                     </tr>
                     <tr>
                       <td>Промах, запрос уже успешно завершён при проверке</td>
-                      <td>Метод заканчивается синхронно и возвращает завершённый <code>Task&lt;User&gt;</code>.</td>
-                      <td>Метод заканчивается синхронно и возвращает результат внутри <code>ValueTask&lt;User&gt;</code>.</td>
+                      <td>Метод завершается синхронно и выделяет завершённый <code>Task&lt;User&gt;</code>.</td>
+                      <td>Метод завершается синхронно и возвращает результат прямо внутри <code>ValueTask&lt;User&gt;</code>.</td>
                     </tr>
                     <tr>
                       <td>Промах, запрос ещё выполняется</td>
-                      <td>Первая приостановка создаёт box, который служит возвращаемым <code>Task&lt;User&gt;</code>.</td>
-                      <td>Стандартный билдер создаёт box, и возвращаемый <code>ValueTask&lt;User&gt;</code> оборачивает этот <code>Task&lt;User&gt;</code>.</td>
+                      <td>Первая приостановка выделяет box, который служит возвращаемым <code>Task&lt;User&gt;</code>.</td>
+                      <td>Стандартный билдер выделяет box, а <code>ValueTask&lt;User&gt;</code> оборачивает этот <code>Task&lt;User&gt;</code>.</td>
                     </tr>
                   </tbody>
                 </table>
               </div>
 
-              <p>При условных 98% попаданий <code>ValueTask&lt;User&gt;</code> экономит объект задачи как минимум на успешных попаданиях. На долю реальных приостановок влияет готовность запроса в оставшихся 2% случаев. Общие аллокации зависят ещё и от кэша, драйвера и самих операций. <a href="https://devblogs.microsoft.com/dotnet/async-valuetask-pooling-in-net-5/" target="_blank" rel="noopener">Поведение стандартного билдера <code>ValueTask&lt;T&gt;</code></a></p>
+              <p>При 98% попаданий в кэш <code>ValueTask&lt;User&gt;</code> убирает аллокацию объекта задачи минимум на всех успешных попаданиях. В оставшихся 2% случаев доля реальных приостановок зависит от готовности запроса к моменту проверки. Общие аллокации метода зависят также от самого кэша, драйвера БД и внутренних операций. <a href="https://devblogs.microsoft.com/dotnet/async-valuetask-pooling-in-net-5/" target="_blank" rel="noopener">Поведение стандартного билдера <code>ValueTask&lt;T&gt;</code></a></p>
 
               <aside class="kb-related" aria-label="Связанные страницы справочника">
                 <span class="kb-related-label">См. также на сайте</span>
@@ -485,15 +501,15 @@ else
               <!-- ===== 3. Почему на нескольких await используется один box ===== -->
               <h2 id="sec-3"><span>3. Почему на нескольких <code>await</code> используется один box</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел 3">#</a></h2>
 
-              <p><strong>Суть.</strong> Для одного вызова <code>async Task</code> первый незавершённый <code>await</code> обычно создаёт один <code>AsyncStateMachineBox&lt;TStateMachine&gt;</code>. Этот объект одновременно является возвращаемым <code>Task</code> и хранит машину состояний в типизированном поле <code>StateMachine</code>. В современной реализации это копирование структуры в поле объекта. Классический CLR boxing возникает, например, при преобразовании значения структуры в переменную типа <code>IAsyncStateMachine</code>.</p>
+              <p>Для одного вызова <code>async Task</code> первый незавершённый <code>await</code> обычно выделяет ровно один <code>AsyncStateMachineBox&lt;TStateMachine&gt;</code>. Этот объект одновременно служит возвращаемым <code>Task</code> и хранит структуру машины состояний в типизированном поле <code>StateMachine</code>. Современный рантайм копирует структуру в поле объекта, минуя классический CLR boxing (который возникает, например, при приведении структуры к интерфейсу <code>IAsyncStateMachine</code>).</p>
 
-              <p><strong>Механика.</strong> В билдере ссылка хранится в <code>m_task</code>. Критичен порядок записи на первой приостановке:</p>
+              <p>Билдер хранит ссылку на этот объект в поле <code>m_task</code>. На первой приостановке порядок операций решает всё:</p>
 
               <ol>
-                <li>Билдер выделяет <code>AsyncStateMachineBox&lt;TStateMachine&gt;</code>.</li>
-                <li>Записывает ссылку на него в <code>m_task</code> билдера <strong>исходной</strong> структуры.</li>
-                <li>Копирует структуру целиком в <code>box.StateMachine</code>. Поле билдера копируется вместе со ссылкой на box.</li>
-                <li>На следующем незавершённом <code>await</code> билдер внутри <code>box.StateMachine</code> находит тот же box через <code>m_task</code>. <code>MoveNext()</code> обновляет состояние и awaiter прямо внутри <code>box.StateMachine</code>.</li>
+                <li>Билдер выделяет <code>AsyncStateMachineBox&lt;TStateMachine&gt;</code> в куче.</li>
+                <li>Записывает ссылку на box в поле <code>m_task</code> внутри <strong>исходной</strong> локальной структуры.</li>
+                <li>Копирует структуру целиком в <code>box.StateMachine</code>. Вместе со структурой копируется и поле билдера со ссылкой на box.</li>
+                <li>На следующем незавершённом <code>await</code> билдер внутри <code>box.StateMachine</code> находит тот же box через <code>m_task</code>. Метод <code>MoveNext()</code> обновляет состояние и awaiter прямо внутри <code>box.StateMachine</code>.</li>
               </ol>
 
               <figure class="diagram-card">
@@ -557,11 +573,11 @@ else
                 </details>
               </figure>
 
-              <p>Для стандартного <code>TaskAwaiter</code> рантайм может зарегистрировать сам box как продолжение. При общем пути для пользовательского awaiter билдер может передать делегат <code>MoveNextAction</code>, который кэшируется в box. В обоих случаях последующее ожидание возобновляет ту же машину. Отдельный вызов <code>ProcessOrderAsync</code> имеет собственный жизненный цикл. Вызванные из него асинхронные методы тоже могут создавать собственные box.</p>
+              <p>Для стандартного <code>TaskAwaiter</code> рантайм регистрирует сам box как продолжение. Для пользовательского awaiter билдер передаёт делегат <code>MoveNextAction</code>, который кэшируется внутри box. В обоих вариантах последующее завершение операции возобновляет ту же машину состояний. При этом каждый отдельный вызов <code>ProcessOrderAsync</code> живёт своим циклом, а вложенные <code>async</code>-методы при приостановке создают собственные box.</p>
 
-              <p><strong>Компромиссы.</strong> Считать нужно конкретный объект. Если все <code>await</code> прошли синхронно, box не нужен. При синхронном успехе <code>async Task</code> обычно возвращает готовый кэшированный <code>Task</code>, а <code>async Task&lt;T&gt;</code> может потребовать объект задачи для результата, которого нет в кэше. Ошибки, вложенные операции и отдельные способы регистрации продолжений тоже могут выделять память. Десять приостановок в одном вызове обычно дают <strong>один box этой машины</strong>, а общий расход памяти зависит от всего пути выполнения.</p>
+              <p>Учитывайте конкретный источник аллокаций. Если все <code>await</code> прошли синхронно, box вообще не создаётся. При синхронном успехе <code>async Task</code> возвращает готовый кэшированный <code>Task</code>, а <code>async Task&lt;T&gt;</code> может выделить объект задачи, если результата нет в кэше примитивов рантайма. Исключения, вложенные операции и кастомная регистрация продолжений тоже выделяют память. Десять приостановок в одном вызове обычно дают <strong>один box этой машины</strong>, а итоговый расход памяти зависит от всего графа вызовов.</p>
 
-              <p>В .NET Framework структура могла упаковываться через <code>IAsyncStateMachine</code>, а <code>Task</code>, делегат и объект для вызова <code>MoveNext</code> могли выделяться отдельно. Переработка в .NET Core 2.1 объединила задачу с хранилищем состояния. Последующие оптимизации позволили известным awaiter использовать сам box как продолжение. <a href="https://devblogs.microsoft.com/dotnet/performance-improvements-in-net-core-3-0/" target="_blank" rel="noopener">История реализации в .NET Blog</a></p>
+              <p>В старом .NET Framework рантайм мог упаковывать структуру через <code>IAsyncStateMachine</code>, выделяя <code>Task</code>, делегат и обёртку <code>MoveNext</code> отдельными объектами. Переработка в .NET Core 2.1 объединила <code>Task</code> и хранилище состояния в одном классе. Более поздние оптимизации позволили стандартным awaiter принимать сам box как продолжение без делегата. <a href="https://devblogs.microsoft.com/dotnet/performance-improvements-in-net-core-3-0/" target="_blank" rel="noopener">История реализации в .NET Blog</a></p>
 
               <aside class="kb-related" aria-label="Связанные страницы справочника">
                 <span class="kb-related-label">См. также на сайте</span>
@@ -584,29 +600,29 @@ else
                   <tbody>
                     <tr>
                       <td><code>INotifyCompletion.OnCompleted</code></td>
-                      <td>Обычный путь регистрации продолжения. Например, стандартный <code>TaskAwaiter.OnCompleted</code> запрашивает перенос <code>ExecutionContext</code> на уровне awaiter.</td>
+                      <td>Стандартный контракт регистрации продолжения. Например, <code>TaskAwaiter.OnCompleted</code> самостоятельно запрашивает перенос <code>ExecutionContext</code>.</td>
                     </tr>
                     <tr>
                       <td><code>ICriticalNotifyCompletion.UnsafeOnCompleted</code></td>
-                      <td>Путь регистрации без автоматического переноса <code>ExecutionContext</code> на уровне стандартного awaiter. Компилятор выбирает <code>builder.AwaitUnsafeOnCompleted</code>, когда тип awaiter реализует <code>ICriticalNotifyCompletion</code>. Для <code>INotifyCompletion</code> используется <code>builder.AwaitOnCompleted</code>.</td>
+                      <td>Контракт регистрации без автоматического переноса <code>ExecutionContext</code> со стороны awaiter. Компилятор выбирает <code>builder.AwaitUnsafeOnCompleted</code>, когда awaiter реализует <code>ICriticalNotifyCompletion</code>, и <code>builder.AwaitOnCompleted</code>, когда реализован только <code>INotifyCompletion</code>.</td>
                     </tr>
                     <tr>
                       <td><code>ExecutionContext</code></td>
-                      <td>Логический контекст выполнения, например значения <code>AsyncLocal&lt;T&gt;</code> и текущая культура. Стандартный билдер захватывает его при приостановке и использует при возобновлении <code>MoveNext()</code>.</td>
+                      <td>Логический контекст выполнения, содержащий значения <code>AsyncLocal&lt;T&gt;</code> и текущую культуру. Стандартный билдер сам захватывает его при приостановке и восстанавливает перед следующим <code>MoveNext()</code>.</td>
                     </tr>
                     <tr>
                       <td><code>SynchronizationContext</code> / <code>TaskScheduler</code></td>
-                      <td>Механизмы выбора места выполнения продолжения. Например, UI-контекст может направить продолжение на UI-поток.</td>
+                      <td>Механизмы выбора потока или планировщика для продолжения. Например, UI-контекст возвращает продолжение на UI-поток.</td>
                     </tr>
                     <tr>
                       <td><code>ConfigureAwait(false)</code></td>
-                      <td>У стандартных <code>Task</code> и <code>ValueTask</code> отключает попытку продолжить на захваченном контексте планирования. <code>AsyncLocal&lt;T&gt;</code> при обычном течении <code>ExecutionContext</code> сохраняется. Если операция уже завершена, <code>GetResult()</code> обычно выполняется сразу.</td>
+                      <td>Для стандартных <code>Task</code> и <code>ValueTask</code> отключает возврат на захваченный контекст планирования. Значения <code>AsyncLocal&lt;T&gt;</code> при обычном течении <code>ExecutionContext</code> сохраняются. Если операция уже завершена, <code>GetResult()</code> выполняется сразу.</td>
                     </tr>
                   </tbody>
                 </table>
               </div>
 
-              <p>Название <code>Unsafe</code> относится к контракту переноса контекста при регистрации. Для <code>await</code> стандартный билдер берёт этот перенос на себя. Он обновляет сохранённый контекст при следующих приостановках, поэтому изменения <code>AsyncLocal&lt;T&gt;</code> внутри метода могут учитываться в последующих продолжениях. <a href="https://devblogs.microsoft.com/dotnet/how-async-await-really-works/" target="_blank" rel="noopener">Разбор <code>ExecutionContext</code> и <code>ConfigureAwait</code> в .NET Blog</a></p>
+              <p>Слово <code>Unsafe</code> относится только к контракту переноса <code>ExecutionContext</code> на стороне awaiter. При обычном <code>await</code> стандартный билдер сам отвечает за перенос контекста, чтобы избежать двойного захвата. На следующих приостановках билдер обновляет сохранённый контекст, поэтому изменения <code>AsyncLocal&lt;T&gt;</code> внутри метода видны во всех последующих продолжениях. <a href="https://devblogs.microsoft.com/dotnet/how-async-await-really-works/" target="_blank" rel="noopener">Разбор <code>ExecutionContext</code> и <code>ConfigureAwait</code> в .NET Blog</a></p>
 
               <aside class="kb-related" aria-label="Связанные страницы справочника">
                 <span class="kb-related-label">См. также на сайте</span>
@@ -617,7 +633,7 @@ else
               <!-- ===== 5. Что происходит при выходе и возврате ===== -->
               <h2 id="sec-5"><span>5. Что происходит при выходе и возврате</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел 5">#</a></h2>
 
-              <p>Различай три события: <strong>выход из <code>MoveNext()</code> при приостановке</strong>, <strong>возврат <code>Task</code> из обёртки</strong> и <strong>завершение этого <code>Task</code> после всей бизнес-операции</strong>.</p>
+              <p>Различайте три разных события: <strong>выход из <code>MoveNext()</code> при приостановке</strong>, <strong>возврат <code>Task</code> из метода-обёртки</strong> и <strong>завершение этого <code>Task</code> после всей бизнес-операции</strong>.</p>
 
               <figure class="diagram-card">
                 <div class="diagram-title">
@@ -701,9 +717,9 @@ else
                 </details>
               </figure>
 
-              <p>На схеме оба вызова приостанавливают метод, а первая операция завершается уже после возврата <code>Task</code> вызывающему. Возможна гонка, когда задача завершается между проверкой <code>IsCompleted</code> и регистрацией. Стандартный awaiter обрабатывает такую ситуацию, поэтому сигнал о завершении не теряется.</p>
+              <p>На схеме оба вызова приостанавливают метод, а первая операция завершается уже после того, как обёртка вернула <code>Task</code> вызывающему коду. Между проверкой <code>IsCompleted</code> и регистрацией продолжения возможна гонка, но стандартный awaiter отслеживает её и не теряет сигнал о завершении.</p>
 
-              <p>Поток после первого <code>MoveNext()</code> возвращается в вызывающий код. Если вся цепочка вызовов тоже дошла до ожидания и размоталась, поток пула может взять другую работу. У <code>await</code> нет требования к типу исходного потока. При возобновлении продолжение может выполниться прямо на потоке завершения либо быть поставлено в очередь, в зависимости от awaiter, планировщика и настроек задачи, например <code>RunContinuationsAsynchronously</code>. В UI продолжение может вернуться в UI-поток. IOCP относится к Windows, а механизм готовности сокета на Linux устроен иначе. Кроме того, готовность сокета — лишь один из шагов: драйвер может ещё дочитывать и разбирать ответ, прежде чем завершить свою задачу.</p>
+              <p>После первого <code>MoveNext()</code> поток возвращается в вызывающий код. Когда вся цепочка вызовов доходит до ожидания и разматывает стек, поток ThreadPool освобождается и берёт другую задачу. Сам оператор <code>await</code> не требует конкретного типа исходного потока. При возобновлении продолжение запускается либо синхронно на потоке завершения, либо ставится в очередь планировщика. Выбор зависит от реализации awaiter, текущего планировщика и флагов задачи вроде <code>RunContinuationsAsynchronously</code>. В UI-приложениях продолжение может вернуться на UI-поток. Механизм IOCP относится к Windows, тогда как в Linux рантайм опирается на <code>epoll</code> и отдельный транспорт сокетов. Кроме того, готовность сокета означает лишь первый этап: сетевой драйвер может ещё дочитывать и разбирать ответ до завершения своей задачи.</p>
 
               <aside class="kb-related" aria-label="Связанные страницы справочника">
                 <span class="kb-related-label">См. также на сайте</span>
@@ -715,7 +731,7 @@ else
               <!-- ===== 6. ValueTask<T> и IValueTaskSource<T> ===== -->
               <h2 id="sec-6"><span>6. <code>ValueTask&lt;T&gt;</code> и <code>IValueTaskSource&lt;T&gt;</code></span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел 6">#</a></h2>
 
-              <p><strong>Суть.</strong> <code>ValueTask&lt;T&gt;</code> может вернуть готовый результат без отдельного объекта задачи. Для ожидающей операции он может ссылаться на <code>Task&lt;T&gt;</code> или на <code>IValueTaskSource&lt;T&gt;</code>. Последний вариант позволяет переиспользовать объект, который хранит состояние операции.</p>
+              <p>Структура <code>ValueTask&lt;T&gt;</code> позволяет вернуть готовый результат без выделения объекта задачи в куче. Для незавершённой операции она хранит ссылку либо на <code>Task&lt;T&gt;</code>, либо на <code>IValueTaskSource&lt;T&gt;</code>. Второй вариант позволяет переиспользовать один и тот же объект состояния между разными вызовами.</p>
 
               <div class="table-wrap">
                 <table>
@@ -730,17 +746,17 @@ else
                     <tr>
                       <td>Готовый <code>T</code></td>
                       <td>Буфер уже содержит данные</td>
-                      <td>Для представления результата отдельный <code>Task</code> не нужен.</td>
+                      <td>Отдельный объект <code>Task</code> для результата не выделяется.</td>
                     </tr>
                     <tr>
                       <td><code>Task&lt;T&gt;</code></td>
-                      <td>Обёртка над существующей задачей или приостановившийся <code>async ValueTask&lt;T&gt;</code> со стандартным билдером</td>
-                      <td>Обёртка сама по себе не создаёт второй объект задачи. Существующий <code>Task&lt;T&gt;</code> мог потребовать аллокацию.</td>
+                      <td>Обёртка над готовой задачей или приостановившийся <code>async ValueTask&lt;T&gt;</code> со стандартным билдером</td>
+                      <td>Сама обёртка не создаёт второй объект задачи, но внутренний <code>Task&lt;T&gt;</code> мог потребовать аллокацию.</td>
                     </tr>
                     <tr>
                       <td><code>IValueTaskSource&lt;T&gt;</code> и <code>short token</code></td>
-                      <td>Ожидание сокета, канала или другой операции с переиспользуемым источником</td>
-                      <td>При наличии свободного источника можно обойтись без нового объекта завершения на вызов.</td>
+                      <td>Ожидание сокета, канала или другой операции с пулируемым источником</td>
+                      <td>При наличии свободного источника рантайм обходится без новой аллокации на вызов.</td>
                     </tr>
                   </tbody>
                 </table>
@@ -759,21 +775,21 @@ else
                   <tbody>
                     <tr>
                       <td><code>GetStatus(token)</code></td>
-                      <td>Возвращает <code>Pending</code>, <code>Succeeded</code>, <code>Faulted</code> или <code>Canceled</code>. Awaiter проверяет статус через <code>IsCompleted</code>.</td>
+                      <td>Возвращает <code>Pending</code>, <code>Succeeded</code>, <code>Faulted</code> или <code>Canceled</code>. Awaiter опрашивает статус через <code>IsCompleted</code>.</td>
                     </tr>
                     <tr>
                       <td><code>OnCompleted(continuation, state, token, flags)</code></td>
-                      <td>Регистрирует продолжение и обрабатывает возможную гонку с завершением. Флаги передают запрос на учёт контекста планирования (<code>UseSchedulingContext</code>) и перенос <code>ExecutionContext</code> (<code>FlowExecutionContext</code>).</td>
+                      <td>Регистрирует продолжение и обрабатывает гонку с завершением. Флаги передают запрос на учёт планировщика (<code>UseSchedulingContext</code>) и перенос <code>ExecutionContext</code> (<code>FlowExecutionContext</code>).</td>
                     </tr>
                     <tr>
                       <td><code>GetResult(token)</code></td>
-                      <td>Возвращает итоговый результат, пробрасывает ошибку или отмену. Источник может использовать этот вызов для возврата объекта в пул.</td>
+                      <td>Отдаёт итоговый результат или выбрасывает исключение ошибки и отмены. Реализация может вернуть источник в пул прямо внутри этого вызова.</td>
                     </tr>
                   </tbody>
                 </table>
               </div>
 
-              <p>Библиотечный <code>ManualResetValueTaskSourceCore&lt;T&gt;</code> помогает реализовать хранение результата, регистрацию продолжения, гонку завершения и проверку версии. Владелец источника отвечает за выдачу объекта, момент сброса и возврат в пул. <a href="https://source.dot.net/System.Private.CoreLib/System/Threading/Tasks/Sources/ManualResetValueTaskSourceCore.cs.html" target="_blank" rel="noopener">Исходник <code>ManualResetValueTaskSourceCore&lt;T&gt;</code></a></p>
+              <p>Стандартная структура <code>ManualResetValueTaskSourceCore&lt;T&gt;</code> берёт на себя хранение результата, регистрацию продолжения, обработку гонки завершения и проверку версии токена. Владелец источника управляет его выдачей, моментом сброса и возвратом в пул. <a href="https://source.dot.net/System.Private.CoreLib/System/Threading/Tasks/Sources/ManualResetValueTaskSourceCore.cs.html" target="_blank" rel="noopener">Исходник <code>ManualResetValueTaskSourceCore&lt;T&gt;</code></a></p>
 
               <h3 id="sec-6-lifecycle"><span>Жизненный цикл объекта из пула</span><a class="kb-anchor" href="#sec-6-lifecycle" aria-label="Ссылка на подраздел">#</a></h3>
 
@@ -848,24 +864,30 @@ else
                 </details>
               </figure>
 
-              <p>В одном из типичных вариантов сокет отдаёт <code>ValueTask&lt;int&gt;</code> с кэшируемым <code>AwaitableSocketAsyncEventArgs</code> и текущей версией. Когда чтение завершилось, потребитель вызывает <code>GetResult()</code> через awaiter. Источник сохраняет данные, нужные для возврата результата или ошибки, сбрасывает состояние и освобождает свой экземпляр для следующей операции. При повторной выдаче старый и новый <code>ValueTask&lt;int&gt;</code> могут ссылаться на один объект, но несут разные версии. Если свободного экземпляра нет, реализация может выделить новый. Один источник обслуживает одну активную операцию за раз. <a href="https://source.dot.net/System.Net.Sockets/System/Net/Sockets/Socket.Tasks.cs.html" target="_blank" rel="noopener">Исходник <code>Socket.Tasks.cs</code></a></p>
+              <p>В типичном сценарии сокет возвращает <code>ValueTask&lt;int&gt;</code>, ссылаясь на кэшируемый <code>AwaitableSocketAsyncEventArgs</code> и текущую версию токена. После завершения чтения потребитель вызывает <code>GetResult()</code> через awaiter. Источник извлекает результат или ошибку, сбрасывает внутреннее состояние и освобождает объект для следующего вызова. При повторной выдаче старый и новый <code>ValueTask&lt;int&gt;</code> указывают на один экземпляр объекта, но различаются версией токена. Если свободного источника нет, реализация выделяет новый экземпляр. Один источник обслуживает строго одну активную операцию за раз. <a href="https://source.dot.net/System.Net.Sockets/System/Net/Sockets/Socket.Tasks.cs.html" target="_blank" rel="noopener">Исходник <code>Socket.Tasks.cs</code></a></p>
 
               <h3 id="sec-6-token"><span>Что гарантирует <code>token</code></span><a class="kb-anchor" href="#sec-6-token" aria-label="Ссылка на подраздел">#</a></h3>
 
               <ul>
-                <li><code>short token</code> — версия операции внутри источника. <code>ManualResetValueTaskSourceCore&lt;T&gt;.Reset()</code> меняет версию, а обращение со старым токеном обычно заканчивается <code>InvalidOperationException</code>. Точный текст исключения зависит от реализации.</li>
-                <li>Версия проверяет соответствие операции. Это конечный счётчик с переполнением. Однократность потребления обеспечивается контрактом API и протоколом владения источником.</li>
-                <li>Публичный контракт <code>ValueTask&lt;T&gt;</code> предполагает одно потребление. Используй один <code>await</code> или один вызов <code>AsTask()</code>. Если результат нужен нескольким потребителям, сохрани возвращённый <code>Task</code> и ожидай уже его. <code>AsTask()</code> может выделить память. Повторное ожидание иногда работает для экземпляров с готовым результатом или внутри которых уже есть <code>Task</code>, но общий вызывающий код на это не рассчитывает. <a href="https://learn.microsoft.com/en-us/dotnet/api/system.threading.tasks.valuetask-1?view=net-9.0" target="_blank" rel="noopener">Контракт <code>ValueTask&lt;TResult&gt;</code></a></li>
+                <li>Поле <code>short token</code> хранит версию операции внутри источника. Вызов <code>ManualResetValueTaskSourceCore&lt;T&gt;.Reset()</code> увеличивает эту версию, поэтому обращение со старым токеном обычно выбрасывает <code>InvalidOperationException</code> (текст зависит от реализации).</li>
+                <li>Версия проверяет соответствие операции и представляет собой конечный счётчик с переполнением. Однократность потребления гарантируется соблюдением контракта API и протоколом владения источником.</li>
+                <li>Публичный контракт <code>ValueTask&lt;T&gt;</code> разрешает потребить экземпляр только один раз. Выполняйте ровно один <code>await</code> или один вызов <code>AsTask()</code>. Если результат нужен нескольким потребителям, сохраните возвращённый <code>Task</code> и ожидайте уже его (при этом <code>AsTask()</code> может выделить объект в куче). Повторное ожидание иногда срабатывает для экземпляров с готовым значением или внутренним <code>Task</code>, но корректный вызывающий код на это не полагается. <a href="https://learn.microsoft.com/en-us/dotnet/api/system.threading.tasks.valuetask-1?view=net-9.0" target="_blank" rel="noopener">Контракт <code>ValueTask&lt;TResult&gt;</code></a></li>
               </ul>
+
+              <blockquote>
+                <p><strong>Главная ошибка:</strong> вызывать <code>await</code> по одному и тому же <code>ValueTask&lt;T&gt;</code> дважды, передавать его в <code>Task.WhenAll</code> напрямую или обращаться к <code>.Result</code> до завершения операции. Если внутри лежит пулируемый <code>IValueTaskSource&lt;T&gt;</code>, после первого <code>GetResult()</code> рантайм уже сбросил объект и выдал его другому запросу. В результате код получит <code>InvalidOperationException</code> по несовпадению <code>token</code> либо молча прочитает чужие данные. Правило простое: потребляйте <code>ValueTask</code> один раз, а для повторного чтения или параллельного ожидания один раз переведите его в <code>Task</code> через <code>.AsTask()</code>.</p>
+              </blockquote>
 
               <div class="code-block">
                 <div class="code-header">
                   <span>csharp</span>
                   <button type="button" class="copy-btn">Копировать</button>
                 </div>
-                <pre><code>int bytesRead = await socket.ReceiveAsync(buffer.AsMemory(), SocketFlags.None, cancellationToken);
+                <pre><code>// Корректное однократное потребление ValueTask&lt;int&gt; с переиспользуемым IValueTaskSource.
+int bytesRead = await socket.ReceiveAsync(buffer.AsMemory(), SocketFlags.None, cancellationToken);
 
-// Другой вызов, результат которого нужно разделить между потребителями.
+// Если результат нужен нескольким потребителям, один раз конвертируем ValueTask в Task.
+// После вызова AsTask() исходный ValueTask больше не используем.
 Task&lt;int&gt; sharedRead = socket.ReceiveAsync(buffer.AsMemory(), SocketFlags.None, cancellationToken).AsTask();
 int first = await sharedRead;
 int second = await sharedRead;</code></pre>
@@ -884,19 +906,19 @@ int second = await sharedRead;</code></pre>
                   <tbody>
                     <tr>
                       <td><code>Socket.ReceiveAsync(Memory&lt;byte&gt;, ...)</code></td>
-                      <td>Сокет может переиспользовать объект ожидания чтения. Параллельные операции и пустой кэш могут потребовать новые объекты.</td>
+                      <td>Сокет переиспользует объект ожидания чтения. Параллельные чтения и пустой кэш требуют выделения новых объектов.</td>
                     </tr>
                     <tr>
                       <td><code>ChannelReader&lt;T&gt;.ReadAsync()</code> и <code>WaitToReadAsync()</code></td>
-                      <td>В реализациях каналов есть быстрые пути для уже доступных данных и переиспользуемые объекты ожидания для некоторых сценариев. Отмена и занятый объект могут привести к аллокации.</td>
+                      <td>Каналы используют быстрый путь для готовых данных и пулируемые объекты ожидания в типовых сценариях. Отмена или занятый объект способны вызвать аллокацию.</td>
                     </tr>
                     <tr>
                       <td>Kestrel и <code>System.IO.Pipelines</code></td>
-                      <td>Используют <code>ValueTask</code> на пути работы с буферами и асинхронным чтением. Профиль памяти всего HTTP-запроса включает обработку протокола и прикладной код.</td>
+                      <td>Фреймворк применяет <code>ValueTask</code> при чтении из буферов и пайпов. Общий профиль памяти HTTP-запроса дополнительно включает разбор протокола и прикладную логику.</td>
                     </tr>
                     <tr>
                       <td>Npgsql</td>
-                      <td><code>NpgsqlReadBuffer</code> использует <code>ValueTask</code> для операций с буфером. Анализ аллокаций конкретного запроса зависит от версии драйвера, сетевых чтений и материализации результатов.</td>
+                      <td>Внутренний <code>NpgsqlReadBuffer</code> использует <code>ValueTask</code> для буферных операций. Итоговые аллокации запроса зависят от версии драйвера, сетевых чтений и материализации строк.</td>
                     </tr>
                   </tbody>
                 </table>
@@ -904,7 +926,7 @@ int second = await sharedRead;</code></pre>
 
               <p><a href="https://source.dot.net/System.Threading.Channels/System/Threading/Channels/BoundedChannel.cs.html" target="_blank" rel="noopener">Реализация ограниченного канала</a> · <a href="https://learn.microsoft.com/en-us/dotnet/api/system.io.pipelines.pipereader.readasync?view=net-9.0" target="_blank" rel="noopener">Контракт <code>PipeReader.ReadAsync</code></a> · <a href="https://github.com/npgsql/npgsql/blob/main/src/Npgsql/Internal/NpgsqlReadBuffer.cs" target="_blank" rel="noopener">Исходник <code>NpgsqlReadBuffer</code></a></p>
 
-              <p><strong>Компромиссы.</strong> Пул может устранить аллокацию <em>объекта завершения нижележащей операции</em> в установившемся режиме. У вызывающего <code>async Task</code> по-прежнему может появиться свой box на первом реальном <code>await</code>. Для переиспользования именно машины состояний <code>async ValueTask</code> существует отдельный механизм, <code>PoolingAsyncValueTaskMethodBuilder</code> и его вариант для <code>T</code>. Он подключается явно. При промахе по кэшу создаётся новый объект. <code>ValueTask&lt;T&gt;</code> также крупнее ссылки на <code>Task&lt;T&gt;</code>, поэтому его выгода зависит от доли синхронных завершений и температуры пути. <a href="https://devblogs.microsoft.com/dotnet/async-valuetask-pooling-in-net-5/" target="_blank" rel="noopener">Разбор пулинга <code>ValueTask</code></a></p>
+              <p>Пул источников убирает аллокацию <em>объекта завершения нижележащей операции</em> в установившемся режиме. Вызывающий метод <code>async Task</code> при этом всё равно создаст собственный box на первом реальном <code>await</code>. Чтобы переиспользовать и саму машину состояний <code>async ValueTask</code>, подключайте явный билдер <code>PoolingAsyncValueTaskMethodBuilder</code> (и его обобщённую версию для <code>T</code>). При промахе по кэшу пул всё равно создаёт новый объект. Кроме того, структура <code>ValueTask&lt;T&gt;</code> крупнее одной ссылки на <code>Task&lt;T&gt;</code>, поэтому выигрыш зависит от доли синхронных завершений и частоты вызовов пути. <a href="https://devblogs.microsoft.com/dotnet/async-valuetask-pooling-in-net-5/" target="_blank" rel="noopener">Разбор пулинга <code>ValueTask</code></a></p>
 
               <aside class="kb-related" aria-label="Связанные страницы справочника">
                 <span class="kb-related-label">См. также на сайте</span>
@@ -918,15 +940,15 @@ int second = await sharedRead;</code></pre>
               <h2 id="sec-7"><span>7. Как ответить на собеседовании</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел 7">#</a></h2>
 
               <div class="kb-qa-list">
-                <p><strong>Когда один и тот же <code>await</code> проходит без приостановки?</strong> Когда в момент проверки его <code>awaiter.IsCompleted</code> возвращает <code>true</code>. <code>GetResult()</code> вызывается сразу, включая случаи ошибки и отмены. При <code>false</code> метод сохраняет состояние и регистрирует продолжение. Промах кэша сам по себе ничего не говорит о результате этой проверки.</p>
+                <p><strong>Когда один и тот же <code>await</code> проходит без приостановки?</strong> Когда в момент проверки свойство <code>awaiter.IsCompleted</code> возвращает <code>true</code>. Машина вызывает <code>GetResult()</code> сразу, включая случаи ошибки и отмены. При значении <code>false</code> метод сохраняет состояние и регистрирует продолжение. Сам промах кэша ещё не предрешает исход этой проверки.</p>
 
-                <p><strong>Почему машина состояний может пережить выход из стека?</strong> На первом незавершённом <code>await</code> стандартный билдер сохраняет машину состояний в типизированном поле объекта <code>AsyncStateMachineBox</code>. Этот же объект возвращается как <code>Task</code> метода. Продолжение возобновляет <code>MoveNext()</code> по сохранённому состоянию.</p>
+                <p><strong>Почему машина состояний может пережить выход из стека?</strong> На первом незавершённом <code>await</code> стандартный билдер копирует структуру машины состояний в типизированное поле объекта <code>AsyncStateMachineBox</code>. Этот же объект возвращается вызывающему как <code>Task</code> метода. Позднее продолжение возобновляет <code>MoveNext()</code> по сохранённому состоянию.</p>
 
-                <p><strong>Почему десять приостановок обычно дают один box?</strong> Ссылка на box записывается в <code>m_task</code> до копирования структуры. Поэтому билдер внутри скопированной машины уже содержит ссылку на её box. Каждая следующая приостановка меняет состояние, сохраняет свой awaiter и регистрирует продолжение для того же объекта. Отдельно учитываются аллокации ожидаемых операций и окружающего кода.</p>
+                <p><strong>Почему десять приостановок обычно дают один box?</strong> Билдер записывает ссылку на box в своё поле <code>m_task</code> до копирования структуры в кучу. Поэтому копия билдера внутри <code>box.StateMachine</code> уже ссылается на тот же box. Каждая следующая приостановка обновляет поля состояния и awaiter внутри этого объекта и регистрирует продолжение заново. Аллокации ожидаемых операций и прикладного кода считаются отдельно.</p>
 
-                <p><strong>Теряется ли <code>AsyncLocal&lt;T&gt;</code> из-за <code>UnsafeOnCompleted</code> или <code>ConfigureAwait(false)</code>?</strong> При стандартном <code>await</code> билдер переносит <code>ExecutionContext</code> (контекст выполнения — «рюкзак» логического потока, который CLR переносит через await (Activity/TraceId, Culture, Principal)), в котором течёт <code>AsyncLocal&lt;T&gt;</code>. Суффикс <code>Unsafe</code> касается регистрации на уровне awaiter, а <code>ConfigureAwait(false)</code> касается выбора контекста планирования.</p>
+                <p><strong>Теряется ли <code>AsyncLocal&lt;T&gt;</code> из-за <code>UnsafeOnCompleted</code> или <code>ConfigureAwait(false)</code>?</strong> Нет. При стандартном <code>await</code> билдер сам переносит <code>ExecutionContext</code> (контекст выполнения: «рюкзак» логического потока, который CLR переносит через await, включая Activity/TraceId, Culture и Principal), а значения <code>AsyncLocal&lt;T&gt;</code> текут именно в нём. Суффикс <code>Unsafe</code> касается только регистрации на уровне awaiter, а <code>ConfigureAwait(false)</code> влияет лишь на выбор контекста планирования.</p>
 
-                <p><strong>Как получить асинхронный <code>ValueTask&lt;T&gt;</code> без нового <code>Task</code>?</strong> Вернуть <code>ValueTask&lt;T&gt;</code> с переиспользуемым <code>IValueTaskSource&lt;T&gt;</code> и версией операции. Это экономит объект задачи при наличии свободного источника. Результат нужно потребить один раз, после чего реализация может вернуть источник в пул.</p>
+                <p><strong>Как получить асинхронный <code>ValueTask&lt;T&gt;</code> без нового <code>Task</code>?</strong> Вернуть <code>ValueTask&lt;T&gt;</code>, собранный поверх переиспользуемого <code>IValueTaskSource&lt;T&gt;</code> и версии операции <code>short token</code>. При наличии свободного источника рантайм обходится без аллокации объекта задачи. Потребитель считывает результат ровно один раз, после чего владелец сбрасывает и возвращает источник в пул.</p>
               </div>
 
               <!-- ===== Источники по реализации ===== -->
@@ -951,7 +973,7 @@ int second = await sharedRead;</code></pre>
               <!-- ===== 8. Как это выглядит в БД ===== -->
               <h2 id="sec-db-sample"><span>8. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-db-sample" aria-label="Ссылка на пример таблиц БД">#</a></h2>
 
-                <p>Таблица <code>users</code> (PostgreSQL — источник для примера <code>GetUserAsync(int id)</code> с кэшированием и <code>ValueTask&lt;User&gt;</code> из раздела 2.3):</p>
+                <p>Таблица <code>users</code> (PostgreSQL: источник для примера <code>GetUserAsync(int id)</code> с кэшированием и <code>ValueTask&lt;User&gt;</code> из раздела 2.3):</p>
                 <div class="table-wrap">
                   <table>
                     <thead>
@@ -1021,28 +1043,28 @@ int second = await sharedRead;</code></pre>
 
                 <h2 id="sec-code"><span>9. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-code" aria-label="Ссылка на код в проекте">#</a></h2>
                 <ul>
-                  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs</code></a> — асинхронная координация общих задач Single-Flight без блокировки потоков ThreadPool.</li>
-                  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs</code></a> — горячий кэш-путь, где понимание fast-path (<code>IsCompleted == true</code>) и минимизации аллокаций критично под высоким RPS.</li>
-                  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs</code></a> — асинхронное ограничение параллелизма на базе <code>ValueTask</code> / <code>ConcurrencyLimiter</code>.</li>
-                  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs</code></a> — перенос корреляционного контекста через <code>ExecutionContext</code> / <code>AsyncLocal</code> сквозь все <code>await</code>-точки запроса.</li>
+                  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs</code></a>: асинхронная координация общих задач Single-Flight без блокировки потоков ThreadPool.</li>
+                  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs</code></a>: горячий кэш-путь, где понимание fast-path (<code>IsCompleted == true</code>) и минимизация аллокаций критичны под высоким RPS.</li>
+                  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs</code></a>: асинхронное ограничение параллелизма на базе <code>ValueTask</code> и <code>ConcurrencyLimiter</code>.</li>
+                  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs</code></a>: перенос корреляционного контекста через <code>ExecutionContext</code> и <code>AsyncLocal</code> сквозь все <code>await</code>-точки запроса.</li>
                 </ul>
 
                 <h2 id="sec-summary"><span>10. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-summary" aria-label="Ссылка на рассказ для интервью">#</a></h2>
                 <div class="kb-summary-box">
                   <p><strong>1. Во что компилируется <code>async</code>-метод (~1 мин).</strong><br>
-                  «В Release-сборке компилятор C# превращает <code>async</code>-метод в структуру (<code>struct</code>), реализующую <code>IAsyncStateMachine</code>. Метод-обёртка инициализирует эту структуру на стеке вместе с <code>AsyncTaskMethodBuilder</code> и синхронно вызывает <code>Start(ref stateMachine)</code>, который сразу запускает первый <code>MoveNext()</code> в текущем потоке. Все локальные переменные, которым нужно пережить <code>await</code>, становятся полями этой структуры; остальные остаются обычными локальными переменными внутри <code>MoveNext()</code>».</p>
+                  «В Release-сборке компилятор C# превращает <code>async</code>-метод в структуру (<code>struct</code>), реализующую <code>IAsyncStateMachine</code>. Метод-обёртка инициализирует эту структуру на стеке вместе с <code>AsyncTaskMethodBuilder</code> и синхронно вызывает <code>Start(ref stateMachine)</code>, который сразу запускает первый <code>MoveNext()</code> в текущем потоке. Все локальные переменные, которым нужно пережить <code>await</code>, становятся полями этой структуры. Остальные остаются обычными локальными переменными внутри <code>MoveNext()</code>».</p>
 
                   <p><strong>2. Fast-Path vs Slow-Path по <code>awaiter.IsCompleted</code> (~1 мин).</strong><br>
-                  «На каждом <code>await</code> сгенерированный код получает awaiter и проверяет <code>IsCompleted</code>. Если результат уже готов (например, кэш-хит в памяти или данные уже в буфере сокета), выполняется <strong>Fast-Path</strong>: сразу вызывается <code>GetResult()</code> и метод идёт дальше синхронно без единого переключения потока и без упаковки автомата в кучу. Если <code>IsCompleted == false</code> — запускается <strong>Slow-Path</strong>: метод сохраняет номер состояния <code>&lt;&gt;1__state</code> и awaiter, регистрирует продолжение и возвращает вызывающему коду незавершённый <code>Task</code>, освобождая поток пула для других HTTP-запросов».</p>
+                  «На каждом <code>await</code> сгенерированный код получает awaiter и проверяет <code>IsCompleted</code>. Если результат уже готов (например, кэш-хит в памяти или данные уже в буфере сокета), выполняется <strong>Fast-Path</strong>: машина сразу вызывает <code>GetResult()</code>, и метод идёт дальше синхронно без переключения потока и без упаковки автомата в кучу. Если <code>IsCompleted == false</code>, запускается <strong>Slow-Path</strong>: метод сохраняет номер состояния <code>&lt;&gt;1__state</code> и awaiter, регистрирует продолжение и возвращает вызывающему коду незавершённый <code>Task</code>, освобождая поток пула для других HTTP-запросов».</p>
 
                   <p><strong>3. Почему 10 <code>await</code> дают только один box (~1 мин).</strong><br>
-                  «В современном .NET (начиная с .NET Core и в .NET 9) стандартный билдер при первой реальной приостановке выделяет один типизированный объект <code>AsyncStateMachineBox&lt;TResult, TStateMachine&gt;</code>, который <em>одновременно</em> является и возвращаемым <code>Task&lt;T&gt;</code>, и контейнером для структуры автомата. Хитрость в том, что ссылку на этот box билдер записывает в своё поле <code>m_task</code> <strong>до</strong> копирования структуры в поле <code>box.StateMachine</code>. Поэтому на 2-м, 3-м и 10-м <code>await</code> внутри того же вызова билдер видит, что <code>m_task</code> уже указывает на box, просто обновляет поля прямо в куче и переиспользует этот же объект — нового боксинга не происходит».</p>
+                  «В современном .NET (начиная с .NET Core и в .NET 9) стандартный билдер при первой реальной приостановке выделяет один типизированный объект <code>AsyncStateMachineBox&lt;TResult, TStateMachine&gt;</code>, который <em>одновременно</em> служит возвращаемым <code>Task&lt;T&gt;</code> и контейнером для структуры автомата. Билдер записывает ссылку на этот box в своё поле <code>m_task</code> <strong>до</strong> копирования структуры в <code>box.StateMachine</code>. Поэтому на 2-м, 3-м и 10-м <code>await</code> внутри того же вызова билдер видит, что <code>m_task</code> уже указывает на box, обновляет поля прямо в куче и переиспользует этот же объект без нового боксинга».</p>
 
                   <p><strong>4. <code>AwaitUnsafeOnCompleted</code>, <code>ExecutionContext</code> и <code>ConfigureAwait(false)</code> (~1 мин).</strong><br>
-                  «Частый подвох на интервью — путать <code>ExecutionContext</code> и <code>SynchronizationContext</code>. Суффикс <code>Unsafe</code> в <code>AwaitUnsafeOnCompleted</code> означает лишь то, что awaiter не должен сам дублировать захват <code>ExecutionContext</code> — этим эффективно управляет сам билдер внутри <code>AsyncStateMachineBox</code>. Поэтому <code>AsyncLocal&lt;T&gt;</code> (на котором держится <code>Activity.Current</code> OpenTelemetry и наш <code>RequestContextMiddleware.cs</code>) <strong>не теряется</strong> ни при <code>UnsafeOnCompleted</code>, ни при <code>ConfigureAwait(false)</code>. А <code>ConfigureAwait(false)</code> касается только планировщика (<code>SynchronizationContext</code> / <code>TaskScheduler</code>), которого в ASP.NET Core и так нет, но его полезно указывать в общих библиотеках».</p>
+                  «На интервью часто путают <code>ExecutionContext</code> и <code>SynchronizationContext</code>. Суффикс <code>Unsafe</code> в <code>AwaitUnsafeOnCompleted</code> означает лишь то, что awaiter не дублирует захват <code>ExecutionContext</code>, потому что этим управляет сам билдер внутри <code>AsyncStateMachineBox</code>. Поэтому <code>AsyncLocal&lt;T&gt;</code> (на котором держится <code>Activity.Current</code> OpenTelemetry и наш <code>RequestContextMiddleware.cs</code>) <strong>не теряется</strong> ни при <code>UnsafeOnCompleted</code>, ни при <code>ConfigureAwait(false)</code>. А <code>ConfigureAwait(false)</code> касается только планировщика (<code>SynchronizationContext</code> или <code>TaskScheduler</code>), которого в ASP.NET Core нет, но его полезно указывать в общих библиотеках».</p>
 
                   <p><strong>5. <code>ValueTask&lt;T&gt;</code> и переиспользуемый <code>IValueTaskSource&lt;T&gt;</code> (~1 мин).</strong><br>
-                  «Когда на горячих путях (Kestrel, <code>System.IO.Pipelines</code>, <code>Socket.ReceiveAsync</code>, <code>Channels</code>, <code>Npgsql</code> или кэширующие репозитории) критична даже одна аллокация <code>Task</code> на вызов, используют <code>ValueTask&lt;T&gt;</code>. Он умеет нести либо готовое значение <code>T</code> без кучи, либо ссылку на переиспользуемый <code>IValueTaskSource&lt;T&gt;</code> (поверх <code>ManualResetValueTaskSourceCore&lt;T&gt;</code>) вместе с версией <code>short token</code>. После однократного <code>await</code> источник сбрасывается и возвращается в пул. Главное правило контракта: <code>ValueTask</code> можно потребить строго <strong>один раз</strong> — если результат нужен нескольким потребителям или для <code>Task.WhenAll</code>, сначала конвертируем через <code>.AsTask()</code>».</p>
+                  «Когда на горячих путях (Kestrel, <code>System.IO.Pipelines</code>, <code>Socket.ReceiveAsync</code>, <code>Channels</code>, <code>Npgsql</code> или кэширующие репозитории) критична даже одна аллокация <code>Task</code> на вызов, применяют <code>ValueTask&lt;T&gt;</code>. Он несёт либо готовое значение <code>T</code> без кучи, либо ссылку на переиспользуемый <code>IValueTaskSource&lt;T&gt;</code> (поверх <code>ManualResetValueTaskSourceCore&lt;T&gt;</code>) вместе с версией <code>short token</code>. После однократного <code>await</code> источник сбрасывается и возвращается в пул. Главное правило контракта: <code>ValueTask</code> можно потребить строго <strong>один раз</strong>. Если результат нужен нескольким потребителям или для <code>Task.WhenAll</code>, сначала конвертируем его через <code>.AsTask()</code>».</p>
                 </div>
 
                 <h2 id="sec-followups"><span>11. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-followups" aria-label="Ссылка на ветки интервью">#</a></h2>
@@ -1059,27 +1081,27 @@ int second = await sharedRead;</code></pre>
                       <tr>
                         <td><code>ValueTask&lt;T&gt;</code></td>
                         <td>«Что конкретно сломается, если сделать <code>await</code> по одному и тому же <code>ValueTask</code> дважды?»</td>
-                        <td>Если внутри пулируемый <code>IValueTaskSource</code>, после первого <code>GetResult()</code> источник уже сброшен и выдан другому запросу → <code>InvalidOperationException</code> по <code>token</code> или тихое чтение чужих данных.</td>
+                        <td>Если внутри пулируемый <code>IValueTaskSource</code>, после первого <code>GetResult()</code> рантайм уже сбросил источник и выдал его другому запросу. Повторный <code>await</code> выбросит <code>InvalidOperationException</code> по несовпадению <code>token</code> или молча прочитает чужие данные.</td>
                       </tr>
                       <tr>
                         <td><code>SynchronizationContext</code></td>
                         <td>«Почему в ASP.NET Core нет <code>SynchronizationContext</code>, а в WPF/WinForms есть, и откуда там deadlock при <code>.Result</code>?»</td>
-                        <td>UI-поток один и обязан обновлять контролы; синхронное <code>.Result</code> блокирует UI-поток, а продолжение <code>await</code> ждёт освобождения того же UI-потока → взаимная блокировка. Подробнее → <code>dotnet-concurrency-starvation-lock-valuetask.md</code>.</td>
+                        <td>В UI-приложениях один UI-поток обязан обновлять контролы. Синхронный <code>.Result</code> блокирует этот поток, а продолжение <code>await</code> ждёт его освобождения, что приводит к взаимной блокировке. Подробнее в <code>dotnet-concurrency-starvation-lock-valuetask.md</code>.</td>
                       </tr>
                       <tr>
                         <td><code>async void</code></td>
                         <td>«Почему <code>async void</code> опасен в бэкенде?»</td>
-                        <td>У него нет <code>Task</code>, вызывающий код не может дождаться завершения, а необработанное исключение вылетает напрямую в <code>ThreadPool</code> / <code>SynchronizationContext</code> и роняет весь процесс. Допустим только для UI event handlers.</td>
+                        <td>У такого метода нет <code>Task</code>, вызывающий код не может дождаться завершения, а необработанное исключение вылетает напрямую в <code>ThreadPool</code> или <code>SynchronizationContext</code> и роняет весь процесс. Допустим только для обработчиков UI-событий.</td>
                       </tr>
                       <tr>
                         <td><code>AsyncLocal&lt;T&gt;</code></td>
                         <td>«Если изменить <code>AsyncLocal&lt;T&gt;</code> внутри дочернего <code>async</code>-метода, увидит ли родитель новое значение?»</td>
-                        <td>Нет! <code>ExecutionContext</code> использует модель copy-on-write: изменения текут вниз по дереву вызовов, но не возвращаются вверх к родителю (если не мутировать общий ссылочный контейнер внутри).</td>
+                        <td>Нет. <code>ExecutionContext</code> работает по модели copy-on-write: изменения текут вниз по дереву вызовов, но не возвращаются вверх к родителю (если не мутировать общий ссылочный контейнер внутри).</td>
                       </tr>
                       <tr>
                         <td><code>PoolingAsyncValueTaskMethodBuilder</code></td>
                         <td>«Можно ли избавиться даже от аллокации самого <code>AsyncStateMachineBox</code> при асинхронном ожидании?»</td>
-                        <td>Да, через атрибут <code>[AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder&lt;&gt;))]</code>, но это имеет смысл только после замеров в <code>BenchmarkDotNet</code> на сверхгорячих путях.</td>
+                        <td>Да, через атрибут <code>[AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder&lt;&gt;))]</code>, но это оправдано только после замеров в <code>BenchmarkDotNet</code> на сверхгорячих путях.</td>
                       </tr>
                     </tbody>
                   </table>

@@ -44,7 +44,7 @@
                   <span class="kb-meta-chip">Криптография &amp; OWASP</span>
                 </div>
                 <h1>Безопасность, криптография и OWASP API Top-10 в .NET</h1>
-                <p class="hero-lead">Конспект уровня <strong>Senior</strong> по прикладной безопасности бэкенда на .NET: современная криптография (<code>AES-256-GCM</code>, <code>HMAC-SHA256</code> + <code>FixedTimeEquals</code> (сравнение за постоянное время — FixedTime прямо указывает на защиту от timing-атак по времени ответа), <code>RS256</code>/<code>ES256</code>, <code>Argon2id</code>), защита JWT/JWKS от реальных атак, противодействие OWASP API Top-10 (<code>BOLA/IDOR</code>, Mass Assignment, SSRF, CSRF, XSS) и безопасная работа с cookie и секретами.</p>
+                <p class="hero-lead">Конспект уровня <strong>Senior</strong> по прикладной безопасности бэкенда на .NET: современная криптография (<code>AES-256-GCM</code>, <code>HMAC-SHA256</code> и <code>FixedTimeEquals</code> (сравнение за постоянное время: <code>FixedTime</code> указывает на защиту от timing-атак по времени ответа), <code>RS256</code>, <code>ES256</code>, <code>Argon2id</code>), защита JWT и JWKS от реальных атак, противодействие OWASP API Top-10 (<code>BOLA/IDOR</code>, Mass Assignment, SSRF, CSRF, XSS) и безопасная работа с cookie и секретами.</p>
               </header>
 
               <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
@@ -88,21 +88,49 @@
       <tr><th>Задача</th><th>Правильный примитив</th><th>Чего НЕЛЬЗЯ использовать</th></tr>
     </thead>
     <tbody>
-      <tr><td>Шифрование сессий/данных в Redis или БД</td><td><strong>AEAD: <code>AES-256-GCM</code></strong> (<code>System.Security.Cryptography.AesGcm</code>) — шифрование + тег целостности + уникальный случайный 12-байтный <code>nonce</code> на каждую запись</td><td><code>AES-ECB</code> (утекают паттерны), <code>AES-CBC</code> без HMAC (уязвим к Padding Oracle), повторное использование одного <code>nonce</code> в GCM (полный взлом ключа!).</td></tr>
-      <tr><td>Подпись вебхуков / <code>Idempotency-Key</code> отпечатков</td><td><strong><code>HMAC-SHA256</code></strong> + сравнение через <strong><code>CryptographicOperations.FixedTimeEquals</code></strong></td><td>Обычное <code>==</code> / <code>SequenceEqual</code> (уязвимо к Timing Attack по времени сравнения байтов).</td></tr>
-      <tr><td>Асимметричная подпись JWT / токенов</td><td><strong><code>RS256</code></strong> или <strong><code>ES256</code></strong> (приватный ключ только у IdP/Keycloak, публичные ключи раздаются по <strong>JWKS</strong>)</td><td>Симметричный <code>HS256</code> на десятки микросервисов (компрометация любого сервиса позволяет подделывать токены для всех!).</td></tr>
-      <tr><td>Хранение паролей пользователей</td><td><strong><code>Argon2id</code></strong> / <code>PBKDF2-SHA512</code> (600k+ итераций) / <code>bcrypt</code> с уникальной солью на пароль</td><td>Голый <code>SHA-256</code> / <code>MD5</code> (ломается на GPU за секунды).</td></tr>
-      <tr><td>Генерация токенов, <code>nonce</code>, <code>state</code>, <code>PKCE</code></td><td><strong><code>RandomNumberGenerator.GetBytes(...)</code></strong> (CSPRNG)</td><td><code>System.Random</code> / <code>Guid.NewGuid()</code> (предсказуемы!).</td></tr>
+      <tr><td>Шифрование сессий и данных в Redis или БД</td><td><strong>AEAD: <code>AES-256-GCM</code></strong> (<code>System.Security.Cryptography.AesGcm</code>): шифрование, тег целостности и уникальный случайный 12-байтный <code>nonce</code> на каждую запись</td><td><code>AES-ECB</code> (утекают паттерны), <code>AES-CBC</code> без HMAC (уязвим к Padding Oracle), повторное использование одного <code>nonce</code> в GCM (полный взлом ключа).</td></tr>
+      <tr><td>Подпись вебхуков и отпечатков <code>Idempotency-Key</code></td><td><strong><code>HMAC-SHA256</code></strong> и сравнение через <strong><code>CryptographicOperations.FixedTimeEquals</code></strong></td><td>Обычное <code>==</code> или <code>SequenceEqual</code> (уязвимо к Timing Attack по времени сравнения байтов).</td></tr>
+      <tr><td>Асимметричная подпись JWT и токенов</td><td><strong><code>RS256</code></strong> или <strong><code>ES256</code></strong> (приватный ключ только у IdP/Keycloak, публичные ключи раздаются по <strong>JWKS</strong>)</td><td>Симметричный <code>HS256</code> на десятки микросервисов (компрометация любого сервиса позволяет подделывать токены для всех).</td></tr>
+      <tr><td>Хранение паролей пользователей</td><td><strong><code>Argon2id</code></strong>, <code>PBKDF2-SHA512</code> (600k+ итераций) или <code>bcrypt</code> с уникальной солью на пароль</td><td>Голый <code>SHA-256</code> или <code>MD5</code> (ломается на GPU за секунды).</td></tr>
+      <tr><td>Генерация токенов, <code>nonce</code>, <code>state</code>, <code>PKCE</code></td><td><strong><code>RandomNumberGenerator.GetBytes(...)</code></strong> (CSPRNG)</td><td><code>System.Random</code> или <code>Guid.NewGuid()</code> (предсказуемы).</td></tr>
     </tbody>
   </table>
 </div>
 
 <h2 id="sec-2"><span>2. Атаки на JWT и обязательный чеклист валидации</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h2>
 
-<ul>
-  <li><strong>Атака <code>alg: none</code> и Algorithm Confusion (<code>RS256 → HS256</code>):</strong> злоумышленник меняет заголовок JWT на <code>HS256</code> и подписывает токен публичным ключом сервера. <strong>Защита:</strong> жёсткий белый список разрешённых алгоритмов (<code>ValidAlgorithms = [SecurityAlgorithms.RsaSha256]</code>), никогда не доверять полю <code>alg</code> из токена вслепую.</li>
-  <li><strong>Чеклист валидации в .NET (<code>TokenValidationParameters</code>):</strong><ul><li><code>ValidateIssuer = true</code>, <code>ValidateAudience = true</code> (защита от <strong>Confused Deputy</strong>, когда токен от сервиса A несут в сервис B!).</li><li><code>ValidateLifetime = true</code>, <code>ClockSkew = TimeSpan.FromSeconds(30)</code> (не дефолтные 5 минут!).</li><li><code>RequireSignedTokens = true</code>, <code>RequireExpirationTime = true</code>.</li><li>Ограничение размера токена (<code>MaximumTokenSizeInBytes</code>, например 8 КБ) против DoS парсера гигантскими заголовками.</li><li>Кэширование JWKS с защитой от шторма запросов к IdP при неизвестном <code>kid</code> (rate-limit на refresh ключей).</li></ul></li>
-</ul>
+<p>В атаках <strong><code>alg: none</code></strong> и <strong>Algorithm Confusion</strong> (подмена <code>RS256</code> на <code>HS256</code>) злоумышленник меняет заголовок JWT на <code>HS256</code> и подписывает токен известным публичным ключом сервера. Чтобы закрыть вектор, сервис задаёт жёсткий белый список алгоритмов (<code>ValidAlgorithms</code>) и никогда не доверяет полю <code>alg</code> из входящего токена.</p>
+
+<p>Ниже показана базовая конфигурация <code>TokenValidationParameters</code> в ASP.NET Core:</p>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>csharp</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>var validationParameters = new TokenValidationParameters
+{
+    // Фиксируем белый список алгоритмов (защита от alg: none и подмены RS256 на HS256).
+    ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
+
+    // Обязательно требуем подпись и время истечения токена.
+    RequireSignedTokens = true,
+    RequireExpirationTime = true,
+
+    // Проверяем издателя и целевой сервис (защита от Confused Deputy,
+    // когда токен сервиса A приносят в сервис B).
+    ValidateIssuer = true,
+    ValidIssuer = &quot;https://auth.productsflow.local/realms/main&quot;,
+    ValidateAudience = true,
+    ValidAudience = &quot;order-api&quot;,
+
+    // Сжимаем допуск рассинхронизации часов с дефолтных 5 минут до 30 секунд.
+    ValidateLifetime = true,
+    ClockSkew = TimeSpan.FromSeconds(30)
+};</code></pre>
+</div>
+
+<p>Дополнительно ограничивайте максимальный размер токена (<code>MaximumTokenSizeInBytes</code>, например 8 КБ) против DoS-атак на парсер заголовков и кэшируйте JWKS с rate-limit на обновление ключей при получении неизвестного <code>kid</code>, чтобы злоумышленник не устроил шторм запросов к IdP.</p>
 
 <h2 id="sec-3"><span>3. OWASP API Security Top-10 на практике</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
 
@@ -112,25 +140,42 @@
       <tr><th>Уязвимость</th><th>Как атакуют</th><th>Как защищаемся в .NET / ProductsFlow</th></tr>
     </thead>
     <tbody>
-      <tr><td><strong>API1: BOLA / IDOR</strong> (№1 в проде!)</td><td>Пользователь A меняет <code>GET /orders/101</code> на <code>GET /orders/102</code> чужого клиента.</td><td><strong>Ресурсная авторизация на каждый запрос:</strong> <code>WHERE id = @orderId AND customer_id = @currentUserId</code> (или Policy Handler). Токен подтверждает <em>кто ты</em>, но не право на чужой <code>OrderId</code>!</td></tr>
-      <tr><td><strong>API3: Mass Assignment</strong></td><td>Передача лишнего JSON-поля <code>&quot;role&quot;: &quot;Admin&quot;</code> или <code>&quot;price&quot;: 1</code> прямо в EF-сущность.</td><td>Никогда не биндить HTTP-запрос напрямую в доменную/EF-сущность — только явные узкие DTO/Command-записи.</td></tr>
-      <tr><td><strong>API4: Unrestricted Resource Consumption</strong></td><td>Отправка 50 МБ JSON или <code>pageSize=1000000</code> для OOM/DoS.</td><td><code>MaxRequestBodySize</code>, ограничение <code>pageSize &lt;= 100</code>, Rate Limiter, Bulkhead, жёсткие таймауты.</td></tr>
-      <tr><td><strong>API7: SSRF</strong></td><td>Пользователь передаёт URL аватара/вебхука <code>http://169.254.169.254/latest/meta-data/</code> (облачные метаданные!).</td><td>Запрет приватных/link-local IP после DNS-резолва, белый список доменов, отключение редиректов для исходящих вебхуков.</td></tr>
-      <tr><td><strong>XSS + CSRF (в браузере)</strong></td><td>Кража токена из <code>localStorage</code> скриптом или подделка POST-запроса с чужого сайта.</td><td>Паттерн <strong>BFF</strong>: JWT никогда не попадает в браузер; cookie с префиксом <strong><code>__Host-</code></strong> + <code>HttpOnly; Secure; SameSite=Lax; Path=/</code> + Antiforgery/кастомный заголовок <code>X-CSRF: 1</code>.</td></tr>
+      <tr><td><strong>API1: BOLA / IDOR</strong> (номер 1 в проде)</td><td>Пользователь A меняет <code>GET /orders/101</code> на <code>GET /orders/102</code> чужого клиента.</td><td><strong>Ресурсная авторизация на каждый запрос:</strong> фильтр <code>WHERE id = @orderId AND customer_id = @currentUserId</code> (или Policy Handler). Токен подтверждает <em>кто ты</em>, но не даёт право на чужой <code>OrderId</code>.</td></tr>
+      <tr><td><strong>API3: Mass Assignment</strong></td><td>Передача лишнего JSON-поля <code>&quot;role&quot;: &quot;Admin&quot;</code> или <code>&quot;price&quot;: 1</code> прямо в EF-сущность.</td><td>Никогда не биндите HTTP-запрос напрямую в доменную или EF-сущность. Принимайте только узкие DTO или Command-записи.</td></tr>
+      <tr><td><strong>API4: Unrestricted Resource Consumption</strong></td><td>Отправка 50 МБ JSON или <code>pageSize=1000000</code> для OOM и DoS.</td><td><code>MaxRequestBodySize</code>, ограничение <code>pageSize &lt;= 100</code>, Rate Limiter, Bulkhead и жёсткие таймауты.</td></tr>
+      <tr><td><strong>API7: SSRF</strong></td><td>Пользователь передаёт URL аватара или вебхука <code>http://169.254.169.254/latest/meta-data/</code> (облачные метаданные).</td><td>Запрет приватных и link-local IP после DNS-резолва, белый список доменов, отключение редиректов для исходящих вебхуков.</td></tr>
+      <tr><td><strong>XSS + CSRF (в браузере)</strong></td><td>Кража токена из <code>localStorage</code> скриптом или подделка POST-запроса с чужого сайта.</td><td>Паттерн <strong>BFF</strong>: JWT никогда не попадает в браузер. Cookie ставится с префиксом <strong><code>__Host-</code></strong> и атрибутами <code>HttpOnly</code>, <code>Secure</code>, <code>SameSite=Lax</code>, <code>Path=/</code>, плюс Antiforgery или кастомный заголовок <code>X-CSRF: 1</code>.</td></tr>
     </tbody>
   </table>
 </div>
 
+<div class="code-block">
+  <div class="code-header">
+    <span>sql</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>-- Ресурсная авторизация против BOLA/IDOR прямо в SQL-запросе:
+-- даже если злоумышленник узнал чужой @order_id, БД вернёт 0 строк,
+-- потому что @current_user_id взят из проверенного claim sub токена, а не из тела запроса.
+SELECT id, status, total_amount, created_at
+FROM orders
+WHERE id = @order_id
+  AND customer_id = @current_user_id;</code></pre>
+</div>
+
+<blockquote>
+  <p><strong>Главная ошибка:</strong> ограничиваться атрибутом <code>[Authorize]</code> и заменой <code>int</code> на <code>Guid</code> в URL, считая, что <code>Guid</code> защитит от BOLA/IDOR. Валидный JWT подтверждает только личность пользователя, а <code>Guid</code> утекает через логи, заголовки <code>Referer</code> и историю браузера. Каждый обработчик обязан проверять владение ресурсом на сервере (по <code>customer_id</code> из проверенного токена), а не доверять идентификатору из маршрута.</p>
+</blockquote>
+
 <h2 id="sec-4"><span>4. Управление секретами и ротация ключей</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
 
-<ul>
-  <li><strong>Никаких секретов в Git, Dockerfile <code>ENV</code> или логах.</strong> В Kubernetes — External Secrets Operator / HashiCorp Vault / CSI Secrets Store, передаваемые как монтируемые файлы или защищённые Env.</li>
-  <li><strong>Ротация ключей без даунтайма (Key Ring / <code>kid</code>):</strong> шифротекст сессии в Redis хранит идентификатор ключа (<code>kid: v2</code>). При ротации новый ключ <code>v3</code> используется для шифрования новых записей, а старый <code>v2</code> остаётся в кольце для расшифровки до истечения TTL сессий, после чего удаляется.</li>
-</ul>
+<p>Команда не хранит секреты в Git, инструкциях <code>ENV</code> внутри Dockerfile или логах. В Kubernetes секреты доставляют через External Secrets Operator, HashiCorp Vault или CSI Secrets Store в виде монтируемых файлов или защищённых переменных окружения.</p>
+
+<p>Для <strong>ротации ключей без даунтайма (Key Ring и <code>kid</code>)</strong> шифротекст сессии в Redis хранит идентификатор ключа (например <code>kid: v2</code>). При ротации сервис шифрует новые записи новым ключом <code>v3</code>, а старый <code>v2</code> остаётся в кольце для расшифровки до истечения TTL сессий, после чего удаляется.</p>
 
 <h2 id="sec-5"><span>5. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
 
-<p>Таблица <code>security_audit_events</code> (PostgreSQL — аудит критичных событий безопасности и попыток нарушений BOLA/JWT без сохранения сырых токенов):</p>
+<p>Таблица <code>security_audit_events</code> в PostgreSQL фиксирует аудит критичных событий безопасности и попыток нарушений BOLA и JWT без сохранения сырых токенов:</p>
 
 <div class="table-wrap">
   <table>
@@ -148,20 +193,20 @@
 <h2 id="sec-6"><span>6. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/BffSessionCipher.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/BffSessionCipher.cs</code></a> — шифрование сессий Storefront BFF с аутентифицированным шифрованием (<code>AES-GCM</code>) перед сохранением в Redis.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Security.Identity/Tokens/JwksAccessTokenVerifier.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Security.Identity/Tokens/JwksAccessTokenVerifier.cs</code></a> — локальная валидация JWT по кэшированным JWKS-ключам со строгой проверкой подписи, <code>iss</code>, <code>aud</code> и алгоритма.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.IdentityClient/KeycloakIdentityTokenExchange.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.IdentityClient/KeycloakIdentityTokenExchange.cs</code></a> — межсервисный обмен токенов RFC 8693 для сужения <code>audience</code> (защита от Confused Deputy).</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowWebHardeningExtensions.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowWebHardeningExtensions.cs</code></a> — жёсткие лимиты тела запросов и защитные HTTP-заголовки на периметре.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/BffSessionCipher.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/BffSessionCipher.cs</code></a>: шифрование сессий Storefront BFF с аутентифицированным шифрованием (<code>AES-GCM</code>) перед сохранением в Redis.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Security.Identity/Tokens/JwksAccessTokenVerifier.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Security.Identity/Tokens/JwksAccessTokenVerifier.cs</code></a>: локальная валидация JWT по кэшированным JWKS-ключам со строгой проверкой подписи, <code>iss</code>, <code>aud</code> и алгоритма.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.IdentityClient/KeycloakIdentityTokenExchange.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.IdentityClient/KeycloakIdentityTokenExchange.cs</code></a>: межсервисный обмен токенов RFC 8693 для сужения <code>audience</code> (защита от Confused Deputy).</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowWebHardeningExtensions.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Observability/Hardening/ProductsFlowWebHardeningExtensions.cs</code></a>: жёсткие лимиты тела запросов и защитные HTTP-заголовки на периметре.</li>
 </ul>
 
 <h2 id="sec-7"><span>7. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="kb-summary-box">
-  <p><strong>1. Прикладная криптография без самодеятельности (~1 мин).</strong> «В безопасности главное правило — не изобретать собственную криптографию и выбирать правильный стандартный примитив под задачу. Для шифрования данных в покое и сессий (как в нашем <code>BffSessionCipher.cs</code> перед записью в Redis) используем аутентифицированное шифрование <code>AES-256-GCM</code> со свежим криптостойким <code>nonce</code> из <code>RandomNumberGenerator</code> на каждую операцию — оно гарантирует и конфиденциальность, и защиту от подмены байтов. Для проверки подписи вебхуков или отпечатков <code>Idempotency-Key</code> (ключ идемпотентности — защищает от дублей при ретраях; суффикс _v2 в fingerprint_v2 позволяет бесшовно мигрировать алгоритм хеширования) используем <code>HMAC-SHA256</code> и обязательно сравниваем теги через <code>CryptographicOperations.FixedTimeEquals</code>, чтобы исключить timing-атаки. Для паролей — только медленные функции вроде <code>Argon2id</code> с солью, никогда голый SHA-256».</p>
-  <p><strong>2. Безопасность браузерной сессии и паттерн BFF (~1 мин).</strong> «Для веб-клиентов мы принципиально не отдаём access и refresh JWT в JavaScript и <code>localStorage</code>, потому что любая XSS-уязвимость в сторонней библиотеке мгновенно сольёт токены. Вместо этого Storefront работает как BFF: авторизация идёт по OIDC Authorization Code + PKCE (<code>S256</code>), сами токены шифруются через <code>BffSessionCipher</code> (шифратор сессий BFF — слово Cipher (в отличие от Hasher) означает обратимое шифрование в обе стороны (AES-256-GCM)) и кладутся в Redis, а браузер получает только непрозрачную cookie с флагами <code>HttpOnly; Secure; SameSite=Lax</code> (и префиксом <code>__Host-</code>) плюс защиту от CSRF».</p>
-  <p><strong>3. JWT, JWKS и защита межсервисного периметра (~1 мин).</strong> «Внутри кластера сервисы общаются с асимметрично подписанными JWT (<code>RS256</code>/<code>ES256</code>) и проверяют их локально по кэшированным ключам JWKS (<code>JwksAccessTokenVerifier.cs</code>). В валидации обязательно фиксируем белый список алгоритмов (защита от <code>alg: none</code> и подмены на <code>HS256</code>), строго проверяем <code>iss</code>, <code>aud</code>, <code>exp</code> с минимальным <code>ClockSkew</code> и ограничиваем максимальный размер токена. А чтобы избежать атаки Confused Deputy — когда токен одного сервиса переиспользуют для вызова другого — применяем Keycloak Token Exchange (RFC 8693, <code>KeycloakIdentityTokenExchange.cs</code>), сужая <code>audience</code> под конкретного получателя».</p>
-  <p><strong>4. OWASP API Top-10 в ежедневном коде (~1 мин).</strong> «Если говорить про реальные дыры в бэкендах, то на первом месте с огромным отрывом — BOLA/IDOR: валидный JWT доказывает только аутентификацию, но право доступа к конкретному <code>OrderId</code> мы обязаны проверять прямо на уровне сервиса и SQL-запроса по <code>customer_id</code>/правам. От Mass Assignment защищают отдельные узкие DTO вместо биндинга в EF-сущности; от DoS — лимиты тела запроса, <code>pageSize</code> и Rate Limiting (<code>ProductsFlowWebHardeningExtensions.cs</code>); а при работе с внешними URL вебхуков защищаемся от SSRF, блокируя приватные диапазоны IP и облачный адрес метаданных <code>169.254.169.254</code>».</p>
-  <p><strong>5. Ротация секретов и аудит (~1 мин).</strong> «Секреты никогда не коммитятся в репозиторий и не печатаются в логи. Для ключей шифрования и подписи сразу закладываем <code>kid</code> (идентификатор ключа), чтобы их можно было плавно ротировать без выкидывания всех пользователей из сессий, а попытки отказа по правам или подписи фиксируем в аудит-логе без самих секретных значений».</p>
+  <p><strong>1. Прикладная криптография без самодеятельности (~1 мин).</strong> «В безопасности действует простое правило: не изобретать собственную криптографию и выбирать стандартный примитив под каждую задачу. Для шифрования данных и сессий (как в нашем <code>BffSessionCipher.cs</code> перед записью в Redis) мы применяем аутентифицированное шифрование <code>AES-256-GCM</code> со свежим криптостойким <code>nonce</code> из <code>RandomNumberGenerator</code> на каждую операцию. Оно даёт одновременно конфиденциальность и защиту от подмены байтов. Для подписи вебхуков или отпечатков <code>Idempotency-Key</code> (ключ идемпотентности: защищает от дублей при ретраях, а суффикс <code>_v2</code> в <code>fingerprint_v2</code> позволяет бесшовно мигрировать алгоритм хеширования) используем <code>HMAC-SHA256</code> и сравниваем теги через <code>CryptographicOperations.FixedTimeEquals</code> для защиты от timing-атак. Пароли хешируем только медленными функциями вроде <code>Argon2id</code> с солью, но никогда голым SHA-256».</p>
+  <p><strong>2. Безопасность браузерной сессии и паттерн BFF (~1 мин).</strong> «Мы не отдаём access и refresh JWT в JavaScript и <code>localStorage</code>, потому что любая XSS-уязвимость в сторонней библиотеке мгновенно украдёт токены. Вместо этого Storefront работает как BFF: авторизация проходит по OIDC Authorization Code и PKCE (<code>S256</code>), токены шифруются через <code>BffSessionCipher</code> (шифратор сессий BFF: слово <code>Cipher</code>, в отличие от <code>Hasher</code>, означает обратимое шифрование в обе стороны через <code>AES-256-GCM</code>) и хранятся в Redis. Браузер получает только непрозрачную cookie с префиксом <code>__Host-</code>, флагами <code>HttpOnly</code>, <code>Secure</code>, <code>SameSite=Lax</code> и защитой от CSRF».</p>
+  <p><strong>3. JWT, JWKS и защита межсервисного периметра (~1 мин).</strong> «Внутри кластера сервисы общаются по асимметрично подписанным JWT (<code>RS256</code> или <code>ES256</code>) и проверяют их локально по кэшированным ключам JWKS (<code>JwksAccessTokenVerifier.cs</code>). В валидации мы фиксируем белый список алгоритмов (защита от <code>alg: none</code> и подмены на <code>HS256</code>), строго проверяем <code>iss</code>, <code>aud</code> и <code>exp</code> с минимальным <code>ClockSkew</code> и ограничиваем размер токена. Чтобы закрыть атаку Confused Deputy, когда токен одного сервиса пытаются предъявить другому, мы используем Keycloak Token Exchange (RFC 8693, <code>KeycloakIdentityTokenExchange.cs</code>) и сужаем <code>audience</code> под конкретного получателя».</p>
+  <p><strong>4. OWASP API Top-10 в ежедневном коде (~1 мин).</strong> «Среди реальных уязвимостей бэкенда на первом месте стоит BOLA/IDOR. Валидный JWT доказывает только аутентификацию, поэтому право доступа к конкретному <code>OrderId</code> мы проверяем на уровне сервиса и SQL-запроса по <code>customer_id</code> и правам. От Mass Assignment защищают узкие DTO вместо биндинга в EF-сущности. От DoS спасают лимиты тела запроса, ограничение <code>pageSize</code> и Rate Limiting (<code>ProductsFlowWebHardeningExtensions.cs</code>). Для исходящих вебхуков мы защищаемся от SSRF: блокируем приватные диапазоны IP и облачный адрес метаданных <code>169.254.169.254</code>».</p>
+  <p><strong>5. Ротация секретов и аудит (~1 мин).</strong> «Секреты никогда не попадают в репозиторий и логи. В ключи шифрования и подписи сразу закладывается <code>kid</code> (идентификатор ключа), чтобы их можно было плавно ротировать без разлогина всех пользователей. Отказы по правам и проверке подписи пишутся в аудит-лог без самих секретных значений».</p>
 </div>
 
 <h2 id="sec-8"><span>8. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h2>
@@ -172,11 +217,11 @@
       <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>AES-256-GCM</code></td><td>«Что произойдёт, если дважды зашифровать разные сообщения одним ключом и одинаковым <code>nonce</code> в GCM?»</td><td>Катастрофа: XOR шифротекстов раскрывает XOR открытых текстов и позволяет восстановить ключ аутентификации GHASH (подделка любых сообщений). Поэтому <code>nonce</code> всегда генерируется из <code>RandomNumberGenerator</code> и ключ ротируется задолго до лимита записей.</td></tr>
-      <tr><td><code>FixedTimeEquals</code></td><td>«Как именно работает Timing Attack на сравнение HMAC?»</td><td>Обычное побайтовое сравнение выходит на первом несовпадающем байте: замеряя микросекунды ответа на тысячах запросов, атакующий подбирает HMAC по одному байту за раз. <code>FixedTimeEquals</code> всегда проходит все 32 байта за константное время.</td></tr>
-      <tr><td><code>__Host-</code> cookie</td><td>«Зачем нужен префикс <code>__Host-</code> у cookie?»</td><td>Браузер жёстко требует, чтобы cookie с таким именем имела <code>Secure</code>, <code>Path=/</code> и <strong>не имела</strong> атрибута <code>Domain</code> — это защищает от подмены cookie скомпрометированным поддоменом (Session Fixation).</td></tr>
-      <tr><td><code>BOLA</code> / <code>IDOR</code></td><td>«Достаточно ли использовать <code>Guid</code> вместо <code>int</code> в URL, чтобы защититься от BOLA?»</td><td>Нет! <code>Guid</code> — это security by obscurity (защищает только от простого перебора, но не от утечки URL в логах/Referer/истории). Настоящая защита — всегда проверка владения ресурсом на сервере.</td></tr>
-      <tr><td><code>PKCE</code></td><td>«Зачем нужен PKCE (<code>code_verifier</code> / <code>code_challenge</code>), если у BFF уже есть <code>client_secret</code>?»</td><td>Защищает от перехвата <code>authorization_code</code> и атак CSRF/code injection на шаге редиректа (OAuth 2.1 делает PKCE обязательным для всех клиентов, включая confidential BFF).</td></tr>
+      <tr><td><code>AES-256-GCM</code></td><td>«Что произойдёт, если дважды зашифровать разные сообщения одним ключом и одинаковым <code>nonce</code> в GCM?»</td><td>Произойдёт полный взлом. XOR шифротекстов раскрывает XOR открытых текстов и позволяет восстановить ключ аутентификации GHASH для подделки любых сообщений. Поэтому <code>nonce</code> всегда берут из <code>RandomNumberGenerator</code>, а ключ ротируют задолго до лимита записей.</td></tr>
+      <tr><td><code>FixedTimeEquals</code></td><td>«Как именно работает Timing Attack на сравнение HMAC?»</td><td>Обычное побайтовое сравнение завершается на первом несовпадающем байте. Замеряя микросекунды ответа на тысячах запросов, атакующий подбирает HMAC по одному байту за раз. <code>FixedTimeEquals</code> всегда проходит все 32 байта за константное время.</td></tr>
+      <tr><td><code>__Host-</code> cookie</td><td>«Зачем нужен префикс <code>__Host-</code> у cookie?»</td><td>Браузер жёстко требует, чтобы такая cookie имела <code>Secure</code>, <code>Path=/</code> и <strong>не имела</strong> атрибута <code>Domain</code>. Это защищает от подмены cookie со скомпрометированного поддомена (Session Fixation).</td></tr>
+      <tr><td><code>BOLA</code> / <code>IDOR</code></td><td>«Достаточно ли использовать <code>Guid</code> вместо <code>int</code> в URL, чтобы защититься от BOLA?»</td><td>Нет. <code>Guid</code> даёт только security by obscurity: защищает от простого перебора, но не спасает при утечке URL в логах, <code>Referer</code> или истории. Надёжная защита всегда проверяет владение ресурсом на сервере.</td></tr>
+      <tr><td><code>PKCE</code></td><td>«Зачем нужен PKCE (<code>code_verifier</code> / <code>code_challenge</code>), если у BFF уже есть <code>client_secret</code>?»</td><td>PKCE защищает от перехвата <code>authorization_code</code>, а также от атак CSRF и code injection на шаге редиректа. Спецификация OAuth 2.1 делает PKCE обязательным для всех клиентов, включая confidential BFF.</td></tr>
     </tbody>
   </table>
 </div>

@@ -44,7 +44,7 @@
                   <span class="kb-meta-chip">DI &amp; Жизненные циклы</span>
                 </div>
                 <h1>Жизненные циклы DI в .NET 10: Singleton, Scoped, Transient, Pooling и ScopeFactory на коде CommerceFlow</h1>
-                <p class="hero-lead">Практический конспект уровня <strong>Middle → Senior</strong> по проектированию графа зависимостей в <code>Microsoft.Extensions.DependencyInjection</code>: как устроены <code>Singleton</code>, <code>Scoped</code>, <code>Transient</code>, <code>AddDbContextFactory</code> (пулируемая фабрика DbContext — Pooled переиспользует инстансы контекста на highload, экономя аллокации Gen0), <code>AddPooledDbContextFactory</code>, <code>IServiceScopeFactory.CreateAsyncScope()</code>, <code>IHttpClientFactory</code> (транспортный пул сокетов для HttpClient — управляет PooledConnectionLifetime, предотвращая TIME_WAIT и устаревший DNS) и <code>Scrutor</code>-декораторы — <strong>с реальными фрагментами кода из CommerceFlow (ProductsFlow) и объяснением, ПОЧЕМУ каждый сервис зарегистрирован именно с этим временем жизни</strong>.</p>
+                <p class="hero-lead">Практический конспект уровня <strong>Middle и Senior</strong> по проектированию графа зависимостей в <code>Microsoft.Extensions.DependencyInjection</code>. Разбираем <code>Singleton</code>, <code>Scoped</code>, <code>Transient</code>, <code>AddDbContextFactory</code>, <code>AddPooledDbContextFactory</code> (пулируемая фабрика DbContext, которая переиспользует инстансы контекста на highload и экономит аллокации Gen0), <code>IServiceScopeFactory.CreateAsyncScope()</code>, <code>IHttpClientFactory</code> (транспортный пул сокетов для <code>HttpClient</code>, управляющий <code>PooledConnectionLifetime</code> против <code>TIME_WAIT</code> и устаревшего DNS) и <code>Scrutor</code>-декораторы. Все решения показаны на реальном коде CommerceFlow (ProductsFlow) с объяснением, почему каждый сервис получил именно этот lifetime.</p>
               </header>
 
               <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
@@ -75,8 +75,8 @@
                   <li class="kb-toc-sub"><a href="#sec-4">3.1. Infrastructure-слой Order: Singleton…</a></li>
                   <li class="kb-toc-sub"><a href="#sec-5">3.2. Highload-пулирование DbContext в Cata…</a></li>
                   <li class="kb-toc-sub"><a href="#sec-6">3.3. Application-слой Order: Singleton-вал…</a></li>
-                  <li class="kb-toc-sub"><a href="#sec-7">3.4. Безопасный мост Singleton → Scoped в…</a></li>
-                  <li><a href="#sec-8">4. Четыре опасные ловушки DI и как от них…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-7">3.4. Безопасный мост из Singleton в Scoped…</a></li>
+                  <li><a href="#sec-8">4. Четыре опасные ловушки DI и защита от н…</a></li>
                   <li><a href="#sec-9">5. Как это проверяется в автотестах (приме…</a></li>
                   <li><a href="#sec-10">6. Код в проекте ProductsFlow</a></li>
                   <li><a href="#sec-11">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>
@@ -86,7 +86,7 @@
 
               <h2 id="sec-1"><span>1. Как DI-контейнер управляет памятью и временем жизни объектов</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
 
-<p>Встроенный контейнер .NET хранит экземпляры в двух областях: <strong>Root Scope</strong> (живёт до остановки <code>IHost</code>) и <strong>Child Scope</strong> (создаётся на каждый HTTP/gRPC-запрос или вручную через <code>IServiceScopeFactory.CreateAsyncScope()</code>).</p>
+<p>Встроенный контейнер .NET хранит экземпляры в двух областях: <strong>Root Scope</strong> (живёт до остановки <code>IHost</code>) и <strong>Child Scope</strong> (создаётся на каждый HTTP- или gRPC-запрос, либо вручную через <code>IServiceScopeFactory.CreateAsyncScope()</code>).</p>
 
 <div class="table-wrap">
   <table>
@@ -94,45 +94,48 @@
       <tr><th>Lifetime</th><th>Когда создаётся</th><th>Где хранится ссылка</th><th>Когда вызывается <code>Dispose</code> / <code>DisposeAsync</code></th><th>Главное правило выбора</th></tr>
     </thead>
     <tbody>
-      <tr><td><strong><code>Singleton</code></strong></td><td>1 раз за жизнь процесса</td><td><code>RootScope.ResolvedServices</code></td><td>При остановке хоста (<code>SIGTERM</code>)</td><td>Дорогие потокобезопасные ресурсы (пулы, компилируемые схемы, метрики, кэши, фабрики).</td></tr>
-      <tr><td><strong><code>Scoped</code></strong></td><td>1 раз на HTTP/gRPC-запрос или ручной <code>AsyncScope</code></td><td><code>ChildScope.ResolvedServices</code></td><td>При завершении запроса / выходе из <code>await using var scope</code></td><td>Непотокобезопасные объекты, разделяющие состояние/транзакцию внутри одной операции (<code>DbContext</code>, репозитории, <code>TransactionContext</code>).</td></tr>
-      <tr><td><strong><code>Transient</code></strong></td><td>На каждый <code>GetService</code> / параметр конструктора</td><td><strong>Не кэшируется</strong> (но если реализует <code>IDisposable</code>, ссылка кладётся в <code>_disposables</code> текущего scope!)</td><td>При закрытии текущего scope</td><td>Лёгкие stateless-обработчики и обёртки <strong>без</strong> тяжёлой инициализации и без <code>IDisposable</code> в Root Scope.</td></tr>
+      <tr><td><code>Singleton</code></td><td>1 раз за жизнь процесса</td><td><code>RootScope.ResolvedServices</code></td><td>При остановке хоста (<code>SIGTERM</code>)</td><td>Дорогие потокобезопасные ресурсы: пулы, компилируемые схемы, метрики, кэши и фабрики.</td></tr>
+      <tr><td><code>Scoped</code></td><td>1 раз на HTTP/gRPC-запрос или ручной <code>AsyncScope</code></td><td><code>ChildScope.ResolvedServices</code></td><td>При завершении запроса или выходе из <code>await using var scope</code></td><td>Непотокобезопасные объекты, которые разделяют состояние или транзакцию внутри одной операции (<code>DbContext</code>, репозитории, <code>TransactionContext</code>).</td></tr>
+      <tr><td><code>Transient</code></td><td>На каждый <code>GetService</code> или параметр конструктора</td><td>Не кэшируется, но при реализации <code>IDisposable</code> ссылка кладётся в <code>_disposables</code> текущего scope</td><td>При закрытии текущего scope</td><td>Лёгкие stateless-обработчики и обёртки без тяжёлой инициализации и без <code>IDisposable</code> в Root Scope.</td></tr>
     </tbody>
   </table>
 </div>
 
-<ul>
-  <li><strong>Скрытая утечка <code>Transient + IDisposable</code>:</strong> если <code>Transient</code>-сервис реализует <code>IDisposable</code> (контракт асинхронного освобождения ресурсов — суффикс -able в C# обозначает способность объекта (поддержка await using)) и резолвится из Root Scope (или внутри <code>Singleton</code>), контейнер обязан отслеживать его в списке <code>_disposables</code> корневого провайдера — каждый созданный экземпляр останется в Gen2 до перезапуска пода!</li>
-  <li><strong>Captive Dependency (захваченная зависимость):</strong> когда <code>Singleton</code> принимает в конструктор <code>Scoped</code>-зависимость (<code>DbContext</code>). В итоге <code>DbContext</code> перестаёт освобождаться после запроса, копит Change Tracker до OOM и падает на параллельных запросах с <code>InvalidOperationException: A second operation was started on this context</code>.</li>
-</ul>
+<p>Скрытая утечка <code>Transient + IDisposable</code> возникает, когда <code>Transient</code>-сервис реализует <code>IDisposable</code> (контракт синхронного освобождения ресурсов для <code>using</code>, в пару к <code>IAsyncDisposable</code> для <code>await using</code>) и резолвится из Root Scope или внутри <code>Singleton</code>. Контейнер обязан сложить каждый созданный объект в список <code>_disposables</code> корневого провайдера, поэтому экземпляры оседают в Gen2 до перезапуска пода.</p>
+
+<p>Captive Dependency (захваченная зависимость) случается, когда <code>Singleton</code> принимает в конструктор <code>Scoped</code>-зависимость вроде <code>DbContext</code>. Контекст перестаёт освобождаться после запроса, копит Change Tracker до OOM и падает на параллельных запросах с <code>InvalidOperationException: A second operation was started on this context</code>.</p>
+
+<blockquote>
+  <p><strong>Главная ошибка:</strong> внедрить <code>Scoped</code>-сервис (<code>DbContext</code>) или <code>Transient</code> Typed <code>HttpClient</code> напрямую в <code>Singleton</code> или <code>BackgroundService</code>. В первом случае сервис ловит Captive Dependency и падает под параллельной нагрузкой, а во втором навсегда замораживает первый <code>HttpMessageHandler</code> и перестаёт обновлять DNS в Kubernetes. Передавайте в синглтон <code>IServiceScopeFactory</code>, <code>IDbContextFactory&lt;T&gt;</code> или <code>IHttpClientFactory</code>.</p>
+</blockquote>
 
 <h2 id="sec-2"><span>2. Матрица реальных регистраций в CommerceFlow: ЧТО, КАК и ПОЧЕМУ</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="table-wrap">
   <table>
     <thead>
-      <tr><th>Сервис в CommerceFlow</th><th>Lifetime / способ регистрации</th><th>Файл в <code>backend/</code></th><th>Почему именно ТАК</th></tr>
+      <tr><th>Сервис в CommerceFlow</th><th>Lifetime / способ регистрации</th><th>Файл в <code>backend/</code></th><th>Почему именно так</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>NpgsqlDataSource</code></td><td><strong><code>Singleton</code></strong></td><td><code>Order.Infrastructure/Inject.cs</code></td><td>Держит физический пул TCP-соединений и кэш подготовленных SQL-планов. Создание на запрос убьёт пулинг и сокеты.</td></tr>
-      <tr><td><code>OrderDbContext</code></td><td><strong><code>AddDbContextFactory</code></strong> + <code>Scoped</code></td><td><code>Order.Infrastructure/Inject.cs</code></td><td><code>DbContext</code> не потокобезопасен и держит одну SQL-транзакцию; поверх общего Singleton <code>NpgsqlDataSource</code> создаётся изолированный контекст на операцию.</td></tr>
-      <tr><td><code>CatalogDbContext</code></td><td><strong><code>AddPooledDbContextFactory</code></strong> + <code>Scoped</code> фасад</td><td><code>Catalog.Infrastructure/Inject.cs</code></td><td>На highload витрины сбрасывает и переиспользует инстансы <code>DbContext</code> из пула, снижая давление на GC Gen0.</td></tr>
-      <tr><td><code>OrderSagaDbContext</code></td><td>Отдельный <strong><code>Scoped</code></strong> <code>AddDbContext</code></td><td><code>Order.Sagas/Inject.cs</code></td><td>Физический Bulkhead (<code>order-saga-db</code>): свой пул соединений, отдельная схема <code>order_saga</code> и MassTransit Outbox не мешают клиентскому <code>OrderDbContext</code>.</td></tr>
-      <tr><td><code>ICartRepository</code>, <code>IOrderRepository</code>, <code>OrderTransactionContext</code></td><td><strong><code>Scoped</code></strong> (<code>TryAddScoped</code>)</td><td><code>Order.Infrastructure/Inject.cs</code></td><td>Все репозитории внутри одной транзакции обязаны получить <strong>один и тот же</strong> экземпляр <code>OrderDbContext</code> и общий <code>TraceContext</code>.</td></tr>
-      <tr><td><code>IOrderReadStore</code> (<code>PostgresOrderReadStore</code>)</td><td><strong><code>Singleton</code></strong> (<code>TryAddSingleton</code>)</td><td><code>Order.Infrastructure/Inject.cs</code></td><td>Stateless-обёртка над read-replica <code>NpgsqlDataSource</code>: внутри метода открывает короткий контекст через <code>await using</code>, не хранит состояния между вызовами.</td></tr>
-      <tr><td><code>PostgresCheckoutUnitOfWorkFactory</code> / <code>PostgresCatalogUnitOfWorkFactory</code></td><td><strong><code>Singleton</code></strong> (инжектит <code>IServiceScopeFactory</code>)</td><td><code>Order.Infrastructure/Inject.cs</code>, <code>Catalog.Infrastructure/Inject.cs</code></td><td>Сама фабрика не держит <code>DbContext</code> — вместо этого на каждый <code>BeginAsync()</code> открывает изолированный <code>scopeFactory.CreateAsyncScope()</code>.</td></tr>
-      <tr><td><code>IValidator&lt;T&gt;</code> (FluentValidation)</td><td><strong><code>Singleton</code></strong> (<code>WithSingletonLifetime</code>)</td><td><code>Order.Application/Inject.cs</code></td><td>Валидаторы stateless; регистрация как <code>Singleton</code> компилирует Expression Trees правил <strong>один раз</strong> за жизнь процесса.</td></tr>
-      <tr><td><code>ICommandHandler&lt;,&gt;</code> + Scrutor Decorators</td><td><strong><code>Transient</code></strong> (<code>AddTransient</code> + <code>Decorate</code>)</td><td><code>Order.Application/Inject.cs</code></td><td>Обработчики (<code>CheckoutCommandHandler</code>) не держат <code>DbContext</code> напрямую — они принимают Singleton-фабрики (<code>ICheckoutUnitOfWorkFactory</code>, <code>OrderAuthorizer</code>, метрики), поэтому лёгкие и stateless; Scrutor оборачивает их цепочкой <code>Logging → Metrics → Validation → Handler</code>.</td></tr>
-      <tr><td><code>OrderSagaTimeoutWorker</code> (<code>BackgroundService</code>)</td><td><strong><code>Singleton</code></strong> (<code>AddHostedService</code>) + <code>IServiceScopeFactory</code></td><td><code>Order.Sagas/Inject.cs</code>, <code>OrderSagaTimeoutWorker.cs</code></td><td>Фоновый воркер живёт весь процесс; на каждый тик <code>PeriodicTimer</code> открывает <code>await using var scope = scopes.CreateAsyncScope()</code> и резолвит <code>Scoped</code> <code>OrderSagaTimeoutDispatcher</code>.</td></tr>
-      <tr><td><code>BffSessionCipher</code> / <code>BffOriginCsrfValidator</code></td><td><strong><code>Singleton</code></strong> + <code>IOptionsMonitor&lt;T&gt;</code></td><td><code>Storefront.Infrastructure</code> / <code>Storefront.Host.Api</code></td><td>Потокобезопасны, нет per-request состояния, но должны подхватывать ротацию ключей шифрования и <code>AllowedWebOrigins</code> без рестарта — поэтому <code>IOptionsMonitor</code> (Singleton), а не <code>IOptionsSnapshot</code> (Scoped).</td></tr>
-      <tr><td><code>AddOrderCatalogClient</code> (<code>HttpClient</code>)</td><td><strong><code>Transient</code></strong> Typed client + пулируемый <code>HttpMessageHandler</code></td><td><code>Order.CatalogClient/Inject.cs</code></td><td><code>IHttpClientFactory</code> переиспользует <code>SocketsHttpHandler</code> и ротирует его по <code>HandlerLifetime</code> (обновление DNS), защищая от <code>TIME_WAIT</code> Socket Exhaustion.</td></tr>
+      <tr><td><code>NpgsqlDataSource</code></td><td><code>Singleton</code></td><td><code>Order.Infrastructure/Inject.cs</code></td><td>Держит физический пул TCP-соединений и кэш подготовленных SQL-планов. Создание на запрос убьёт пулинг и сокеты.</td></tr>
+      <tr><td><code>OrderDbContext</code></td><td><code>AddDbContextFactory</code> + <code>Scoped</code></td><td><code>Order.Infrastructure/Inject.cs</code></td><td><code>DbContext</code> не потокобезопасен и держит одну SQL-транзакцию. Поверх общего Singleton <code>NpgsqlDataSource</code> создаётся изолированный контекст на операцию.</td></tr>
+      <tr><td><code>CatalogDbContext</code></td><td><code>AddPooledDbContextFactory</code> + <code>Scoped</code> фасад</td><td><code>Catalog.Infrastructure/Inject.cs</code></td><td>На highload витрины сбрасывает и переиспользует инстансы <code>DbContext</code> из пула, снижая давление на GC Gen0.</td></tr>
+      <tr><td><code>OrderSagaDbContext</code></td><td>Отдельный <code>Scoped</code> <code>AddDbContext</code></td><td><code>Order.Sagas/Inject.cs</code></td><td>Физический Bulkhead (<code>order-saga-db</code>): свой пул соединений, отдельная схема <code>order_saga</code> и MassTransit Outbox не мешают клиентскому <code>OrderDbContext</code>.</td></tr>
+      <tr><td><code>ICartRepository</code>, <code>IOrderRepository</code>, <code>OrderTransactionContext</code></td><td><code>Scoped</code> (<code>TryAddScoped</code>)</td><td><code>Order.Infrastructure/Inject.cs</code></td><td>Все репозитории внутри одной транзакции обязаны получить один и тот же экземпляр <code>OrderDbContext</code> и общий <code>TraceContext</code>.</td></tr>
+      <tr><td><code>IOrderReadStore</code> (<code>PostgresOrderReadStore</code>)</td><td><code>Singleton</code> (<code>TryAddSingleton</code>)</td><td><code>Order.Infrastructure/Inject.cs</code></td><td>Stateless-обёртка над read-replica <code>NpgsqlDataSource</code>: открывает короткий контекст через <code>await using</code> внутри метода и не хранит состояние между вызовами.</td></tr>
+      <tr><td><code>PostgresCheckoutUnitOfWorkFactory</code> / <code>PostgresCatalogUnitOfWorkFactory</code></td><td><code>Singleton</code> (инжектит <code>IServiceScopeFactory</code>)</td><td><code>Order.Infrastructure/Inject.cs</code>, <code>Catalog.Infrastructure/Inject.cs</code></td><td>Сама фабрика не держит <code>DbContext</code>. Вместо этого на каждый <code>BeginAsync()</code> она открывает изолированный <code>AsyncScope</code> через фабрику скоупов.</td></tr>
+      <tr><td><code>IValidator&lt;T&gt;</code> (FluentValidation)</td><td><code>Singleton</code> (<code>WithSingletonLifetime</code>)</td><td><code>Order.Application/Inject.cs</code></td><td>Валидаторы stateless. Регистрация как <code>Singleton</code> компилирует Expression Trees правил один раз за жизнь процесса.</td></tr>
+      <tr><td><code>ICommandHandler&lt;,&gt;</code> + Scrutor Decorators</td><td><code>Transient</code> (<code>AddTransient</code> + <code>Decorate</code>)</td><td><code>Order.Application/Inject.cs</code></td><td>Обработчики (<code>CheckoutCommandHandler</code>) не держат <code>DbContext</code> напрямую, а принимают Singleton-фабрики (<code>ICheckoutUnitOfWorkFactory</code>, <code>OrderAuthorizer</code>, метрики). Scrutor оборачивает их цепочкой Logging, Metrics, Validation и Handler.</td></tr>
+      <tr><td><code>OrderSagaTimeoutWorker</code> (<code>BackgroundService</code>)</td><td><code>Singleton</code> (<code>AddHostedService</code>) + <code>IServiceScopeFactory</code></td><td><code>Order.Sagas/Inject.cs</code>, <code>OrderSagaTimeoutWorker.cs</code></td><td>Фоновый воркер живёт весь процесс. На каждый тик <code>PeriodicTimer</code> он открывает <code>await using var scope</code> через <code>CreateAsyncScope()</code> и резолвит Scoped <code>OrderSagaTimeoutDispatcher</code>.</td></tr>
+      <tr><td><code>BffSessionCipher</code> / <code>BffOriginCsrfValidator</code></td><td><code>Singleton</code> + <code>IOptionsMonitor&lt;T&gt;</code></td><td><code>Storefront.Infrastructure</code> / <code>Storefront.Host.Api</code></td><td>Оба сервиса потокобезопасны и не имеют per-request состояния, но должны подхватывать ротацию ключей шифрования и <code>AllowedWebOrigins</code> без рестарта. Поэтому выбран <code>IOptionsMonitor</code> (Singleton), а не <code>IOptionsSnapshot</code> (Scoped).</td></tr>
+      <tr><td><code>AddOrderCatalogClient</code> (<code>HttpClient</code>)</td><td><code>Transient</code> Typed client + пулируемый <code>HttpMessageHandler</code></td><td><code>Order.CatalogClient/Inject.cs</code></td><td><code>IHttpClientFactory</code> переиспользует <code>SocketsHttpHandler</code> и ротирует его по <code>HandlerLifetime</code> для обновления DNS, защищая от <code>TIME_WAIT</code> Socket Exhaustion.</td></tr>
     </tbody>
   </table>
 </div>
 
 <h2 id="sec-3"><span>3. Реальный код DI в CommerceFlow с пояснением каждой регистрации</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
 
-<h3 id="sec-4"><span>3.1. Infrastructure-слой <code>Order</code>: Singleton <code>NpgsqlDataSource</code> + Scoped репозитории + Factory</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h3>
+<h3 id="sec-4"><span>3.1. Infrastructure-слой <code>Order</code>: Singleton <code>NpgsqlDataSource</code>, Scoped-репозитории и Factory</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h3>
 
 <div class="code-block">
   <div class="code-header">
@@ -142,24 +145,24 @@
   <pre><code>// Реальный код: backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Inject.cs
 public static IServiceCollection AddOrderInfrastructure(this IServiceCollection services, string connectionString)
 {
-    // ПОЧЕМУ Singleton: NpgsqlDataSource управляет пулом TCP-соединений и кэшем типов/подготовленных запросов.
+    // Singleton: NpgsqlDataSource владеет физическим пулом TCP-соединений и кэшем подготовленных запросов.
     services.AddSingleton(_ =&gt; NpgsqlDataSource.Create(connectionString));
     services.AddOrderPostgresRepositories();
 
-    // ПОЧЕМУ Transient: лёгкий одноразовый публикатор без разделяемого состояния.
+    // Transient: лёгкий одноразовый публикатор без разделяемого состояния между вызовами.
     services.AddTransient&lt;PostgresSagaOutboxPublisher&gt;();
     return services;
 }
 
 public static IServiceCollection AddOrderPostgresRepositories(this IServiceCollection services)
 {
-    // ПОЧЕМУ AddDbContextFactory поверх Singleton NpgsqlDataSource:
-    // одновременно даёт и фабрику для явных транзакций, и Scoped OrderDbContext поверх общего пула.
+    // AddDbContextFactory поверх Singleton NpgsqlDataSource даёт и фабрику для явных транзакций,
+    // и Scoped OrderDbContext поверх одного общего пула подключений.
     services.AddDbContextFactory&lt;OrderDbContext&gt;((provider, options) =&gt;
         options.UseNpgsql(provider.GetRequiredService&lt;NpgsqlDataSource&gt;()));
 
-    // ПОЧЕМУ Scoped: все репозитории и OrderTransactionContext в рамках одного scope
-    // разделяют один OrderDbContext и одну активную NpgsqlTransaction!
+    // Scoped: все репозитории и OrderTransactionContext внутри одного scope
+    // разделяют один экземпляр OrderDbContext и одну активную NpgsqlTransaction.
     services.TryAddScoped(_ =&gt; new OrderTransactionContext());
     services.TryAddScoped&lt;ICartRepository, PostgresCartRepository&gt;();
     services.TryAddScoped&lt;IOrderRepository&gt;(provider =&gt; new PostgresOrderRepository(
@@ -168,19 +171,20 @@ public static IServiceCollection AddOrderPostgresRepositories(this IServiceColle
     services.TryAddScoped&lt;IIdempotencyKeyRepository, PostgresIdempotencyKeyRepository&gt;();
     services.TryAddScoped&lt;ISagaCommandOutboxRepository, PostgresSagaCommandOutboxRepository&gt;();
 
-    // ПОЧЕМУ Singleton для ReadStore и UnitOfWorkFactory:
-    // они stateless и не захватывают Scoped OrderDbContext — фабрика создаёт свежий AsyncScope в BeginAsync().
+    // Singleton для ReadStore и UnitOfWorkFactory: они stateless и не захватывают Scoped OrderDbContext.
+    // Фабрика открывает свежий AsyncScope внутри BeginAsync().
     services.TryAddSingleton&lt;IOrderReadStore&gt;(provider =&gt;
         new PostgresOrderReadStore(provider.GetRequiredService&lt;NpgsqlDataSource&gt;()));
     services.TryAddSingleton&lt;PostgresCheckoutUnitOfWorkFactory&gt;();
     services.TryAddSingleton&lt;ICheckoutUnitOfWorkFactory&gt;(provider =&gt;
         provider.GetRequiredService&lt;PostgresCheckoutUnitOfWorkFactory&gt;());
+    // TimeProvider.System не хранит состояния и позволяет легко подменять часы в тестах.
     services.TryAddSingleton(TimeProvider.System);
     return services;
 }</code></pre>
 </div>
 
-<h3 id="sec-5"><span>3.2. Highload-пулирование <code>DbContext</code> в <code>Catalog</code>: зачем связка из 2 строк и почему <code>PostgresProductImageReader</code> — <code>Singleton</code></span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h3>
+<h3 id="sec-5"><span>3.2. Highload-пулирование <code>DbContext</code> в <code>Catalog</code>: связка из двух строк и <code>PostgresProductImageReader</code> как <code>Singleton</code></span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h3>
 
 <div class="code-block">
   <div class="code-header">
@@ -189,35 +193,35 @@ public static IServiceCollection AddOrderPostgresRepositories(this IServiceColle
   </div>
   <pre><code>// Реальный код: backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Inject.cs
 
-// 1. Создаёт единый пул и регистрирует Singleton-фабрику IDbContextFactory&lt;CatalogDbContext&gt;
-//    (UseQueryLocks вынесен сюда, чтобы CatalogDbContext оставался строго stateless).
+// 1. Создаём единый пул контекстов и регистрируем Singleton-фабрику IDbContextFactory&lt;CatalogDbContext&gt;.
+//    UseQueryLocks вынесен сюда, чтобы сам класс CatalogDbContext оставался строго stateless.
 services.AddPooledDbContextFactory&lt;CatalogDbContext&gt;(options =&gt;
     options.UseNpgsql(connectionString).UseQueryLocks());
 
-// 2. Scoped-фасад поверх ТОГО ЖЕ пула: если Scoped-репозиторий, Outbox или Migrator
-//    просят CatalogDbContext напрямую — берут его на время запроса из той же фабрики!
+// 2. Добавляем Scoped-фасад поверх того же пула: если Scoped-репозиторий, Outbox или Migrator
+//    запрашивают CatalogDbContext напрямую, контейнер выдаёт им экземпляр из той же фабрики.
 services.AddScoped(provider =&gt;
     provider.GetRequiredService&lt;IDbContextFactory&lt;CatalogDbContext&gt;&gt;().CreateDbContext());
 
-// Stateless read-only читатель поверх IDbContextFactory — осознанно Singleton:
+// Stateless read-only читатель поверх IDbContextFactory: безопасно работает как Singleton.
 services.AddSingleton&lt;IProductImageReader, PostgresProductImageReader&gt;();
 
-// Stateless кодеки и часы — строго Singleton (нулевые аллокации на каждый запрос):
+// Stateless кодеки и системные часы регистрируем как Singleton (ноль аллокаций на запрос).
 services.TryAddSingleton(TimeProvider.System);
 services.TryAddSingleton&lt;ICatalogCursorCodec, CatalogCursorCodec&gt;();
 services.TryAddSingleton(static _ =&gt; new ProductEventCodec());</code></pre>
 </div>
 
-<p><strong>Почему именно связка из двух строк (<code>AddPooledDbContextFactory</code> + <code>AddScoped</code>), а не что-то одно:</strong></p>
+<p>Почему здесь нужны обе строки (<code>AddPooledDbContextFactory</code> и <code>AddScoped</code> через фабрику), а не какая-то одна:</p>
 
 <ol>
-  <li><strong>В одном сервисе живут сразу два типа потребителей БД:</strong> - <em><code>Scoped</code>-сервисы с общим Unit of Work</em> (<code>PostgresProductRepository</code>, <code>PostgresEventStore&lt;CatalogDbContext&gt;</code>, <code>PostgresTransactionalEventOutbox&lt;CatalogDbContext&gt;</code>, <code>Host.Migrator</code>) — им всем нужен <strong>один и тот же <code>CatalogDbContext</code> на весь запрос/операцию</strong>, чтобы сохранять товар, события и Outbox в одной SQL-транзакции. - <em><code>Singleton</code>-сервисы и независимые читатели</em> (<code>PostgresProductImageReader</code>) — им нельзя отдавать <code>Scoped CatalogDbContext</code> (получится Captive Dependency), поэтому они берут <code>IDbContextFactory&lt;CatalogDbContext&gt;</code> и создают короткоживущий контекст на каждый вызов.</li>
-  <li><strong><code>AddPooledDbContextFactory&lt;T&gt;</code> сам по себе НЕ регистрирует <code>CatalogDbContext</code>:</strong> - Если оставить только первую строку → любой сервис, просящий <code>CatalogDbContext</code> в конструкторе, упадёт при старте с <code>Unable to resolve service for type &#x27;CatalogDbContext&#x27;</code>. - Если рядом добавить обычный <code>AddDbContext&lt;CatalogDbContext&gt;(...)</code> → настройки подключения придётся дублировать, а <code>Scoped</code>-контексты будут создаваться мимо пула (лишние аллокации в Gen 0).</li>
-  <li><strong>Вторая строка даёт «лучшее из обоих миров» из ОДНОГО пула:</strong> - Первый <code>Scoped</code>-сервис запрашивает <code>CatalogDbContext</code> → DI вызывает фабрику <strong>один раз на этот scope</strong> и достаёт готовый экземпляр из пула. - Все остальные <code>Scoped</code>-сервисы в этом запросе получают <strong>тот же самый экземпляр</strong> → работает единый Unit of Work и одна транзакция. - По завершении HTTP-запроса (или <code>CreateAsyncScope()</code>) DI автоматически вызывает <code>DisposeAsync()</code> — пулируемый контекст не уходит в GC, а сбрасывает <code>ChangeTracker</code> (<code>ResetState</code>) и <strong>возвращается обратно в пул</strong>.</li>
-  <li><strong>Почему <code>CatalogDbContext</code> при этом сделан stateless:</strong> в самом <code>CatalogDbContext.cs</code> нет полей запроса (<code>ActorUserId</code>, <code>TenantId</code>) — всё состояние операции вынесено в отдельный <code>Scoped</code>-сервис <code>CatalogOperationContext</code>, поэтому данные одного пользователя гарантированно не утекут к другому.</li>
+  <li>В одном сервисе живут два типа потребителей БД. <code>Scoped</code>-сервисам с общим Unit of Work (<code>PostgresProductRepository</code>, <code>PostgresEventStore&lt;CatalogDbContext&gt;</code>, <code>PostgresTransactionalEventOutbox&lt;CatalogDbContext&gt;</code>, <code>Host.Migrator</code>) нужен один и тот же <code>CatalogDbContext</code> на всю операцию, чтобы сохранять товар, события и Outbox в одной транзакции. <code>Singleton</code>-сервисам и независимым читателям (<code>PostgresProductImageReader</code>) нельзя отдавать <code>Scoped CatalogDbContext</code> из-за Captive Dependency, поэтому они берут <code>IDbContextFactory&lt;CatalogDbContext&gt;</code> и открывают короткоживущий контекст на один вызов.</li>
+  <li><code>AddPooledDbContextFactory&lt;T&gt;</code> сам по себе не регистрирует <code>CatalogDbContext</code>. Если оставить только первую строку, любой сервис с <code>CatalogDbContext</code> в конструкторе упадёт при старте с <code>Unable to resolve service for type &#x27;CatalogDbContext&#x27;</code>. Если же рядом добавить обычный <code>AddDbContext</code>, настройки придётся дублировать, а <code>Scoped</code>-контексты начнут создаваться мимо пула с лишними аллокациями в Gen0.</li>
+  <li>Вторая строка объединяет оба сценария на одном пуле. Первый <code>Scoped</code>-сервис запрашивает <code>CatalogDbContext</code>, DI вызывает фабрику один раз на этот scope и достаёт готовый экземпляр из пула. Остальные <code>Scoped</code>-сервисы в этом запросе получают тот же экземпляр, сохраняя единый Unit of Work. Когда HTTP-запрос или <code>CreateAsyncScope()</code> завершается, DI вызывает <code>DisposeAsync()</code>, контекст сбрасывает <code>ChangeTracker</code> (<code>ResetState</code>) и возвращается в пул вместо GC.</li>
+  <li><code>CatalogDbContext</code> при этом остаётся stateless. В полях контекста нет данных запроса (<code>ActorUserId</code>, <code>TenantId</code>): всё состояние операции вынесено в отдельный <code>Scoped</code>-сервис <code>CatalogOperationContext</code>, поэтому данные одного пользователя не утекут к другому.</li>
 </ol>
 
-<p><strong>Как выбирать Lifetime ради производительности: почему <code>AddSingleton&lt;IProductImageReader, PostgresProductImageReader&gt;()</code> — это правильно</strong></p>
+<p>Как выбирать lifetime ради производительности на примере <code>PostgresProductImageReader</code> (<code>Singleton</code>):</p>
 
 <div class="code-block">
   <div class="code-header">
@@ -230,28 +234,29 @@ public sealed class PostgresProductImageReader(IDbContextFactory&lt;CatalogDbCon
 {
     public async Task&lt;ProductImage?&gt; GetProductImageAsync(ProductId productId, CancellationToken ct = default)
     {
-        // Локальный контекст из пула ровно на 1 быстрый SELECT (2–3 мс) → сразу назад в пул
+        // Берём локальный контекст из пула ровно на один быстрый SELECT (2-3 мс) и сразу возвращаем обратно.
         await using var context = await contextFactory.CreateDbContextAsync(ct);
+        // Скомпилированный запрос EF.CompileAsyncQuery убирает затраты на трансляцию LINQ-дерева.
         var row = await GetByIdCompiled(context, productId.Value, ct);
         return row is null ? null : ToImage(row);
     }
 }</code></pre>
 </div>
 
-<p>Ключевой момент: <code>PostgresProductImageReader</code> <strong>не хранит внутри <code>CatalogDbContext</code></strong> — он принимает потокобезопасную <code>Singleton</code>-фабрику <code>IDbContextFactory&lt;CatalogDbContext&gt;</code> и на каждый вызов берёт свой локальный контекст через <code>await using</code>:</p>
+<p><code>PostgresProductImageReader</code> не хранит внутри себя <code>CatalogDbContext</code>. Он принимает потокобезопасную <code>Singleton</code>-фабрику <code>IDbContextFactory&lt;CatalogDbContext&gt;</code> и на каждый вызов берёт свой локальный контекст через <code>await using</code>:</p>
 
 <ol>
-  <li><strong>Он полностью stateless — ноль лишних аллокаций на горячем пути:</strong> <code>IProductImageReader</code> вызывается в публичном поиске витрины (<code>SearchProductsQueryHandler.cs</code>). Пересоздавать его как <code>Scoped</code>/<code>Transient</code> на каждой из тысяч RPS бессмысленно.</li>
-  <li><strong>Нет Captive Dependency — безопасно инжектить куда угодно:</strong> <code>Singleton</code>-читатель можно передать в <code>BackgroundService</code>, другой <code>Singleton</code> (координатор кэша), <code>Transient</code> query-handler и вызывать из параллельного <code>Task.WhenAll(...)</code> — каждый поток получит свой <code>CatalogDbContext</code> из пула.</li>
-  <li><strong>Не держит <code>DbContext</code> до конца всего HTTP-запроса:</strong> на <code>Scoped DbContext</code> контекст жил бы до завершения ответа (пока хендлер ходит в OpenSearch и формирует S3 presigned URLs). Через фабрику он живёт ровно <strong>2–3 мс</strong> на один <code>AsNoTracking()</code> + <code>EF.CompileAsyncQuery</code> и сразу возвращается в пул.</li>
-  <li><strong>Изоляция от write-транзакции (<code>UnitOfWork</code>):</strong> <code>Scoped</code> нужен тем, кто делит одну транзакцию и <code>ChangeTracker</code> (<code>PostgresProductRepository</code> + <code>PostgresTransactionalEventOutbox</code>), а чистому read-only читателю общий <code>UnitOfWork</code> не нужен.</li>
+  <li>Объект полностью stateless и не создаёт лишних аллокаций на горячем пути. <code>IProductImageReader</code> вызывается в публичном поиске витрины (<code>SearchProductsQueryHandler.cs</code>), и пересоздавать его как <code>Scoped</code> или <code>Transient</code> на тысячах RPS бессмысленно.</li>
+  <li>Нет Captive Dependency. Читатель безопасно передаётся в <code>BackgroundService</code>, другой <code>Singleton</code> (например, координатор кэша) или <code>Transient</code> query-handler, а также работает внутри параллельного <code>Task.WhenAll(...)</code>: каждый поток получает собственный <code>CatalogDbContext</code> из пула.</li>
+  <li>Контекст не висит до конца всего HTTP-запроса. При <code>Scoped DbContext</code> экземпляр жил бы до завершения ответа, пока обработчик ходит в OpenSearch и формирует S3 presigned URLs. Через фабрику он живёт 2-3 мс на один запрос <code>AsNoTracking()</code> с <code>EF.CompileAsyncQuery</code> и сразу уходит назад в пул.</li>
+  <li>Чистое чтение изолировано от write-транзакции. <code>Scoped</code> нужен тем, кто делит одну транзакцию и <code>ChangeTracker</code> (<code>PostgresProductRepository</code> и <code>PostgresTransactionalEventOutbox</code>), а read-only читателю общий <code>UnitOfWork</code> не требуется.</li>
 </ol>
 
 <blockquote>
-  <p><strong>Две короткие формулы для интервью:</strong> 1. <em>«<code>AddPooledDbContextFactory</code> + <code>AddScoped(sp =&gt; factory.CreateDbContext())</code> — официальный паттерн EF Core, когда в одном сервисе нужны и <code>Singleton</code>/параллельные потребители через фабрику, и обычные <code>Scoped</code>-репозитории с общим Unit of Work из одного пула без дублирования конфигурации».</em> 2. <em>«<code>DbContext</code> — никогда не <code>Singleton</code>. А вот stateless-сервис-читатель поверх <code>IDbContextFactory&lt;T&gt;</code> — запросто и даже правильно делать <code>Singleton</code>, потому что сам объект не хранит состояния, а каждый вызов метода получает свой изолированный контекст из пула».</em></p>
+  <p><strong>Две короткие формулы для интервью:</strong> 1. <em>«Связка <code>AddPooledDbContextFactory</code> и <code>AddScoped</code> поверх той же фабрики является официальным паттерном EF Core, когда в одном сервисе нужны и <code>Singleton</code>-потребители через фабрику, и обычные <code>Scoped</code>-репозитории с общим Unit of Work из одного пула без дублирования настроек».</em> 2. <em>«<code>DbContext</code> никогда не бывает <code>Singleton</code>. А вот stateless-читатель поверх <code>IDbContextFactory&lt;T&gt;</code> правильно регистрировать как <code>Singleton</code>, потому что сам объект не хранит состояния, а каждый вызов метода получает изолированный контекст из пула».</em></p>
 </blockquote>
 
-<h3 id="sec-6"><span>3.3. Application-слой <code>Order</code>: Singleton-валидаторы + Transient CQRS-обработчики + <code>Scrutor</code></span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h3>
+<h3 id="sec-6"><span>3.3. Application-слой <code>Order</code>: Singleton-валидаторы, Transient CQRS-обработчики и <code>Scrutor</code></span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h3>
 
 <div class="code-block">
   <div class="code-header">
@@ -260,23 +265,23 @@ public sealed class PostgresProductImageReader(IDbContextFactory&lt;CatalogDbCon
   </div>
   <pre><code>// Реальный код: backend/services/Order/src/Core/ProductsFlow.Order.Application/Inject.cs
 
-// ПОЧЕМУ Singleton для FluentValidation: правила валидации компилируются в Expression Trees 1 раз.
+// Singleton для FluentValidation: Expression Trees правил валидации компилируются один раз на старте.
 services.Scan(scan =&gt; scan
     .FromAssemblies(typeof(Inject).Assembly)
     .AddClasses(classes =&gt; classes.AssignableTo(typeof(IValidator&lt;&gt;)), publicOnly: false)
     .AsImplementedInterfaces()
     .WithSingletonLifetime());
 
-// ПОЧЕМУ Transient + Scrutor Decorators (Logging -&gt; Metrics -&gt; Validation -&gt; Handler):
-// обработчики stateless (получают Singleton ICheckoutUnitOfWorkFactory), а Scrutor оборачивает их
-// без MediatR и без reflection-диспетчеризации в рантайме!
+// Transient + Scrutor Decorators (цепочка Logging -&gt; Metrics -&gt; Validation -&gt; Handler):
+// обработчики stateless (получают Singleton ICheckoutUnitOfWorkFactory),
+// а Scrutor собирает конвейер без MediatR и без reflection-диспетчеризации в рантайме.
 services.AddTransient&lt;ICommandHandler&lt;CheckoutCommand, OrderView&gt;, CheckoutCommandHandler&gt;();
 services.Decorate&lt;ICommandHandler&lt;CheckoutCommand, OrderView&gt;, ValidationCommandHandlerDecorator&lt;CheckoutCommand, OrderView&gt;&gt;();
 services.Decorate&lt;ICommandHandler&lt;CheckoutCommand, OrderView&gt;, MetricsCommandHandlerDecorator&lt;CheckoutCommand, OrderView&gt;&gt;();
 services.Decorate&lt;ICommandHandler&lt;CheckoutCommand, OrderView&gt;, LoggingCommandHandlerDecorator&lt;CheckoutCommand, OrderView&gt;&gt;();</code></pre>
 </div>
 
-<h3 id="sec-7"><span>3.4. Безопасный мост <code>Singleton → Scoped</code> в воркерах и UnitOfWork-фабриках</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h3>
+<h3 id="sec-7"><span>3.4. Безопасный мост из <code>Singleton</code> в <code>Scoped</code> в воркерах и UnitOfWork-фабриках</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h3>
 
 <div class="code-block">
   <div class="code-header">
@@ -285,8 +290,10 @@ services.Decorate&lt;ICommandHandler&lt;CheckoutCommand, OrderView&gt;, LoggingC
   </div>
   <pre><code>// Реальный код: backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Timeouts/OrderSagaTimeoutWorker.cs
 public sealed class OrderSagaTimeoutWorker(
-    IServiceScopeFactory scopes, // ПОЧЕМУ IServiceScopeFactory, а не OrderSagaTimeoutDispatcher напрямую:
-    OrderSagaOptions options,    // BackgroundService — Singleton, а Dispatcher зависит от Scoped OrderSagaDbContext!
+    // Принимаем IServiceScopeFactory вместо OrderSagaTimeoutDispatcher напрямую:
+    // BackgroundService живёт как Singleton, а Dispatcher зависит от Scoped OrderSagaDbContext.
+    IServiceScopeFactory scopes,
+    OrderSagaOptions options,
     ILogger&lt;OrderSagaTimeoutWorker&gt; logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -296,9 +303,9 @@ public sealed class OrderSagaTimeoutWorker(
         {
             try
             {
-                // ПОЧЕМУ CreateAsyncScope (а не CreateScope):
-                // DbContext и NpgsqlTransaction реализуют IAsyncDisposable — асинхронное закрытие
-                // не блокирует поток ThreadPool и не падает на pure-IAsyncDisposable сервисах.
+                // Вызываем CreateAsyncScope (а не CreateScope), потому что DbContext и NpgsqlTransaction
+                // реализуют IAsyncDisposable: асинхронное закрытие не блокирует поток ThreadPool
+                // и не падает на чисто асинхронных сервисах.
                 await using var scope = scopes.CreateAsyncScope();
                 await scope.ServiceProvider.GetRequiredService&lt;OrderSagaTimeoutDispatcher&gt;()
                     .RunOnceAsync(stoppingToken);
@@ -310,7 +317,7 @@ public sealed class OrderSagaTimeoutWorker(
 }</code></pre>
 </div>
 
-<p>А в <code>PostgresCheckoutUnitOfWorkFactory.cs</code> и <code>PostgresCatalogUnitOfWorkFactory.cs</code> реализована дополнительная страховка от утечки scope при ошибке до возврата UnitOfWork:</p>
+<p>В <code>PostgresCheckoutUnitOfWorkFactory.cs</code> и <code>PostgresCatalogUnitOfWorkFactory.cs</code> добавлена страховка от утечки scope, если ошибка случилась до возврата UnitOfWork:</p>
 
 <div class="code-block">
   <div class="code-header">
@@ -322,27 +329,29 @@ var scope = scopeFactory.CreateAsyncScope();
 try
 {
     var services = scope.ServiceProvider;
+    // Передаём контекст трассировки в Scoped-контейнер до резолва репозиториев.
     services.GetRequiredService&lt;OrderTransactionContext&gt;().TraceContext = traceContext;
     var context = services.GetRequiredService&lt;OrderDbContext&gt;();
     var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+    // Передаём владение scope внутрь UnitOfWork: он закроет его при собственном DisposeAsync.
     return new PostgresCheckoutUnitOfWork(scope, transaction, ...);
 }
 catch
 {
-    // ПОЧЕМУ catch + DisposeAsync: если BeginTransactionAsync упал,
-    // вызывающий код ещё не получил UnitOfWork — освобождаем scope сами, чтобы не утекли ресурсы!
+    // Если BeginTransactionAsync упал, вызывающий код ещё не получил UnitOfWork,
+    // поэтому фабрика освобождает scope сама, чтобы не допустить утечки ресурсов.
     await scope.DisposeAsync();
     throw;
 }</code></pre>
 </div>
 
-<h2 id="sec-8"><span>4. Четыре опасные ловушки DI и как от них защищается CommerceFlow</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h2>
+<h2 id="sec-8"><span>4. Четыре опасные ловушки DI и защита от них в CommerceFlow</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h2>
 
 <ol>
-  <li><strong>Captive Dependency внутри лямбда-фабрики:</strong> <code>ValidateOnBuild = true</code> статически проверяет конструкторы, но <strong>не видит</strong> вызовов <code>sp.GetRequiredService&lt;OrderDbContext&gt;()</code> внутри лямбды <code>AddSingleton&lt;IFoo&gt;(sp =&gt; ...)</code>. Защита: включать <strong>оба</strong> флага (<code>ValidateScopes = true, ValidateOnBuild = true</code>) и гонять DI-тесты, резолвящие реальные графы всех хостов (<code>CatalogStep5HostsTests.cs</code>, <code>OrderDependencyInjectionIntegrationTests.cs</code>).</li>
-  <li><strong>Typed <code>HttpClient</code> внутри <code>Singleton</code>:</strong> <code>services.AddHttpClient&lt;ICatalogClient, HttpCatalogClient&gt;()</code> регистрирует <code>HttpCatalogClient</code> как <strong><code>Transient</code></strong>. Если заинжектить его в <code>Singleton</code>, он навсегда «заморозит» первый <code>HttpMessageHandler</code>, сломав ротацию DNS по <code>HandlerLifetime</code> (2 минуты)! В <code>Singleton</code> нужно инжектить <code>IHttpClientFactory</code> и вызывать <code>CreateClient(&quot;catalog&quot;)</code> либо делать клиент не-синглтонным.</li>
-  <li><strong><code>IOptions&lt;T&gt;</code> (наблюдатель за настройками (Singleton) — слово Monitor подчёркивает живое отслеживание изменений (ротация ключей), в отличие от Scoped Snapshot) vs <code>IOptionsSnapshot&lt;T&gt;</code> (Scoped-снимок конфигурации — перечитывается для нового запроса, но остаётся неизменным в ходе текущего запроса) vs <code>IOptionsMonitor&lt;T&gt;</code>:</strong> - <code>IOptions&lt;T&gt;</code> — <strong>Singleton</strong>, читает конфиг один раз на старте (нет hot-reload); - <code>IOptionsSnapshot&lt;T&gt;</code> — <strong>Scoped</strong>, пересчитывает конфиг на каждый запрос (нельзя в <code>Singleton</code>!); - <code>IOptionsMonitor&lt;T&gt;</code> — <strong>Singleton</strong> с <code>.CurrentValue</code> и <code>.OnChange(...)</code> — идеальный выбор для <code>BffSessionCipher</code> (шифратор сессий BFF — слово Cipher (в отличие от Hasher) означает обратимое шифрование в обе стороны (AES-256-GCM)) и <code>BffOriginCsrfValidator</code> (валидатор Origin и CSRF-токена — суффикс Validator гарантирует чистую проверку без изменения состояния) ради ротации ключей без рестарта подов.</li>
-  <li><strong>Недостаточный <code>ValidateOnBuild</code> (проверить зависимости при сборке контейнера — OnBuild фиксирует принцип fail-fast на старте, а не при первом запросе) по умолчанию в Production:</strong> В ASP.NET Core <code>ValidateScopes</code> (проверка границ DI-скоупов — мгновенно бросает исключение при попытке получить Scoped-сервис из Singleton или root-провайдера) и <code>ValidateOnBuild</code> включены по умолчанию <strong>только в <code>Development</code></strong>. В CommerceFlow проверка DI-графов всех 20+ хостов (API, OutboxWorker, SagaWorker, ReadModelWorker, SearchWorker, Migrator) зафиксирована автоматическими тестами на каждом <code>dotnet test</code>.</li>
+  <li><strong>Captive Dependency внутри ручной лямбда-фабрики.</strong> Флаг <code>ValidateOnBuild = true</code> статически проверяет конструкторы, но не видит вызов <code>GetRequiredService</code> для <code>OrderDbContext</code> внутри ручной фабрики <code>AddSingleton</code>. Защита простая: включайте оба флага (<code>ValidateScopes = true</code> и <code>ValidateOnBuild = true</code>) и прогоняйте DI-тесты, которые резолвят реальные графы всех хостов (<code>CatalogStep5HostsTests.cs</code>, <code>OrderDependencyInjectionIntegrationTests.cs</code>).</li>
+  <li><strong>Typed <code>HttpClient</code> внутри <code>Singleton</code>.</strong> Регистрация типизированного клиента через <code>AddHttpClient</code> делает <code>HttpCatalogClient</code> сервисом с lifetime <strong><code>Transient</code></strong>. Если внедрить его в <code>Singleton</code>, он навсегда заморозит первый <code>HttpMessageHandler</code> и сломает обновление DNS по <code>HandlerLifetime</code> (2 минуты). Внутри <code>Singleton</code> инжектите <code>IHttpClientFactory</code> и вызывайте <code>CreateClient(&quot;catalog&quot;)</code> либо делайте сам клиент не-синглтонным.</li>
+  <li><strong>Разница между <code>IOptions&lt;T&gt;</code>, <code>IOptionsSnapshot&lt;T&gt;</code> и <code>IOptionsMonitor&lt;T&gt;</code>.</strong> - <code>IOptions&lt;T&gt;</code> имеет lifetime <strong>Singleton</strong> и читает конфиг один раз на старте без hot-reload. - <code>IOptionsSnapshot&lt;T&gt;</code> (Scoped-снимок конфигурации, который перечитывается для нового запроса и остаётся неизменным в ходе текущего запроса) имеет lifetime <strong>Scoped</strong>, поэтому его нельзя внедрять в <code>Singleton</code>. - <code>IOptionsMonitor&lt;T&gt;</code> (Singleton-наблюдатель за настройками с живым отслеживанием изменений через <code>CurrentValue</code> и <code>OnChange</code>) работает в <code>Singleton</code>. Именно его используют <code>BffSessionCipher</code> (шифратор сессий BFF с обратимым шифрованием AES-256-GCM) и <code>BffOriginCsrfValidator</code> (валидатор Origin и CSRF-токена без изменения состояния) для ротации ключей без рестарта подов.</li>
+  <li><strong>Отключённая проверка DI в Production по умолчанию.</strong> В ASP.NET Core флаги <code>ValidateScopes</code> (проверка границ DI-скоупов, которая сразу бросает исключение при получении Scoped-сервиса из Singleton или root-провайдера) и <code>ValidateOnBuild</code> (проверка зависимостей при сборке контейнера по принципу fail-fast на старте) включены по умолчанию только в <code>Development</code>. В CommerceFlow сборку DI-графов всех 20+ хостов (API, OutboxWorker, SagaWorker, ReadModelWorker, SearchWorker, Migrator) проверяют автотесты на каждом <code>dotnet test</code>.</li>
 </ol>
 
 <h2 id="sec-9"><span>5. Как это проверяется в автотестах (пример матрицы)</span><a class="kb-anchor" href="#sec-9" aria-label="Ссылка на раздел">#</a></h2>
@@ -353,9 +362,9 @@ catch
       <tr><th>Тестовый класс</th><th>Что проверяет</th><th>Зачем нужен на CI</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>OrderDependencyInjectionIntegrationTests.cs</code></td><td>Полная сборка DI-контейнера <code>Order</code> с <code>ValidateScopes = true, ValidateOnBuild = true</code></td><td>Ловит Captive Dependency и забытые регистрации до деплоя</td></tr>
+      <tr><td><code>OrderDependencyInjectionIntegrationTests.cs</code></td><td>Полная сборка DI-контейнера <code>Order</code> с <code>ValidateScopes = true</code> и <code>ValidateOnBuild = true</code></td><td>Ловит Captive Dependency и забытые регистрации до деплоя</td></tr>
       <tr><td><code>CatalogStep5HostsTests.cs</code></td><td>Сборка DI всех <strong>6 хостов</strong> <code>Catalog</code> (API, Migrator, Outbox/Owner/ReadModel/Search Workers)</td><td>Гарантирует, что read-воркеры не тянут Write <code>DbContext</code>, а все зависимости резолвятся</td></tr>
-      <tr><td><code>OrderApplicationDependencyInjectionTests.cs</code></td><td>Регистрация всех <code>IValidator&lt;T&gt;</code> как <code>Singleton</code> и порядок 3 декораторов Scrutor</td><td>Не даёт случайно перепутать порядок <code>Logging → Metrics → Validation → Handler</code></td></tr>
+      <tr><td><code>OrderApplicationDependencyInjectionTests.cs</code></td><td>Регистрация всех <code>IValidator&lt;T&gt;</code> как <code>Singleton</code> и порядок трёх декораторов Scrutor</td><td>Не даёт случайно перепутать порядок Logging, Metrics, Validation и Handler</td></tr>
     </tbody>
   </table>
 </div>
@@ -363,24 +372,24 @@ catch
 <h2 id="sec-10"><span>6. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-10" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Inject.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Inject.cs</code></a> — реальная регистрация Singleton <code>NpgsqlDataSource</code>, <code>AddDbContextFactory&lt;OrderDbContext&gt;</code>, Scoped репозиториев и Singleton <code>ICheckoutUnitOfWorkFactory</code>.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Inject.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Inject.cs</code></a> — <code>AddPooledDbContextFactory&lt;CatalogDbContext&gt;</code> и Scoped-фасад поверх пула.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Application/Inject.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Core/ProductsFlow.Order.Application/Inject.cs</code></a> — Singleton <code>IValidator&lt;T&gt;</code>, Transient <code>ICommandHandler&lt;,&gt;</code> и 3-слойные декораторы Scrutor.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Inject.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Inject.cs</code></a> — изолированный <code>OrderSagaDbContext</code> + MassTransit Outbox + <code>AddHostedService&lt;OrderSagaTimeoutWorker&gt;()</code>.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Timeouts/OrderSagaTimeoutWorker.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Timeouts/OrderSagaTimeoutWorker.cs</code></a> — паттерн <code>BackgroundService</code> + <code>IServiceScopeFactory.CreateAsyncScope()</code>.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Transactions/PostgresCheckoutUnitOfWorkFactory.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Transactions/PostgresCheckoutUnitOfWorkFactory.cs</code></a> — фабрика изолированных транзакций с <code>catch { await scope.DisposeAsync(); }</code>.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Transactions/PostgresCatalogUnitOfWorkFactory.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Transactions/PostgresCatalogUnitOfWorkFactory.cs</code></a> — создание scope с общим пулируемым <code>CatalogDbContext</code> и <code>CatalogOperationContext</code>.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderDependencyInjectionIntegrationTests.cs" target="_blank" rel="noopener"><code>backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderDependencyInjectionIntegrationTests.cs</code></a> — CI-проверка DI-графа <code>Order</code>.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Inject.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Inject.cs</code></a>: регистрация Singleton <code>NpgsqlDataSource</code>, <code>AddDbContextFactory&lt;OrderDbContext&gt;</code>, Scoped-репозиториев и Singleton <code>ICheckoutUnitOfWorkFactory</code>.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Inject.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Inject.cs</code></a>: <code>AddPooledDbContextFactory&lt;CatalogDbContext&gt;</code> и Scoped-фасад поверх пула.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Application/Inject.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Core/ProductsFlow.Order.Application/Inject.cs</code></a>: Singleton <code>IValidator&lt;T&gt;</code>, Transient <code>ICommandHandler&lt;,&gt;</code> и 3-слойные декораторы Scrutor.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Inject.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Inject.cs</code></a>: изолированный <code>OrderSagaDbContext</code>, MassTransit Outbox и <code>AddHostedService&lt;OrderSagaTimeoutWorker&gt;()</code>.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Timeouts/OrderSagaTimeoutWorker.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Timeouts/OrderSagaTimeoutWorker.cs</code></a>: паттерн <code>BackgroundService</code> с <code>IServiceScopeFactory.CreateAsyncScope()</code>.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Transactions/PostgresCheckoutUnitOfWorkFactory.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Transactions/PostgresCheckoutUnitOfWorkFactory.cs</code></a>: фабрика изолированных транзакций с освобождением scope через <code>DisposeAsync()</code> в блоке <code>catch</code>.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Transactions/PostgresCatalogUnitOfWorkFactory.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Transactions/PostgresCatalogUnitOfWorkFactory.cs</code></a>: создание scope с общим пулируемым <code>CatalogDbContext</code> и <code>CatalogOperationContext</code>.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderDependencyInjectionIntegrationTests.cs" target="_blank" rel="noopener"><code>backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderDependencyInjectionIntegrationTests.cs</code></a>: CI-проверка DI-графа <code>Order</code>.</li>
 </ul>
 
 <h2 id="sec-11"><span>7. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-11" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="kb-summary-box">
-  <p><strong>1. Как я выбираю время жизни сервиса в DI (~1 мин).</strong> «Я выбираю lifetime не по привычке, а по двум вопросам: есть ли у объекта изменяемое состояние на операцию и сколько стоит его создание. Всё тяжёлое и потокобезопасное — <code>NpgsqlDataSource</code> (корневой пул подключений PostgreSQL (Singleton) — владеет физическими TCP-сокетами и кэшем подготовленных запросов), <code>IConnectionMultiplexer</code>, счётчики метрик OpenTelemetry, скомпилированные валидаторы <code>FluentValidation</code>, <code>TimeProvider</code> (абстракция времени в .NET 8+ — позволяет подменять реальные часы на FakeTimeProvider в юнит-тестах без Thread.Sleep) и кодеки — регистрирую строго как <code>Singleton</code>. Всё, что разделяет транзакцию, <code>ChangeTracker</code> или контекст трассировки внутри одной операции — <code>DbContext</code>, репозитории, <code>OrderTransactionContext</code> — строго <code>Scoped</code>. А <code>Transient</code> оставляю для лёгких stateless-хендлеров и обёрток, обязательно проверяя, не реализуют ли они <code>IDisposable</code>, чтобы не словить утечку в <code>_disposables</code> корневого скоупа».</p>
-  <p><strong>2. Как это реально собрано в <code>Order</code> и <code>Catalog</code> (CommerceFlow) (~1.5 мин).</strong> «В <code>Order.Infrastructure/Inject.cs</code> мы регистрируем один <code>Singleton</code> <code>NpgsqlDataSource</code> на пул соединений, а поверх него — <code>AddDbContextFactory&lt;OrderDbContext&gt;</code> и <code>Scoped</code>-репозитории (<code>ICartRepository</code>, <code>IOrderRepository</code>, <code>IIdempotencyKeyRepository</code>), чтобы в рамках одного Unit of Work они работали с одним и тем же <code>OrderDbContext</code> и одной транзакцией. В <code>Catalog.Infrastructure/Inject.cs</code> под высокий RPS мы пошли дальше и взяли <code>AddPooledDbContextFactory&lt;CatalogDbContext&gt;</code>, чтобы переиспользовать инстансы контекста. А в <code>Order.Application/Inject.cs</code> валидаторы <code>IValidator&lt;T&gt;</code> зарегистрированы как <code>Singleton</code> (Expression Trees компилируются один раз), тогда как CQRS-обработчики — <code>Transient</code> поверх <code>Singleton</code>-фабрики <code>ICheckoutUnitOfWorkFactory</code>, обёрнутые <code>Scrutor</code> в <code>Logging → Metrics → Validation → Handler</code>».</p>
-  <p><strong>3. Мост из <code>Singleton</code> в <code>Scoped</code>: воркеры и фабрики (~1 мин).</strong> «Самая частая ошибка в бэкенде — Captive Dependency, когда <code>BackgroundService</code> (он всегда <code>Singleton</code>) принимает в конструктор <code>DbContext</code> или <code>Scoped</code>-сервис. У нас в <code>OrderSagaTimeoutWorker</code> (фоновый воркер таймаутов саги — Worker отвечает за цикл опроса (Singleton), а Dispatcher выполняет одну итерацию внутри Scoped-контекста) и в <code>PostgresCheckoutUnitOfWorkFactory</code> (фабрика Unit of Work для PostgreSQL — суффикс Factory объясняет, почему класс зарегистрирован как Singleton: он сам создаёт новый AsyncScope на каждую транзакцию) вместо этого инжектится <code>IServiceScopeFactory</code>. На каждый тик или транзакцию мы открываем <code>await using var scope = scopes.CreateAsyncScope()</code> — именно <code>CreateAsyncScope</code> (создать асинхронную область видимости DI — слово Async в середине указывает на тип возвращаемого AsyncServiceScope (для await using)), потому что <code>DbContext</code> и <code>NpgsqlTransaction</code> реализуют <code>IAsyncDisposable</code>, и синхронный <code>CreateScope().Dispose()</code> либо устроит sync-over-async, либо упадёт на чисто асинхронном ресурсе».</p>
-  <p><strong>4. <code>HttpClient</code>, <code>IOptionsMonitor</code> и физическая изоляция контекстов (~1 мин).</strong> «Две тонкости, про которые часто спрашивают на Senior-интервью. Первая — Typed <code>HttpClient</code> из <code>AddHttpClient&lt;T&gt;</code> имеет lifetime <code>Transient</code>, и его нельзя инжектить в <code>Singleton</code>, иначе он заморозит первый <code>SocketsHttpHandler</code> и перестанет обновлять DNS. Вторая — для живой ротации ключей шифрования сессий в <code>BffSessionCipher</code> (Singleton) мы используем <code>IOptionsMonitor&lt;T&gt;</code>, а не <code>IOptionsSnapshot&lt;T&gt;</code> (он Scoped). Плюс в <code>Order</code> мы разнесли <code>OrderDbContext</code> и <code>OrderSagaDbContext</code> по разным БД, чтобы поллинг саги физически не конкурировал с API».</p>
-  <p><strong>5. Механическая защита DI на CI (~0.5 мин).</strong> «Так как в ASP.NET Core <code>ValidateScopes</code> и <code>ValidateOnBuild</code> по умолчанию работают только в Development, мы проверяем сборку полных DI-графов всех хостов автотестами (<code>OrderDependencyInjectionIntegrationTests</code>, <code>CatalogStep5HostsTests</code>) на каждом коммите. Это ловит Captive Dependency и пропущенные регистрации за секунды на CI, а не ночью в продакшене».</p>
+  <p><strong>1. Как я выбираю время жизни сервиса в DI (~1 мин).</strong> «Я выбираю lifetime по двум вопросам: есть ли у объекта изменяемое состояние на операцию и сколько стоит его создание. Всё тяжёлое и потокобезопасное регистрирую строго как <code>Singleton</code>. Сюда входят <code>NpgsqlDataSource</code> (корневой Singleton-пул подключений PostgreSQL, который владеет TCP-сокетами и кэшем подготовленных запросов), <code>IConnectionMultiplexer</code>, счётчики метрик OpenTelemetry, скомпилированные валидаторы <code>FluentValidation</code>, <code>TimeProvider</code> (абстракция времени в .NET 8+, позволяющая подменять реальные часы на <code>FakeTimeProvider</code> в юнит-тестах без <code>Thread.Sleep</code>) и кодеки. Всё, что разделяет транзакцию, <code>ChangeTracker</code> или контекст трассировки внутри одной операции (<code>DbContext</code>, репозитории, <code>OrderTransactionContext</code>), регистрирую как <code>Scoped</code>. <code>Transient</code> оставляю для лёгких stateless-обработчиков и обёрток. При этом обязательно проверяю, не реализуют ли они <code>IDisposable</code>, чтобы не словить утечку в <code>_disposables</code> корневого скоупа».</p>
+  <p><strong>2. Как это реально собрано в <code>Order</code> и <code>Catalog</code> (CommerceFlow) (~1.5 мин).</strong> «В <code>Order.Infrastructure/Inject.cs</code> мы регистрируем один <code>Singleton</code> <code>NpgsqlDataSource</code> на пул соединений, а поверх него подключаем <code>AddDbContextFactory&lt;OrderDbContext&gt;</code> и <code>Scoped</code>-репозитории (<code>ICartRepository</code>, <code>IOrderRepository</code>, <code>IIdempotencyKeyRepository</code>). Внутри одного Unit of Work они получают общий <code>OrderDbContext</code> и одну транзакцию. В <code>Catalog.Infrastructure/Inject.cs</code> под высокий RPS мы пошли дальше и взяли <code>AddPooledDbContextFactory&lt;CatalogDbContext&gt;</code>, чтобы переиспользовать инстансы контекста. В <code>Order.Application/Inject.cs</code> валидаторы <code>IValidator&lt;T&gt;</code> зарегистрированы как <code>Singleton</code> (Expression Trees компилируются один раз), а CQRS-обработчики работают как <code>Transient</code> поверх <code>Singleton</code>-фабрики <code>ICheckoutUnitOfWorkFactory</code>. Сверху <code>Scrutor</code> оборачивает их в цепочку Logging, Metrics, Validation и Handler».</p>
+  <p><strong>3. Мост из <code>Singleton</code> в <code>Scoped</code>: воркеры и фабрики (~1 мин).</strong> «Самая частая ошибка в бэкенде это Captive Dependency, когда <code>BackgroundService</code> (он всегда <code>Singleton</code>) принимает в конструктор <code>DbContext</code> или другой <code>Scoped</code>-сервис. В <code>OrderSagaTimeoutWorker</code> (фоновый Singleton-воркер таймаутов саги, который на каждый тик запускает Scoped-диспетчер) и в <code>PostgresCheckoutUnitOfWorkFactory</code> (Singleton-фабрика Unit of Work для PostgreSQL, открывающая новый <code>AsyncScope</code> на каждую транзакцию) мы вместо этого инжектим <code>IServiceScopeFactory</code>. На каждый тик или транзакцию код открывает <code>await using var scope</code> через <code>CreateAsyncScope()</code> (метод возвращает <code>AsyncServiceScope</code> для асинхронного освобождения). Это важно, потому что <code>DbContext</code> и <code>NpgsqlTransaction</code> реализуют <code>IAsyncDisposable</code>, а синхронный <code>CreateScope().Dispose()</code> устроит sync-over-async или упадёт на чисто асинхронном ресурсе».</p>
+  <p><strong>4. <code>HttpClient</code>, <code>IOptionsMonitor</code> и физическая изоляция контекстов (~1 мин).</strong> «На Senior-интервью часто спрашивают про две тонкости. Первая касается Typed <code>HttpClient</code> из <code>AddHttpClient</code>: он имеет lifetime <code>Transient</code>, поэтому его нельзя внедрять в <code>Singleton</code>, иначе он заморозит первый <code>SocketsHttpHandler</code> и перестанет обновлять DNS. Вторая касается настроек: для живой ротации ключей шифрования сессий в <code>BffSessionCipher</code> (Singleton) мы берём <code>IOptionsMonitor&lt;T&gt;</code>, а не <code>IOptionsSnapshot&lt;T&gt;</code> (он Scoped). Дополнительно в <code>Order</code> мы разнесли <code>OrderDbContext</code> и <code>OrderSagaDbContext</code> по разным БД, чтобы поллинг саги физически не конкурировал с API».</p>
+  <p><strong>5. Механическая защита DI на CI (~0.5 мин).</strong> «В ASP.NET Core флаги <code>ValidateScopes</code> и <code>ValidateOnBuild</code> по умолчанию работают только в Development. Поэтому мы проверяем сборку полных DI-графов всех хостов автотестами (<code>OrderDependencyInjectionIntegrationTests</code>, <code>CatalogStep5HostsTests</code>) на каждом коммите. Это ловит Captive Dependency и пропущенные регистрации за секунды на CI, а не ночью в продакшене».</p>
 </div>
 
 <h2 id="sec-12"><span>8. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-12" aria-label="Ссылка на раздел">#</a></h2>
@@ -391,11 +400,11 @@ catch
       <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>Transient + IDisposable</code></td><td>«Что произойдёт, если <code>Singleton</code> 1000 раз вызовет <code>serviceProvider.GetRequiredService&lt;MyTransientDisposable&gt;()</code>?»</td><td>Root Scope сложит все 1000 экземпляров в внутренний <code>_disposables</code> и не отпустит их до остановки приложения — классическая утечка памяти. Нужно либо создавать <code>CreateAsyncScope()</code>, либо выносить владение ресурсом наружу.</td></tr>
-      <tr><td><code>ValidateOnBuild</code></td><td>«Какой баг DI проскочит мимо <code>ValidateOnBuild = true</code>?»</td><td>Захват <code>Scoped</code>-сервиса внутри ручной лямбды <code>AddSingleton(sp =&gt; new Foo(sp.GetRequiredService&lt;DbContext&gt;()))</code>, открытые дженерики и неиспользуемые фабрики — поэтому нужны <code>ValidateScopes = true</code> и интеграционный smoke-тест резолва.</td></tr>
-      <tr><td><code>CreateAsyncScope</code></td><td>«Что будет при вызове синхронного <code>using var scope = factory.CreateScope()</code>, если внутри есть сервис только с <code>IAsyncDisposable</code>?»</td><td>Контейнер выбросит <code>InvalidOperationException: Type &#x27;...&#x27; only implements IAsyncDisposable. Use DisposeAsync to dispose the container</code>.</td></tr>
-      <tr><td><code>AddPooledDbContextFactory</code></td><td>«Можно ли передать Scoped-сервис (например <code>ICurrentUser</code>) в конструктор пулируемого <code>DbContext</code>?»</td><td>Нет — пулируемый <code>DbContext</code> живёт дольше одного scope и сбрасывается между запросами; дополнительные per-request поля вроде <code>RequestTenantId</code> нужно выставлять и очищать явно (как в <code>PostgresCatalogUnitOfWorkFactory</code>).</td></tr>
-      <tr><td><code>Scrutor</code> vs <code>MediatR</code></td><td>«Зачем декорировать <code>ICommandHandler&lt;,&gt;</code> через <code>Scrutor</code> вместо <code>MediatR</code>?»</td><td>Типобезопасный прямой вызов конкретного хендлера без скрытой маршрутизации и reflection-посредника, явный порядок декораторов в коде (<code>Logging → Metrics → Validation → Handler</code>) и нулевые лицензионные/рантайм-накладные расходы.</td></tr>
+      <tr><td><code>Transient + IDisposable</code></td><td>«Что произойдёт, если <code>Singleton</code> 1000 раз вызовет <code>GetRequiredService</code> для <code>MyTransientDisposable</code>?»</td><td>Root Scope сложит все 1000 экземпляров во внутренний <code>_disposables</code> и не отпустит их до остановки приложения. Это классическая утечка памяти. Нужно создавать <code>CreateAsyncScope()</code> или выносить владение ресурсом наружу.</td></tr>
+      <tr><td><code>ValidateOnBuild</code></td><td>«Какой баг DI проскочит мимо <code>ValidateOnBuild = true</code>?»</td><td>Захват <code>Scoped</code>-сервиса внутри ручной лямбда-фабрики <code>AddSingleton</code>, открытые дженерики и неиспользуемые фабрики. Поэтому нужны <code>ValidateScopes = true</code> и интеграционный smoke-тест резолва.</td></tr>
+      <tr><td><code>CreateAsyncScope</code></td><td>«Что будет при вызове синхронного <code>CreateScope()</code> в блоке <code>using</code>, если внутри есть сервис только с <code>IAsyncDisposable</code>?»</td><td>Контейнер выбросит <code>InvalidOperationException: Type &#x27;...&#x27; only implements IAsyncDisposable. Use DisposeAsync to dispose the container</code>.</td></tr>
+      <tr><td><code>AddPooledDbContextFactory</code></td><td>«Можно ли передать Scoped-сервис (например <code>ICurrentUser</code>) в конструктор пулируемого <code>DbContext</code>?»</td><td>Нет. Пулируемый <code>DbContext</code> живёт дольше одного scope и сбрасывается между запросами. Дополнительные per-request поля вроде <code>RequestTenantId</code> нужно выставлять и очищать явно, как в <code>PostgresCatalogUnitOfWorkFactory</code>.</td></tr>
+      <tr><td><code>Scrutor</code> vs <code>MediatR</code></td><td>«Зачем декорировать <code>ICommandHandler&lt;,&gt;</code> через <code>Scrutor</code> вместо <code>MediatR</code>?»</td><td>Получаем типобезопасный прямой вызов конкретного обработчика без скрытой маршрутизации и reflection-посредника, явный порядок декораторов в коде (Logging, Metrics, Validation, Handler) и нулевые лицензионные или рантайм-накладные расходы.</td></tr>
     </tbody>
   </table>
 </div>
@@ -429,8 +438,8 @@ catch
                 <li class="kb-toc-sub"><a href="#sec-4">3.1. Infrastructure-слой Order: Singleton…</a></li>
                 <li class="kb-toc-sub"><a href="#sec-5">3.2. Highload-пулирование DbContext в Cata…</a></li>
                 <li class="kb-toc-sub"><a href="#sec-6">3.3. Application-слой Order: Singleton-вал…</a></li>
-                <li class="kb-toc-sub"><a href="#sec-7">3.4. Безопасный мост Singleton → Scoped в…</a></li>
-                <li><a href="#sec-8">4. Четыре опасные ловушки DI и как от них…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-7">3.4. Безопасный мост из Singleton в Scoped…</a></li>
+                <li><a href="#sec-8">4. Четыре опасные ловушки DI и защита от н…</a></li>
                 <li><a href="#sec-9">5. Как это проверяется в автотестах (приме…</a></li>
                 <li><a href="#sec-10">6. Код в проекте ProductsFlow</a></li>
                 <li><a href="#sec-11">7. Развёрнутый рассказ для интервью (~5 ми…</a></li>

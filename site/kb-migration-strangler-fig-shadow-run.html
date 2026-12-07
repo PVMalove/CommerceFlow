@@ -44,7 +44,7 @@
                   <span class="kb-meta-chip">Архитектура &amp; Миграция</span>
                 </div>
                 <h1>Миграция с VB6 на .NET: Strangler Fig и Shadow-сверка</h1>
-                <p class="hero-lead">Конспект по безопасной поэтапной миграции legacy-монолита (VB6) в современный стек ASP.NET Core без простоя и финансовых расхождений: паттерн Strangler Fig, архитектура Shadow Run, устройство Diff Engine и реальные расчётные грабли лизинга.</p>
+                <p class="hero-lead">Конспект описывает поэтапную миграцию legacy-монолита на VB6 в современный стек ASP.NET Core без простоя и финансовых расхождений. Внутри разобраны паттерн Strangler Fig, архитектура Shadow Run, устройство Diff Engine и расчётные ловушки лизинга.</p>
               </header>
 
               <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
@@ -87,34 +87,34 @@
 
               <h2 id="sec-1"><span>1. Паттерн Strangler Fig («душащий инжир»)</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
 
-<p><strong>Суть.</strong> Вместо рискованного единовременного переписывания с нуля (Big Bang Rewrite) вокруг legacy-приложения выстраивается фасад-перехватчик (API Gateway, Reverse Proxy или BFF). Новый функционал создаётся в новых сервисах, старые модули переносятся по частям, а входящие запросы постепенно перемаршрутизируются, пока монолит не будет выведен из эксплуатации.</p>
+<p>Вместо рискованного единовременного переписывания с нуля (Big Bang Rewrite) команда ставит перед legacy-приложением фасад-перехватчик (API Gateway, Reverse Proxy или BFF). Новые функции пишут в отдельных сервисах, старые модули переносят частями, а трафик постепенно перенаправляют, пока монолит не удаётся вывести из эксплуатации.</p>
 
 <h3 id="sec-2"><span>Четыре фазы миграции</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h3>
 
 <ol>
-  <li><strong>Фасад и фиксация контракта (Intercept &amp; Contract).</strong> Перед монолитом ставится фасад (YARP, Ingress-контроллер или BFF). Жёстко фиксируются контракты: структуры входа/выхода, форматы ошибок, краевые правила расчётов (режим округления <code>MidpointRounding.ToEven</code> vs <code>AwayFromZero</code>, високосные даты и праздничные дни).</li>
-  <li><strong>Параллельный прогон / Теневая сверка (Shadow Run).</strong> Входящий запрос дублируется: боевой ответ клиенту отдаёт проверенное legacy-приложение, а асинхронная копия уходит в новый .NET-сервис. Компонент сверки (<strong>Diff Engine</strong>) сравнивает оба результата в фоне до достижения строго нулевого расхождения.</li>
-  <li><strong>Канареечное переключение трафика (Canary Cutover).</strong> Трафик переводится на новый сервис долями: 1–5% (или пилотный филиал / пул договоров), затем 50% и 100%. Фасад маршрутизирует трафик по заголовкам или идентификаторам договоров.</li>
-  <li><strong>Удаление legacy-кода и адаптеров.</strong> После стабильной работы под полной нагрузкой старый модуль и временные COM-адаптеры совместимости удаляются.</li>
+  <li><strong>Фасад и фиксация контракта (Intercept &amp; Contract).</strong> Перед монолитом ставят фасад (YARP, Ingress-контроллер или BFF) и жёстко фиксируют контракты: структуры входа и выхода, форматы ошибок и краевые правила расчётов (режим округления <code>MidpointRounding.ToEven</code> против <code>AwayFromZero</code>, високосные даты и праздничные дни).</li>
+  <li><strong>Параллельный прогон и теневая сверка (Shadow Run).</strong> Фасад дублирует входящий запрос. Боевой ответ клиенту отдаёт проверенный legacy-сервис, а асинхронная копия уходит в новый .NET-сервис. Компонент сверки (<strong>Diff Engine</strong>) сравнивает оба результата в фоне, пока расхождения не упадут строго до нуля.</li>
+  <li><strong>Канареечное переключение трафика (Canary Cutover).</strong> Фасад переводит боевой трафик долями: сначала 1-5% (или пилотный филиал и пул договоров), затем 50% и 100%. Маршрутизация опирается на HTTP-заголовки или идентификаторы договоров.</li>
+  <li><strong>Удаление legacy-кода и адаптеров.</strong> После стабильной работы под полной нагрузкой команда удаляет старый модуль и временные COM-адаптеры совместимости.</li>
 </ol>
 
 <h3 id="sec-3"><span>Кейс в лизинговой ERP</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h3>
 
-<p>В монолите на VB6 годами копилась недокументированная бизнес-логика: расчёт сложных графиков лизинговых платежей (аннуитетные, убывающие, сезонные), начисление пеней при просрочке и правила скоринга контрагентов.</p>
+<p>В монолите на VB6 годами копилась недокументированная бизнес-логика: расчёт графиков лизинговых платежей (аннуитетных, убывающих, сезонных), начисление пеней при просрочке и правила скоринга контрагентов.</p>
 
 <ul>
-  <li>Выделили расчётные сценарии в независимые C#-сервисы на ASP.NET Core.</li>
-  <li>На период перехода поддерживали временный COM-адаптер совместимости между VB6 и .NET.</li>
-  <li>Запустили параллельную shadow-сверку на реальном потоке договоров и добили расхождения до сходимости «в копейку».</li>
-  <li>После подтверждения идентичности переключили боевой расчёт на новые сервисы.</li>
+  <li>Команда выделила расчётные сценарии в независимые C#-сервисы на ASP.NET Core.</li>
+  <li>На время перехода мы поддерживали временный COM-адаптер совместимости между VB6 и .NET.</li>
+  <li>Мы запустили параллельную shadow-сверку на реальном потоке договоров и довели результаты до сходимости «в копейку».</li>
+  <li>После подтверждения идентичности мы переключили боевой расчёт на новые сервисы.</li>
 </ul>
 
 <h3 id="sec-4"><span>Компромиссы Strangler Fig</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h3>
 
 <ul>
-  <li><strong>Двойные вычислительные расходы</strong> во время Shadow Run (нагрузка на CPU и БД удваивается).</li>
-  <li><strong>Временные адаптеры (Anti-Corruption Layer):</strong> приходится поддерживать трансляторы форматов между старыми COM/VB6-типами и современными DTO/JSON.</li>
-  <li><strong>Распределённый доступ к данным:</strong> пока часть системы в legacy, а часть в новых сервисах, сквозные ACID-транзакции невозможны — приходится использовать eventual consistency или временную синхронизацию.</li>
+  <li>Во время Shadow Run нагрузка на CPU и базы данных удваивается.</li>
+  <li>Команде приходится поддерживать временные адаптеры (<strong>Anti-Corruption Layer</strong>), которые переводят старые COM/VB6-типы в современные DTO и JSON.</li>
+  <li>Пока часть системы работает в legacy, а часть в новых сервисах, сквозные ACID-транзакции невозможны. Приходится опираться на eventual consistency или временную синхронизацию данных.</li>
 </ul>
 
 <h2 id="sec-5"><span>2. Как настроить Shadow-сверку (Shadow Run / Dark Launching)</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
@@ -127,9 +127,9 @@
       <tr><th>Подход</th><th>Как работает</th><th>Плюсы и минусы</th></tr>
     </thead>
     <tbody>
-      <tr><td><strong>Сетевой прокси / Ingress</strong> (YARP, Envoy, NGINX Mirroring)</td><td>Прокси отправляет боевой запрос в legacy (ответ уходит клиенту) и асинхронно форвардит копию в новый сервис.</td><td>Нулевые изменения в legacy. Подходит в основном для идемпотентных чтений (<code>GET</code>); для сложных расчётов может потребоваться трансформация заголовков/токенов.</td></tr>
-      <tr><td><strong>На уровне BFF / API Gateway (в C#)</strong></td><td>BFF вызывает legacy синхронно, а параллельно через фоновый воркер с таймаутом и Bulkhead шлёт копию в новый .NET API.</td><td>Полный контроль над маппингом данных, контекстом пользователя и обработкой ошибок.</td></tr>
-      <tr><td><strong>Асинхронно через брокер</strong> (Outbox / Kafka / RabbitMQ)</td><td>При сохранении заявки событие с параметрами расчёта уходит в шину; legacy и новый воркер считают независимо и пишут в таблицу сверки.</td><td>Абсолютная изоляция от пользовательского запроса — новый сервис вообще не влияет на latency клиента.</td></tr>
+      <tr><td><strong>Сетевой прокси / Ingress</strong> (YARP, Envoy, NGINX Mirroring)</td><td>Прокси шлёт боевой запрос в legacy (ответ уходит клиенту) и асинхронно отправляет копию в новый сервис.</td><td>Нулевые изменения в legacy. Хорошо работает для идемпотентных чтений (<code>GET</code>), но для сложных расчётов может потребовать трансформации заголовков и токенов.</td></tr>
+      <tr><td><strong>На уровне BFF / API Gateway (в C#)</strong></td><td>BFF вызывает legacy синхронно, а фоновый воркер с таймаутом и Bulkhead отправляет копию в новый .NET API.</td><td>Полный контроль над маппингом данных, контекстом пользователя и обработкой ошибок.</td></tr>
+      <tr><td><strong>Асинхронно через брокер</strong> (Outbox, Kafka, RabbitMQ)</td><td>При сохранении заявки событие с параметрами расчёта уходит в шину. Legacy и новый воркер считают независимо и пишут в таблицу сверки.</td><td>Абсолютная изоляция от пользовательского запроса: новый сервис никак не влияет на latency клиента.</td></tr>
     </tbody>
   </table>
 </div>
@@ -155,31 +155,112 @@
 </div>
 
 <ol>
-  <li><strong>Нормализация данных.</strong> Перед сравнением оба ответа приводятся к канонической структуре: отсекаются таймстампы генерации, динамические GUID и системные метаданные.</li>
-  <li><strong>Правила сравнения (Tolerances):</strong> - Строки, статусы и <code>Enum</code> — строгое равенство. - Даты — сравнение без миллисекунд и с приведением часовых поясов (UTC vs локальное время legacy-сервера). - Финансовые суммы — проверка допустимой дельты (<code>Math.Abs(legacy - modern) &lt;= 0.00m</code>).</li>
-  <li><strong>Фиксация расхождений.</strong> При обнаружении Diff сохраняются: <code>DealId</code> (идентификатор сделки/брони — явное имя сущности перед Id предотвращает перепутывание двух Guid-параметров местами)/<code>ContextId</code>, входной payload, JSON старого ответа, JSON нового ответа и массив несовпадающих путей (например, <code>schedule[3].interestAmount: expected 12450.50, actual 12450.52</code>).</li>
-  <li><strong>Метрики в Prometheus:</strong> - <code>shadow_comparisons_total</code> — общий счётчик прогонов; - <code>shadow_mismatches_total{reason=&quot;rounding|date_logic|formula&quot;}</code> — счётчик расхождений по категориям. - Цель этапа: добиться <code>mismatches == 0</code> на потоке реальных расчётов в течение 2–4 недель.</li>
+  <li><strong>Нормализация данных.</strong> Перед сравнением Diff Engine приводит оба ответа к канонической структуре: отсекает таймстампы генерации, динамические GUID и системные метаданные.</li>
+  <li><strong>Правила сравнения (Tolerances).</strong> Строки, статусы и <code>Enum</code> проверяются на строгое равенство. Даты сравниваются без миллисекунд с приведением часовых поясов (UTC против локального времени legacy-сервера). Денежные суммы проверяются с допуском <code>Math.Abs(legacy - modern) &lt;= 0.00m</code>.</li>
+  <li><strong>Фиксация расхождений.</strong> При любом Diff система сохраняет <code>DealId</code> (идентификатор сделки или брони: явное имя сущности перед Id предотвращает перепутывание двух Guid-параметров местами) или <code>ContextId</code>, входной payload, JSON старого ответа, JSON нового ответа и массив несовпадающих путей (например, <code>schedule[3].interestAmount: expected 12450.50, actual 12450.52</code>).</li>
+  <li><strong>Метрики в Prometheus.</strong> Счётчик <code>shadow_comparisons_total</code> считает все прогоны, а <code>shadow_mismatches_total{reason=&quot;rounding|date_logic|formula&quot;}</code> группирует расхождения по причинам. Цель этапа: удерживать <code>mismatches == 0</code> на реальном потоке расчётов в течение 2-4 недель.</li>
 </ol>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>csharp</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>// Изолированный запуск теневой сверки из BFF без влияния на боевой ответ legacy.
+public void EnqueueShadowCompare(ScheduleRequest request, ScheduleResponse legacyResponse)
+{
+    // Bulkhead на SemaphoreSlim: если новый сервис тормозит, просто отбрасываем лишние
+    // теневые прогоны (Wait(0)), чтобы не забить ThreadPool и не задеть боевой трафик.
+    if (!_shadowBulkhead.Wait(0))
+    {
+        _metrics.IncrementShadowDropped();
+        return;
+    }
+
+    _ = Task.Run(async () =&gt;
+    {
+        // Собственный жёсткий таймаут: теневой запрос не привязан к HttpContext клиента.
+        using var timeoutCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+        try
+        {
+            var modernResponse = await _modernCalculatorClient.CalculateAsync(request, timeoutCts.Token);
+            var diffs = _diffEngine.Compare(legacyResponse, modernResponse, moneyTolerance: 0.00m);
+
+            _metrics.IncrementShadowComparisons();
+            if (diffs.Count &gt; 0)
+            {
+                // На диск сохраняем payload только при расхождении, чтобы не раздувать БД.
+                await _diffStore.SaveAsync(request, legacyResponse, modernResponse, diffs, timeoutCts.Token);
+            }
+        }
+        catch (Exception ex)
+        {
+            // Ошибка нового сервиса никогда не ломает и не задерживает ответ боевого клиента.
+            _logger.LogWarning(ex, &quot;Shadow comparison failed for DealId {DealId}&quot;, request.DealId);
+        }
+        finally
+        {
+            _shadowBulkhead.Release();
+        }
+    });
+}</code></pre>
+</div>
 
 <h2 id="sec-8"><span>3. Лизинговые грабли и edge cases при сверке</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><strong>Режимы округления (<code>MidpointRounding</code>).</strong> В legacy VB6 часто использовалось арифметическое округление от нуля (<code>AwayFromZero</code>), тогда как <code>Math.Round()</code> в .NET по умолчанию использует банковское округление к ближайшему чётному (<code>MidpointRounding.ToEven</code>). На графике из 60 платежей расхождение в копейках накапливалось до нескольких рублей и ломало баланс закрытия договора. Решение — явная фиксация <code>MidpointRounding.AwayFromZero</code> или явная стратегия округления.</li>
-  <li><strong>Високосные годы и базы расчёта процентов.</strong> Расчёт процентов за неполный месяц по формулам <code>ACT/360</code>, <code>ACT/365</code> или <code>30/360</code>. В старом коде високосный год мог проверяться наивным <code>Year Mod 4 = 0</code> без учёта вековых годов (<code>Mod 100</code> и <code>Mod 400</code>).</li>
-  <li><strong>Перенос платежей в выходные и праздники.</strong> В VB6 календарь праздников мог быть зашит в локальную таблицу MS SQL, а новый сервис обязан сверяться с тем же актуальным производственным календарём.</li>
+  <li><strong>Режимы округления (<code>MidpointRounding</code>).</strong> В legacy VB6 часто применялось арифметическое округление от нуля (<code>AwayFromZero</code>), тогда как <code>Math.Round()</code> в .NET по умолчанию использует банковское округление к ближайшему чётному (<code>MidpointRounding.ToEven</code>). На графике из 60 платежей копеечная разница накапливалась до нескольких рублей и ломала баланс закрытия договора. Мы зафиксировали <code>MidpointRounding.AwayFromZero</code> явно через стратегию округления.</li>
+  <li><strong>Високосные годы и базы расчёта процентов.</strong> Проценты за неполный месяц считают по формулам <code>ACT/360</code>, <code>ACT/365</code> или <code>30/360</code>. Старый код мог определять високосный год наивно (<code>Year Mod 4 = 0</code>), игнорируя правила вековых годов (<code>Mod 100</code> и <code>Mod 400</code>).</li>
+  <li><strong>Перенос платежей в выходные и праздники.</strong> В VB6 календарь праздников часто лежал в локальной таблице MS SQL. Новый сервис обязан сверяться с тем же актуальным производственным календарём.</li>
 </ul>
 
 <h2 id="sec-9"><span>4. Безопасность и защита продакшена во время Shadow Run</span><a class="kb-anchor" href="#sec-9" aria-label="Ссылка на раздел">#</a></h2>
 
+<blockquote>
+  <p><strong>Главная ошибка:</strong> пустить теневой трафик в новый сервис с включёнными внешними интеграциями или без Bulkhead-ограничителя. Новый сервис начнёт отправлять клиентам дубли писем и счетов в банк, а его деградация забьёт ThreadPool фасада и замедлит боевые ответы legacy.</p>
+</blockquote>
+
 <ul>
-  <li><strong>Защита от побочных эффектов (Side Effects).</strong> Теневой запрос обязан быть строго read-only либо выполняться в изолированной тестовой БД/схеме. Новый сервис не имеет права отправлять письма, создавать бухгалтерские проводки или выставлять счета в банк на теневом трафике.</li>
-  <li><strong>Изоляция latency и ThreadPool.</strong> Теневой вызов выполняется строго асинхронно с собственным <code>CancellationToken</code> (токен отмены — разделение на Source (кто командует отменой) и Token (кто только слушает сигнал) защищает вызывающий код), коротким дедлайном и ограничением конкурентности (Bulkhead / <code>SemaphoreSlim</code> (облегчённый семафор — суффикс Slim в .NET означает быструю управляемую реализацию внутри одного процесса с поддержкой WaitAsync)), чтобы медленный новый сервис не тормозил боевой ответ legacy.</li>
-  <li><strong>Экономия хранилища.</strong> При совпадении инкрементируется только счётчик Prometheus; полные JSON-пейлоады сохраняются на диск исключительно при обнаружении расхождения.</li>
+  <li><strong>Защита от побочных эффектов (Side Effects).</strong> Теневой запрос обязан работать в режиме read-only либо писать в изолированную тестовую БД или схему. Новый сервис не должен отправлять письма, создавать бухгалтерские проводки или выставлять счета в банк на теневом трафике.</li>
+  <li><strong>Изоляция latency и ThreadPool.</strong> Фасад запускает теневой вызов строго асинхронно со своим <code>CancellationToken</code> (токен отмены: разделение на <code>Source</code>, который командует отменой, и <code>Token</code>, который только слушает сигнал, защищает вызывающий код), коротким дедлайном и ограничением конкурентности через Bulkhead или <code>SemaphoreSlim</code> (облегчённый семафор: суффикс Slim в .NET означает быструю управляемую реализацию внутри одного процесса с поддержкой <code>WaitAsync</code>). Медленный новый сервис не тормозит боевой ответ legacy.</li>
+  <li><strong>Экономия хранилища.</strong> При совпадении Diff Engine увеличивает только счётчик Prometheus. Полные JSON-пейлоады попадают на диск исключительно при обнаружении расхождения.</li>
 </ul>
 
 <h2 id="sec-10"><span>5. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-10" aria-label="Ссылка на раздел">#</a></h2>
 
-<p>Таблица <code>shadow_diffs</code> (PostgreSQL — журнал расхождений Diff Engine при параллельном прогоне VB6 и .NET):</p>
+<p>Схема и пример записей таблицы <code>shadow_diffs</code> (PostgreSQL, журнал расхождений Diff Engine при параллельном прогоне VB6 и .NET):</p>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>sql</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>-- Таблица хранит только проблемные прогоны (или редкие сэмплы совпадений),
+-- чтобы не забивать диск миллионами идентичных JSON-ответов.
+CREATE TABLE shadow_diffs (
+    -- Внутренний суррогатный ключ записи журнала сверки.
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    -- Бизнес-номер договора для быстрого поиска конкретного кейса финансовым аналитиком.
+    deal_no VARCHAR(64) NOT NULL,
+    -- Тип графика платежей (&#x27;Annuity&#x27;, &#x27;Declining&#x27;, &#x27;Seasonal&#x27;) для группировки ошибок по алгоритму.
+    schedule_type VARCHAR(32) NOT NULL,
+    -- Итоговая сумма по расчёту legacy VB6 (NUMERIC исключает погрешность двоичного float).
+    legacy_total NUMERIC(18, 2) NOT NULL,
+    -- Итоговая сумма по расчёту нового .NET-сервиса.
+    modern_total NUMERIC(18, 2) NOT NULL,
+    -- JSON-путь первого несовпадающего поля (NULL при полном совпадении).
+    diff_path TEXT NULL,
+    -- Классификация расхождения (&#x27;rounding&#x27;, &#x27;date_logic&#x27;, &#x27;formula&#x27;, &#x27;match&#x27;) для метрик и триажа.
+    reason VARCHAR(32) NOT NULL,
+    -- Время сверки в UTC для отслеживания окна нулевых расхождений (2-4 недели до cutover).
+    checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Частичный индекс ускоряет выборку неразобранных расхождений, игнорируя строки &#x27;match&#x27;.
+CREATE INDEX ix_shadow_diffs_mismatches_checked
+ON shadow_diffs (reason, checked_at DESC)
+WHERE reason &lt;&gt; &#x27;match&#x27;;</code></pre>
+</div>
 
 <div class="table-wrap">
   <table>
@@ -197,20 +278,20 @@
 <h2 id="sec-11"><span>6. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-11" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Domain/ValueObjects/Money.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Core/ProductsFlow.Order.Domain/ValueObjects/Money.cs</code></a> — точная доменная арифметика денег на <code>decimal</code> с контролем валюты и правил округления.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs</code></a> — Bulkhead-изоляция параллельных вызовов, аналогичная защите продакшена от медленного теневого трафика.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Decorators/MetricsCommandHandlerDecorator.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Decorators/MetricsCommandHandlerDecorator.cs</code></a> — сбор метрик Prometheus по выполнению бизнес-операций.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Contracts.Grpc/Proto/money.proto" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Contracts.Grpc/Proto/money.proto</code></a> — строгий версионируемый контракт передачи денежных сумм без потери точности <code>float/double</code>.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Domain/ValueObjects/Money.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Core/ProductsFlow.Order.Domain/ValueObjects/Money.cs</code></a>: точная доменная арифметика денег на <code>decimal</code> с контролем валюты и правил округления.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs</code></a>: Bulkhead-изоляция параллельных вызовов, аналогичная защите продакшена от медленного теневого трафика.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Decorators/MetricsCommandHandlerDecorator.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Decorators/MetricsCommandHandlerDecorator.cs</code></a>: сбор метрик Prometheus по выполнению бизнес-операций.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Contracts.Grpc/Proto/money.proto" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Contracts.Grpc/Proto/money.proto</code></a>: строгий версионируемый контракт передачи денежных сумм без потери точности <code>float/double</code>.</li>
 </ul>
 
 <h2 id="sec-12"><span>7. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-12" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="kb-summary-box">
-  <p><strong>1. Почему Strangler Fig, а не Big Bang Rewrite (~1 мин).</strong> «Переписывать работающую финансовую legacy-систему на VB6 разом за год — почти гарантированный провал: пока переписываешь, бизнес меняет правила, а в день переключения всплывают десятки недокументированных нюансов. Поэтому мы применили паттерн <strong>Strangler Fig</strong>: вынесли перед legacy тонкий фасад, жёстко зафиксировали входные/выходные контракты и начали «откусывать» домены по одному — начиная с расчёта графиков платежей, начисления пеней и скоринга контрагентов».</p>
-  <p><strong>2. Как работает Shadow Run (теневой прогон) (~1 мин).</strong> «Чтобы доказать финансовому департаменту 100%-ную эквивалентность, мы запустили <strong>Shadow Run</strong>: 100% боевых ответов по-прежнему отдавал проверенный VB6, а асинхронная копия запроса отправлялась в новый C#-сервис. Критичное условие безопасности — теневой вызов обязан быть <strong>строго read-only</strong> (никаких писем, счетов или проводок в продакшене) и полностью изолирован по ресурсам: свой короткий <code>CancellationToken</code> с таймаутом и Bulkhead (<code>SemaphoreSlim</code>), чтобы тормоза нового кода никогда не влияли на latency боевых пользователей».</p>
-  <p><strong>3. Автоматический Diff Engine и метрики готовности (~1 мин).</strong> «Сравнивать два JSON-ответа вручную невозможно, поэтому мы написали автоматический <strong>Diff Engine</strong>. Перед сравнением он нормализует оба ответа: вырезает случайные <code>RequestId</code> и <code>Timestamp</code>, приводит даты к UTC и проверяет денежные суммы с допуском ровно <code>0.00m</code>. При полном совпадении мы только инкрементируем счётчик Prometheus <code>shadow_comparisons_total</code> (чтобы не забивать диск), а при малейшем расхождении пишем в <code>shadow_diffs</code> входной payload, оба ответа, конкретный JSON-путь расхождения и тег причины (<code>rounding</code>, <code>date_logic</code>, <code>formula</code>)».</p>
-  <p><strong>4. Реальные грабли миграции VB6 → .NET (~1 мин).</strong> «Shadow Run окупился в первую же неделю — мы поймали три классические финансовые ловушки. Первая — <strong>режим округления</strong>: <code>Math.Round</code> в .NET по умолчанию использует банковское <code>MidpointRounding.ToEven</code>, а VB6 в ряде расчётов округлял арифметически <code>AwayFromZero</code>, из-за чего за 60 месяцев набегала разница в несколько рублей. Вторая — расчёт високосных лет и баз процентов (<code>ACT/365</code> vs <code>30/360</code>). Третья — локальный производственный календарь переноса выходных и праздников в старой БД. Без теневой сверки эти баги ушли бы в реальные договоры клиентов».</p>
-  <p><strong>5. Канареечное переключение и демонтаж адаптера (~1 мин).</strong> «Только когда метрика <code>shadow_mismatches_total</code> держалась на нуле несколько недель реального трафика, мы начали канареечное переключение (<code>1% → 10% → 50% → 100%</code>) через feature-флаг с мгновенным откатом на legacy при любом алерте. После стабилизации на 100% удалили временный COM-адаптер и зафиксировали правила расчёта юнит-тестами поверх <code>Money</code> и golden-файлов».</p>
+  <p><strong>1. Почему Strangler Fig, а не Big Bang Rewrite (~1 мин).</strong> «Переписывать работающую финансовую legacy-систему на VB6 разом за год слишком рискованно. Пока команда пишет новую версию, бизнес меняет правила, а в день запуска всплывают десятки недокументированных нюансов. Поэтому мы применили паттерн <strong>Strangler Fig</strong>: поставили перед legacy тонкий фасад, жёстко зафиксировали входные и выходные контракты и начали выносить домены по одному, начиная с расчёта графиков платежей, начисления пеней и скоринга контрагентов».</p>
+  <p><strong>2. Как работает Shadow Run (теневой прогон) (~1 мин).</strong> «Чтобы доказать финансовому департаменту 100%-ную эквивалентность, мы запустили <strong>Shadow Run</strong>. Боевые ответы по-прежнему отдавал проверенный VB6, а асинхронная копия запроса уходила в новый C#-сервис. Главные требования безопасности: теневой вызов обязан быть <strong>строго read-only</strong> (никаких писем, счетов и проводок в продакшене) и полностью изолирован по ресурсам через собственный короткий <code>CancellationToken</code> с таймаутом и Bulkhead на <code>SemaphoreSlim</code>. Так тормоза нового кода никогда не влияли на latency боевых пользователей».</p>
+  <p><strong>3. Автоматический Diff Engine и метрики готовности (~1 мин).</strong> «Сравнивать JSON-ответы вручную невозможно, поэтому мы написали автоматический <strong>Diff Engine</strong>. Перед сверкой он нормализует оба ответа: вырезает случайные <code>RequestId</code> и <code>Timestamp</code>, приводит даты к UTC и проверяет денежные суммы с допуском ровно <code>0.00m</code>. При совпадении сервис только увеличивает счётчик Prometheus <code>shadow_comparisons_total</code>, чтобы не забивать диск. При малейшем расхождении мы пишем в <code>shadow_diffs</code> входной payload, оба ответа, точный JSON-путь расхождения и тег причины (<code>rounding</code>, <code>date_logic</code>, <code>formula</code>)».</p>
+  <p><strong>4. Реальные грабли миграции с VB6 на .NET (~1 мин).</strong> «Shadow Run окупился в первую неделю, поймав три классические финансовые ловушки. Первая касалась <strong>режима округления</strong>: <code>Math.Round</code> в .NET по умолчанию использует банковское <code>MidpointRounding.ToEven</code>, а VB6 в ряде расчётов округлял арифметически через <code>AwayFromZero</code>, из-за чего за 60 месяцев набегала разница в несколько рублей. Вторая ловушка проявилась в расчёте високосных лет и баз процентов (<code>ACT/365</code> против <code>30/360</code>). Третья была связана с локальным производственным календарём переноса выходных и праздников в старой БД. Без теневой сверки эти баги попали бы в реальные договоры клиентов».</p>
+  <p><strong>5. Канареечное переключение и демонтаж адаптера (~1 мин).</strong> «Когда метрика <code>shadow_mismatches_total</code> держалась на нуле несколько недель реального трафика, мы начали канареечное переключение (1%, 10%, 50%, 100%) через feature-флаг с мгновенным откатом на legacy при любом алерте. После стабилизации на 100% команда удалила временный COM-адаптер и закрепила правила расчёта юнит-тестами поверх <code>Money</code> и golden-файлов».</p>
 </div>
 
 <h2 id="sec-13"><span>8. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-13" aria-label="Ссылка на раздел">#</a></h2>
@@ -221,11 +302,11 @@
       <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>Shadow Run</code> для <code>POST</code> / мутаций</td><td>«Как делать Shadow Run для <em>мутирующих</em> операций, а не только read-only расчётов?»</td><td>Направляли теневую запись в изолированную shadow-схему/тестовую БД с отключёнными внешними интеграциями (noop-адаптеры почты/банков) или использовали Capture-and-Replay на стейджинге.</td></tr>
-      <tr><td><code>Dual Write</code> при миграции БД</td><td>«А как вы переносили саму базу данных между legacy и новым сервисом без даунтайма?»</td><td>Expand &amp; Contract + временная синхронизация (CDC или Outbox/адаптер), затем сверка консистентности данных, переключение чтения, переключение записи и удаление старой схемы.</td></tr>
-      <tr><td><code>MidpointRounding</code></td><td>«В чём разница между <code>ToEven</code> и <code>AwayFromZero</code> на числе <code>2.5</code> и <code>3.5</code>?»</td><td><code>ToEven</code> (банковское) даёт <code>2</code> и <code>4</code> (минимизирует статистическое смещение на больших выборках), <code>AwayFromZero</code> (школьное) даёт <code>3</code> и <code>4</code>.</td></tr>
-      <tr><td><code>COM / VB6</code> адаптеры</td><td>«С какими проблемами сталкивались при вызове COM из .NET?»</td><td>Привязка к Windows и x86/STA-потокам, утечки RCW (<code>Marshal.ReleaseComObject</code>) → выносили COM-адаптер в отдельный изолированный Windows-воркер за HTTP/gRPC-контрактом, чтобы ядро .NET спокойно жило в Linux-контейнерах.</td></tr>
-      <tr><td><code>Canary Release</code></td><td>«По каким метрикам вы решали откатывать канарейку на 10%?»</td><td>По 5xx/ошибкам бизнес-валидации, росту p99 latency, аномалиям в <code>shadow_mismatches_total</code> и расхождению контрольных сумм графиков.</td></tr>
+      <tr><td><code>Shadow Run</code> для <code>POST</code> / мутаций</td><td>«Как делать Shadow Run для <em>мутирующих</em> операций, а не только read-only расчётов?»</td><td>Направляли теневую запись в изолированную shadow-схему или тестовую БД с отключёнными внешними интеграциями (noop-адаптеры почты и банков) либо использовали Capture-and-Replay на стейджинге.</td></tr>
+      <tr><td><code>Dual Write</code> при миграции БД</td><td>«А как вы переносили саму базу данных между legacy и новым сервисом без даунтайма?»</td><td>Использовали Expand &amp; Contract и временную синхронизацию (CDC или Outbox с адаптером), затем сверяли консистентность данных, переключали чтение, переключали запись и удаляли старую схему.</td></tr>
+      <tr><td><code>MidpointRounding</code></td><td>«В чём разница между <code>ToEven</code> и <code>AwayFromZero</code> на числе <code>2.5</code> и <code>3.5</code>?»</td><td><code>ToEven</code> (банковское) даёт <code>2</code> и <code>4</code>, минимизируя статистическое смещение на больших выборках. <code>AwayFromZero</code> (школьное) даёт <code>3</code> и <code>4</code>.</td></tr>
+      <tr><td><code>COM / VB6</code> адаптеры</td><td>«С какими проблемами сталкивались при вызове COM из .NET?»</td><td>COM привязан к Windows, x86/STA-потокам и даёт утечки RCW (<code>Marshal.ReleaseComObject</code>). Мы выносили COM-адаптер в отдельный изолированный Windows-воркер за HTTP/gRPC-контрактом, чтобы ядро .NET спокойно работало в Linux-контейнерах.</td></tr>
+      <tr><td><code>Canary Release</code></td><td>«По каким метрикам вы решали откатывать канарейку на 10%?»</td><td>Ориентировались на 5xx и ошибки бизнес-валидации, рост p99 latency, аномалии в <code>shadow_mismatches_total</code> и расхождения контрольных сумм графиков.</td></tr>
     </tbody>
   </table>
 </div>

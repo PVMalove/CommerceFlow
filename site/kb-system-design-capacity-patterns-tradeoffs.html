@@ -44,7 +44,7 @@
                   <span class="kb-meta-chip">System Design Методология</span>
                 </div>
                 <h1>System Design с нуля: Back-of-the-Envelope расчёты, паттерны масштабирования и Trade-offs</h1>
-                <p class="hero-lead">Конспект уровня <strong>Senior → Staff / System Design</strong> по прохождению 45–60 минутной архитектурной секции: 6-шаговый фреймворк ответа, инженерная математика «на салфетке» (RPS, закон Литтла, пулы БД, полоса, диск с <code>RF=3</code>, Redis 80/20, партиции Kafka), матрица типовых паттернов масштабирования и честные trade-offs.</p>
+                <p class="hero-lead">Конспект уровня <strong>Senior и Staff / System Design</strong> для 45-60 минутной архитектурной секции. Внутри собраны 6-шаговый фреймворк ответа, инженерная математика «на салфетке» (RPS, закон Литтла, пулы БД, сетевая полоса, диск с <code>RF=3</code>, Redis 80/20, партиции Kafka), матрица паттернов масштабирования и честные компромиссы.</p>
               </header>
 
               <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
@@ -87,12 +87,12 @@
       <tr><th>Этап</th><th>Время</th><th>Что фиксируем у доски</th></tr>
     </thead>
     <tbody>
-      <tr><td>1. Требования и SLO</td><td>0–6 мин</td><td>Функциональные сценарии (MVP из 3–4 фич) + нефункциональные: DAU/RPS, Read/Write ratio, p95/p99 latency, Availability (99.9% / 99.95%), где нужна Strong vs Eventual Consistency.</td></tr>
-      <tr><td>2. Capacity Estimation</td><td>6–12 мин</td><td>Пиковый RPS, Concurrency (закон Литтла), пул БД, трафик, объём диска за N лет, RAM кэша, число партиций Kafka.</td></tr>
-      <tr><td>3. API и границы (DDD)</td><td>12–18 мин</td><td>Контракты REST/gRPC, идемпотентность (<code>Idempotency-Key</code>), разделение сервисов (Bounded Contexts) и Database-per-Service.</td></tr>
-      <tr><td>4. High-Level схема</td><td>18–26 мин</td><td>Клиенты → Edge/CDN → BFF/Gateway → сервисы → БД (Polyglot Persistence) → брокеры (Outbox/Saga) → кэш/поиск.</td></tr>
-      <tr><td>5. Deep Dive (2–3 узла)</td><td>26–38 мин</td><td>То, о чём спрашивает интервьюер: анти-овербукинг (частичный индекс / CAS), 3-фазный Checkout, Cache Stampede, шардирование или Webhooks.</td></tr>
-      <tr><td>6. Отказы и Trade-offs</td><td>38–45 мин</td><td>Что при падении БД / Redis / брокера / провайдера, деградация (Fail-Open / Fail-Fast), Observability (RED/USE, traceparent) и цена выбранных решений.</td></tr>
+      <tr><td>1. Требования и SLO</td><td>0-6 мин</td><td>Функциональные сценарии (MVP из 3-4 фич) и нефункциональные рамки: DAU/RPS, соотношение Read/Write, p95/p99 latency, Availability (99.9% или 99.95%), зоны Strong и Eventual Consistency.</td></tr>
+      <tr><td>2. Capacity Estimation</td><td>6-12 мин</td><td>Пиковый RPS, Concurrency (закон Литтла), размер пула БД, сетевой трафик, объём диска за N лет, RAM кэша, число партиций Kafka.</td></tr>
+      <tr><td>3. API и границы (DDD)</td><td>12-18 мин</td><td>Контракты REST и gRPC, идемпотентность (<code>Idempotency-Key</code>), границы сервисов (Bounded Contexts) и Database-per-Service.</td></tr>
+      <tr><td>4. High-Level схема</td><td>18-26 мин</td><td>Путь запроса от клиентов через Edge/CDN и BFF/Gateway к сервисам, базам данных (Polyglot Persistence), брокерам (Outbox/Saga), кэшу и поиску.</td></tr>
+      <tr><td>5. Deep Dive (2-3 узла)</td><td>26-38 мин</td><td>Глубокий разбор по запросу интервьюера: анти-овербукинг (частичный индекс и CAS), 3-фазный Checkout, Cache Stampede, шардирование или Webhooks.</td></tr>
+      <tr><td>6. Отказы и Trade-offs</td><td>38-45 мин</td><td>Поведение при падении БД, Redis, брокера или провайдера, режимы деградации (Fail-Open и Fail-Fast), Observability (RED/USE, <code>traceparent</code>) и цена выбранных решений.</td></tr>
     </tbody>
   </table>
 </div>
@@ -105,16 +105,20 @@
       <tr><th>Метрика</th><th>Формула</th><th>Пример расчёта (Checkout + Витрина)</th></tr>
     </thead>
     <tbody>
-      <tr><td><strong>Средний RPS</strong></td><td><code>(DAU × req_per_user) / 86 400</code> <em>(удобно делить на <code>10^5</code>)</em></td><td><code>1 000 000 × 20 / 86 400 ≈ 230 RPS</code></td></tr>
-      <tr><td><strong>Пиковый RPS</strong></td><td><code>Avg RPS × Peak Factor (3–5×)</code></td><td><code>230 × 4 ≈ 920 RPS</code> (пусть 15% запись = ~140 Write RPS)</td></tr>
-      <tr><td><strong>Concurrency (Литтл)</strong></td><td><code>L = Peak RPS × Latency_sec</code></td><td><code>500 RPS × 0.08 с = 40</code> одновременных запросов; пул PG <code>≈ 40 × 1.4 ≈ 60</code></td></tr>
-      <tr><td><strong>Полоса сети</strong></td><td><code>Peak RPS × Payload_KB / 1024</code> (МБ/с; <code>× 8</code> для Мбит/с)</td><td><code>10 000 RPS × 10 КБ / 1024 ≈ 98 МБ/с</code> (~780 Мбит/с)</td></tr>
+      <tr><td><strong>Средний RPS</strong></td><td><code>(DAU × req_per_user) / 86 400</code> <em>(для счёта в уме удобно делить на <code>10^5</code>)</em></td><td><code>1 000 000 × 20 / 86 400 ≈ 230 RPS</code></td></tr>
+      <tr><td><strong>Пиковый RPS</strong></td><td><code>Avg RPS × Peak Factor (3-5×)</code></td><td><code>230 × 4 ≈ 920 RPS</code> (при 15% записей получаем ~140 Write RPS)</td></tr>
+      <tr><td><strong>Concurrency (Литтл)</strong></td><td><code>L = Peak RPS × Latency_sec</code></td><td><code>500 RPS × 0.08 с = 40</code> одновременных запросов, пул PG <code>≈ 40 × 1.4 ≈ 60</code></td></tr>
+      <tr><td><strong>Полоса сети</strong></td><td><code>Peak RPS × Payload_KB / 1024</code> (МБ/с, умножаем на 8 для Мбит/с)</td><td><code>10 000 RPS × 10 КБ / 1024 ≈ 98 МБ/с</code> (~780 Мбит/с)</td></tr>
       <tr><td><strong>Диск за N лет</strong></td><td><code>Writes/day × Payload × 365 × Years × 1.4 (индексы) × RF(3)</code></td><td><code>1M writes/day × 4 КБ × 365 × 3 × 1.4 × 3 ≈ 18.4 ТБ</code></td></tr>
-      <tr><td><strong>RAM для Redis (80/20)</strong></td><td><code>Daily Read Payload × 0.20 × 1.3 (оверхед + COW fork)</code></td><td><code>20% горячих карточек + 30% запас под структуры и RDB fork()</code></td></tr>
-      <tr><td><strong>Партиции Kafka</strong></td><td><code>ceil(Peak Write msg/s / 1 000)</code> <em>(с запасом под рост реплик)</em></td><td><code>500 Write msg/s → 6–12 партиций</code> (для параллелизма подов)</td></tr>
+      <tr><td><strong>RAM для Redis (80/20)</strong></td><td><code>Daily Read Payload × 0.20 × 1.3 (оверхед + COW fork)</code></td><td>20% горячих карточек плюс 30% запас под структуры и RDB <code>fork()</code></td></tr>
+      <tr><td><strong>Партиции Kafka</strong></td><td><code>ceil(Peak Write msg/s / 1 000)</code> <em>(с запасом под рост реплик)</em></td><td><code>500 Write msg/s</code> дают 6-12 партиций для параллелизма подов</td></tr>
     </tbody>
   </table>
 </div>
+
+<blockquote>
+  <p><strong>Главная ошибка:</strong> начинать рисовать шардирование, Kafka и десятки микросервисов до подсчёта RPS и закона Литтла. Один узел PostgreSQL с Read-репликами, PgBouncer и короткими транзакциями спокойно выдерживает сотни Write RPS. Преждевременное шардирование сразу приносит кросс-шардовые запросы и болезненные миграции без реальной потребности.</p>
+</blockquote>
 
 <h2 id="sec-3"><span>3. Паттерны масштабирования: какую задачу какой механизм решает</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
 
@@ -124,19 +128,49 @@
       <tr><th>Узкое место</th><th>Инженерное решение</th><th>Честный Trade-off (цена)</th></tr>
     </thead>
     <tbody>
-      <tr><td><strong>10 000+ RPS чтения витрины</strong></td><td>CDN + HTTP <code>ETag 304</code> → L1 <code>MemoryCache</code> (TTL + jitter) → L2 Redis (Single-Flight + Fail-Open) → Read-Replicas.</td><td>Eventual consistency (секунды лага), нужна кросс-под инвалидация (<code>LISTEN/NOTIFY</code> или события брокера).</td></tr>
-      <tr><td><strong>Исчерпание пула БД на записи</strong></td><td>3-фазный Checkout (весь сетевой I/O вне SQL-транзакции) + PgBouncer (Transaction mode).</td><td>Усложнение кода, обработка <code>409 Conflict</code> при гонке версий; в Transaction mode PgBouncer нельзя полагаться на session-level state.</td></tr>
-      <tr><td><strong>Двойные списания и овербукинг</strong></td><td><code>Idempotency-Key</code> (HMAC) + частичный уникальный индекс <code>WHERE status = &#x27;Active&#x27;</code> + Outbox/Inbox + Saga.</td><td>Eventual consistency статуса, фоновая очистка (retention) таблиц <code>idempotency_keys</code> / <code>outbox</code> / <code>inbox</code>.</td></tr>
-      <tr><td><strong>Каскадный отказ внешней зависимости</strong></td><td>Bulkhead (<code>SemaphoreSlim</code>/<code>ConcurrencyLimiter</code>) + Circuit Breaker + 5% Retry Budget + Full Jitter.</td><td>В <code>Open</code> часть легитимных запросов получает <code>503</code> (Fail-Fast ради выживания платформы).</td></tr>
-      <tr><td><strong>Приёмник Webhooks (всплески)</strong></td><td>Быстрый приёмник: HMAC (<code>FixedTimeEquals</code>) → <code>INSERT INTO webhook_inbox ON CONFLICT DO NOTHING</code> → <code>200 OK</code> (&lt;50 мс) → пул воркеров (<code>SKIP LOCKED</code>).</td><td>Обработка становится асинхронной; требуется DLQ и мониторинг глубины очереди.</td></tr>
-      <tr><td><strong>Рост БД &gt; 1 сервера</strong></td><td>Сначала вертикальный рост + Read-Replicas + партиционирование (<code>RANGE</code>), и только затем шардирование по <code>tenant_id</code>/<code>sku</code>.</td><td>Кросс-шардовые запросы превращаются в fan-out / Scatter-Gather, усложняются миграции и 2PC.</td></tr>
+      <tr><td><strong>10 000+ RPS чтения витрины</strong></td><td>CDN и HTTP <code>ETag 304</code>, затем L1 <code>MemoryCache</code> (TTL + jitter), L2 Redis (Single-Flight + Fail-Open) и Read-Replicas.</td><td>Eventual consistency (лаг в секунды) и необходимость кросс-под инвалидации (<code>LISTEN/NOTIFY</code> или события брокера).</td></tr>
+      <tr><td><strong>Исчерпание пула БД на записи</strong></td><td>3-фазный Checkout (весь сетевой I/O вынесен за пределы SQL-транзакции) и PgBouncer в Transaction mode.</td><td>Сложнее код, нужно обрабатывать <code>409 Conflict</code> при гонке версий. В Transaction mode PgBouncer нельзя опираться на session-level state.</td></tr>
+      <tr><td><strong>Двойные списания и овербукинг</strong></td><td><code>Idempotency-Key</code> (HMAC), частичный уникальный индекс <code>WHERE status = &#x27;Active&#x27;</code>, Outbox/Inbox и Saga.</td><td>Eventual consistency статуса и фоновая очистка (retention) таблиц <code>idempotency_keys</code>, <code>outbox</code> и <code>inbox</code>.</td></tr>
+      <tr><td><strong>Каскадный отказ внешней зависимости</strong></td><td>Bulkhead (<code>SemaphoreSlim</code>/<code>ConcurrencyLimiter</code>), Circuit Breaker, 5% Retry Budget и Full Jitter.</td><td>В состоянии <code>Open</code> часть легитимных запросов получает <code>503</code> (Fail-Fast ради выживания платформы).</td></tr>
+      <tr><td><strong>Приёмник Webhooks (всплески)</strong></td><td>Быстрый приёмник: проверка HMAC (<code>FixedTimeEquals</code>), <code>INSERT INTO webhook_inbox ON CONFLICT DO NOTHING</code>, ответ <code>200 OK</code> (&lt;50 мс) и пул воркеров на <code>SKIP LOCKED</code>.</td><td>Обработка становится асинхронной. Нужны DLQ и мониторинг глубины очереди.</td></tr>
+      <tr><td><strong>Рост БД &gt; 1 сервера</strong></td><td>Сначала вертикальный рост, Read-Replicas и партиционирование (<code>RANGE</code>), и только потом шардирование по <code>tenant_id</code> или <code>sku</code>.</td><td>Кросс-шардовые запросы превращаются в fan-out (Scatter-Gather), усложняются миграции и 2PC.</td></tr>
     </tbody>
   </table>
 </div>
 
+<p>Пример быстрого идемпотентного приёма вебхука в PostgreSQL (укладывается в 50 мс и не зависит от скорости бизнес-обработки):</p>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>sql</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>-- Приёмник вебхука фиксирует входящее событие атомарно за один round-trip в БД.
+-- ON CONFLICT DO NOTHING гасит повторные доставки провайдера без гонок SELECT + INSERT.
+INSERT INTO webhook_inbox (provider_event_id, provider, payload, received_at, status)
+VALUES (@eventId, @provider, @payload::jsonb, NOW(), &#x27;Pending&#x27;)
+ON CONFLICT (provider, provider_event_id) DO NOTHING;
+
+-- Воркеры в фоне конкурентно разбирают пачки без взаимных блокировок строк.
+WITH batch AS (
+    SELECT id
+    FROM webhook_inbox
+    WHERE status = &#x27;Pending&#x27;
+    ORDER BY received_at ASC
+    LIMIT 50
+    -- SKIP LOCKED пропускает строки, уже захваченные соседними воркерами.
+    FOR UPDATE SKIP LOCKED
+)
+UPDATE webhook_inbox w
+SET status = &#x27;Processing&#x27;, locked_at = NOW()
+FROM batch
+WHERE w.id = batch.id
+RETURNING w.id, w.provider_event_id, w.payload;</code></pre>
+</div>
+
 <h2 id="sec-4"><span>4. Как это выглядит в БД (пример расчётной матрицы capacity)</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
 
-<p>Таблица <code>capacity_estimates</code> (пример фиксации расчётов System Design для 3 контуров ProductsFlow):</p>
+<p>Таблица <code>capacity_estimates</code> (пример фиксации расчётов System Design для трёх контуров ProductsFlow):</p>
 
 <div class="table-wrap">
   <table>
@@ -145,7 +179,7 @@
     </thead>
     <tbody>
       <tr><td><code>Catalog Storefront</code></td><td><code>10 000</code> (read)</td><td><code>25</code></td><td><code>250</code> in-flight</td><td>PG Read-Replica + Redis + OpenSearch</td><td>L1/L2 Cache + Single-Flight + ETag</td></tr>
-      <tr><td><code>Order Checkout</code></td><td><code>500</code> (write)</td><td><code>300</code></td><td><code>50</code> (PG pool ~60–80)</td><td>PG Primary + Kafka + RabbitMQ</td><td>3-фазный Checkout + Outbox + Saga</td></tr>
+      <tr><td><code>Order Checkout</code></td><td><code>500</code> (write)</td><td><code>300</code></td><td><code>50</code> (PG pool ~60-80)</td><td>PG Primary + Kafka + RabbitMQ</td><td>3-фазный Checkout + Outbox + Saga</td></tr>
       <tr><td><code>Support Webhooks</code></td><td><code>2 000</code> (burst)</td><td><code>50</code> (ingest)</td><td><code>100</code> in-flight</td><td>PG <code>webhook_inbox</code></td><td><code>SKIP LOCKED</code> воркеры + DLQ</td></tr>
     </tbody>
   </table>
@@ -154,20 +188,20 @@
 <h2 id="sec-5"><span>5. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs</code></a> — эталонная реализация 3-фазного Checkout.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs</code></a> — fail-open кэш витрины в Redis.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Resilience/BffRetryBudget.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Resilience/BffRetryBudget.cs</code></a> — реализация 5% Retry Budget против Retry Storm.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs</code></a> — Single-Flight координатор против Cache Stampede.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/loadtests/k6/catalog.js" target="_blank" rel="noopener"><code>backend/loadtests/k6/catalog.js</code></a> — нагрузочный профиль k6 для проверки SLO.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs</code></a>: эталонная реализация 3-фазного Checkout.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs</code></a>: fail-open кэш витрины в Redis.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Resilience/BffRetryBudget.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Resilience/BffRetryBudget.cs</code></a>: реализация 5% Retry Budget против Retry Storm.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs</code></a>: Single-Flight координатор против Cache Stampede.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/loadtests/k6/catalog.js" target="_blank" rel="noopener"><code>backend/loadtests/k6/catalog.js</code></a>: нагрузочный профиль k6 для проверки SLO.</li>
 </ul>
 
 <h2 id="sec-6"><span>6. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="kb-summary-box">
-  <p><strong>1. С чего начинаю System Design (~1 мин).</strong> «На архитектурной секции я никогда не начинаю сразу рисовать квадратики баз данных. Первые 5–6 минут уходят на фиксацию рамок: какие 3–4 бизнес-сценария входят в MVP и какие у них целевые SLO — DAU, пиковый RPS отдельно на чтение и запись, p95/p99 задержки, целевая доступность и главное — где требуется строгая консистентность (деньги, эксклюзивная бронь актива), а где допустима итоговая (витрина каталога, поиск, аналитика)».</p>
-  <p><strong>2. Цифры «на салфетке» (~1 мин).</strong> «Затем за 5 минут прикидываю порядок величин: от DAU и числа запросов перехожу к среднему и пиковому RPS (обычно <code>×4</code>), по <strong>закону Литтла</strong> (<code>L = λ × W</code>) оцениваю одновременное число запросов в полёте и размер пула соединений БД (например, 500 RPS × 0.08 с = 40 in-flight → пул 60–80 соединений или PgBouncer). Считаю пиковую полосу сети, объём диска на 3–5 лет с коэффициентом <code>×1.4</code> на индексы и фактором репликации <code>RF=3</code>, объём горячего кэша Redis по правилу 80/20 с запасом на <code>fork()</code> COW и минимальное число партиций Kafka. Эти цифры сразу показывают, нужен ли вообще шардинг или достаточно одного мощного PostgreSQL с Read-репликами».</p>
-  <p><strong>3. Разделение контуров и Polyglot Persistence (~1.5 мин).</strong> «Дальше я рисую архитектуру по границам доменов: внешний трафик заходит через CDN и BFF/Gateway (который держит Auth, CSRF, Rate Limit и изоляцию каналов Web/iOS), а внутри сервисы общаются синхронно по gRPC только там, где нужен немедленный ответ (например, актуальная котировка), и асинхронно через брокеры — везде, где допустима развязка. Для каждого контекста выбираю своё хранилище: PostgreSQL — для ACID-сделок, идемпотентности, частичных уникальных индексов и Outbox; MongoDB или OpenSearch — для полиморфных карточек и быстрого поиска; Redis — для сессий и L2-кэша витрины».</p>
-  <p><strong>4. Проверка на прочность и честные Trade-offs (~1.5 мин).</strong> «Самая важная часть секции — разбор отказов и компромиссов. Я прогоняю дизайн через 4 аварии: что будет при двойном клике пользователя (<code>Idempotency-Key</code> (ключ идемпотентности — защищает от дублей при ретраях; суффикс _v2 в fingerprint_v2 позволяет бесшовно мигрировать алгоритм хеширования) + HMAC), при падении брокера между записью и публикацией (Transactional Outbox + Inbox), при замедлении внешней зависимости (3-фазный Checkout вне транзакции БД + Bulkhead + Circuit Breaker + 5% Retry Budget) и при падении Redis (витрина деградирует в Fail-Open под защитой Single-Flight, а checkout вообще не верит кэшу). И в финале честно называю цену решения: eventual consistency на витринах (лаг 100–300 мс), операционные расходы на эксплуатацию брокеров и необходимость retention-очистки таблиц Outbox/Inbox».</p>
+  <p><strong>1. С чего начинаю System Design (~1 мин).</strong> «На архитектурной секции я не начинаю сразу рисовать квадратики баз данных. Первые 5-6 минут я фиксирую рамки: какие 3-4 бизнес-сценария входят в MVP и какие у них целевые SLO. Я уточняю DAU, пиковый RPS отдельно на чтение и запись, p95/p99 задержки и целевую доступность. Отдельно отмечаю, где нужна строгая консистентность (деньги, эксклюзивная бронь актива), а где допустима итоговая (витрина каталога, поиск, аналитика)».</p>
+  <p><strong>2. Цифры «на салфетке» (~1 мин).</strong> «За следующие 5 минут я прикидываю порядок величин. От DAU и числа запросов на пользователя перехожу к среднему и пиковому RPS (обычно <code>×4</code>). По <strong>закону Литтла</strong> (<code>L = λ × W</code>) оцениваю число одновременных запросов в полёте и размер пула соединений БД: например, 500 RPS при задержке 0.08 с дают 40 in-flight, значит нужен пул на 60-80 соединений или PgBouncer. Затем считаю пиковую полосу сети, объём диска на 3-5 лет с коэффициентом <code>×1.4</code> на индексы и фактором репликации <code>RF=3</code>, объём горячего кэша Redis по правилу 80/20 с запасом на <code>fork()</code> COW и число партиций Kafka. Эти цифры сразу показывают, нужен ли шардинг или хватит одного мощного PostgreSQL с Read-репликами».</p>
+  <p><strong>3. Разделение контуров и Polyglot Persistence (~1.5 мин).</strong> «Дальше я раскладываю архитектуру по границам доменов. Внешний трафик идёт через CDN и BFF/Gateway, который берёт на себя Auth, CSRF, Rate Limit и изоляцию каналов Web и iOS. Внутри сервисы общаются синхронно по gRPC только там, где нужен немедленный ответ вроде актуальной котировки, а в остальных местах развязываются через брокеры. Для каждого контекста выбираю подходящее хранилище: PostgreSQL для ACID-сделок, идемпотентности, частичных уникальных индексов и Outbox, MongoDB или OpenSearch для полиморфных карточек и поиска, Redis для сессий и L2-кэша витрины».</p>
+  <p><strong>4. Проверка на прочность и честные Trade-offs (~1.5 мин).</strong> «В финале я прогоняю дизайн через четыре сценария отказа. Двойной клик пользователя закрывают <code>Idempotency-Key</code> (ключ идемпотентности: защищает от дублей при ретраях, а суффикс <code>_v2</code> в <code>fingerprint_v2</code> позволяет бесшовно мигрировать алгоритм хеширования) и HMAC. Падение брокера между записью и публикацией закрывают Transactional Outbox и Inbox. Замедление внешней зависимости сдерживают 3-фазный Checkout вне транзакции БД, Bulkhead, Circuit Breaker и 5% Retry Budget. При падении Redis витрина уходит в Fail-Open под защитой Single-Flight, а checkout вообще не верит кэшу. В конце честно называю цену: eventual consistency на витринах с лагом 100-300 мс, расходы на эксплуатацию брокеров и регулярная retention-очистка таблиц Outbox и Inbox».</p>
 </div>
 
 <h2 id="sec-7"><span>7. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
@@ -178,11 +212,11 @@
       <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
     </thead>
     <tbody>
-      <tr><td>«Хватит одного PostgreSQL + реплики»</td><td>«А на каком объёме ты всё-таки пойдёшь в шардирование?»</td><td>Когда упираемся в потолок записи (IOPS/WAL/CPU Primary) или размер рабочего набора/бэкапов на одном узле; сначала режем нагрузку кэшем, R/W-сплитом и партиционированием, затем шардируем по <code>tenant_id</code> или <code>sku</code>. Подробнее → <a href="kb-databases-postgresql-vacuum-sharding-mssql.html"><code>databases-postgresql-vacuum-sharding-mssql.md</code></a>.</td></tr>
-      <tr><td>«L1 MemoryCache + L2 Redis»</td><td>«Как синхронизировать L1-кэш на 20 подах при изменении цены?»</td><td>Короткий TTL с jitter на L1 + кросс-под инвалидация через Redis Pub/Sub, RabbitMQ или PostgreSQL <code>LISTEN/NOTIFY</code> (как в <code>Identity</code> ProductsFlow).</td></tr>
-      <tr><td>«PgBouncer в Transaction mode»</td><td>«Что сломается при переходе на Transaction Pooling?»</td><td>Всё, что привязано к сессии: <code>LISTEN/NOTIFY</code>, временные таблицы, session-level <code>SET</code>, и классические серверные <code>PREPARE</code> (в свежем PgBouncer ≥ 1.21 / Npgsql нужна совместимая конфигурация).</td></tr>
-      <tr><td>«Приёмник Webhooks через <code>SKIP LOCKED</code>»</td><td>«А если вебхуки придут не по порядку (сначала <code>Paid</code>, потом <code>Created</code>)?»</td><td>Хранить монотонную версию/статусную машину или watermark: старое событие не откатывает более свежее финальное состояние, а конфликт фиксируется для сверки.</td></tr>
-      <tr><td>«5% Retry Budget»</td><td>«Почему обычных 3 ретраев на каждом сервисе недостаточно?»</td><td>На 3 слоях <code>3 × 3 × 3 = 27×</code> усиление трафика (<strong>Retry Storm</strong>) добивает деградирующую зависимость; Retry Budget жёстко ограничивает долю повторов от живого трафика. Подробнее → <a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html"><code>resilience-rate-limiter-bulkhead-circuit-breaker.md</code></a>.</td></tr>
+      <tr><td>«Хватит одного PostgreSQL + реплики»</td><td>«А на каком объёме ты всё-таки пойдёшь в шардирование?»</td><td>Когда упираемся в потолок записи (IOPS, WAL или CPU Primary) либо в размер рабочего набора и бэкапов на одном узле. Сначала режем нагрузку кэшем, R/W-сплитом и партиционированием, а затем шардируем по <code>tenant_id</code> или <code>sku</code> (подробнее в <a href="kb-databases-postgresql-vacuum-sharding-mssql.html"><code>databases-postgresql-vacuum-sharding-mssql.md</code></a>).</td></tr>
+      <tr><td>«L1 MemoryCache + L2 Redis»</td><td>«Как синхронизировать L1-кэш на 20 подах при изменении цены?»</td><td>Короткий TTL с jitter на L1 плюс кросс-под инвалидация через Redis Pub/Sub, RabbitMQ или PostgreSQL <code>LISTEN/NOTIFY</code> (как в <code>Identity</code> ProductsFlow).</td></tr>
+      <tr><td>«PgBouncer в Transaction mode»</td><td>«Что сломается при переходе на Transaction Pooling?»</td><td>Всё, что привязано к сессии: <code>LISTEN/NOTIFY</code>, временные таблицы, session-level <code>SET</code> и классические серверные <code>PREPARE</code> (в PgBouncer &gt;= 1.21 и Npgsql нужна совместимая конфигурация).</td></tr>
+      <tr><td>«Приёмник Webhooks через <code>SKIP LOCKED</code>»</td><td>«А если вебхуки придут не по порядку (сначала <code>Paid</code>, потом <code>Created</code>)?»</td><td>Храним монотонную версию, конечный автомат статусов или watermark. Старое событие не откатывает более свежее финальное состояние, а конфликт фиксируется для сверки.</td></tr>
+      <tr><td>«5% Retry Budget»</td><td>«Почему обычных 3 ретраев на каждом сервисе недостаточно?»</td><td>На трёх слоях <code>3 × 3 × 3 = 27×</code> усиление трафика (<strong>Retry Storm</strong>) добивает деградирующую зависимость. Retry Budget жёстко ограничивает долю повторов от живого трафика (подробнее в <a href="kb-resilience-rate-limiter-bulkhead-circuit-breaker.html"><code>resilience-rate-limiter-bulkhead-circuit-breaker.md</code></a>).</td></tr>
     </tbody>
   </table>
 </div>

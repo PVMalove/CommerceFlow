@@ -44,7 +44,7 @@
                   <span class="kb-meta-chip">System Design · Highload</span>
                 </div>
                 <h1>System Design кейс: Витрина каталога на 10 000 RPS (CQRS, OpenSearch, S3 и кэш)</h1>
-                <p class="hero-lead">Подробный разбор классического кейса <strong>System Design</strong> уровня Senior/Staff: как спроектировать высоконагруженную витрину каталога и поиска (10 000 RPS на чтение, 100 RPS на запись, p99 &lt; 80 мс) с многоуровневым кэшированием, CQRS-проекциями, поиском OpenSearch (BM25 + Zero-Downtime Alias Swap), хранением медиа в S3/MinIO и надёжной инвалидацией.</p>
+                <p class="hero-lead">Разбор классического кейса <strong>System Design</strong> уровня Senior и Staff: проектирование высоконагруженной витрины каталога и поиска (10 000 RPS на чтение, 100 RPS на запись, p99 &lt; 80 мс). Архитектура объединяет многоуровневое кэширование, CQRS-проекции, поиск на OpenSearch (BM25 и Zero-Downtime Alias Swap), хранение медиа в S3/MinIO и событийную инвалидацию.</p>
               </header>
 
               <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
@@ -88,11 +88,11 @@
       <tr><th>Параметр</th><th>Значение / расчёт</th><th>Архитектурный вывод</th></tr>
     </thead>
     <tbody>
-      <tr><td>Read RPS (поиск + карточки + листинг)</td><td><code>10 000 RPS</code> (пики до <code>25 000 RPS</code>)</td><td>Write-БД столько не выдержит без кэша и Read-Model; нужен слой CDN/HTTP-кэш + Redis + OpenSearch.</td></tr>
-      <tr><td>Write RPS (изменение цен, остатков, карточек)</td><td><code>100 RPS</code> (пик при импорте прайсов <code>1 000 RPS</code>)</td><td>Асинхронная переиндексация через Outbox → Kafka → Batch Consumer (по 500 документов в OpenSearch <code>_bulk</code>).</td></tr>
-      <tr><td>Объём каталога</td><td><code>2 000 000</code> SKU × ~4 КБ метаданных ≈ <strong>8 ГБ</strong></td><td>Индекс OpenSearch легко помещается в RAM Page Cache на 3 дата-нодах; горячие 5% SKU (100k × 4 КБ ≈ 400 МБ) целиком живут в Redis.</td></tr>
-      <tr><td>Медиафайлы (фото/PDF)</td><td><code>2M SKU × 5 фото × 200 КБ</code> ≈ <strong>2 ТБ</strong></td><td>Никаких BLOB в PostgreSQL! Только <strong>S3 / MinIO + CDN</strong> + <strong>Presigned URLs</strong> (загрузка напрямую из браузера в S3, минуя RAM бэкенда).</td></tr>
-      <tr><td>Целевой SLO</td><td>p99 &lt; 80 мс (карточка), p99 &lt; 150 мс (поиск), Availability 99.95%</td><td>Строгая деградация: падение Redis → Fail-Open + Single-Flight; падение OpenSearch → fallback на PostgreSQL по категории.</td></tr>
+      <tr><td>Read RPS (поиск, карточки, листинг)</td><td><code>10 000 RPS</code> (пики до <code>25 000 RPS</code>)</td><td>Write-БД такую нагрузку без кэша и Read-Model не выдержит. Нужен слой CDN/HTTP-кэша, Redis и OpenSearch.</td></tr>
+      <tr><td>Write RPS (изменение цен, остатков, карточек)</td><td><code>100 RPS</code> (пик при импорте прайсов <code>1 000 RPS</code>)</td><td>Переиндексация идёт асинхронно из Outbox через Kafka в Batch Consumer пачками по 500 документов в OpenSearch <code>_bulk</code>.</td></tr>
+      <tr><td>Объём каталога</td><td><code>2 000 000</code> SKU × ~4 КБ метаданных ≈ <strong>8 ГБ</strong></td><td>Индекс OpenSearch помещается в RAM Page Cache на трёх дата-нодах. Горячие 5% SKU (100k × 4 КБ ≈ 400 МБ) целиком живут в Redis.</td></tr>
+      <tr><td>Медиафайлы (фото и PDF)</td><td><code>2M SKU × 5 фото × 200 КБ</code> ≈ <strong>2 ТБ</strong></td><td>Никаких BLOB в PostgreSQL. Медиа хранятся в <strong>S3 / MinIO + CDN</strong>, а загрузка идёт через <strong>Presigned URLs</strong> напрямую из браузера, минуя RAM бэкенда.</td></tr>
+      <tr><td>Целевой SLO</td><td>p99 &lt; 80 мс (карточка), p99 &lt; 150 мс (поиск), Availability 99.95%</td><td>Чёткая деградация: при падении Redis включается Fail-Open с Single-Flight, при падении OpenSearch работает fallback на PostgreSQL по категории.</td></tr>
     </tbody>
   </table>
 </div>
@@ -114,29 +114,74 @@
 [Users 10k RPS] --&gt; [CDN / BFF] --&gt; [L1 Memory -&gt; L2 Redis (Single-Flight)] --&gt; [OpenSearch / Read DB]</code></pre>
 </div>
 
-<ul>
-  <li><strong>Разделение правды (Source of Truth):</strong> канонические цены, версии и история изменений живут в реляционной БД (MS SQL Event Store / PostgreSQL). OpenSearch и Redis — <strong>производные проекции</strong>, которые можно в любой момент полностью пересобрать из источника правды.</li>
-  <li><strong>Проверка цены на Checkout:</strong> витрина допускает eventual consistency ~0.5–2 сек, но на этапе оформления заказа <code>Order API</code> всегда делает синхронный батч-запрос <code>GetCheckoutQuotesBatch</code> в <code>Catalog API</code> по gRPC, чтобы взять актуальную цену и зафиксировать её в заказе.</li>
-</ul>
+<p>Канонические цены, версии и история изменений хранятся в реляционной БД (MS SQL Event Store или PostgreSQL). OpenSearch и Redis служат <strong>производными проекциями</strong>, которые можно в любой момент полностью пересобрать из источника правды.</p>
+
+<p>Витрина допускает eventual consistency с лагом 0.5-2 секунды. На этапе оформления заказа <code>Order API</code> всегда выполняет синхронный батч-запрос <code>GetCheckoutQuotesBatch</code> в <code>Catalog API</code> по gRPC, чтобы получить актуальную цену и зафиксировать её в заказе.</p>
 
 <h2 id="sec-3"><span>3. Поиск (OpenSearch) и Zero-Downtime переиндексация</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
 
-<ul>
-  <li><strong>Почему не <code>ILIKE &#x27;%тягач%&#x27;</code> в PostgreSQL:</strong> <code>LIKE &#x27;%...&#x27;</code> ломает B-Tree индекс (Full Table Scan), а встроенный полнотекстовый поиск PostgreSQL плохо масштабируется на фасетные фильтры (бренды, диапазоны цен, характеристики, опечатки, синонимы и ранжирование BM25).</li>
-  <li><strong>Zero-Downtime Alias Swap:</strong> в OpenSearch нельзя поменять тип поля или анализатор существующего индекса на месте. Приложение всегда читает и пишет через <strong>алиас</strong> <code>catalog_read</code>. При смене маппинга создаём новый индекс <code>catalog_v2</code>, прогоняем полную переиндексацию (плюс двойную запись/догонку из Kafka), проверяем число документов и атомарно переключаем алиас <code>catalog_v1 → catalog_v2</code> за миллисекунду без даунтайма.</li>
-</ul>
+<p>Запрос <code>ILIKE &#x27;%тягач%&#x27;</code> в PostgreSQL ломает B-Tree индекс и запускает Full Table Scan. Встроенный полнотекстовый поиск PostgreSQL плохо масштабируется на фасетные фильтры по брендам, диапазонам цен и характеристикам, а также уступает по опечаткам, синонимам и ранжированию BM25.</p>
+
+<p>В OpenSearch нельзя поменять тип поля или анализатор существующего индекса на месте. Приложение всегда читает и пишет через <strong>алиас</strong> <code>catalog_read</code>. При смене маппинга команда создаёт индекс <code>catalog_v2</code>, прогоняет переиндексацию (с догоном дельты из Kafka), сверяет число документов и атомарно переключает алиас с <code>catalog_v1</code> на <code>catalog_v2</code> за миллисекунду без даунтайма.</p>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>jsonc</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>// Атомарное переключение алиаса OpenSearch за один API-вызов (POST /_aliases):
+// клиенты читают &#x27;catalog_read&#x27; и не видят момента смены индекса.
+{
+  &quot;actions&quot;: [
+    // Снимаем алиас со старой схемы маппинга.
+    { &quot;remove&quot;: { &quot;index&quot;: &quot;catalog_v1&quot;, &quot;alias&quot;: &quot;catalog_read&quot; } },
+    // Одновременно вешаем тот же алиас на новый полностью прогретый индекс.
+    { &quot;add&quot;:    { &quot;index&quot;: &quot;catalog_v2&quot;, &quot;alias&quot;: &quot;catalog_read&quot; } }
+  ]
+}</code></pre>
+</div>
 
 <h2 id="sec-4"><span>4. Кэш-шторм, горячие ключи и инвалидация</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
 
+<blockquote>
+  <p><strong>Главная ошибка:</strong> выставить одинаковый TTL на карточки без Single-Flight и доверять цене из кэша на Checkout. В момент истечения популярного ключа тысячи запросов одновременно добьют OpenSearch и БД (Cache Stampede), а устаревший на секунду кэш приведёт к оформлению заказа по старой цене.</p>
+</blockquote>
+
 <ul>
-  <li><strong>Cache Stampede (Thundering Herd):</strong> если протух ключ популярной категории на 5 000 RPS, все 5 000 запросов ринутся в OpenSearch/БД.<ul><li><strong>Защита 1 — Single-Flight (<code>SearchSingleFlightCoordinator</code> (координатор Single-Flight — склеивает сотни параллельных cache miss по одному ключу в единственный «полёт» к OpenSearch)):</strong> в рамках пода схлопывает одинаковые промахи в 1 запрос.</li><li><strong>Защита 2 — Jitter TTL + Soft Expiration (<code>stale-while-revalidate</code>):</strong> добавляем случайный разброс ±15% к TTL, чтобы ключи не протухали пачкой, и обновляем горячий ключ в фоне, отдавая чуть устаревшее значение.</li></ul></li>
-  <li><strong>Инвалидация при смене цены/профиля:</strong><ul><li>Для L2 (Redis) — событийная инвалидация из Kafka (или <code>DEL</code> + версия в ключе <code>cat:v42:sku:123</code>).</li><li>Для L1 (in-memory кэш на каждом поде) — лёгкий бродкаст через <strong>Redis Pub/Sub</strong> или <strong>PostgreSQL <code>LISTEN/NOTIFY</code></strong> (как в <code>PostgresIdentityProfileInvalidationListener.cs</code>) + страховочный короткий TTL (30–60 с).</li></ul></li>
-  <li><strong>Работа с большими файлами в S3/MinIO:</strong> загрузка через <code>Presigned PUT URL</code> напрямую в MinIO/S3 (или потоковый <code>MultipartReader</code> без буферизации всего файла в <code>MemoryStream</code>/LOH), а скачивание — через CDN с <code>Cache-Control: public, max-age=31536000, immutable</code> по контент-хешу имени файла.</li>
+  <li><strong>Cache Stampede (Thundering Herd).</strong> Если протухает ключ популярной категории на 5 000 RPS, все 5 000 запросов ринутся в OpenSearch или БД.<ul><li>Первый рубеж защиты: <strong>Single-Flight</strong> (<code>SearchSingleFlightCoordinator</code>, координатор Single-Flight: склеивает сотни параллельных cache miss по одному ключу в единственный «полёт» к OpenSearch) внутри каждого пода схлопывает одинаковые промахи в один запрос.</li><li>Второй рубеж защиты: <strong>Jitter TTL и Soft Expiration (<code>stale-while-revalidate</code>)</strong>. Случайный разброс ±15% к TTL убирает синхронные волны протухания, а горячий ключ обновляется в фоне, пока клиентам отдаётся слегка устаревшее значение.</li></ul></li>
+  <li><strong>Инвалидация при смене цены или профиля.</strong> Для L2 (Redis) работает событийная инвалидация из Kafka (<code>DEL</code> или версия в ключе <code>cat:v42:sku:123</code>). Для L1 (in-memory кэш на каждом поде) используют лёгкий бродкаст через <strong>Redis Pub/Sub</strong> или <strong>PostgreSQL <code>LISTEN/NOTIFY</code></strong> (как в <code>PostgresIdentityProfileInvalidationListener.cs</code>) вместе со страховочным коротким TTL на 30-60 секунд.</li>
+  <li><strong>Большие файлы в S3/MinIO.</strong> Загрузка идёт через <code>Presigned PUT URL</code> напрямую в MinIO/S3 (или потоково через <code>MultipartReader</code> без буферизации всего файла в <code>MemoryStream</code> и LOH). Скачивание отдаёт CDN с заголовком <code>Cache-Control: public, max-age=31536000, immutable</code> по контент-хешу имени файла.</li>
 </ul>
 
 <h2 id="sec-5"><span>5. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
 
-<p>Таблица <code>catalog_read_projections</code> (PostgreSQL / проекция рядом с OpenSearch — хранит <code>source_version</code>, чтобы защититься от out-of-order событий из Kafka):</p>
+<p>Таблица <code>catalog_read_projections</code> (PostgreSQL, проекция рядом с OpenSearch: хранит <code>source_version</code> для защиты от out-of-order событий из Kafka):</p>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>sql</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>-- Идемпотентный upsert проекции каталога при обработке события из Kafka.
+-- Условие WHERE защищает от перезаписи свежей цены старым запоздавшим сообщением.
+INSERT INTO catalog_read_projections (
+    product_id, sku, category_slug, price_minor, currency, in_stock, source_version, updated_at
+)
+VALUES (
+    @productId, @sku, @categorySlug, @priceMinor, @currency, @inStock, @sourceVersion, NOW()
+)
+ON CONFLICT (product_id) DO UPDATE
+SET
+    sku            = EXCLUDED.sku,
+    category_slug  = EXCLUDED.category_slug,
+    price_minor    = EXCLUDED.price_minor,
+    currency       = EXCLUDED.currency,
+    in_stock       = EXCLUDED.in_stock,
+    source_version = EXCLUDED.source_version,
+    updated_at     = EXCLUDED.updated_at
+-- Применяем обновление строго при росте монотонной версии источника правды.
+WHERE catalog_read_projections.source_version &lt; EXCLUDED.source_version;</code></pre>
+</div>
 
 <div class="table-wrap">
   <table>
@@ -154,20 +199,20 @@
 <h2 id="sec-6"><span>6. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs</code></a> — Single-Flight защита поиска от Cache Stampede при одновременных одинаковых запросах.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs</code></a> — публичный L2-кэш витрины в Redis с деградацией Fail-Open.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Products/Queries/GetCheckoutQuotesBatchQueryHandler.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Products/Queries/GetCheckoutQuotesBatchQueryHandler.cs</code></a> — батч-получение авторитетных цен у владельца каталога на этапе checkout.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Identity/src/Infrastructure/ProductsFlow.Identity.Infrastructure/Profile/PostgresIdentityProfileInvalidationListener.cs" target="_blank" rel="noopener"><code>backend/services/Identity/src/Infrastructure/ProductsFlow.Identity.Infrastructure/Profile/PostgresIdentityProfileInvalidationListener.cs</code></a> — паттерн мгновенной событийной инвалидации локального кэша через <code>LISTEN/NOTIFY</code>.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs</code></a>: Single-Flight защита поиска от Cache Stampede при одновременных одинаковых запросах.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs</code></a>: публичный L2-кэш витрины в Redis с деградацией Fail-Open.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Products/Queries/GetCheckoutQuotesBatchQueryHandler.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Products/Queries/GetCheckoutQuotesBatchQueryHandler.cs</code></a>: батч-получение авторитетных цен у владельца каталога на этапе checkout.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Identity/src/Infrastructure/ProductsFlow.Identity.Infrastructure/Profile/PostgresIdentityProfileInvalidationListener.cs" target="_blank" rel="noopener"><code>backend/services/Identity/src/Infrastructure/ProductsFlow.Identity.Infrastructure/Profile/PostgresIdentityProfileInvalidationListener.cs</code></a>: паттерн мгновенной событийной инвалидации локального кэша через <code>LISTEN/NOTIFY</code>.</li>
 </ul>
 
 <h2 id="sec-7"><span>7. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="kb-summary-box">
-  <p><strong>1. Цифры, профиль нагрузки и разделение путей (~1 мин).</strong> «Когда проектируем витрину каталога на 10 000 RPS чтения и 100 RPS записи, первый вывод следует из соотношения 100:1 — мы обязаны отвязать чтение от транзакционной базы через CQRS. Каноническая модель, цены и аудит живут в реляционной БД (в ProductsFlow это Event Store / SQL-таблица), а наружу трафик обслуживают специализированные слои чтения: CDN для статики и медиа в S3/MinIO, L1/L2 кэш в Storefront BFF (<code>RedisBffPublicCache.cs</code>) и поисковый движок OpenSearch для полнотекстового поиска и фасетных фильтров».</p>
-  <p><strong>2. Как данные надёжно попадают в поиск без Dual-Write (~1 мин).</strong> «При изменении товара или прайса сервис Catalog в одной локальной транзакции сохраняет изменения и пишет событие в <code>Outbox</code>. Воркер отправляет событие в Kafka с ключом <code>product_id</code> (чтобы сохранить порядок изменений по одному товару), а индексатор пачками по 500 документов отправляет обновления в OpenSearch через <code>_bulk</code>, проверяя монотонный <code>source_version</code> против out-of-order. При необходимости поменять схему или анализаторы поиска мы не ломаем прод: создаём новый индекс, переиндексируем его и делаем атомарный Alias Swap за миллисекунду».</p>
-  <p><strong>3. Защита от Cache Stampede и работа с горячими ключами (~1 мин).</strong> «Главная опасность витрины с кэшем — эффект thundering herd, когда протухает популярная страница каталога и тысячи запросов одновременно бьют в OpenSearch или БД. Мы закрываем это тремя слоями: на уровне пода работает Single-Flight (<code>SearchSingleFlightCoordinator.cs</code>), схлопывающий одинаковые промахи в один запрос; TTL задаётся со случайным джиттером ±15%, чтобы не было волн протухания; а на уровне HTTP-ответов BFF выставляет <code>Cache-Control</code> с <code>stale-while-revalidate</code>. Если сам Redis временно недоступен — кэш деградирует в режиме Fail-Open, прикрытый Bulkhead-лимитом на нижележащие сервисы».</p>
-  <p><strong>4. Инвалидация кэша и честные цены на Checkout (~1 мин).</strong> «Событийная инвалидация по Kafka обновляет или сбрасывает ключи в Redis, а локальные L1-кэши на подах можно точечно сбрасывать через Pub/Sub или <code>LISTEN/NOTIFY</code> с коротким страховочным TTL. При этом мы честно принимаем, что витрина eventual consistent с лагом около секунды — но как только клиент нажимает «Оформить заказ», Order Service всегда делает синхронный батч-запрос <code>GetCheckoutQuotesBatch</code> напрямую к владельцу каталога, чтобы перепроверить авторитетную цену и доступность».</p>
-  <p><strong>5. Медиафайлы и пагинация (~1 мин).</strong> «Картинки и PDF-документы никогда не кладём в SQL-базу и не буферизуем целиком в памяти ASP.NET Core (чтобы не плодить LOH-массивы): загрузка идёт по Presigned URL напрямую в MinIO/S3 (или потоково), а раздача — через CDN. А листинг каталога вместо деградирующего <code>OFFSET</code> работает на Keyset/Cursor пагинации (<code>CatalogCursorCodec.cs</code>), обеспечивая стабильный p99 независимо от глубины прокрутки».</p>
+  <p><strong>1. Цифры, профиль нагрузки и разделение путей (~1 мин).</strong> «При проектировании витрины каталога на 10 000 RPS чтения и 100 RPS записи соотношение 100:1 сразу диктует CQRS. Мы отвязываем чтение от транзакционной базы. Каноническая модель, цены и аудит живут в реляционной БД (в ProductsFlow это Event Store и SQL-таблицы). Внешний трафик обслуживают специализированные слои чтения: CDN для статики и медиа из S3/MinIO, L1/L2 кэш в Storefront BFF (<code>RedisBffPublicCache.cs</code>) и поисковый движок OpenSearch для полнотекстового поиска и фасетных фильтров».</p>
+  <p><strong>2. Как данные надёжно попадают в поиск без Dual-Write (~1 мин).</strong> «Когда меняется товар или прайс, сервис Catalog в одной локальной транзакции сохраняет изменения и пишет событие в <code>Outbox</code>. Воркер отправляет событие в Kafka с ключом <code>product_id</code>, чтобы сохранить порядок изменений по одному товару. Индексатор собирает пачки по 500 документов и отправляет обновления в OpenSearch через <code>_bulk</code>, проверяя монотонный <code>source_version</code> против out-of-order. Когда требуется сменить схему или анализаторы поиска, мы создаём новый индекс, переиндексируем его и делаем атомарный Alias Swap за миллисекунду без простоя».</p>
+  <p><strong>3. Защита от Cache Stampede и работа с горячими ключами (~1 мин).</strong> «Главная опасность кэшированной витрины в эффекте thundering herd: протухает популярная страница каталога, и тысячи запросов одновременно бьют в OpenSearch или БД. Мы ставим три слоя защиты. Внутри пода работает Single-Flight (<code>SearchSingleFlightCoordinator.cs</code>), который схлопывает одинаковые промахи в один запрос. К TTL добавляем случайный джиттер ±15%, чтобы убрать волны протухания. На уровне HTTP-ответов BFF выставляет <code>Cache-Control</code> с <code>stale-while-revalidate</code>. При недоступности Redis кэш переходит в Fail-Open, а нижележащие сервисы прикрывает Bulkhead-лимит».</p>
+  <p><strong>4. Инвалидация кэша и честные цены на Checkout (~1 мин).</strong> «Событийная инвалидация по Kafka обновляет или сбрасывает ключи в Redis, а локальные L1-кэши на подах сбрасываются через Pub/Sub или <code>LISTEN/NOTIFY</code> со страховочным коротким TTL. Мы сознательно принимаем eventual consistency витрины с лагом около секунды. Когда клиент нажимает «Оформить заказ», Order Service всегда делает синхронный батч-запрос <code>GetCheckoutQuotesBatch</code> напрямую к владельцу каталога и фиксирует авторитетную цену и доступность».</p>
+  <p><strong>5. Медиафайлы и пагинация (~1 мин).</strong> «Картинки и PDF-документы мы никогда не кладём в SQL-базу и не буферизуем целиком в памяти ASP.NET Core, чтобы не создавать LOH-массивы. Загрузка идёт по Presigned URL напрямую в MinIO/S3 или потоково, а раздача работает через CDN. Листинг каталога использует Keyset/Cursor пагинацию (<code>CatalogCursorCodec.cs</code>) вместо деградирующего <code>OFFSET</code>, поэтому p99 остаётся стабильным на любой глубине прокрутки».</p>
 </div>
 
 <h2 id="sec-8"><span>8. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h2>
@@ -178,11 +223,11 @@
       <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>OpenSearch</code> пагинация</td><td>«Как в OpenSearch сделать глубокую пагинацию на 500-ю страницу, если <code>from + size &gt; 10 000</code>?»</td><td>Использовать <strong><code>search_after</code></strong> с Point-in-Time (PIT) — аналог Keyset Pagination, не копящий гигантскую очередь сортировки на координаторе.</td></tr>
-      <tr><td><code>Cache Penetration</code></td><td>«Что если бот шлёт 10 000 RPS по несуществующим <code>product_id</code>, пробивая кэш насквозь в БД?»</td><td><strong>Negative Caching</strong> (кэшируем маркер <code>NOT_FOUND</code> на 30–60 с) + <strong>Bloom Filter</strong> перед БД + Rate Limiting по IP/ASN на периметре.</td></tr>
-      <tr><td><code>Hot Key</code> в Redis</td><td>«Что делать, если один ключ (главная страница распродажи) получает 50 000 RPS и кладёт один шард Redis?»</td><td>Поднимаем этот ключ в <strong>L1 in-memory кэш</strong> на каждом поде (TTL 5–10 с) или CDN, либо реплицируем ключ с суффиксами (<code>hot:1..10</code>) по разным шардам Redis.</td></tr>
-      <tr><td><code>Dual Write</code> при Alias Swap</td><td>«Как не потерять обновления товаров, которые случились <em>во время</em> 20-минутной переиндексации в <code>catalog_v2</code>?»</td><td>Вариант 1: запустить второй Consumer Group Kafka на <code>catalog_v2</code> с offset-а до начала снапшота; Вариант 2: после прогона снапшота догнать дельту по <code>updated_at &gt;= snapshot_start_ts</code> (с проверкой <code>source_version</code>).</td></tr>
-      <tr><td><code>Presigned URL</code></td><td>«Как защититься от загрузки вредоносных или гигантских 10 ГБ файлов через Presigned URL?»</td><td>Ограничиваем <code>content-length-range</code> и <code>Content-Type</code> прямо в политике подписи S3, даём короткий TTL ссылки (2–5 мин) и после события загрузки S3 прогоняем асинхронную проверку MIME/антивируса/ресайз.</td></tr>
+      <tr><td><code>OpenSearch</code> пагинация</td><td>«Как в OpenSearch сделать глубокую пагинацию на 500-ю страницу, если <code>from + size &gt; 10 000</code>?»</td><td>Использовать <strong><code>search_after</code></strong> с Point-in-Time (PIT). Это аналог Keyset Pagination, который не копит огромную очередь сортировки на координаторе.</td></tr>
+      <tr><td><code>Cache Penetration</code></td><td>«Что если бот шлёт 10 000 RPS по несуществующим <code>product_id</code>, пробивая кэш насквозь в БД?»</td><td>Применяем <strong>Negative Caching</strong> (кэшируем маркер <code>NOT_FOUND</code> на 30-60 с), ставим <strong>Bloom Filter</strong> перед БД и режем всплески Rate Limiting по IP/ASN на периметре.</td></tr>
+      <tr><td><code>Hot Key</code> в Redis</td><td>«Что делать, если один ключ (главная страница распродажи) получает 50 000 RPS и кладёт один шард Redis?»</td><td>Поднимаем горячий ключ в <strong>L1 in-memory кэш</strong> на каждом поде (TTL 5-10 с) или CDN, либо реплицируем ключ с суффиксами (<code>hot:1..10</code>) по разным шардам Redis.</td></tr>
+      <tr><td><code>Dual Write</code> при Alias Swap</td><td>«Как не потерять обновления товаров, которые случились <em>во время</em> 20-минутной переиндексации в <code>catalog_v2</code>?»</td><td>Вариант 1: запустить второй Consumer Group Kafka на <code>catalog_v2</code> с offset до старта снапшота. Вариант 2: после прогона снапшота догнать дельту по <code>updated_at &gt;= snapshot_start_ts</code> с проверкой <code>source_version</code>.</td></tr>
+      <tr><td><code>Presigned URL</code></td><td>«Как защититься от загрузки вредоносных или гигантских 10 ГБ файлов через Presigned URL?»</td><td>Ограничиваем <code>content-length-range</code> и <code>Content-Type</code> прямо в политике подписи S3, выдаём короткий TTL ссылки (2-5 мин), а после события загрузки в S3 прогоняем асинхронную проверку MIME, антивирус и ресайз.</td></tr>
     </tbody>
   </table>
 </div>

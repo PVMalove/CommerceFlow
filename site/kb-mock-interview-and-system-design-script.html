@@ -44,7 +44,7 @@
                   <span class="kb-meta-chip">Симуляция &amp; System Design</span>
                 </div>
                 <h1>Полные сценарии собеседований: 14 технических вопросов + System Design (Checkout Service)</h1>
-                <p class="hero-lead">Два сквозных сценария собеседований уровня Senior .NET / Solutions Architect в формате живого диалога (интервьюер + кандидат по формуле <strong>Суть → Механика → Практический кейс → Компромиссы</strong>).</p>
+                <p class="hero-lead">Два сквозных сценария собеседований уровня Senior .NET и Solutions Architect в формате живого диалога по формуле: суть, механика, практический кейс и компромиссы.</p>
               </header>
 
               <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
@@ -77,12 +77,12 @@
                   <li class="kb-toc-sub"><a href="#sec-16">Блок 5. Базы данных и масштабирование</a></li>
                   <li class="kb-toc-sub"><a href="#sec-19">Блок 6. Отказоустойчивость и Observability</a></li>
                   <li><a href="#sec-22">Часть 2. System Design: Deal &amp; Asset Check…</a></li>
-                  <li class="kb-toc-sub"><a href="#sec-23">Этап 1. Требования и SLO (0–8 мин)</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-23">Этап 1. Требования и SLO (0-8 мин)</a></li>
                   <li class="kb-toc-sub"><a href="#sec-24">Этап 2. Границы контекстов и модель данных…</a></li>
                   <li class="kb-toc-sub"><a href="#sec-25">Этап 3. Сквозной флоу Checkout: Outbox и S…</a></li>
                   <li class="kb-toc-sub"><a href="#sec-26">Этап 4. Проверка на прочность: 3 аварийных…</a></li>
-                  <li class="kb-toc-sub"><a href="#sec-27">Этап 5. Сквозная наблюдаемость (42–48 мин)</a></li>
-                  <li class="kb-toc-sub"><a href="#sec-28">Этап 6. Архитектурные компромиссы (48–50 м…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-27">Этап 5. Сквозная наблюдаемость (42-48 мин)</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-28">Этап 6. Архитектурные компромиссы (48-50 м…</a></li>
                   <li><a href="#sec-29">Как это выглядит в БД в момент Checkout (п…</a></li>
                   <li><a href="#sec-30">Код в проекте ProductsFlow</a></li>
                   <li><a href="#sec-31">Развёрнутый рассказ для интервью (~5 минут)</a></li>
@@ -99,19 +99,19 @@
 <h4 id="sec-3">Вопрос 1. <code>.NET Core</code> vs <code>.NET Framework</code> и эволюция GC (DATAS)</h4>
 
 <ul>
-  <li><strong>Суть:</strong> Переход к современному .NET (CoreCLR) — это кроссплатформенный рантайм с резким снижением аллокаций, векторизацией и гибким GC для контейнеров.</li>
-  <li><strong>Механика:</strong> Классический Server GC создаёт кучу и поток GC на каждое логическое ядро. В Kubernetes (например, 16 vCPU и 2 ГБ RAM) это дробит память и приближает <code>OOMKilled</code> (убит ядром Linux за превышение лимита RAM (код 137) — при этом graceful shutdown и finally НЕ успевают выполниться). С .NET 8 появился <strong>DATAS</strong> (Dynamic Adaptation to Application Sizes), который динамически адаптирует число активных куч и размер поколений под реальный объём живых данных.</li>
-  <li><strong>Кейс:</strong> После контейнеризации лизингового бэкенда на 8 vCPU базовый footprint на Server GC составлял 1.5 ГБ на холостом ходу; включение DATAS снизило его до ~380 МБ при сохранении throughput на пиках.</li>
-  <li><strong>Компромиссы:</strong> DATAS может запускать чуть больше коротких сборок в переходные периоды; на выделенных монопольных нодах классический Server GC может дать чуть выше пиковый throughput.</li>
+  <li><strong>Суть.</strong> Современный .NET (CoreCLR) работает кроссплатформенно, резко снижает аллокации, использует векторизацию и гибкий GC для контейнеров.</li>
+  <li><strong>Механика.</strong> Классический Server GC создаёт отдельную кучу и поток GC на каждое логическое ядро. В Kubernetes (например, 16 vCPU и 2 ГБ RAM) это дробит память и приближает <code>OOMKilled</code> (убит ядром Linux за превышение лимита RAM с кодом 137: graceful shutdown и <code>finally</code> не успевают выполниться). С .NET 8 появился <strong>DATAS</strong> (Dynamic Adaptation to Application Sizes), который динамически подстраивает число активных куч и размер поколений под реальный объём живых данных.</li>
+  <li><strong>Кейс.</strong> После контейнеризации лизингового бэкенда на 8 vCPU базовое потребление памяти на Server GC составляло 1.5 ГБ на холостом ходу. Включение DATAS снизило его до ~380 МБ при сохранении throughput на пиках.</li>
+  <li><strong>Компромиссы.</strong> DATAS может запускать чуть больше коротких сборок в переходные периоды. На выделенных монопольных нодах классический Server GC иногда даёт чуть выше пиковый throughput.</li>
 </ul>
 
 <h4 id="sec-4">Вопрос 2. <code>Span&lt;T&gt;</code>, <code>Memory&lt;T&gt;</code>, LOH и POH</h4>
 
 <ul>
-  <li><strong>Суть:</strong> <code>Span&lt;T&gt;</code> / <code>ReadOnlySpan&lt;T&gt;</code> (срез памяти только для чтения без копирования — Span означает «окно» поверх существующего буфера без новых аллокаций в куче) — <code>ref struct</code> для работы с непрерывной памятью без копирования; <code>Memory&lt;T&gt;</code> — безопасная обёртка для передачи через <code>await</code>.</li>
-  <li><strong>Механика:</strong> <code>Span&lt;T&gt;</code> живёт строго на стеке (<code>ref byte</code> + <code>int length</code>, не боксится). <strong>LOH</strong> хранит объекты ≥ 85 000 байт, собирается в Gen2 и по умолчанию не уплотняется. <strong>POH</strong> изолирует закреплённые (pinned) массивы для сокетов и нативного I/O, позволяя спокойно дефрагментировать Gen0–Gen2.</li>
-  <li><strong>Кейс:</strong> Замена <code>string.Substring()</code> на <code>ReadOnlySpan&lt;char&gt;</code> и <code>Utf8JsonReader</code> в парсере прайсов поставщиков убрала паузы GC до 400 мс и сократила обработку прайса с 12 с до 1.8 с.</li>
-  <li><strong>Компромиссы:</strong> <code>Span&lt;T&gt;</code> нельзя хранить в полях классов, захватывать в лямбдах и держать через <code>await</code> — там применяют <code>Memory&lt;T&gt;</code> и <code>ArrayPool&lt;T&gt;.Shared</code> с обязательным <code>Return</code> в <code>finally</code>.</li>
+  <li><strong>Суть.</strong> <code>Span&lt;T&gt;</code> и <code>ReadOnlySpan&lt;T&gt;</code> (срез памяти только для чтения без копирования: Span означает «окно» поверх существующего буфера без новых аллокаций в куче) представляют собой <code>ref struct</code> для работы с непрерывной памятью без копирования, а <code>Memory&lt;T&gt;</code> служит безопасной обёрткой для передачи через <code>await</code>.</li>
+  <li><strong>Механика.</strong> <code>Span&lt;T&gt;</code> живёт строго на стеке (<code>ref byte</code> и <code>int length</code>) и не боксится. <strong>LOH</strong> хранит объекты от 85 000 байт, собирается в Gen2 и по умолчанию не уплотняется. <strong>POH</strong> изолирует закреплённые (pinned) массивы для сокетов и нативного I/O, позволяя сборщику спокойно дефрагментировать Gen0-Gen2.</li>
+  <li><strong>Кейс.</strong> Замена <code>string.Substring()</code> на <code>ReadOnlySpan&lt;char&gt;</code> и <code>Utf8JsonReader</code> в парсере прайсов поставщиков убрала паузы GC до 400 мс и ускорила обработку прайса с 12 с до 1.8 с.</li>
+  <li><strong>Компромиссы.</strong> <code>Span&lt;T&gt;</code> нельзя хранить в полях классов, захватывать в лямбдах и держать через <code>await</code>. В таких местах применяют <code>Memory&lt;T&gt;</code> и <code>ArrayPool&lt;T&gt;.Shared</code> с обязательным <code>Return</code> в <code>finally</code>.</li>
 </ul>
 
 <h3 id="sec-5"><span>Блок 2. Асинхронность и многопоточность</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h3>
@@ -119,27 +119,27 @@
 <h4 id="sec-6">Вопрос 3. Анатомия <code>async</code>/<code>await</code> и <code>Task</code> vs <code>ValueTask</code></h4>
 
 <ul>
-  <li><strong>Суть:</strong> <code>async</code>/<code>await</code> разворачивается компилятором в <code>struct</code> (<code>IAsyncStateMachine</code>). <code>Task</code> — объект в куче; <code>ValueTask</code> (задача-структура — приставка Value предупреждает, что это struct (нельзя await&#x27;ить дважды!), экономящий аллокацию при быстром синхронном пути) — <code>struct</code>, экономящая аллокацию на синхронном Fast-Path.</li>
-  <li><strong>Механика:</strong> Перед приостановкой проверяется <code>awaiter.IsCompleted</code>: при <code>true</code> результат берётся сразу без переключения и аллокации; при <code>false</code> состояние сохраняется в куче, а <code>MoveNext</code> регистрируется через <code>AwaitUnsafeOnCompleted</code>.</li>
-  <li><strong>Кейс:</strong> В репозитории кэша с 95% попаданий переход с <code>Task&lt;Product&gt;</code> на <code>ValueTask&lt;Product&gt;</code> убрал сотни тысяч аллокаций <code>Task</code> в Gen0.</li>
-  <li><strong>Компромиссы:</strong> <code>ValueTask</code> нельзя <code>await</code>-ить дважды, нельзя передавать напрямую в <code>Task.WhenAll</code> без <code>.AsTask()</code>, и он крупнее ссылки на стеке.</li>
+  <li><strong>Суть.</strong> Компилятор разворачивает <code>async</code>/<code>await</code> в структуру <code>IAsyncStateMachine</code>. <code>Task</code> выделяется в куче, а <code>ValueTask</code> (задача-структура: приставка Value предупреждает, что это struct, который нельзя await&#x27;ить дважды, зато он экономит аллокацию на быстром синхронном пути) избегает аллокации на синхронном Fast-Path.</li>
+  <li><strong>Механика.</strong> Перед приостановкой машина состояний проверяет <code>awaiter.IsCompleted</code>. При <code>true</code> код сразу забирает результат без переключения и аллокации. При <code>false</code> рантайм сохраняет состояние в куче и регистрирует <code>MoveNext</code> через <code>AwaitUnsafeOnCompleted</code>.</li>
+  <li><strong>Кейс.</strong> В репозитории кэша с 95% попаданий переход с <code>Task&lt;Product&gt;</code> на <code>ValueTask&lt;Product&gt;</code> убрал сотни тысяч аллокаций <code>Task</code> в Gen0.</li>
+  <li><strong>Компромиссы.</strong> <code>ValueTask</code> нельзя <code>await</code>-ить дважды и нельзя передавать напрямую в <code>Task.WhenAll</code> без <code>.AsTask()</code>. К тому же структура крупнее обычной ссылки на стеке.</li>
 </ul>
 
 <h4 id="sec-7">Вопрос 4. Sync-over-Async и ThreadPool Starvation</h4>
 
 <ul>
-  <li><strong>Суть:</strong> Блокировка потоков пула вызовами <code>.Result</code> / <code>.Wait()</code> приводит к голоданию ThreadPool и падению сервиса при низком CPU.</li>
-  <li><strong>Механика:</strong> I/O выполняется ядром ОС (IOCP/epoll), но продолжение требует свободный поток из ThreadPool. Когда все потоки стоят на <code>.Result</code>, Hill Climbing добавляет лишь 1–2 потока за 500 мс, и очередь запросов взрывается.</li>
-  <li><strong>Кейс:</strong> В legacy-контроллере <code>.GetScoreAsync().Result</code> работал на 5 пользователях, но при 300 RPS уронил сервис за 4 секунды (CPU 8%, ~1000 потоков в дампе, p99 в бесконечность).</li>
-  <li><strong>Компромиссы:</strong> Асинхронность должна быть сквозной; строго синхронные зависимости изолируют через <code>Channel&lt;T&gt;</code> и выделенные воркеры.</li>
+  <li><strong>Суть.</strong> Блокировка потоков пула вызовами <code>.Result</code> или <code>.Wait()</code> вызывает голодание ThreadPool и роняет сервис при почти пустом CPU.</li>
+  <li><strong>Механика.</strong> Операции I/O выполняет ядро ОС (IOCP или epoll), но продолжение после <code>await</code> требует свободный поток из ThreadPool. Когда все потоки стоят на <code>.Result</code>, алгоритм Hill Climbing добавляет лишь 1-2 потока за 500 мс, и очередь запросов взрывается.</li>
+  <li><strong>Кейс.</strong> В legacy-контроллере вызов <code>.GetScoreAsync().Result</code> работал на 5 пользователях, но при 300 RPS уронил сервис за 4 секунды (CPU 8%, ~1000 потоков в дампе, p99 улетел в бесконечность).</li>
+  <li><strong>Компромиссы.</strong> Асинхронность должна быть сквозной. Строго синхронные зависимости изолируют через <code>Channel&lt;T&gt;</code> и выделенные воркеры.</li>
 </ul>
 
 <h4 id="sec-8">Вопрос 5. Почему нельзя <code>await</code> внутри <code>lock</code> (<code>SemaphoreSlim</code>)</h4>
 
 <ul>
-  <li><strong>Суть:</strong> <code>lock</code> (<code>Monitor.Enter</code>/<code>Exit</code>) привязан к потоку ОС (<code>Thread Affinity</code>), а продолжение после <code>await</code> может выполниться на другом потоке → <code>SynchronizationLockException</code> (ошибка компиляции <code>CS1996</code>). Решение — <code>SemaphoreSlim(1, 1)</code>.</li>
-  <li><strong>Кейс:</strong> Паттерн Single-Flight при Cache Miss: первый поток идёт в PostgreSQL под <code>await _semaphore.WaitAsync(callerCt)</code>, остальные ждут результат.</li>
-  <li><strong>Компромиссы:</strong> <code>SemaphoreSlim</code> (облегчённый семафор — суффикс Slim в .NET означает быструю управляемую реализацию внутри одного процесса с поддержкой WaitAsync) не реентерабелен, а <code>WaitAsync</code> (асинхронно дождаться задачи с личным CancellationToken — в отличие от синхронного .Wait(), не блокирует поток) обязан стоять строго до <code>try</code>, чтобы отмена не вызвала лишний <code>Release()</code>.</li>
+  <li><strong>Суть.</strong> <code>lock</code> (<code>Monitor.Enter</code> и <code>Monitor.Exit</code>) привязан к конкретному потоку ОС (<code>Thread Affinity</code>), а продолжение после <code>await</code> может выполниться на другом потоке и бросить <code>SynchronizationLockException</code> (компилятор сразу запрещает это ошибкой <code>CS1996</code>). Асинхронную критическую секцию строят на <code>SemaphoreSlim(1, 1)</code>.</li>
+  <li><strong>Кейс.</strong> В паттерне Single-Flight при Cache Miss первый поток идёт в PostgreSQL под <code>await _semaphore.WaitAsync(callerCt)</code>, а остальные ждут результат.</li>
+  <li><strong>Компромиссы.</strong> <code>SemaphoreSlim</code> (облегчённый семафор: суффикс Slim в .NET означает быструю управляемую реализацию внутри одного процесса с поддержкой <code>WaitAsync</code>) не реентерабелен. Вызов <code>WaitAsync</code> (асинхронно дождаться семафора или задачи с личным <code>CancellationToken</code>: в отличие от синхронного <code>.Wait()</code>, не блокирует поток) обязан стоять строго до <code>try</code>, чтобы отмена не вызвала лишний <code>Release()</code>.</li>
 </ul>
 
 <h3 id="sec-9"><span>Блок 3. Архитектура, агрегаты и периметр API</span><a class="kb-anchor" href="#sec-9" aria-label="Ссылка на раздел">#</a></h3>
@@ -147,18 +147,18 @@
 <h4 id="sec-10">Вопрос 6. DDD: границы агрегатов (Сделка vs Резерв)</h4>
 
 <ul>
-  <li><strong>Суть:</strong> Агрегат — граница одной локальной ACID-транзакции; то, что может согласовываться с задержкой, выносится в отдельный агрегат.</li>
-  <li><strong>Кейс:</strong> Разделили <code>Deal</code> (условия, график) и <code>AssetReservation</code> (<code>1 VIN = 1 активная бронь</code>), чтобы правки черновика не блокировали таблицу активов.</li>
-  <li><strong>Компромиссы:</strong> Требуются асинхронные саги и компенсирующие команды (<code>ReleaseAssetReservation</code> (освободить резервирование актива — от глагола release «высвобождать/снимать блокировку» + asset «актив/средство» + reservation «бронь/резерв»)).</li>
+  <li><strong>Суть.</strong> Агрегат задаёт границу одной локальной ACID-транзакции. Всё, что допускает согласование с задержкой, выносят в отдельный агрегат.</li>
+  <li><strong>Кейс.</strong> Мы разделили <code>Deal</code> (условия, график) и <code>AssetReservation</code> (<code>1 VIN = 1 активная бронь</code>), чтобы правки черновика не блокировали таблицу активов.</li>
+  <li><strong>Компромиссы.</strong> Между агрегатами требуются асинхронные саги и компенсирующие команды вроде <code>ReleaseAssetReservation</code> (освободить резервирование актива: от глагола release «высвобождать/снимать блокировку» + asset «актив/средство» + reservation «бронь/резерв»).</li>
 </ul>
 
 <h4 id="sec-11">Вопрос 7. <code>ForwardedHeaders</code> до <code>RateLimiter</code> и gRPC в Kubernetes</h4>
 
 <ul>
-  <li><strong>Суть:</strong> <code>UseForwardedHeaders</code> (встроить в конвейер обработку прокси-заголовков — префикс Use* в ASP.NET Core зарезервирован строго за Middleware) обязан стоять до <code>UseRateLimiter</code>, иначе лимитер видит IP Ingress (<code>10.244.0.1</code>) и банит всех пользователей разом.</li>
-  <li><strong>gRPC в K8s:</strong> L4 <code>ClusterIP</code> залипает долгоживущее HTTP/2-соединение на один Pod.</li>
-  <li><strong>Кейс:</strong> Перевели <code>Deal → Catalog</code> на Headless Service (<code>clusterIP: None</code>) + клиентский Round-Robin (<code>dns:///catalog-service:50051</code>).</li>
-  <li><strong>Компромиссы:</strong> Для полиглотных клиентов вместо клиентской балансировки лучше L7 Service Mesh (Envoy/Istio) ценой дополнительного хопа.</li>
+  <li><strong>Суть.</strong> <code>UseForwardedHeaders</code> (встроить в конвейер обработку прокси-заголовков: префикс <code>Use*</code> в ASP.NET Core зарезервирован строго за Middleware) обязан стоять до <code>UseRateLimiter</code>. Иначе лимитер видит IP Ingress (<code>10.244.0.1</code>) и блокирует всех пользователей разом.</li>
+  <li><strong>gRPC в K8s.</strong> Стандартный L4 <code>ClusterIP</code> приклеивает долгоживущее HTTP/2-соединение к одному Pod.</li>
+  <li><strong>Кейс.</strong> Вызовы из Deal в Catalog перевели на Headless Service (<code>clusterIP: None</code>) и клиентский Round-Robin (<code>dns:///catalog-service:50051</code>).</li>
+  <li><strong>Компромиссы.</strong> Для клиентов на разных языках вместо клиентской балансировки удобнее L7 Service Mesh (Envoy или Istio) ценой дополнительного сетевого хопа.</li>
 </ul>
 
 <h3 id="sec-12"><span>Блок 4. Распределённые транзакции и сообщения</span><a class="kb-anchor" href="#sec-12" aria-label="Ссылка на раздел">#</a></h3>
@@ -166,23 +166,23 @@
 <h4 id="sec-13">Вопрос 8. Dual-Write и Leased Outbox с <code>SKIP LOCKED</code></h4>
 
 <ul>
-  <li><strong>Суть:</strong> Событие пишется в <code>outbox_messages</code> (таблица исходящих сообщений (Outbox) — почтовая метафора Outbox/Inbox сразу задаёт направление потока и гарантию доставки) в той же ACID-транзакции, что и бизнес-данные.</li>
-  <li><strong>Механика:</strong> Параллельные воркеры берут пачки через <code>FOR UPDATE SKIP LOCKED</code> с арендой (<code>lease_until</code> (идентификатор/срок временной аренды — суффикс _until чётко задаёт верхнюю границу времени владения пачкой)), отправляют в брокер вне транзакции и отмечают <code>Sent</code>.</li>
-  <li><strong>Компромиссы:</strong> Доставка <code>At-Least-Once</code> — потребители обязаны быть идемпотентными.</li>
+  <li><strong>Суть.</strong> Сервис пишет событие в <code>outbox_messages</code> (таблица исходящих сообщений Outbox: почтовая метафора Outbox/Inbox сразу задаёт направление потока и гарантию доставки) в той же ACID-транзакции, где меняет бизнес-данные.</li>
+  <li><strong>Механика.</strong> Параллельные воркеры забирают пачки через <code>FOR UPDATE SKIP LOCKED</code> с арендой (<code>lease_until</code>, идентификатор и срок временной аренды: суффикс <code>_until</code> чётко задаёт верхнюю границу времени владения пачкой), отправляют в брокер вне транзакции и переводят строки в <code>Sent</code>.</li>
+  <li><strong>Компромиссы.</strong> Доставка работает в режиме <code>At-Least-Once</code>, поэтому все потребители обязаны быть идемпотентными.</li>
 </ul>
 
 <h4 id="sec-14">Вопрос 9. Transactional Inbox vs <code>Idempotency-Key</code> в HTTP</h4>
 
 <ul>
-  <li><strong>Суть:</strong> <code>Idempotency-Key</code> (ключ идемпотентности — защищает от дублей при ретраях; суффикс _v2 в fingerprint_v2 позволяет бесшовно мигрировать алгоритм хеширования) защищает синхронный REST API и возвращает сохранённый HTTP-ответ (плюс проверяет HMAC тела → <code>422</code> при подмене); <code>Inbox</code> (<code>PRIMARY KEY (message_id, consumer_name)</code>, <code>ON CONFLICT DO NOTHING</code>) гасит дубли брокера и шлёт <code>ACK</code>.</li>
-  <li><strong>Компромиссы:</strong> Обе таблицы требуют фоновой очистки (retention).</li>
+  <li><strong>Суть.</strong> <code>Idempotency-Key</code> (ключ идемпотентности: защищает от дублей при ретраях, а суффикс <code>_v2</code> в <code>fingerprint_v2</code> позволяет бесшовно мигрировать алгоритм хеширования) защищает синхронный REST API, возвращает сохранённый HTTP-ответ и проверяет HMAC тела (отдавая <code>422</code> при подмене). Таблица <code>Inbox</code> (<code>PRIMARY KEY (message_id, consumer_name)</code> с <code>ON CONFLICT DO NOTHING</code>) гасит дубли брокера и шлёт <code>ACK</code>.</li>
+  <li><strong>Компромиссы.</strong> Обе таблицы требуют фоновой очистки (retention).</li>
 </ul>
 
 <h4 id="sec-15">Вопрос 10. Зачем одновременно Kafka и RabbitMQ</h4>
 
 <ul>
-  <li><strong>Суть:</strong> RabbitMQ — адресные команды с точечными retry и DLQ (оркестрация саги MassTransit); Kafka — неизменяемый лог событий с replay для независимых групп (PostgreSQL-витрина, OpenSearch, DWH).</li>
-  <li><strong>Компромиссы:</strong> Удваиваются затраты на эксплуатацию и мониторинг двух кластеров.</li>
+  <li><strong>Суть.</strong> RabbitMQ обслуживает адресные команды с точечными retry и DLQ (оркестрация саги MassTransit). Kafka хранит неизменяемый лог событий с replay для независимых групп (PostgreSQL-витрина, OpenSearch, DWH).</li>
+  <li><strong>Компромиссы.</strong> Удваиваются затраты на эксплуатацию и мониторинг двух кластеров.</li>
 </ul>
 
 <h3 id="sec-16"><span>Блок 5. Базы данных и масштабирование</span><a class="kb-anchor" href="#sec-16" aria-label="Ссылка на раздел">#</a></h3>
@@ -190,16 +190,16 @@
 <h4 id="sec-17">Вопрос 11. PostgreSQL: MVCC, <code>VACUUM</code> и bloat таблицы Outbox</h4>
 
 <ul>
-  <li><strong>Суть:</strong> <code>UPDATE</code>/<code>DELETE</code> оставляют dead tuples; <code>VACUUM</code> помечает место в FSM, обновляет VM и защищает от XID Wraparound.</li>
-  <li><strong>Кейс:</strong> На 500 000 сообщений/сутки таблица <code>outbox_messages</code> раздулась с 300 МБ до 45 ГБ из-за <code>DELETE</code>. Перевод на дневное партиционирование (<code>PARTITION BY RANGE (created_at)</code>) и <code>DROP TABLE</code> снял bloat за 1 мс.</li>
-  <li><strong>Компромиссы:</strong> <code>VACUUM FULL</code> запрещён под нагрузкой из-за <code>AccessExclusiveLock</code>.</li>
+  <li><strong>Суть.</strong> <code>UPDATE</code> и <code>DELETE</code> оставляют dead tuples. <code>VACUUM</code> помечает освобождённое место в FSM, обновляет VM и защищает базу от XID Wraparound.</li>
+  <li><strong>Кейс.</strong> При 500 000 сообщений в сутки таблица <code>outbox_messages</code> раздулась с 300 МБ до 45 ГБ из-за <code>DELETE</code>. Перевод на дневное партиционирование (<code>PARTITION BY RANGE (created_at)</code>) и <code>DROP TABLE</code> убрал bloat за 1 мс.</li>
+  <li><strong>Компромиссы.</strong> <code>VACUUM FULL</code> запрещён под нагрузкой из-за эксклюзивной блокировки <code>AccessExclusiveLock</code>.</li>
 </ul>
 
 <h4 id="sec-18">Вопрос 12. MongoDB, WiredTiger и выбор Shard Key</h4>
 
 <ul>
-  <li><strong>Суть:</strong> MongoDB оптимальна для полиморфных карточек (до 80 уникальных характеристик техники) без EAV и <code>JOIN</code>; WiredTiger даёт Document-Level Locking.</li>
-  <li><strong>Ловушка Shard Key:</strong> монотонный ключ (<code>created_at</code>, <code>ObjectId</code>) отправляет 100% вставок на один последний шард; для равномерной записи используют <code>Hashed Sharding</code> ценой Scatter-Gather на диапазонных запросах. Лимит документа — 16 МБ.</li>
+  <li><strong>Суть.</strong> MongoDB подходит для полиморфных карточек (до 80 уникальных характеристик техники) без EAV и <code>JOIN</code>. Движок WiredTiger обеспечивает Document-Level Locking.</li>
+  <li><strong>Ловушка Shard Key.</strong> Монотонный ключ (<code>created_at</code> или <code>ObjectId</code>) отправляет 100% вставок на один последний шард. Для равномерной записи применяют <code>Hashed Sharding</code> ценой Scatter-Gather на диапазонных запросах. Максимальный размер документа составляет 16 МБ.</li>
 </ul>
 
 <h3 id="sec-19"><span>Блок 6. Отказоустойчивость и Observability</span><a class="kb-anchor" href="#sec-19" aria-label="Ссылка на раздел">#</a></h3>
@@ -207,31 +207,31 @@
 <h4 id="sec-20">Вопрос 13. Circuit Breaker, Bulkhead и зависание Half-Open</h4>
 
 <ul>
-  <li><strong>Суть:</strong> Bulkhead (<code>SemaphoreSlim</code>) ограничивает параллелизм к медленной зависимости; Circuit Breaker размыкает цепь (<code>503</code>) при превышении доли ошибок.</li>
-  <li><strong>Баг Half-Open:</strong> если клиент отменил пробный запрос раньше ответа зависимости, а политика проигнорировала отмену, проба может оставить контур в некорректном состоянии. Решение — внутренний таймаут попытки внутри breaker (2 с) и явная классификация исходов.</li>
-  <li><strong>Компромиссы:</strong> Fail-Fast жертвует частью запросов ради выживания системы; для мутаций слепые ретраи запрещены — сначала сверка статуса.</li>
+  <li><strong>Суть.</strong> Bulkhead (<code>SemaphoreSlim</code>) ограничивает параллелизм к медленной зависимости, а Circuit Breaker размыкает цепь (<code>503</code>) при превышении доли ошибок.</li>
+  <li><strong>Баг Half-Open.</strong> Если клиент отменил пробный запрос раньше ответа зависимости, а политика проигнорировала отмену, проба оставляет контур в некорректном состоянии. Решение включает внутренний таймаут попытки внутри breaker (2 с) и явную классификацию исходов.</li>
+  <li><strong>Компромиссы.</strong> Fail-Fast жертвует частью запросов ради выживания системы. Для мутаций слепые ретраи запрещены: сначала выполняется сверка статуса.</li>
 </ul>
 
 <h4 id="sec-21">Вопрос 14. W3C <code>traceparent</code>, Loki и Cardinality Explosion в Prometheus</h4>
 
 <ul>
-  <li><strong>Суть:</strong> <code>traceparent</code> (стандартный заголовок W3C для сквозного трейсинга — связывает HTTP, gRPC, SQL, RabbitMQ и Kafka в одно дерево в Tempo/Grafana) связывает HTTP/gRPC-спаны в Tempo и JSON-логи в Loki (через Derived Fields).</li>
-  <li><strong>Правило кардинальности:</strong> в Prometheus — только низкокардинальные лейблы (сервис, статус, причина); <code>trace_id</code>, <code>deal_id</code> (идентификатор сделки/брони — явное имя сущности перед Id предотвращает перепутывание двух Guid-параметров местами), <code>user_id</code> — строго в Loki и Tempo.</li>
-  <li><strong>Компромиссы:</strong> На высоком RPS применяют Tail-based Sampling (1% успешных, 100% ошибок и срабатываний Circuit Breaker).</li>
+  <li><strong>Суть.</strong> Заголовок <code>traceparent</code> (стандартный заголовок W3C для сквозного трейсинга: связывает HTTP, gRPC, SQL, RabbitMQ и Kafka в одно дерево в Tempo и Grafana) связывает HTTP и gRPC спаны в Tempo с JSON-логами в Loki через Derived Fields.</li>
+  <li><strong>Правило кардинальности.</strong> В Prometheus оставляют только низкокардинальные лейблы (сервис, статус, причина). Поля <code>trace_id</code>, <code>deal_id</code> (идентификатор сделки или брони: явное имя сущности перед Id предотвращает перепутывание двух Guid-параметров местами) и <code>user_id</code> живут строго в Loki и Tempo.</li>
+  <li><strong>Компромиссы.</strong> На высоком RPS включают Tail-based Sampling (1% успешных запросов, 100% ошибок и срабатываний Circuit Breaker).</li>
 </ul>
 
 <hr />
 
-<h2 id="sec-22"><span>Часть 2. System Design: Deal &amp; Asset Checkout Service (45–60 мин)</span><a class="kb-anchor" href="#sec-22" aria-label="Ссылка на раздел">#</a></h2>
+<h2 id="sec-22"><span>Часть 2. System Design: Deal &amp; Asset Checkout Service (45-60 мин)</span><a class="kb-anchor" href="#sec-22" aria-label="Ссылка на раздел">#</a></h2>
 
-<h3 id="sec-23"><span>Этап 1. Требования и SLO (0–8 мин)</span><a class="kb-anchor" href="#sec-23" aria-label="Ссылка на раздел">#</a></h3>
+<h3 id="sec-23"><span>Этап 1. Требования и SLO (0-8 мин)</span><a class="kb-anchor" href="#sec-23" aria-label="Ссылка на раздел">#</a></h3>
 
 <ul>
-  <li><strong>Функциональные:</strong> расчёт черновика сделки, эксклюзивный резерв актива (<code>1 VIN = 1 активная бронь</code>), подтверждение (Checkout) и списание/холд аванса, автоснятие брони через 24 часа.</li>
-  <li><strong>Нефункциональные (SLO):</strong><ul><li><strong>MAU:</strong> 1 000 000 пользователей.</li><li><strong>Нагрузка:</strong> чтение карточек и расчёт — до <strong>5 000 RPS</strong>; Checkout и бронь — в среднем 50 RPS, пик <strong>500 RPS</strong>.</li><li><strong>Latency:</strong> <code>p95 ≤ 300 мс</code>, <code>p99 ≤ 800 мс</code> для Checkout.</li><li><strong>Availability:</strong> <code>99.95%</code> (≤ 21 мин простоя в месяц).</li><li><strong>Consistency:</strong> Strong Consistency для брони VIN и списания; Eventual Consistency для витрин, поиска и аналитики.</li></ul></li>
+  <li><strong>Функциональные требования:</strong> расчёт черновика сделки, эксклюзивный резерв актива (<code>1 VIN = 1 активная бронь</code>), подтверждение (Checkout) с холдом или списанием аванса, автоснятие брони через 24 часа.</li>
+  <li><strong>Нефункциональные требования (SLO):</strong><ul><li>MAU: 1 000 000 пользователей.</li><li>Нагрузка: чтение карточек и расчёт до <strong>5 000 RPS</strong>, Checkout и бронь в среднем 50 RPS с пиком <strong>500 RPS</strong>.</li><li>Latency: <code>p95 ≤ 300 мс</code> и <code>p99 ≤ 800 мс</code> для Checkout.</li><li>Availability: <code>99.95%</code> (не более 21 минуты простоя в месяц).</li><li>Consistency: Strong Consistency для брони VIN и списания, Eventual Consistency для витрин, поиска и аналитики.</li></ul></li>
 </ul>
 
-<h3 id="sec-24"><span>Этап 2. Границы контекстов и модель данных (8–18 мин)</span><a class="kb-anchor" href="#sec-24" aria-label="Ссылка на раздел">#</a></h3>
+<h3 id="sec-24"><span>Этап 2. Границы контекстов и модель данных (8-18 мин)</span><a class="kb-anchor" href="#sec-24" aria-label="Ссылка на раздел">#</a></h3>
 
 <div class="code-block">
   <div class="code-header">
@@ -269,23 +269,36 @@
     <span>sql</span>
     <button type="button" class="copy-btn">Копировать</button>
   </div>
-  <pre><code>CREATE TABLE asset_reservations (
+  <pre><code>-- Таблица броней активов в базе владельца (Asset Inventory).
+CREATE TABLE asset_reservations (
+    -- Уникальный идентификатор конкретной попытки бронирования.
     id UUID PRIMARY KEY,
+    -- Идентификационный номер транспортного средства (строго 17 символов по ISO).
     vin VARCHAR(17) NOT NULL,
+    -- Ссылка на сделку, инициировавшую бронь (нужна для компенсаций и аудита).
     deal_id UUID NOT NULL,
+    -- Жизненный цикл брони: &#x27;Active&#x27; (активна), &#x27;Released&#x27; (снята), &#x27;Purchased&#x27; (выкуплена).
     status VARCHAR(32) NOT NULL, -- &#x27;Active&#x27;, &#x27;Released&#x27;, &#x27;Purchased&#x27;
+    -- Время постановки брони в UTC.
     created_at TIMESTAMPTZ NOT NULL,
+    -- Дедлайн 24-часового резерва, по которому фоновый воркер снимает брошенные сделки.
     expires_at TIMESTAMPTZ NOT NULL
 );
 
+-- Частичный уникальный индекс физически запрещает две активные брони на один VIN,
+-- но позволяет свободно хранить историю снятых (&#x27;Released&#x27;) броней по тому же VIN.
 CREATE UNIQUE INDEX uq_active_vin_reservation
 ON asset_reservations (vin)
 WHERE status = &#x27;Active&#x27;;</code></pre>
 </div>
 
-<p>При конкурентной вставке второй поток получает <code>23505 Unique Violation</code>.</p>
+<p>При конкурентной вставке второй поток гарантированно получает ошибку PostgreSQL <code>23505 Unique Violation</code>.</p>
 
-<h3 id="sec-25"><span>Этап 3. Сквозной флоу Checkout: Outbox и Saga (18–32 мин)</span><a class="kb-anchor" href="#sec-25" aria-label="Ссылка на раздел">#</a></h3>
+<blockquote>
+  <p><strong>Главная ошибка:</strong> пытаться обеспечить инвариант «1 VIN = 1 активная бронь» распределённым замком в Redis вместо частичного уникального индекса в PostgreSQL. При паузе GC или сетевом разделении TTL замка в Redis истечёт раньше коммита, и два менеджера продадут одну машину дважды. Физический уникальный индекс в БД владельца остаётся единственным надёжным барьером.</p>
+</blockquote>
+
+<h3 id="sec-25"><span>Этап 3. Сквозной флоу Checkout: Outbox и Saga (18-32 мин)</span><a class="kb-anchor" href="#sec-25" aria-label="Ссылка на раздел">#</a></h3>
 
 <div class="code-block">
   <div class="code-header">
@@ -322,37 +335,37 @@ WHERE status = &#x27;Active&#x27;;</code></pre>
             └─► Аналитический DWH / BI</code></pre>
 </div>
 
-<p>При отказе платежа сага отправляет компенсирующую команду <code>ReleaseAssetReservationCommand</code>, сервис активов переводит бронь в <code>Released</code> (освобождена / разблокирована — причастие прошедшего времени от release), сделка переходит в <code>FailedPayment</code> (завершён — терминальный статус конечного автомата, из которого дальнейшие переходы закрыты).</p>
+<p>При отказе платежа сага отправляет компенсирующую команду <code>ReleaseAssetReservationCommand</code>. Сервис активов переводит бронь в <code>Released</code> (освобождена или разблокирована: причастие прошедшего времени от release), а сделка переходит в <code>FailedPayment</code> (ошибка оплаты: терминальный статус конечного автомата, из которого дальнейшие переходы закрыты).</p>
 
-<h3 id="sec-26"><span>Этап 4. Проверка на прочность: 3 аварийных сценария (32–42 мин)</span><a class="kb-anchor" href="#sec-26" aria-label="Ссылка на раздел">#</a></h3>
+<h3 id="sec-26"><span>Этап 4. Проверка на прочность: 3 аварийных сценария (32-42 мин)</span><a class="kb-anchor" href="#sec-26" aria-label="Ссылка на раздел">#</a></h3>
 
 <ol>
-  <li><strong>Платёжный шлюз отвечает по 25 секунд:</strong> - <strong>Bulkhead (<code>SemaphoreSlim</code> на 20 слотов)</strong> отсекает 21-й запрос сразу, защищая ThreadPool. - <strong>Circuit Breaker (Polly v8)</strong> при &gt; 50% ошибок за 30 с размыкает цепь (<code>503</code>), с собственным внутренним таймаутом попытки (2 с) против залипания Half-Open.</li>
-  <li><strong>Failover PostgreSQL на 15 секунд:</strong> - Проверка БД вынесена строго в <code>readinessProbe</code> (не в <code>livenessProbe</code> (проба живости процесса в Kubernetes — при её провале под убивают и перезапускают, поэтому БД проверяют только в readinessProbe)!) — поды временно снимаются с трафика, но не уходят в <code>CrashLoopBackOff</code>. - Консьюмеры брокера ловят <code>NpgsqlException</code>, не отправляют <code>ACK</code>, и брокер повторяет доставку с backoff.</li>
-  <li><strong>Клиент закрыл браузер на этапе оплаты:</strong> - В <code>asset_reservations</code> задано <code>expires_at = NOW() + INTERVAL &#x27;24 hours&#x27;</code>; таймер MassTransit (Quartz / Delayed Exchange) через 24 часа генерирует <code>ReservationExpired</code> (событие «срок брони истёк» — доменные события всегда формулируются как факт в прошедшем времени (Что + Что случилось)) и переводит бронь в <code>Released</code>.</li>
+  <li><strong>Платёжный шлюз отвечает по 25 секунд.</strong> Bulkhead (<code>SemaphoreSlim</code> на 20 слотов) сразу отсекает 21-й запрос и защищает ThreadPool. Circuit Breaker (Polly v8) при доле ошибок выше 50% за 30 с размыкает цепь (<code>503</code>) и держит собственный внутренний таймаут попытки 2 с против залипания Half-Open.</li>
+  <li><strong>Failover PostgreSQL на 15 секунд.</strong> Проверка БД вынесена строго в <code>readinessProbe</code>, а не в <code>livenessProbe</code> (проба живости процесса в Kubernetes: при её провале под убивают и перезапускают, поэтому БД проверяют только в <code>readinessProbe</code>). Поды временно снимаются с трафика, но не уходят в <code>CrashLoopBackOff</code>. Консьюмеры брокера ловят <code>NpgsqlException</code>, не отправляют <code>ACK</code>, и брокер повторяет доставку с backoff.</li>
+  <li><strong>Клиент закрыл браузер на этапе оплаты.</strong> В <code>asset_reservations</code> записано <code>expires_at = NOW() + INTERVAL &#x27;24 hours&#x27;</code>. Через 24 часа таймер MassTransit (Quartz или Delayed Exchange) генерирует <code>ReservationExpired</code> (событие «срок брони истёк»: доменные события всегда формулируются как факт в прошедшем времени) и переводит бронь в <code>Released</code>.</li>
 </ol>
 
-<h3 id="sec-27"><span>Этап 5. Сквозная наблюдаемость (42–48 мин)</span><a class="kb-anchor" href="#sec-27" aria-label="Ссылка на раздел">#</a></h3>
+<h3 id="sec-27"><span>Этап 5. Сквозная наблюдаемость (42-48 мин)</span><a class="kb-anchor" href="#sec-27" aria-label="Ссылка на раздел">#</a></h3>
 
 <ul>
-  <li><strong>W3C <code>traceparent</code></strong> пробрасывается через <code>ActivitySource</code> во все HTTP, gRPC, RabbitMQ и Kafka вызовы.</li>
-  <li><strong>Loki + Derived Fields → Tempo:</strong> по клику на <code>trace_id</code> в JSON-логе инженер видит полную диаграмму прохождения <code>deal_id = 77123</code>.</li>
-  <li><strong>Prometheus:</strong> строго низкокардинальные метрики (<code>checkout_requests_total{status, payment_provider}</code>) без <code>deal_id</code>/<code>vin</code>.</li>
+  <li>Заголовок <strong>W3C <code>traceparent</code></strong> пробрасывается через <code>ActivitySource</code> во все вызовы HTTP, gRPC, RabbitMQ и Kafka.</li>
+  <li>Связка <strong>Loki с Derived Fields и Tempo</strong> позволяет по клику на <code>trace_id</code> в JSON-логе увидеть полную диаграмму прохождения <code>deal_id = 77123</code>.</li>
+  <li>В <strong>Prometheus</strong> попадают строго низкокардинальные метрики (<code>checkout_requests_total{status, payment_provider}</code>) без <code>deal_id</code> и <code>vin</code>.</li>
 </ul>
 
-<h3 id="sec-28"><span>Этап 6. Архитектурные компромиссы (48–50 мин)</span><a class="kb-anchor" href="#sec-28" aria-label="Ссылка на раздел">#</a></h3>
+<h3 id="sec-28"><span>Этап 6. Архитектурные компромиссы (48-50 мин)</span><a class="kb-anchor" href="#sec-28" aria-label="Ссылка на раздел">#</a></h3>
 
 <ul>
-  <li><strong>Сложность кода vs надёжность:</strong> Outbox и сага сложнее монолитного вызова, но исключают потерю событий и овербукинг.</li>
-  <li><strong>Eventual consistency витрин:</strong> задержка обновления дашборда 100–300 мс ради изоляции транзакционной БД от чтений.</li>
-  <li><strong>Два брокера (RabbitMQ + Kafka):</strong> выше стоимость эксплуатации, зато каждый брокер решает свою задачу (точечные команды саги vs масштабируемый replay-лог событий).</li>
+  <li>Outbox и сага сложнее монолитного вызова, но исключают потерю событий и овербукинг.</li>
+  <li>Витрины обновляются с задержкой 100-300 мс (eventual consistency), зато транзакционная БД изолирована от чтений.</li>
+  <li>Два брокера (RabbitMQ и Kafka) повышают стоимость эксплуатации, зато каждый решает свою задачу: точечные команды саги против масштабируемого replay-лога событий.</li>
 </ul>
 
 <hr />
 
 <h2 id="sec-29"><span>Как это выглядит в БД в момент Checkout (пример строк)</span><a class="kb-anchor" href="#sec-29" aria-label="Ссылка на раздел">#</a></h2>
 
-<p>Связанное состояние трёх таблиц PostgreSQL для сделки <code>LS-2026-0412</code> (Этапы 2–3 System Design):</p>
+<p>Связанное состояние трёх таблиц PostgreSQL для сделки <code>LS-2026-0412</code> (Этапы 2-3 System Design):</p>
 
 <div class="table-wrap">
   <table>
@@ -370,21 +383,21 @@ WHERE status = &#x27;Active&#x27;;</code></pre>
 <h2 id="sec-30"><span>Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-30" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs</code></a> — полный референс 3-фазного Checkout из System Design раунда.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaStateMachine.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaStateMachine.cs</code></a> — оркестрация саги с компенсациями и таймаутами.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Timeouts/OrderSagaTimeoutDispatcher.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Timeouts/OrderSagaTimeoutDispatcher.cs</code></a> — обработка истёкших броней и таймаутов, если пользователь бросил оплату.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderSagaOutboxIntegrationTests.cs" target="_blank" rel="noopener"><code>backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderSagaOutboxIntegrationTests.cs</code></a> — сквозной интеграционный тест связки Checkout + Outbox + Saga.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs" target="_blank" rel="noopener"><code>backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs</code></a> — Polyglot Read-Model на MongoDB рядом с транзакционным PostgreSQL.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Core/ProductsFlow.Order.Application/Checkout/CheckoutCommandHandler.cs</code></a>: полный референс 3-фазного Checkout из System Design раунда.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaStateMachine.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/OrderSagaStateMachine.cs</code></a>: оркестрация саги с компенсациями и таймаутами.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Timeouts/OrderSagaTimeoutDispatcher.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Timeouts/OrderSagaTimeoutDispatcher.cs</code></a>: обработка истёкших броней и таймаутов, если пользователь бросил оплату.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderSagaOutboxIntegrationTests.cs" target="_blank" rel="noopener"><code>backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderSagaOutboxIntegrationTests.cs</code></a>: сквозной интеграционный тест связки Checkout, Outbox и Saga.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs" target="_blank" rel="noopener"><code>backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs</code></a>: Polyglot Read-Model на MongoDB рядом с транзакционным PostgreSQL.</li>
 </ul>
 
 <h2 id="sec-31"><span>Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-31" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="kb-summary-box">
-  <p><strong>1. Каркас ответа на любом раунде (~1 мин).</strong> «На техническом и System Design интервью я всегда держу единую структуру: <strong>Суть и ограничения → Механика под капотом → Реальный кейс → Компромиссы и отказ узла</strong>. Вместо того чтобы сразу рисовать микросервисы, начинаю с цифр (RPS, соотношение чтений/записей, размер данных, SLO и инварианты бизнеса: например, «1 VIN = 1 активный резерв», нулевые потери платежей и устойчивость к двойному клику)».</p>
-  <p><strong>2. Слой .NET Runtime и защита периметра (~1 мин).</strong> «На уровне .NET-сервисов опираюсь на проверенные инженерные инварианты: в Kubernetes работает Server GC с DATAS против <code>OOMKill 137</code>, на горячем парсинге — <code>ReadOnlySpan</code> и <code>ArrayPool</code> (пул массивов — методы Rent/Return (арендовать/вернуть) напоминают, что буфер чужой и его обязан вернуть владелец в finally), везде сквозной <code>async/await</code> без <code>.Result</code> (против ThreadPool Starvation), для асинхронных критических секций — <code>SemaphoreSlim</code> с <code>WaitAsync</code> до <code>try</code>, а на периметре — строгий порядок <code>UseForwardedHeaders(KnownNetworks, ForwardLimit=1)</code> → <code>UseRateLimiter()</code> → Bulkhead → Circuit Breaker с внутренним таймаутом попытки».</p>
-  <p><strong>3. Данные: Polyglot Persistence и инвариант брони (~1 мин).</strong> «Хранилища выбираем по паттерну нагрузки: полиморфный каталог техники и денормализованные витрины удобно держать в MongoDB (<code>MongoInventoryReadModelStore.cs</code>) и OpenSearch, а транзакционное ядро сделок, платежей и резервов — в PostgreSQL. Инвариант «никакого овербукинга» обеспечивается не распределённым замком в Redis, а физически в БД владельца активов через частичный уникальный индекс <code>UNIQUE (vin) WHERE status = &#x27;Active&#x27;</code>, а горячий Outbox защищён от bloat дневным партиционированием».</p>
-  <p><strong>4. Сквозной Checkout: Outbox + RabbitMQ Saga + Kafka (~1 мин).</strong> «При <code>POST /checkout</code> (<code>CheckoutCommandHandler.cs</code>) мы проверяем <code>Idempotency-Key</code>, выносим сетевые запросы цен наружу и за 3–5 мс коммитим в одной ACID-транзакции статус сделки и запись в <code>outbox_messages</code>. Воркер забирает пачку через <code>FOR UPDATE SKIP LOCKED</code> с <code>lease_id</code> и шлёт команду в RabbitMQ; дальше <code>OrderSagaStateMachine.cs</code> ведёт процесс <code>Резерв VIN → Оплата → [Pivot] → Выдача</code>. До Pivot отказы компенсируются, брошенные оплаты закрывает 24-часовой таймер (<code>OrderSagaTimeoutDispatcher.cs</code>), а финальные доменные события уходят в Apache Kafka для независимых витрин, поиска и DWH».</p>
-  <p><strong>5. Проверка на прочность: 3 сбоя и Observability (~1 мин).</strong> «В конце System Design я сам прогоняю архитектуру по трём авариям: 1) платёжный шлюз завис на 25 с → спасают Bulkhead (20 слотов) и Circuit Breaker (2 с таймаут попытки); 2) failover PostgreSQL на 15 с → БД проверяется только в <code>readinessProbe</code> (проба готовности в Kubernetes — при её провале под временно снимают с трафика без перезапуска контейнера), никогда в <code>livenessProbe</code>, а консьюмеры без <code>ACK</code> повторяют доставку после восстановления; 3) инцидент в проде → сквозной W3C <code>traceparent</code> связывает алерт в Prometheus, JSON-лог в Loki и водопад спанов в Tempo, а все компромиссы (сложность саги, eventual consistency витрин, два брокера) я честно проговариваю сам, не дожидаясь каверзных вопросов».</p>
+  <p><strong>1. Каркас ответа на любом раунде (~1 мин).</strong> «На техническом и System Design интервью я держу единую структуру: суть и ограничения, механика под капотом, реальный кейс, компромиссы и отказ узла. Вместо того чтобы сразу рисовать микросервисы, я начинаю с цифр: RPS, соотношение чтений и записей, размер данных, SLO и бизнес-инварианты вроде «1 VIN = 1 активный резерв», нулевых потерь платежей и устойчивости к двойному клику».</p>
+  <p><strong>2. Слой .NET Runtime и защита периметра (~1 мин).</strong> «На уровне .NET-сервисов я опираюсь на проверенные правила. В Kubernetes работает Server GC с DATAS против <code>OOMKill 137</code>. На горячем парсинге использую <code>ReadOnlySpan</code> и <code>ArrayPool</code> (пул массивов: методы Rent и Return напоминают, что буфер чужой и его обязан вернуть владелец в <code>finally</code>). Везде сквозной <code>async/await</code> без <code>.Result</code> против ThreadPool Starvation, для асинхронных критических секций стоит <code>SemaphoreSlim</code> с <code>WaitAsync</code> до <code>try</code>. На периметре порядок строгий: <code>UseForwardedHeaders(KnownNetworks, ForwardLimit=1)</code>, затем <code>UseRateLimiter()</code>, Bulkhead и Circuit Breaker с внутренним таймаутом попытки».</p>
+  <p><strong>3. Данные: Polyglot Persistence и инвариант брони (~1 мин).</strong> «Хранилища выбираю по паттерну нагрузки. Полиморфный каталог техники и денормализованные витрины удобно держать в MongoDB (<code>MongoInventoryReadModelStore.cs</code>) и OpenSearch, а транзакционное ядро сделок, платежей и резервов живёт в PostgreSQL. Инвариант против овербукинга обеспечивает физический частичный уникальный индекс <code>UNIQUE (vin) WHERE status = &#x27;Active&#x27;</code> в БД владельца активов, а не распределённый замок в Redis. Горячий Outbox от bloat защищает дневное партиционирование».</p>
+  <p><strong>4. Сквозной Checkout: Outbox + RabbitMQ Saga + Kafka (~1 мин).</strong> «При <code>POST /checkout</code> (<code>CheckoutCommandHandler.cs</code>) сервис проверяет <code>Idempotency-Key</code>, выносит сетевые запросы цен за пределы транзакции и за 3-5 мс коммитит статус сделки и запись в <code>outbox_messages</code> в одной ACID-транзакции. Воркер забирает пачку через <code>FOR UPDATE SKIP LOCKED</code> с <code>lease_id</code> и шлёт команду в RabbitMQ. Дальше <code>OrderSagaStateMachine.cs</code> ведёт шаги: резерв VIN, оплата, точка Pivot и выдача. До Pivot отказы компенсируются, брошенные оплаты закрывает 24-часовой таймер (<code>OrderSagaTimeoutDispatcher.cs</code>), а финальные доменные события уходят в Apache Kafka для независимых витрин, поиска и DWH».</p>
+  <p><strong>5. Проверка на прочность: 3 сбоя и Observability (~1 мин).</strong> «В конце System Design я сам прогоняю схему по трём авариям. Если платёжный шлюз завис на 25 с, срабатывают Bulkhead (20 слотов) и Circuit Breaker (2 с таймаут попытки). При failover PostgreSQL на 15 с проверка БД стоит только в <code>readinessProbe</code> (проба готовности в Kubernetes: при её провале под временно снимают с трафика без перезапуска контейнера), никогда в <code>livenessProbe</code>, а консьюмеры без <code>ACK</code> повторяют доставку после восстановления. При инциденте в проде сквозной W3C <code>traceparent</code> связывает алерт в Prometheus, JSON-лог в Loki и водопад спанов в Tempo. Все компромиссы (сложность саги, eventual consistency витрин, два брокера) я проговариваю сам».</p>
 </div>
 
 <h2 id="sec-32"><span>Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-32" aria-label="Ссылка на раздел">#</a></h2>
@@ -395,11 +408,11 @@ WHERE status = &#x27;Active&#x27;;</code></pre>
       <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
     </thead>
     <tbody>
-      <tr><td>«2 брокера: RabbitMQ и Kafka»</td><td>«А если команда из 4 человек — не слишком ли тяжело поддерживать и RabbitMQ, и Kafka?»</td><td>Честный компромисс! На маленькой команде на старте можно оставить <strong>один</strong> брокер (либо RabbitMQ, либо Kafka, либо вообще Postgres Outbox + MassTransit), а второй добавить только при реальном росте числа независимых аналитических потребителей.</td></tr>
-      <tr><td>«Таймер 24 часа на бронь»</td><td>«Что если в БД накопилось 500 000 активных таймеров — не ляжет ли MassTransit/Quartz?»</td><td>Храним <code>expires_at</code> с частичным индексом <code>WHERE status = &#x27;Active&#x27;</code>, а фоновый воркер (<code>OrderSagaTimeoutWorker</code>) пачками через <code>FOR UPDATE SKIP LOCKED</code> истекает просроченные брони без тысяч отложенных сообщений в памяти брокера.</td></tr>
-      <tr><td>«Failover PostgreSQL 15 с»</td><td>«А что произойдёт с активными транзакциями и пулом Npgsql во время переключения Primary?»</td><td>Старые соединения получат сетевой разрыв (<code>NpgsqlException</code>), транзакции в полёте откатятся, клиент повторит запрос с тем же <code>Idempotency-Key</code>, а <code>Npgsql</code> переподключится к новому Primary после смены DNS/VIP.</td></tr>
-      <tr><td>«Сначала уточню цифры»</td><td>«Какой объём трафика на самом деле требует микросервисов, а когда хватит модульного монолита?»</td><td>До ~500–1000 RPS и 1–2 команд модульный монолит с чёткими границами схем и Outbox часто быстрее в разработке и дешевле в эксплуатации; микросервисы оправданы разным профилем нагрузки, независимыми релизами и организационным масштабом команд.</td></tr>
-      <tr><td>«Eventual Consistency витрины»</td><td>«Менеджер подтвердил сделку, обновил страницу через 100 мс и всё ещё видит статус <code>Draft</code> — как исправить?»</td><td>Паттерн <strong>Read-Your-Own-Writes</strong>: возвращаем новое состояние и <code>version</code> в ответе Checkout для оптимистического обновления UI, плюс подписываем клиента на WebSocket-уведомление об обновлении проекции.</td></tr>
+      <tr><td>«2 брокера: RabbitMQ и Kafka»</td><td>«А если команда из 4 человек: не слишком ли тяжело поддерживать и RabbitMQ, и Kafka?»</td><td>Честный компромисс. На старте в маленькой команде достаточно <strong>одного</strong> брокера (RabbitMQ, Kafka либо Postgres Outbox с MassTransit), а второй стоит добавлять только при реальном росте числа независимых аналитических потребителей.</td></tr>
+      <tr><td>«Таймер 24 часа на бронь»</td><td>«Что если в БД накопилось 500 000 активных таймеров: не ляжет ли MassTransit/Quartz?»</td><td>Храним <code>expires_at</code> с частичным индексом <code>WHERE status = &#x27;Active&#x27;</code>, а фоновый воркер (<code>OrderSagaTimeoutWorker</code>) пачками через <code>FOR UPDATE SKIP LOCKED</code> закрывает просроченные брони без тысяч отложенных сообщений в памяти брокера.</td></tr>
+      <tr><td>«Failover PostgreSQL 15 с»</td><td>«А что произойдёт с активными транзакциями и пулом Npgsql во время переключения Primary?»</td><td>Старые соединения получат сетевой разрыв (<code>NpgsqlException</code>), транзакции в полёте откатятся, клиент повторит запрос с тем же <code>Idempotency-Key</code>, а <code>Npgsql</code> переподключится к новому Primary после смены DNS или VIP.</td></tr>
+      <tr><td>«Сначала уточню цифры»</td><td>«Какой объём трафика на самом деле требует микросервисов, а когда хватит модульного монолита?»</td><td>До ~500-1000 RPS и 1-2 команд модульный монолит с чёткими границами схем и Outbox обычно быстрее в разработке и дешевле в эксплуатации. Микросервисы оправданы разным профилем нагрузки, независимыми релизами и масштабом команд.</td></tr>
+      <tr><td>«Eventual Consistency витрины»</td><td>«Менеджер подтвердил сделку, обновил страницу через 100 мс и всё ещё видит статус <code>Draft</code>: как исправить?»</td><td>Применяем <strong>Read-Your-Own-Writes</strong>: возвращаем новое состояние и <code>version</code> в ответе Checkout для оптимистического обновления UI и подписываем клиента на WebSocket-уведомление об обновлении проекции.</td></tr>
     </tbody>
   </table>
 </div>
@@ -435,12 +448,12 @@ WHERE status = &#x27;Active&#x27;;</code></pre>
                 <li class="kb-toc-sub"><a href="#sec-16">Блок 5. Базы данных и масштабирование</a></li>
                 <li class="kb-toc-sub"><a href="#sec-19">Блок 6. Отказоустойчивость и Observability</a></li>
                 <li><a href="#sec-22">Часть 2. System Design: Deal &amp; Asset Check…</a></li>
-                <li class="kb-toc-sub"><a href="#sec-23">Этап 1. Требования и SLO (0–8 мин)</a></li>
+                <li class="kb-toc-sub"><a href="#sec-23">Этап 1. Требования и SLO (0-8 мин)</a></li>
                 <li class="kb-toc-sub"><a href="#sec-24">Этап 2. Границы контекстов и модель данных…</a></li>
                 <li class="kb-toc-sub"><a href="#sec-25">Этап 3. Сквозной флоу Checkout: Outbox и S…</a></li>
                 <li class="kb-toc-sub"><a href="#sec-26">Этап 4. Проверка на прочность: 3 аварийных…</a></li>
-                <li class="kb-toc-sub"><a href="#sec-27">Этап 5. Сквозная наблюдаемость (42–48 мин)</a></li>
-                <li class="kb-toc-sub"><a href="#sec-28">Этап 6. Архитектурные компромиссы (48–50 м…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-27">Этап 5. Сквозная наблюдаемость (42-48 мин)</a></li>
+                <li class="kb-toc-sub"><a href="#sec-28">Этап 6. Архитектурные компромиссы (48-50 м…</a></li>
                 <li><a href="#sec-29">Как это выглядит в БД в момент Checkout (п…</a></li>
                 <li><a href="#sec-30">Код в проекте ProductsFlow</a></li>
                 <li><a href="#sec-31">Развёрнутый рассказ для интервью (~5 минут)</a></li>

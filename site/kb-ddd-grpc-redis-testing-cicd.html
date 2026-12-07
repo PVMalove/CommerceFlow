@@ -44,7 +44,7 @@
                   <span class="kb-meta-chip">DDD, gRPC, Redis &amp; CI/CD</span>
                 </div>
                 <h1>Архитектура, gRPC, Redis и поставка: DDD, HTTP/2 в K8s, Single-Flight и Testcontainers</h1>
-                <p class="hero-lead">Конспект по четырём платформенным опорам микросервисов на .NET: границы агрегатов в DDD и Clean Architecture, особенности балансировки gRPC/HTTP/2 в Kubernetes, защита от Cache Stampede и realtime в Redis, а также тестирование (Testcontainers, <code>TimeProvider</code> (абстракция времени в .NET 8+ — позволяет подменять реальные часы на FakeTimeProvider в юнит-тестах без Thread.Sleep), k6) и Zero-Downtime поставка в Kubernetes / ArgoCD.</p>
+                <p class="hero-lead">Конспект разбирает четыре платформенные опоры микросервисов на .NET: границы агрегатов в DDD и Clean Architecture, балансировку gRPC поверх HTTP/2 в Kubernetes, защиту кэша и realtime в Redis, а также тестирование (Testcontainers, <code>TimeProvider</code> (абстракция времени в .NET 8+, позволяет подменять реальные часы на <code>FakeTimeProvider</code> в юнит-тестах без <code>Thread.Sleep</code>), k6) и Zero-Downtime поставку через Kubernetes и ArgoCD.</p>
               </header>
 
               <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
@@ -90,33 +90,30 @@
 
               <h2 id="sec-1"><span>1. DDD, Clean Architecture и SOLID</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
 
-<p><strong>Суть.</strong> <strong>Bounded Context</strong> очерчивает границы модели и ответственности сервиса, а <strong>агрегат</strong> задаёт границу строго одной локальной ACID-транзакции. <strong>Clean Architecture</strong> направляет зависимости внутрь (<code>Infrastructure → Application → Domain</code>), изолируя бизнес-правила от баз данных, транспорта и фреймворков.</p>
+<p><strong>Bounded Context</strong> задаёт границы доменной модели и ответственности сервиса. <strong>Агрегат</strong> определяет границу строго одной локальной ACID-транзакции. <strong>Clean Architecture</strong> направляет зависимости внутрь (от <code>Infrastructure</code> к <code>Application</code> и далее к <code>Domain</code>), изолируя бизнес-правила от баз данных, транспорта и фреймворков.</p>
 
 <h3 id="sec-2"><span>Механика под капотом</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h3>
 
 <ul>
-  <li><strong>Инвариант агрегата.</strong> Внутри одной транзакции агрегата действует immediate consistency. Правила между разными агрегатами или сервисами обеспечиваются асинхронно (саги, eventual consistency) либо ограничениями БД (частичный уникальный индекс).</li>
-  <li><strong>Паттерн <code>Result</code> вместо исключений.</strong> Штатные доменные отказы (нет прав, неверный статус, актив уже забронирован) возвращаются через <code>Result&lt;T, Error&gt;</code> без аллокации stack trace от <code>throw</code>.</li>
-  <li><strong>Hardening DI-контейнера.</strong> Включение <code>ValidateOnBuild = true</code> и <code>ValidateScopes = true</code> на старте механически ловит <strong>Captive Dependency</strong> (когда <code>Singleton</code> захватывает <code>Scoped</code>-зависимость вроде <code>DbContext</code> (пулируемая фабрика DbContext — Pooled переиспользует инстансы контекста на highload, экономя аллокации Gen0)).</li>
-  <li><strong>Декораторы через <code>Scrutor</code>.</strong> Логирование, кэширование и валидация (<code>FluentValidation</code>) оборачивают <code>ICommandHandler&lt;TCommand&gt;</code> (обработчик команды CQRS — разделение ICommandHandler (запись) и IQueryHandler (чтение) позволяет вешать разные цепочки декораторов) без нарушения SRP и OCP.</li>
+  <li>Внутри транзакции одного агрегата действует immediate consistency. Правила между разными агрегатами или сервисами поддерживают асинхронно (саги, eventual consistency) либо ограничениями БД (например, частичным уникальным индексом).</li>
+  <li>Штатные доменные отказы (нет прав, неверный статус, актив уже забронирован) сервис возвращает через паттерн <code>Result&lt;T, Error&gt;</code>. Код избегает <code>throw</code> и не тратит ресурсы на сборку stack trace.</li>
+  <li>Флаги <code>ValidateOnBuild = true</code> и <code>ValidateScopes = true</code> проверяют граф DI на старте приложения. Они сразу ловят <strong>Captive Dependency</strong>, когда <code>Singleton</code> захватывает <code>Scoped</code>-зависимость вроде <code>DbContext</code> (в highload для него часто используют пулируемую фабрику <code>AddDbContextPool</code>, которая переиспользует инстансы контекста и экономит аллокации Gen0).</li>
+  <li>Декораторы через <code>Scrutor</code> оборачивают <code>ICommandHandler&lt;TCommand&gt;</code> (обработчик команды CQRS: разделение <code>ICommandHandler</code> для записи и <code>IQueryHandler</code> для чтения позволяет вешать разные цепочки декораторов). Логирование, кэширование и валидация <code>FluentValidation</code> подключаются без нарушения SRP и OCP.</li>
 </ul>
 
 <h3 id="sec-3"><span>Кейс в лизинге и компромисс</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h3>
 
-<ul>
-  <li>Разделили <strong>Сделку</strong> (<code>Deal</code> — условия, график, статусы) и <strong>Резерв</strong> (<code>AssetReservation</code> — инвариант «1 VIN = 1 активная бронь») в два независимых агрегата. Менеджеры могли параллельно готовить черновики предложений без блокировки таблицы активов. Профили графиков платежей (аннуитет, убывающий, сезонный) подключались через <code>Strategy</code> (OCP/LSP).</li>
-  <li><strong>Компромисс:</strong> при сбое подтверждения договора бронь актива приходится снимать компенсирующей командой через Outbox/Saga.</li>
-</ul>
+<p>Мы разделили <strong>Сделку</strong> (<code>Deal</code>: условия, график, статусы) и <strong>Резерв</strong> (<code>AssetReservation</code>: инвариант «1 VIN равен 1 активной брони») на два независимых агрегата. Менеджеры параллельно готовили черновики предложений и не блокировали таблицу активов. Профили графиков платежей (аннуитет, убывающий, сезонный) подключались через паттерн <code>Strategy</code> (OCP/LSP).</p>
+
+<p>Цена этого разделения: если подтверждение договора падает, сервис снимает бронь актива компенсирующей командой через Outbox и Saga.</p>
 
 <h2 id="sec-4"><span>2. gRPC, Protobuf и Service Discovery в Kubernetes</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
 
-<p><strong>Суть.</strong> gRPC поверх Protobuf даёт бинарный строго типизированный контракт с мультиплексированием стримов в одном TCP-соединении HTTP/2 и сквозным пробросом <code>Deadline</code>.</p>
+<p>gRPC поверх Protobuf задаёт бинарный строго типизированный контракт. Протокол мультиплексирует стримы внутри одного TCP-соединения HTTP/2 и пробрасывает <code>Deadline</code> сквозь всю цепочку вызовов.</p>
 
 <h3 id="sec-5"><span>Проблема балансировки HTTP/2 в Kubernetes</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h3>
 
-<p>Стандартный Kubernetes Service <strong><code>ClusterIP</code></strong> работает на транспортном уровне <strong>L4</strong> (iptables/IPVS) и балансирует <em>новые TCP-соединения</em>. Поскольку HTTP/2 держит одно долгоживущее TCP-соединение, все тысячи gRPC-вызовов прилипают к одному Pod, игнорируя масштабирование (HPA).</p>
-
-<p><strong>Два рабочих решения:</strong></p>
+<p>Стандартный Kubernetes Service <strong><code>ClusterIP</code></strong> работает на транспортном уровне <strong>L4</strong> (iptables или IPVS) и распределяет только <em>новые TCP-соединения</em>. HTTP/2 удерживает одно долгоживущее TCP-соединение, поэтому тысячи gRPC-вызовов прилипают к одному Pod и игнорируют горизонтальное масштабирование (HPA).</p>
 
 <div class="table-wrap">
   <table>
@@ -124,8 +121,8 @@
       <tr><th>Подход</th><th>Механика</th><th>Компромисс</th></tr>
     </thead>
     <tbody>
-      <tr><td><strong>L7-балансировка</strong> (Envoy / Ingress / Service Mesh)</td><td>Прокси разбирает HTTP/2-фреймы и распределяет каждый RPC-стрим по разным подам.</td><td>Универсально для полиглотных клиентов, но добавляет hop и инфраструктурную сложность.</td></tr>
-      <tr><td><strong>Headless Service (<code>clusterIP: None</code>) + клиентский Round-Robin</strong></td><td><code>Grpc.Net.Client</code> резолвит <code>dns:///catalog-service:50051</code>, получает IP всех подов и сам балансирует стримы без прокси.</td><td>Минимум задержки, но балансировка должна поддерживаться в каждом клиенте.</td></tr>
+      <tr><td><strong>L7-балансировка</strong> (Envoy, Ingress, Service Mesh)</td><td>Прокси разбирает HTTP/2-фреймы и направляет каждый RPC-стрим на разные поды.</td><td>Работает для клиентов на любых языках, но добавляет сетевой hop и усложняет инфраструктуру.</td></tr>
+      <tr><td><strong>Headless Service (<code>clusterIP: None</code>) + клиентский Round-Robin</strong></td><td><code>Grpc.Net.Client</code> резолвит <code>dns:///catalog-service:50051</code>, получает IP всех подов и распределяет стримы без прокси.</td><td>Даёт минимальную задержку, но требует поддержки балансировки в каждом клиенте.</td></tr>
     </tbody>
   </table>
 </div>
@@ -133,55 +130,97 @@
 <h3 id="sec-6"><span>Эволюция контрактов и кейс</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h3>
 
 <ul>
-  <li><strong><code>.proto</code> совместимость:</strong> удалённые номера и имена полей обязательно помечаются <code>reserved 2, 7; reserved &quot;old_field&quot;;</code>, чтобы избежать порчи бинарной сериализации.</li>
-  <li><strong>Богатые ошибки:</strong> <code>google.rpc.Status</code> (единый стандарт ответа об ошибке (RFC 9457) — машиночитаемый JSON вместо произвольных строк) переносит структурированные детали валидации и конфликтов цен (<code>Status.Details</code>).</li>
-  <li><strong>Кейс в лизинге:</strong> пакетный вызов <code>GetCheckoutQuotesBatch</code> из сервиса сделок в каталог с <code>Deadline = 2.0s</code>. При деградации каталога дедлайн обрывает цепочку, защищая ресурсы Kestrel.</li>
+  <li>При удалении полей из <code>.proto</code> их номера и имена помечают директивами <code>reserved 2, 7; reserved &quot;old_field&quot;;</code>. Иначе повторное использование тега сломает бинарную сериализацию старых клиентов.</li>
+  <li>Структурированные ошибки переносят через <code>google.rpc.Status</code> (стандартный контейнер богатых ошибок в gRPC, аналог RFC 9457 для HTTP). Поле <code>Status.Details</code> передаёт машиночитаемые детали валидации и конфликтов цен.</li>
+  <li>В лизинге сервис сделок вызывал каталог батч-методом <code>GetCheckoutQuotesBatch</code> с <code>Deadline = 2.0s</code>. При деградации каталога дедлайн обрывал цепочку и защищал ресурсы Kestrel.</li>
 </ul>
 
 <h2 id="sec-7"><span>3. Redis: Cache-Aside, Single-Flight и Pub/Sub + WebSocket</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
 
-<p><strong>Суть.</strong> Redis работает на однопоточном Event Loop (<code>epoll</code>/<code>kqueue</code>), отдавая данные из RAM за субмиллисекунды. Надёжность строится на защите от <strong>Cache Stampede</strong>, правильном выборе eviction/персистентности и режиме Fail-Open для витрины.</p>
+<p>Redis обрабатывает команды на однопоточном Event Loop (<code>epoll</code>/<code>kqueue</code>) и отдаёт данные из RAM за субмиллисекунды. Стабильность кэша держится на защите от <strong>Cache Stampede</strong>, правильной политике eviction и персистентности, а также на режиме Fail-Open для витрины.</p>
 
 <h3 id="sec-8"><span>Механика защиты кэша</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h3>
 
 <ul>
-  <li><strong>Cache Stampede и Single-Flight.</strong> При истечении TTL горячей карточки сотни потоков одновременно промахиваются мимо кэша и бьют в БД. Паттерн <strong>Single-Flight</strong> (<code>ConcurrentDictionary</code> (потокобезопасный словарь — защищает от порчи бакетов при конкурентных записях (но фабрика GetOrAdd может вызваться дважды без Lazy!)) + <code>SemaphoreSlim(1, 1)</code>) пропускает в БД только один поток, а остальные ждут его результат.</li>
-  <li><strong>Ловушка <code>CancellationToken</code> (токен отмены — разделение на Source (кто командует отменой) и Token (кто только слушает сигнал) защищает вызывающий код):</strong> ожидающие потоки обязаны использовать <code>.WaitAsync(callerCt)</code>, чтобы отмена одного клиента не отменяла общую загрузку в БД для всех остальных.</li>
-  <li><strong>TTL Jitter:</strong> к базовому TTL (например, 10 мин) добавляется случайная дельта (<code>±60 сек</code>), чтобы тысячи ключей не протухали синхронно.</li>
-  <li><strong>Персистентность и eviction:</strong> политики <code>allkeys-lru</code> / <code>volatile-lru</code> для кэша (и <code>noeviction</code> для сессий); сброс на диск — снапшоты RDB (<code>fork()</code>) + журнал AOF (<code>appendfsync everysec</code>).</li>
-  <li><strong>Pub/Sub + WebSocket.</strong> Redis Pub/Sub рассылает обновления между подами Kestrel, которые транслируют их клиентам в WebSocket. Поскольку Pub/Sub не хранит историю, при обрыве связи клиент добирает актуальную карточку по REST.</li>
+  <li><strong>Cache Stampede и Single-Flight.</strong> Когда истекает TTL горячей карточки, сотни потоков одновременно промахиваются мимо кэша и бьют в БД. Паттерн <strong>Single-Flight</strong> на базе <code>ConcurrentDictionary</code> (потокобезопасный словарь, защищает бакеты при конкурентных записях, но фабрика <code>GetOrAdd</code> может вызваться дважды без <code>Lazy</code>) и <code>SemaphoreSlim(1, 1)</code> пропускает в БД один поток, а остальные ждут его результат.</li>
+  <li><strong>Ловушка <code>CancellationToken</code></strong> (токен отмены: разделение на <code>Source</code>, который командует отменой, и <code>Token</code>, который только слушает сигнал, защищает вызывающий код). Ожидающие потоки обязаны вызывать <code>.WaitAsync(callerCt)</code>, чтобы отмена одного клиента не прерывала общую загрузку из БД для остальных.</li>
+  <li><strong>TTL Jitter.</strong> К базовому TTL (например, 10 минут) сервис добавляет случайную дельту <code>±60 сек</code>, чтобы тысячи ключей не протухали одновременно.</li>
+  <li><strong>Персистентность и eviction.</strong> Для кэша выбирают <code>allkeys-lru</code> или <code>volatile-lru</code>, а для сессий задают <code>noeviction</code>. На диск Redis сбрасывает данные через снапшоты RDB (<code>fork()</code>) и журнал AOF (<code>appendfsync everysec</code>).</li>
+  <li><strong>Pub/Sub + WebSocket.</strong> Redis Pub/Sub рассылает события между подами Kestrel, а поды отправляют обновления клиентам по WebSocket. Pub/Sub не хранит историю, поэтому после обрыва связи клиент добирает актуальную карточку через REST.</li>
 </ul>
+
+<blockquote>
+  <p><strong>Главная ошибка:</strong> передать <code>CancellationToken</code> первого HTTP-запроса напрямую в общую задачу загрузки БД внутри Single-Flight. Если первый клиент закроет вкладку через 100 мс, он отменит запрос для всех 50 ожидающих потоков. Запускайте общую загрузку со своим таймаутом, а на клиентский токен вешайте только ожидание <code>.WaitAsync(callerCt)</code>.</p>
+</blockquote>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>csharp</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>// Single-Flight: склеиваем одновременные промахи кэша по одному ключу в один запрос к БД.
+public async Task&lt;AssetCard&gt; GetOrLoadAsync(string key, CancellationToken callerCt)
+{
+    // GetOrAdd может вызвать фабрику дважды при гонке, поэтому оборачиваем задачу в Lazy.
+    // Загрузку запускаем с независимым таймаутом, чтобы отмена одного клиента не уронила запрос для остальных.
+    var lazyTask = _inflight.GetOrAdd(
+        key,
+        _ =&gt; new Lazy&lt;Task&lt;AssetCard&gt;&gt;(() =&gt; LoadWithOwnTimeoutAsync(key)));
+
+    try
+    {
+        // WaitAsync отвязывает только конкретного вызывающего при его отмене,
+        // оставляя общую фоновую загрузку живой для остальных ожидающих потоков.
+        return await lazyTask.Value.WaitAsync(callerCt);
+    }
+    finally
+    {
+        // Убираем ключ после завершения, только если в словаре лежит именно наша запись Lazy.
+        if (lazyTask.IsValueCreated &amp;&amp; lazyTask.Value.IsCompleted)
+        {
+            _inflight.TryRemove(new KeyValuePair&lt;string, Lazy&lt;Task&lt;AssetCard&gt;&gt;&gt;(key, lazyTask));
+        }
+    }
+}
+
+private async Task&lt;AssetCard&gt; LoadWithOwnTimeoutAsync(string key)
+{
+    // Общий бюджет времени на поход в БД не зависит от жизненного цикла первого HTTP-запроса.
+    using var dbTimeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+    return await _repository.LoadAsync(key, dbTimeoutCts.Token);
+}</code></pre>
+</div>
 
 <h3 id="sec-9"><span>Кейс и поведение при отказе Redis</span><a class="kb-anchor" href="#sec-9" aria-label="Ссылка на раздел">#</a></h3>
 
-<ul>
-  <li>В лизинге Redis хранил зашифрованные Web-сессии (<code>AES-256-GCM</code>), кэш карточек техники и события обновления доски договоров.</li>
-  <li><strong>Отказ Redis:</strong> витрина каталога работает в режиме <strong>Fail-Open</strong> (идёт в БД под защитой Single-Flight), а подтверждение сделки <strong>никогда не доверяет кэшу</strong> и перепроверяет цену и версию в СУБД.</li>
-</ul>
+<p>В лизинге Redis хранил зашифрованные Web-сессии (<code>AES-256-GCM</code>), кэш карточек техники и события обновления доски договоров. При падении Redis витрина каталога переходит в режим <strong>Fail-Open</strong> и читает БД под защитой Single-Flight. Подтверждение сделки кэшу никогда не доверяет и всегда перепроверяет цену и версию в СУБД.</p>
 
 <h2 id="sec-10"><span>4. Качество и поставка: xUnit, Testcontainers, k6 и Kubernetes / ArgoCD</span><a class="kb-anchor" href="#sec-10" aria-label="Ссылка на раздел">#</a></h2>
 
-<p><strong>Суть.</strong> Отказ от ненадёжных InMemory-заглушек в пользу реальных контейнеров <strong>Testcontainers</strong>, детерминированного времени (<code>TimeProvider</code>), нагрузочных гейтов <strong>k6</strong> и безопасных Zero-Downtime релизов через GitOps.</p>
+<p>Надёжный цикл поставки заменяет хрупкие InMemory-заглушки реальными контейнерами <strong>Testcontainers</strong>, детерминированным временем через <code>TimeProvider</code>, нагрузочными гейтами <strong>k6</strong> и Zero-Downtime релизами через GitOps.</p>
 
 <h3 id="sec-11"><span>Тестирование</span><a class="kb-anchor" href="#sec-11" aria-label="Ссылка на раздел">#</a></h3>
 
 <ul>
-  <li><strong>Testcontainers vs EF Core <code>UseInMemoryDatabase()</code>.</strong> InMemory-провайдер не эмулирует уровни изоляции, внешние ключи, <code>FOR UPDATE SKIP LOCKED</code>, сырой SQL и частичные уникальные индексы (<code>WHERE status = &#x27;Active&#x27;</code>). <code>Testcontainers.PostgreSql</code> и <code>Testcontainers.MsSql</code> поднимают реальные контейнеры Docker на время тестов, проверяя настоящие гонки и миграции.</li>
-  <li><strong>Управление временем (<code>TimeProvider</code> / <code>FakeTimeProvider</code>).</strong> В .NET 8+ вместо <code>DateTime.UtcNow</code> в домен инжектируется <code>TimeProvider</code>. В xUnit-тестах <code>fakeTimeProvider.Advance(TimeSpan.FromHours(25))</code> мгновенно проверяет истечение 24-часового таймаута резерва.</li>
-  <li><strong>Нагрузочные тесты <code>k6</code>.</strong> Контролируют перцентили p95/p99 и поведение ThreadPool/GC при целевом RPS как quality gate в Jenkins.</li>
+  <li><strong>Testcontainers против EF Core <code>UseInMemoryDatabase()</code>.</strong> InMemory-провайдер не эмулирует уровни изоляции, внешние ключи, <code>FOR UPDATE SKIP LOCKED</code>, сырой SQL и частичные уникальные индексы (<code>WHERE status = &#x27;Active&#x27;</code>). Пакеты <code>Testcontainers.PostgreSql</code> и <code>Testcontainers.MsSql</code> поднимают настоящие Docker-контейнеры и проверяют реальные гонки и миграции.</li>
+  <li><strong>Управление временем (<code>TimeProvider</code> и <code>FakeTimeProvider</code>).</strong> В .NET 8+ вместо <code>DateTime.UtcNow</code> в домен передают <code>TimeProvider</code>. В xUnit-тестах вызов <code>fakeTimeProvider.Advance(TimeSpan.FromHours(25))</code> мгновенно проверяет истечение 24-часового таймаута резерва.</li>
+  <li><strong>Нагрузочные тесты <code>k6</code>.</strong> Сценарии контролируют p95/p99, поведение ThreadPool и GC на целевом RPS как quality gate в Jenkins.</li>
 </ul>
 
 <h3 id="sec-12"><span>Kubernetes Probes, Graceful Shutdown и миграции БД</span><a class="kb-anchor" href="#sec-12" aria-label="Ссылка на раздел">#</a></h3>
 
+<blockquote>
+  <p><strong>Главная ошибка:</strong> добавить проверку внешней БД или брокера в <code>livenessProbe</code> (проба живости процесса в Kubernetes: при её провале под убивают и перезапускают). Кратковременный failover базы убьёт все живые поды, загонит кластер в <code>CrashLoopBackOff</code> и создаст шторм холодных рестартов. Внешние зависимости проверяют только в <code>readinessProbe</code> (проба готовности в Kubernetes: при её провале под временно снимают с трафика без перезапуска контейнера).</p>
+</blockquote>
+
 <ul>
-  <li><strong>Правило Probes:</strong> проверку внешней БД или брокера <strong>категорически нельзя</strong> помещать в <code>livenessProbe</code> (проба живости процесса в Kubernetes — при её провале под убивают и перезапускают, поэтому БД проверяют только в readinessProbe)! Кратковременный сбой БД вызовет массовый <code>CrashLoopBackOff</code> всех подов и шторм рестартов. Зависимости проверяются в <code>readinessProbe</code> (убирает под с балансировки трафика).</li>
-  <li><strong>Graceful Shutdown:</strong> хук <code>preStop: sleep 5</code> даёт Ingress/kube-proxy время исключить Pod из Endpoints до того, как Kestrel получит <code>SIGTERM</code> (стандартный HTTP-заголовок задержки перед повтором — сообщает клиенту точное окно ожидания при 429 Too Many Requests) и закроет сокеты.</li>
-  <li><strong>Миграции Expand &amp; Contract:</strong> БД не меняется ломающим скриптом при старте пода. Сначала <strong>Expand</strong> (добавляем nullable-колонку, пишем в обе), затем <strong>Transition</strong> (бэкфилл), и только в следующем релизе <strong>Contract</strong> (удаление старой). Выполняется отдельным <code>PreSync</code> Job в ArgoCD до обновления подов.</li>
+  <li><strong>Graceful Shutdown.</strong> Хук <code>preStop: sleep 5</code> даёт Ingress и kube-proxy время убрать Pod из Endpoints до того, как Kestrel получит <code>SIGTERM</code> (сигнал штатного завершения процесса в Linux и Kubernetes) и закроет сокеты.</li>
+  <li><strong>Миграции Expand &amp; Contract.</strong> Приложение не накатывает ломающие DDL-скрипты при старте пода. Сначала идёт <strong>Expand</strong> (добавляем nullable-колонку и пишем в обе), затем <strong>Transition</strong> (выполняем бэкфилл старых строк), и только в следующем релизе <strong>Contract</strong> (удаляем старую колонку). Миграцию запускает отдельный <code>PreSync</code> Job в ArgoCD до обновления подов.</li>
 </ul>
 
 <h2 id="sec-13"><span>5. Как это выглядит в БД и кэше (пример строк)</span><a class="kb-anchor" href="#sec-13" aria-label="Ссылка на раздел">#</a></h2>
 
-<p>Разделённые агрегаты в PostgreSQL (<code>deals</code> + <code>asset_reservations</code> (таблица исходящих сообщений (Outbox) — почтовая метафора Outbox/Inbox сразу задаёт направление потока и гарантию доставки)) и ключи в Redis:</p>
+<p>Разделённые агрегаты в PostgreSQL (<code>deals</code> и <code>asset_reservations</code>, таблица активных броней активов) и ключи в Redis:</p>
 
 <div class="table-wrap">
   <table>
@@ -200,21 +239,21 @@
 <h2 id="sec-14"><span>6. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-14" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Domain/Abstractions/EventSourcedAggregate.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Domain/Abstractions/EventSourcedAggregate.cs</code></a> — базовый агрегат DDD с доменными событиями и проверкой инвариантов.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Contracts/Grpc/catalog_read.proto" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Core/ProductsFlow.Catalog.Contracts/Grpc/catalog_read.proto</code></a> — Protobuf-контракт gRPC с жёсткой схемой и батч-запросами котировок.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs</code></a> — кэширование витрины в Redis с политикой Fail-Open.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/tests/ProductsFlow.Order.Infrastructure.Tests/OrderArchitectureTests.cs" target="_blank" rel="noopener"><code>backend/services/Order/tests/ProductsFlow.Order.Infrastructure.Tests/OrderArchitectureTests.cs</code></a> — архитектурные тесты, проверяющие направление зависимостей Clean Architecture в CI.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderDependencyInjectionIntegrationTests.cs" target="_blank" rel="noopener"><code>backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderDependencyInjectionIntegrationTests.cs</code></a> — проверка графа DI (<code>ValidateOnBuild</code> / <code>ValidateScopes</code>) в автотестах.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Domain/Abstractions/EventSourcedAggregate.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Domain/Abstractions/EventSourcedAggregate.cs</code></a>: базовый агрегат DDD с доменными событиями и проверкой инвариантов.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Contracts/Grpc/catalog_read.proto" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Core/ProductsFlow.Catalog.Contracts/Grpc/catalog_read.proto</code></a>: Protobuf-контракт gRPC с жёсткой схемой и батч-запросами котировок.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/RedisBffPublicCache.cs</code></a>: кэширование витрины в Redis с политикой Fail-Open.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/tests/ProductsFlow.Order.Infrastructure.Tests/OrderArchitectureTests.cs" target="_blank" rel="noopener"><code>backend/services/Order/tests/ProductsFlow.Order.Infrastructure.Tests/OrderArchitectureTests.cs</code></a>: архитектурные тесты, проверяющие направление зависимостей Clean Architecture в CI.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderDependencyInjectionIntegrationTests.cs" target="_blank" rel="noopener"><code>backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderDependencyInjectionIntegrationTests.cs</code></a>: проверка графа DI (<code>ValidateOnBuild</code> и <code>ValidateScopes</code>) в автотестах.</li>
 </ul>
 
 <h2 id="sec-15"><span>7. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-15" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="kb-summary-box">
-  <p><strong>1. DDD, границы агрегатов и Clean Architecture (~1 мин).</strong> «В проектировании сервисов я отталкиваюсь от прагматичного DDD: <strong>один агрегат равен границе одной локальной ACID-транзакции</strong>. Именно поэтому в лизинге и в ProductsFlow мы разделили Сделку/Заказ и Резерв актива (VIN/склад) — иначе при нагрузке они блокировали бы друг друга, а так каждый агрегат отвечает за свои инварианты, а междоменная согласованность идёт через сагу. Внутри сервиса слои подчиняются Clean Architecture (<code>Infrastructure → Application → Domain</code>), направление зависимостей проверяется автоматически в <code>OrderArchitectureTests.cs</code>, DI валидируется на старте против Captive Dependency, а ожидаемые бизнес-отказы возвращаются через <code>Result</code>/<code>DomainError</code> (типизированная ошибка бизнес-домена — возвращается через Result&lt;T, DomainError&gt; вместо дорогого throw Exception), не раскручивая стек исключениями».</p>
-  <p><strong>2. gRPC, Protobuf и балансировка в Kubernetes (~1 мин).</strong> «Для синхронных межсервисных вызовов (например, <code>GetCheckoutQuotesBatch</code> в <code>catalog_read.proto</code>) мы используем gRPC поверх HTTP/2: строгая схема, компактный бинарный Protobuf и сквозной <code>Deadline</code>. Главный подвох gRPC в Kubernetes — <strong>L4 ClusterIP не балансирует HTTP/2</strong>: первое долгоживущее TCP-соединение залипает на одном поде, и при скейлинге с 2 до 10 подов трафик продолжает идти на старые 2. Решаем либо L7-балансировкой (Envoy / Service Mesh), либо клиентским Round-Robin поверх Headless Service (<code>clusterIP: None</code>). В эволюции <code>.proto</code> никогда не переиспользуем номера удалённых полей — обязательно объявляем их как <code>reserved</code>».</p>
-  <p><strong>3. Redis: Cache Stampede, Fail-Open и Pub/Sub (~1 мин).</strong> «Redis у нас закрывает три роли с разными политиками отказа: кэш каталога (<code>RedisBffPublicCache.cs</code> с <code>allkeys-lru</code> и Fail-Open при падении Redis), зашифрованные веб-сессии BFF (<code>noeviction</code>) и лёгкую доставку обновлений доски через Pub/Sub → WebSocket. Чтобы при протухании горячего ключа не устроить Cache Stampede, добавляем случайный jitter к TTL и ставим Single-Flight (<code>SearchSingleFlightCoordinator.cs</code>) с обязательным <code>.WaitAsync(callerCt)</code> — чтобы отмена одного нетерпеливого клиента не оборвала общий запрос в БД для остальных 50 ожидающих. А для WebSocket поверх Pub/Sub помним, что Pub/Sub — fire-and-forget, поэтому после реконнекта клиент всегда добирает дельту по REST».</p>
-  <p><strong>4. Тестирование на Testcontainers и <code>TimeProvider</code> (~1 мин).</strong> «Я принципиально не использую EF Core InMemory для проверки репозиториев и транзакций: он не проверяет частичные уникальные индексы, <code>FOR UPDATE SKIP LOCKED</code>, изоляцию MVCC и реальный SQL. Пирамиду тестов строим так: быстрые юнит-тесты на xUnit + абстракция <code>TimeProvider</code>/<code>FakeTimeProvider</code> для детерминированных таймаутов, архитектурные и DI-тесты, а для БД, Outbox и MassTransit Saga — интеграционные тесты на <strong>Testcontainers</strong> в Docker + нагрузочные сценарии <strong>k6</strong> перед релизом».</p>
-  <p><strong>5. Kubernetes и Zero-Downtime CI/CD (~1 мин).</strong> «В поставке держим три железных правила: никогда не проверять доступность БД в <code>livenessProbe</code> (только в <code>readinessProbe</code> (проба готовности в Kubernetes — при её провале под временно снимают с трафика без перезапуска контейнера), иначе кратковременный failover БД уронит весь кластер в <code>CrashLoopBackOff</code>), добавлять <code>preStop: sleep 5</code> для чистого дренажа трафика перед <code>SIGTERM</code> и катить миграции БД строго по паттерну <strong>Expand &amp; Contract</strong> отдельным PreSync-шагом GitOps/ArgoCD».</p>
+  <p><strong>1. DDD, границы агрегатов и Clean Architecture (~1 мин).</strong> «При проектировании сервисов я опираюсь на прагматичный DDD: <strong>один агрегат совпадает с границей одной локальной ACID-транзакции</strong>. В лизинге и в ProductsFlow мы разделили Сделку/Заказ и Резерв актива (VIN или склад). Иначе под нагрузкой они блокировали бы друг друга. Теперь каждый агрегат защищает свои инварианты, а междоменную согласованность обеспечивает сага. Внутри сервиса слои строятся по Clean Architecture (зависимости идут от <code>Infrastructure</code> к <code>Application</code> и далее к <code>Domain</code>). Направление зависимостей автоматически проверяет <code>OrderArchitectureTests.cs</code>, граф DI валидируется на старте против Captive Dependency, а ожидаемые бизнес-отказы возвращаются через <code>Result</code> и <code>DomainError</code> (типизированная ошибка бизнес-домена, возвращается через <code>Result&lt;T, DomainError&gt;</code> вместо дорогого <code>throw Exception</code>) без раскрутки стека исключениями».</p>
+  <p><strong>2. gRPC, Protobuf и балансировка в Kubernetes (~1 мин).</strong> «Для синхронных межсервисных вызовов вроде <code>GetCheckoutQuotesBatch</code> в <code>catalog_read.proto</code> мы используем gRPC поверх HTTP/2. Он даёт строгую схему, компактный бинарный Protobuf и сквозной <code>Deadline</code>. Главный подвох gRPC в Kubernetes в том, что <strong>L4 ClusterIP не балансирует HTTP/2</strong>. Долгоживущее TCP-соединение залипает на одном поде, и при скейлинге с 2 до 10 подов трафик продолжает идти на старые 2. Мы решаем это L7-балансировкой (Envoy или Service Mesh) либо клиентским Round-Robin поверх Headless Service (<code>clusterIP: None</code>). В эволюции <code>.proto</code> мы никогда не переиспользуем номера удалённых полей и обязательно объявляем их через <code>reserved</code>».</p>
+  <p><strong>3. Redis: Cache Stampede, Fail-Open и Pub/Sub (~1 мин).</strong> «Redis закрывает у нас три роли с разными политиками отказа: кэш каталога (<code>RedisBffPublicCache.cs</code> с <code>allkeys-lru</code> и Fail-Open при падении Redis), зашифрованные веб-сессии BFF (<code>noeviction</code>) и лёгкую доставку обновлений доски через Pub/Sub в WebSocket. Чтобы истечение горячего ключа не вызвало Cache Stampede, мы добавляем случайный jitter к TTL и ставим Single-Flight (<code>SearchSingleFlightCoordinator.cs</code>) с обязательным <code>.WaitAsync(callerCt)</code>. Так отмена одного нетерпеливого клиента не оборвёт общий запрос в БД для остальных 50 ожидающих. Поскольку Pub/Sub работает по принципу fire-and-forget, после реконнекта WebSocket клиент всегда добирает дельту по REST».</p>
+  <p><strong>4. Тестирование на Testcontainers и <code>TimeProvider</code> (~1 мин).</strong> «Я не использую EF Core InMemory для проверки репозиториев и транзакций. Он не проверяет частичные уникальные индексы, <code>FOR UPDATE SKIP LOCKED</code>, изоляцию MVCC и реальный SQL. Пирамида тестов выглядит так: быстрые юнит-тесты на xUnit с <code>TimeProvider</code> и <code>FakeTimeProvider</code> для детерминированных таймаутов, архитектурные и DI-тесты, а для БД, Outbox и MassTransit Saga мы запускаем интеграционные тесты на <strong>Testcontainers</strong> в Docker и нагрузочные сценарии <strong>k6</strong> перед релизом».</p>
+  <p><strong>5. Kubernetes и Zero-Downtime CI/CD (~1 мин).</strong> «В поставке действуют три жёстких правила. Во-первых, мы никогда не проверяем БД в <code>livenessProbe</code>, а выносим зависимости в <code>readinessProbe</code>, иначе краткий failover базы уронит кластер в <code>CrashLoopBackOff</code>. Во-вторых, мы ставим <code>preStop: sleep 5</code> для чистого дренажа трафика перед <code>SIGTERM</code>. В-третьих, миграции БД катим строго по паттерну <strong>Expand &amp; Contract</strong> отдельным <code>PreSync</code>-шагом в GitOps/ArgoCD».</p>
 </div>
 
 <h2 id="sec-16"><span>8. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-16" aria-label="Ссылка на раздел">#</a></h2>
@@ -225,11 +264,11 @@
       <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>Single-Flight</code> + <code>CancellationToken</code></td><td>«Что будет, если первый клиент, запустивший общую задачу в Single-Flight, отменил свой HTTP-запрос?»</td><td>Фоновый запрос в БД/поиск должен использовать собственный токен с таймаутом (или отменяться, только когда отменились <em>все</em> подписчики), а каждый клиент ждёт через <code>sharedTask.WaitAsync(callerCt)</code>.</td></tr>
-      <tr><td><code>gRPC</code> Headless Service</td><td>«Если клиент делает Round-Robin через DNS Headless Service, как он узнает о новых подах при автоскейлинге?»</td><td>В .NET gRPC настраиваем <code>DnsResolverFactory</code> с периодическим refresh интервалом (например, 30 с) или переходим на xDS / Envoy L7-прокси.</td></tr>
-      <tr><td><code>Redis</code> <code>noeviction</code> vs <code>allkeys-lru</code></td><td>«Зачем разделять инстансы/политики Redis для кэша и для сессий?»</td><td>Если сессии и кэш лежат в одном инстансе с <code>allkeys-lru</code>, наплыв кэша начнёт молча выкидывать активные сессии пользователей (массовый разлогин!).</td></tr>
-      <tr><td><code>Testcontainers</code> в CI</td><td>«Не слишком ли медленно крутить Testcontainers на каждом PR?»</td><td>Контейнер PostgreSQL/RabbitMQ поднимается один раз на тестовый класс/коллекцию через <code>ICollectionFixture</code> + <code>Respawn</code> для мгновенной очистки таблиц между тестами — весь прогон занимает секунды.</td></tr>
-      <tr><td><code>Expand &amp; Contract</code></td><td>«Приведи конкретный пример переименования колонки без даунтайма»</td><td>Релиз 1: добавить новую колонку + писать в обе + бэкфилл старых строк. Релиз 2: переключить чтение на новую и перестать писать в старую. Релиз 3: удалить старую колонку.</td></tr>
+      <tr><td><code>Single-Flight</code> + <code>CancellationToken</code></td><td>«Что будет, если первый клиент, запустивший общую задачу в Single-Flight, отменил свой HTTP-запрос?»</td><td>Фоновый запрос в БД или поиск использует собственный токен с таймаутом (или отменяется, когда отменились <em>все</em> подписчики). Каждый клиент ждёт через <code>sharedTask.WaitAsync(callerCt)</code>.</td></tr>
+      <tr><td><code>gRPC</code> Headless Service</td><td>«Если клиент делает Round-Robin через DNS Headless Service, как он узнает о новых подах при автоскейлинге?»</td><td>В .NET gRPC настраиваем <code>DnsResolverFactory</code> с периодическим интервалом обновления (например, 30 с) или переходим на xDS и L7-прокси Envoy.</td></tr>
+      <tr><td><code>Redis</code> <code>noeviction</code> vs <code>allkeys-lru</code></td><td>«Зачем разделять инстансы и политики Redis для кэша и для сессий?»</td><td>Если сессии и кэш лежат в одном инстансе с <code>allkeys-lru</code>, всплеск кэша начнёт молча вытеснять активные сессии и вызовет массовый разлогин пользователей.</td></tr>
+      <tr><td><code>Testcontainers</code> в CI</td><td>«Не слишком ли медленно крутить Testcontainers на каждом PR?»</td><td>Контейнер PostgreSQL или RabbitMQ поднимается один раз на коллекцию тестов через <code>ICollectionFixture</code>, а <code>Respawn</code> мгновенно очищает таблицы между тестами. Весь прогон укладывается в секунды.</td></tr>
+      <tr><td><code>Expand &amp; Contract</code></td><td>«Приведи конкретный пример переименования колонки без даунтайма»</td><td>Релиз 1: добавить новую колонку, писать в обе и выполнить бэкфилл старых строк. Релиз 2: переключить чтение на новую и прекратить запись в старую. Релиз 3: удалить старую колонку.</td></tr>
     </tbody>
   </table>
 </div>

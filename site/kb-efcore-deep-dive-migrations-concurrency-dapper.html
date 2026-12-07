@@ -44,7 +44,7 @@
                   <span class="kb-meta-chip">EF Core &amp; Dapper</span>
                 </div>
                 <h1>EF Core 10 глубоко: DbContext, Infrastructure-слой, миграции, конкурентность и Dapper</h1>
-                <p class="hero-lead">Практический конспект уровня <strong>Middle → Senior</strong> по доступу к реляционным БД в .NET 10 на реальном примере платформы <strong>CommerceFlow (ProductsFlow)</strong>: жизненный цикл <code>DbContext</code> (пулируемая фабрика DbContext — Pooled переиспользует инстансы контекста на highload, экономя аллокации Gen0) и <code>AddPooledDbContextFactory</code>, физическая изоляция контекстов (Bulkhead <code>order-db</code> vs <code>order-saga-db</code>), тюнинг логирования под 20 000 RPS, <code>IEntityTypeConfiguration&lt;T&gt;</code>, 3-фазный Checkout, <code>Leased Outbox</code> с частичной фиксацией префикса, <code>fillfactor = 80</code> (HOT-обновления), PreSync-миграторы и запрет <code>EF InMemory</code>.</p>
+                <p class="hero-lead">Практический конспект уровня <strong>Middle и Senior</strong> по доступу к реляционным БД в .NET 10 на примере платформы <strong>CommerceFlow (ProductsFlow)</strong>. Разбираем жизненный цикл <code>DbContext</code>, пулирование через <code>AddPooledDbContextFactory</code> (фабрика, которая переиспользует инстансы контекста под нагрузкой и экономит аллокации Gen0), физическую изоляцию контекстов по принципу Bulkhead (<code>order-db</code> и <code>order-saga-db</code>), тюнинг логирования под 20 000 RPS, маппинги <code>IEntityTypeConfiguration&lt;T&gt;</code>, 3-фазный Checkout, <code>Leased Outbox</code> с частичной фиксацией префикса, <code>fillfactor = 80</code> для HOT-обновлений, PreSync-миграторы и запрет <code>EF InMemory</code>.</p>
               </header>
 
               <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
@@ -74,7 +74,7 @@
                   <li><a href="#sec-3">3. Физическая изоляция БД и контекстов (Bu…</a></li>
                   <li><a href="#sec-4">4. Highload-тюнинг EF Core, PostgreSQL 18…</a></li>
                   <li><a href="#sec-5">5. N+1, AsSplitQuery, ExecuteUpdate/Execut…</a></li>
-                  <li><a href="#sec-6">6. EF Core vs Dapper: практическая матрица…</a></li>
+                  <li><a href="#sec-6">6. EF Core против Dapper: практическая мат…</a></li>
                   <li><a href="#sec-7">7. Как это выглядит в БД (пример строк)</a></li>
                   <li><a href="#sec-8">8. Код в проекте ProductsFlow</a></li>
                   <li><a href="#sec-9">9. Развёрнутый рассказ для интервью (~5 ми…</a></li>
@@ -82,26 +82,26 @@
                 </ul>
               </details>
 
-              <h2 id="sec-1"><span>1. Чёткое разделение ответственности: EF Core 10 для записи vs Dapper для чтения</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
+              <h2 id="sec-1"><span>1. Чёткое разделение ответственности: EF Core 10 для записи против Dapper для чтения</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><strong>EF Core 10 — только для Write-моделей:</strong> контекст задействован исключительно для сохранения агрегатов, соблюдения транзакционных инвариантов, управления схемой/миграциями и обслуживания Transactional Outbox/Inbox.</li>
-  <li><strong>Отказ от Change Tracker на горячем чтении:</strong> высоконагруженные запросы витрины, поиска, курсоров и проекций выполняются в обход Change Tracker — через Dapper / прямой <code>NpgsqlCommand</code> и денормализованные витрины в PostgreSQL, OpenSearch и MongoDB.</li>
-  <li><strong><code>DbContext</code> НЕ потокобезопасен:</strong> нельзя разделять один экземпляр между <code>Task.WhenAll(...)</code> или регистрировать его как <code>Singleton</code> (Captive Dependency). В ASP.NET Core стандарт — <code>Scoped</code> (один на запрос/операцию), а в фоновых воркерах — <code>IServiceScopeFactory.CreateAsyncScope()</code> или <code>IDbContextFactory&lt;T&gt;</code>.</li>
-  <li><strong>Выбор режима чтения внутри EF Core:</strong><ul><li><code>Select(x =&gt; new OrderDto(...))</code> — <strong>лучший вариант</strong>: тянет только нужные колонки (попадает в покрывающий индекс) и автоматически отключает трекинг;</li><li><code>AsNoTracking()</code> (в режиме без отслеживания изменений — префикс As в LINQ/EF означает смену способа трактовки запроса без его немедленного выполнения) — для read-only сущностей без снимков в памяти;</li><li><code>AsNoTrackingWithIdentityResolution()</code> — когда читаем граф без трекинга, но хотим дедуплицировать одинаковые родительские сущности в памяти.</li></ul></li>
+  <li>EF Core 10 в платформе работает только с Write-моделями. Контекст сохраняет агрегаты, проверяет транзакционные инварианты, управляет схемой через миграции и обслуживает Transactional Outbox и Inbox.</li>
+  <li>Горячее чтение идёт в обход Change Tracker. Запросы витрины, поиска, курсорной пагинации и проекций выполняют Dapper, прямой <code>NpgsqlCommand</code> и денормализованные витрины в PostgreSQL, OpenSearch и MongoDB.</li>
+  <li><code>DbContext</code> не потокобезопасен. Нельзя передавать один экземпляр в параллельные задачи (<code>Task.WhenAll</code>) или регистрировать его как <code>Singleton</code> (ошибка Captive Dependency). В ASP.NET Core стандартный lifetime для контекста это <code>Scoped</code> (один на запрос или операцию), а фоновые воркеры открывают контекст через <code>IServiceScopeFactory.CreateAsyncScope()</code> или <code>IDbContextFactory&lt;T&gt;</code>.</li>
+  <li>Выбор режима чтения внутри EF Core зависит от задачи:<ul><li>Проекция через <code>Select</code> в DTO остаётся лучшим вариантом. Она тянет только нужные колонки, попадает в покрывающий индекс и автоматически отключает трекинг.</li><li><code>AsNoTracking()</code> (режим без отслеживания изменений, где префикс <code>As</code> в LINQ и EF меняет способ выполнения запроса без его немедленного запуска) подходит для read-only сущностей, чтобы не хранить снимки в памяти.</li><li><code>AsNoTrackingWithIdentityResolution()</code> помогает, когда нужно прочитать граф сущностей без трекинга, но дедуплицировать одинаковых родителей в памяти.</li></ul></li>
 </ul>
 
 <h2 id="sec-2"><span>2. Инфраструктурный слой (<code>src/Infrastructure</code>): границы Clean Architecture и <code>DbContext</code></span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h2>
 
-<p>В каждом микросервисе <strong>CommerceFlow</strong> решение разделено на три жёстких зоны:</p>
+<p>В каждом микросервисе <strong>CommerceFlow</strong> решение разделено на три жёсткие зоны:</p>
 
 <ul>
-  <li><strong><code>src/Core</code> (Domain &amp; Application):</strong> агрегаты, Value Objects (<code>Money</code>, <code>OrderId</code>), смарт-энумы и интерфейсы (<code>IOrderRepository</code>, <code>ICheckoutUnitOfWorkFactory</code>). Ядро зависит только от <code>ProductsFlow.Kernel.Domain</code> и <strong>не имеет ссылок на EF Core, Npgsql или ASP.NET Core</strong>.</li>
-  <li><strong><code>src/Infrastructure</code>:</strong> реализации <code>DbContext</code>, маппинги <code>IEntityTypeConfiguration&lt;T&gt;</code>, миграции, репозитории, Outbox/Inbox-таблицы и <code>Inject.cs</code> с регистрацией DI.</li>
-  <li><strong><code>src/Hosts</code>:</strong> API и фоновые воркеры — только композиция DI, конфиги и запуск хоста.</li>
+  <li><code>src/Core</code> (Domain и Application) содержит агрегаты, Value Objects (<code>Money</code>, <code>OrderId</code>), смарт-энумы и интерфейсы портов (<code>IOrderRepository</code>, <code>ICheckoutUnitOfWorkFactory</code>). Ядро зависит только от <code>ProductsFlow.Kernel.Domain</code> и не ссылается на EF Core, Npgsql или ASP.NET Core.</li>
+  <li><code>src/Infrastructure</code> содержит реализации <code>DbContext</code>, конфигурации <code>IEntityTypeConfiguration&lt;T&gt;</code>, миграции, репозитории, таблицы Outbox и Inbox, а также файл <code>Inject.cs</code> с регистрацией DI.</li>
+  <li><code>src/Hosts</code> включает API и фоновые воркеры. Этот слой отвечает только за композицию DI, конфигурацию и запуск хоста.</li>
 </ul>
 
-<p>За чистотой границ на каждом <code>dotnet test</code> следят <strong>Architecture Guardrails</strong> (<code>OrderArchitectureTests.cs</code>, <code>CatalogStep5HostsTests.cs</code>): проверяют отсутствие ссылок из Domain на EF Core, отсутствие доступа read-воркеров к Write <code>DbContext</code>, и собирают полный DI-граф с <code>ValidateScopes = true, ValidateOnBuild = true</code>.</p>
+<p>За чистотой границ на каждом <code>dotnet test</code> следят <strong>Architecture Guardrails</strong> (<code>OrderArchitectureTests.cs</code>, <code>CatalogStep5HostsTests.cs</code>). Они проверяют, что Domain не ссылается на EF Core, read-воркеры не получают доступ к Write <code>DbContext</code>, а полный DI-граф собирается с <code>ValidateScopes = true</code> и <code>ValidateOnBuild = true</code>.</p>
 
 <div class="code-block">
   <div class="code-header">
@@ -111,15 +111,18 @@
   <pre><code>// Реальный шаблон из backend/services/Order/.../Persistence/OrderDbContext.cs
 public sealed class OrderDbContext(DbContextOptions&lt;OrderDbContext&gt; options) : DbContext(options)
 {
+    // Таблица ключей идемпотентности для дедупликации повторных запросов Checkout.
     public DbSet&lt;IdempotencyKeyRecord&gt; IdempotencyKeys =&gt; Set&lt;IdempotencyKeyRecord&gt;();
+    // Внутренние таблицы записи агрегата заказа и исходящих команд саги (скрыты от внешних сборок).
     internal DbSet&lt;OrderRow&gt; Orders =&gt; Set&lt;OrderRow&gt;();
     internal DbSet&lt;SagaCommandRow&gt; SagaCommands =&gt; Set&lt;SagaCommandRow&gt;();
 
-    // Подключает FOR UPDATE / SKIP LOCKED расширения для PostgreSQL (EFCore.PostgresExtensions)
+    // Подключаем расширения FOR UPDATE / SKIP LOCKED для PostgreSQL (EFCore.PostgresExtensions).
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder) =&gt;
         optionsBuilder.UseQueryLocks();
 
-    // Все маппинги хранятся в Persistence/Configurations/*.cs — домен чистый (без [Table]/[Key])
+    // Загружаем все классы IEntityTypeConfiguration&lt;T&gt; из Persistence/Configurations/*.cs,
+    // чтобы доменные сущности оставались чистыми (без атрибутов [Table] и [Key]).
     protected override void OnModelCreating(ModelBuilder modelBuilder) =&gt;
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(OrderDbContext).Assembly);
 }</code></pre>
@@ -130,44 +133,49 @@ public sealed class OrderDbContext(DbContextOptions&lt;OrderDbContext&gt; option
     <span>csharp</span>
     <button type="button" class="copy-btn">Копировать</button>
   </div>
-  <pre><code>// IEntityTypeConfiguration&lt;T&gt;: явное сопоставление таблиц, колонок, Value Objects и индексов
+  <pre><code>// IEntityTypeConfiguration&lt;T&gt;: явный Fluent API маппинг таблиц, колонок и токенов конкурентности
 internal sealed class OrderConfiguration : IEntityTypeConfiguration&lt;OrderRow&gt;
 {
     public void Configure(EntityTypeBuilder&lt;OrderRow&gt; builder)
     {
+        // Явно фиксируем имя таблицы в snake_case, чтобы схема БД не зависела от рефакторинга имён C#.
         builder.ToTable(&quot;orders&quot;);
+        // Первичный ключ агрегата.
         builder.HasKey(order =&gt; order.Id);
+        // Явные имена колонок для предсказуемых SQL-запросов и индексов в PostgreSQL.
         builder.Property(order =&gt; order.Id).HasColumnName(&quot;id&quot;);
         builder.Property(order =&gt; order.Status).HasColumnName(&quot;status&quot;);
         builder.Property(order =&gt; order.SagaStep).HasColumnName(&quot;saga_step&quot;);
-        // Для агрегатов с оптимистической блокировкой:
+        // Для агрегатов с оптимистической блокировкой EF Core добавит проверку версии в WHERE:
         // builder.Property(x =&gt; x.Version).HasColumnName(&quot;version&quot;).IsConcurrencyToken();
     }
 }</code></pre>
 </div>
 
-<h2 id="sec-3"><span>3. Физическая изоляция БД и контекстов (Bulkhead) + Пулирование <code>DbContext</code></span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
+<h2 id="sec-3"><span>3. Физическая изоляция БД и контекстов (Bulkhead) и пулирование <code>DbContext</code></span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
 
-<ul>
-  <li><strong>Две физически раздельные БД и два <code>DbContext</code> внутри одного сервиса <code>Order</code>:</strong></li>
-</ul>
+<p>Внутри одного сервиса <code>Order</code> работают две физически раздельные БД и два контекста:</p>
 
 <ol>
-  <li><code>OrderDbContext</code> → <strong><code>order-db</code></strong> (корзины, заказы, <code>idempotency_keys</code>, команды саги);</li>
-  <li><code>OrderSagaDbContext</code> → <strong><code>order-saga-db</code></strong> (состояние MassTransit Saga в схеме <code>order_saga</code> + собственный MassTransit Consumer/Bus Outbox/Inbox).</li>
+  <li><code>OrderDbContext</code> работает с базой <strong><code>order-db</code></strong> (корзины, заказы, <code>idempotency_keys</code>, команды саги).</li>
+  <li><code>OrderSagaDbContext</code> работает с базой <strong><code>order-saga-db</code></strong> (состояние MassTransit Saga в схеме <code>order_saga</code>, а также собственный MassTransit Consumer и Bus Outbox/Inbox).</li>
 </ol>
 
-<p>Благодаря этому ежесекундный поллинг и строковые блокировки <code>OrderSagaTimeoutWorker</code> (фоновый воркер таймаутов саги — Worker отвечает за цикл опроса (Singleton), а Dispatcher выполняет одну итерацию внутри Scoped-контекста) / MassTransit Outbox <strong>не конкурируют</strong> с клиентским API за пул соединений и дисковый I/O.</p>
+<p>Благодаря такому разделению ежесекундный поллинг и строковые блокировки <code>OrderSagaTimeoutWorker</code> (фоновый Singleton-воркер таймаутов саги, который в цикле запускает Scoped-диспетчер на одну итерацию) и MassTransit Outbox не конкурируют с клиентским API за пул соединений и дисковый I/O.</p>
+
+<p>Платформа следует принципу <strong>Database-per-Service</strong>. Каждый домен получает изолированный экземпляр PostgreSQL 18, а Event Store каталога вынесен в отдельный MS SQL Server 2022. Всплеск нагрузки или отказ в одном домене не роняет соседние пулы соединений.</p>
+
+<p>Пулирование контекстов (<code>AddPooledDbContextFactory</code>) и общий <code>NpgsqlDataSource</code> (корневой Singleton-пул подключений PostgreSQL, который владеет физическими TCP-сокетами и кэшем подготовленных запросов) настроены под профиль нагрузки каждого сервиса:</p>
 
 <ul>
-  <li><strong>Database-per-Service:</strong> в платформе выделены изолированные экземпляры PostgreSQL 18 по доменам и отдельный MS SQL Server 2022 для Event Store каталога — отказ или всплеск нагрузки одного домена не кладёт соседние пулы.</li>
-  <li><strong>Пулирование контекстов (<code>AddPooledDbContextFactory</code>) и общий <code>NpgsqlDataSource</code> (корневой пул подключений PostgreSQL (Singleton) — владеет физическими TCP-сокетами и кэшем подготовленных запросов):</strong><ul><li>В <code>Order.Infrastructure/Inject.cs</code> регистрируется <strong>Singleton</strong> <code>NpgsqlDataSource</code>, поверх которого работает <code>AddDbContextFactory&lt;OrderDbContext&gt;</code>;</li><li>В <code>Catalog.Infrastructure/Inject.cs</code> используется <code>AddPooledDbContextFactory&lt;CatalogDbContext&gt;</code> (сбрасывает и переиспользует инстансы контекста, экономя аллокации при высоком RPS; важно не хранить пользовательское состояние в полях пулируемого контекста без сброса!).</li></ul></li>
+  <li>В <code>Order.Infrastructure/Inject.cs</code> регистрируется <strong>Singleton</strong> <code>NpgsqlDataSource</code>, поверх которого работает <code>AddDbContextFactory&lt;OrderDbContext&gt;</code>.</li>
+  <li>В <code>Catalog.Infrastructure/Inject.cs</code> используется <code>AddPooledDbContextFactory&lt;CatalogDbContext&gt;</code>. Пул сбрасывает и переиспользует инстансы контекста, экономя аллокации при высоком RPS. При пулировании нельзя хранить пользовательское состояние в полях контекста без гарантированного сброса.</li>
 </ul>
 
 <h2 id="sec-4"><span>4. Highload-тюнинг EF Core, PostgreSQL 18 и подавление SQL-шума</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
 
 <ol>
-  <li><strong>Подавление SQL-шума в логах (Zero-Allocation под 20 000 RPS):</strong> На всех хостах платформы в Helm/Compose и конфигах жёстко зафиксировано:</li>
+  <li><strong>Подавление SQL-шума в логах (Zero-Allocation под 20 000 RPS).</strong> На всех хостах платформы в Helm, Compose и конфигах закреплена настройка:</li>
 </ol>
 
 <div class="code-block">
@@ -178,10 +186,10 @@ internal sealed class OrderConfiguration : IEntityTypeConfiguration&lt;OrderRow&
   <pre><code>   &quot;Logging:LogLevel:Microsoft.EntityFrameworkCore.Database.Command&quot;: &quot;Warning&quot;</code></pre>
 </div>
 
-<p>По результатам нагрузочного отчёта <code>LOADTEST_REPORT.md</code>, без этого флага только два сервиса на холостом поллинге (<code>support-api</code> 121 МБ + <code>order-saga-worker</code> 70 МБ) перемалывали ~190 МБ Gen0 каждые 6 минут. Перевод категории в <code>Warning</code> срезает <strong>70–85% холостых аллокаций</strong> и <strong>~90% паразитного трафика в Grafana Loki</strong>.</p>
+<p>По результатам нагрузочного отчёта <code>LOADTEST_REPORT.md</code> без этого флага только два сервиса на холостом поллинге (<code>support-api</code> 121 МБ и <code>order-saga-worker</code> 70 МБ) создавали около 190 МБ аллокаций в Gen0 каждые 6 минут. Перевод категории в <code>Warning</code> срезает <strong>70-85% холостых аллокаций</strong> и около <strong>90% паразитного трафика в Grafana Loki</strong>.</p>
 
 <ol>
-  <li><strong><code>fillfactor = 80..85</code> (HOT-обновления) и агрессивный per-table <code>autovacuum</code> (системный ID транзакции создания версии строки в PostgreSQL — используется как бесплатный токен оптимистической блокировки (IsRowVersion)):</strong> В миграциях (<code>003_highload_versions_and_autovacuum.sql</code> для партиций <code>inventory</code> и <code>CatalogReadModelAutovacuumTuning.cs</code> для витрины) задаются <code>fillfactor = 80</code> / <code>85</code> и пониженный <code>autovacuum_vacuum_scale_factor = 0.01..0.03</code>:</li>
+  <li><strong><code>fillfactor = 80..85</code> (HOT-обновления) и агрессивный per-table <code>autovacuum</code> (фоновый процесс очистки мёртвых версий строк в PostgreSQL).</strong> Миграции <code>003_highload_versions_and_autovacuum.sql</code> (для партиций <code>inventory</code>) и <code>CatalogReadModelAutovacuumTuning.cs</code> (для витрины) задают <code>fillfactor = 80</code> или <code>85</code> и сниженный <code>autovacuum_vacuum_scale_factor = 0.01..0.03</code>:</li>
 </ol>
 
 <div class="code-block">
@@ -189,35 +197,48 @@ internal sealed class OrderConfiguration : IEntityTypeConfiguration&lt;OrderRow&
     <span>sql</span>
     <button type="button" class="copy-btn">Копировать</button>
   </div>
-  <pre><code>   -- 20% свободного места на 8 КБ странице → HOT-обновления без перезаписи B-Tree индексов!
+  <pre><code>   -- Оставляем 20% свободного места на каждой 8 КБ странице таблицы,
+   -- чтобы частые UPDATE остатков проходили как HOT-обновления без перезаписи B-Tree индексов.
    ALTER TABLE inventory SET (
        fillfactor = 80,
+       -- Запускаем autovacuum после изменения 2% строк (вместо стандартных 20%), чтобы таблица не раздувалась.
        autovacuum_vacuum_scale_factor = 0.02,
+       -- Минимальный порог изменённых строк для старта очистки на небольших партициях.
        autovacuum_vacuum_threshold = 100,
+       -- Обновляем статистику планировщика после изменения 1% строк для точных планов запросов.
        autovacuum_analyze_scale_factor = 0.01
    );
 
-   -- Частичные (filtered) индексы Outbox: воркер и retention-чистка не сканируют историю
+   -- Частичный индекс для воркера Outbox: содержит только ещё не опубликованные сообщения,
+   -- поэтому поллинг читает крошечное дерево и игнорирует архивную историю.
    CREATE INDEX IF NOT EXISTS ix_outbox_messages_unpublished_age
        ON outbox_messages (occurred_at, id) WHERE published_at IS NULL;
+
+   -- Частичный индекс для фоновой retention-чистки уже отправленных сообщений.
    CREATE INDEX IF NOT EXISTS ix_outbox_messages_published_retention
        ON outbox_messages (published_at, id) WHERE published_at IS NOT NULL;</code></pre>
 </div>
 
 <ol>
-  <li><strong>Трёхфазный Checkout (транзакция 2–3 мс) + <code>Leased Outbox</code> с частичной фиксацией префикса:</strong> - Сетевой gRPC-запрос цен к <code>Catalog</code> всегда идёт <strong>до</strong> открытия SQL-транзакции; сама транзакция в <code>OrderDbContext</code> открывается только на 2–3 мс для атомарной проверки <code>cart_version</code> (версия корзины — монотонный счётчик для оптимистической проверки, что состав корзины не изменился до Checkout), записи <code>Idempotency-Key</code> (ключ идемпотентности — защищает от дублей при ретраях; суффикс _v2 в fingerprint_v2 позволяет бесшовно мигрировать алгоритм хеширования) с HMAC-отпечатком (<code>CheckoutFingerprintV2</code> (криптографический отпечаток параметров Checkout версии 2 — слово Fingerprint точнее Hash, а V2 закладывает безопасную миграцию формата)), создания заказа и вставки в <code>outbox_messages</code> (таблица исходящих сообщений (Outbox) — почтовая метафора Outbox/Inbox сразу задаёт направление потока и гарантию доставки). - Фоновый <code>OutboxPublisher</code> (<code>ILeasedOutbox</code> (публикатор исходящих сообщений — Publisher читает пачку из Outbox и доставляет в брокер; префикс Leased в ILeasedOutbox означает работу по временной аренде без долгой SQL-транзакции)) берёт пачку через <code>FOR UPDATE SKIP LOCKED</code> (PG) / <code>UPDLOCK, READPAST</code> (MS SQL), <strong>закрывает транзакцию захвата</strong> на время публикации в брокер, а при обрыве соединения или <code>SIGTERM</code> (стандартный HTTP-заголовок задержки перед повтором — сообщает клиенту точное окно ожидания при 429 Too Many Requests) в блоке <code>finally</code> с <code>PartialFlushTimeout = 5s</code> фиксирует <strong>только фактически подтверждённый брокером префикс пакета</strong> (<code>leases.CompleteAsync(leaseId, completed, ...)</code>), минимизируя дубли.</li>
+  <li><strong>Трёхфазный Checkout (транзакция 2-3 мс) и <code>Leased Outbox</code> с частичной фиксацией префикса.</strong> Сетевой gRPC-запрос цен к <code>Catalog</code> всегда выполняется до открытия SQL-транзакции. Сама транзакция в <code>OrderDbContext</code> открывается ровно на 2-3 мс. За это время сервис атомарно проверяет <code>cart_version</code> (монотонный счётчик версии корзины для оптимистической проверки, что её состав не изменился до Checkout), записывает <code>Idempotency-Key</code> (ключ идемпотентности против дублей при ретраях) с HMAC-отпечатком <code>CheckoutFingerprintV2</code> (криптографический отпечаток параметров Checkout версии 2, где суффикс V2 позволяет бесшовно мигрировать алгоритм хеширования), создаёт заказ и вставляет запись в <code>outbox_messages</code> (таблица исходящих сообщений).</li>
 </ol>
+
+<p>Фоновый <code>OutboxPublisher</code> на базе <code>ILeasedOutbox</code> (публикатор исходящих сообщений по временной аренде без долгой SQL-транзакции) захватывает пачку через <code>FOR UPDATE SKIP LOCKED</code> в PostgreSQL или <code>UPDLOCK, READPAST</code> в MS SQL. Затем он сразу закрывает транзакцию захвата и публикует сообщения в брокер. Если соединение с брокером оборвалось или пришёл <code>SIGTERM</code> (сигнал штатного завершения процесса от Kubernetes), блок <code>finally</code> с <code>PartialFlushTimeout = 5s</code> фиксирует через <code>leases.CompleteAsync</code> только подтверждённый брокером префикс пакета и сокращает число повторных доставок.</p>
+
+<blockquote>
+  <p><strong>Главная ошибка:</strong> держать транзакцию <code>DbContext</code> открытой во время сетевых вызовов (gRPC к Catalog, HTTP к шлюзу или публикации в брокер) и вызывать <code>Database.Migrate()</code> при старте API-подов. По закону Литтла долгая транзакция мгновенно исчерпывает пул соединений БД под нагрузкой, а одновременный <code>Database.Migrate()</code> из 10 реплик создаёт гонку DDL-блокировок и требует лишних прав в проде. Выносите сеть за границы транзакции и запускайте миграции отдельным PreSync Job.</p>
+</blockquote>
 
 <h2 id="sec-5"><span>5. N+1, <code>AsSplitQuery</code>, <code>ExecuteUpdate</code>/<code>ExecuteDelete</code>, PreSync-миграторы и отказ от <code>EF InMemory</code></span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><strong>N+1 и Cartesian Explosion:</strong> три <code>.Include()</code> на коллекции 1:N раздувают результат до декартова произведения (<code>20 × 10 = 200</code> строк на один заказ). Лечение — проекция <code>.Select(...)</code> либо <code>.AsSplitQuery()</code> (помня о компромиссе: между отдельными <code>SELECT</code> на <code>Read Committed</code> нет единого снимка без транзакции <code>Repeatable Read</code>).</li>
-  <li><strong><code>ExecuteUpdateAsync</code> (выполнить прямой SQL UPDATE/DELETE минуя Change Tracker — глагол Execute подчёркивает мгновенный запуск в БД) / <code>ExecuteDeleteAsync</code> (прямой массовый DELETE в БД минуя Change Tracker — не загружает миллионы строк в RAM ради RemoveRange):</strong> выполняют массовый SQL напрямую в БД без загрузки сущностей в Change Tracker (если сущности уже были в трекере — вызовите <code>ChangeTracker.Clear()</code>).</li>
-  <li><strong>PreSync Migrator Jobs (запрет <code>Database.Migrate()</code> в API):</strong> миграции вынесены в отдельные одноразовые хосты (<code>order-migrator</code>, <code>catalog-migrator</code>, <code>inventory-migrator</code>, <code>identity-migrator</code>), запускаемые как Kubernetes PreSync Job с флагом <code>--rm</code>. Учётная запись мигратора имеет права <strong>DDL</strong>, а рабочий <code>DbContext</code> API-подов ограничен правами <strong>DML</strong> (принцип наименьших привилегий + отсутствие гонки 10 стартующих подов).</li>
-  <li><strong>Категорический запрет <code>EF InMemory</code> в пользу <code>Testcontainers</code>:</strong> <code>UseInMemoryDatabase()</code> скрывает реальное поведение SQL-транзакций, блокировок <code>FOR UPDATE SKIP LOCKED</code>, <code>UNIQUE</code>-индексов и миграций. В CommerceFlow интеграционные тесты поднимают реальные контейнеры <strong>PostgreSQL 18</strong> и <strong>MS SQL Server 2022</strong>.</li>
+  <li>Проблема N+1 и декартова взрыва (Cartesian Explosion) возникает, когда три вызова <code>Include</code> на коллекции 1:N раздувают выборку до <code>20 x 10 = 200</code> строк на один заказ. Это лечит проекция через <code>Select</code> либо <code>AsSplitQuery()</code>. У <code>AsSplitQuery()</code> есть компромисс: между отдельными <code>SELECT</code> на уровне <code>Read Committed</code> нет единого снимка данных, если не обернуть запрос в транзакцию <code>Repeatable Read</code>.</li>
+  <li><code>ExecuteUpdateAsync</code> (прямой SQL <code>UPDATE</code> в обход Change Tracker) и <code>ExecuteDeleteAsync</code> (прямой массовый <code>DELETE</code> в БД без загрузки миллионов строк в RAM ради <code>RemoveRange</code>) выполняют массовые изменения напрямую в БД. Если сущности уже попали в трекер до вызова этих методов, очистите его через <code>ChangeTracker.Clear()</code>.</li>
+  <li>PreSync Migrator Jobs полностью заменяют <code>Database.Migrate()</code> в API. Миграции вынесены в одноразовые хосты (<code>order-migrator</code>, <code>catalog-migrator</code>, <code>inventory-migrator</code>, <code>identity-migrator</code>), которые запускаются как Kubernetes PreSync Job с флагом <code>--rm</code>. Учётная запись мигратора получает права <strong>DDL</strong>, а рабочий <code>DbContext</code> API-подов ограничен правами <strong>DML</strong>. Это соблюдает принцип наименьших привилегий и убирает гонку 10 стартующих подов.</li>
+  <li>В CommerceFlow действует запрет на <code>EF InMemory</code> в пользу <code>Testcontainers</code>. Метод <code>UseInMemoryDatabase()</code> скрывает реальное поведение SQL-транзакций, блокировок <code>FOR UPDATE SKIP LOCKED</code>, ограничений <code>UNIQUE</code> и миграций. Интеграционные тесты платформы поднимают реальные контейнеры <strong>PostgreSQL 18</strong> и <strong>MS SQL Server 2022</strong>.</li>
 </ul>
 
-<h2 id="sec-6"><span>6. EF Core vs Dapper: практическая матрица выбора</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
+<h2 id="sec-6"><span>6. EF Core против Dapper: практическая матрица выбора</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="table-wrap">
   <table>
@@ -225,16 +246,16 @@ internal sealed class OrderConfiguration : IEntityTypeConfiguration&lt;OrderRow&
       <tr><th>Сценарий</th><th>Что выбираем</th><th>Почему</th></tr>
     </thead>
     <tbody>
-      <tr><td>Запись доменных агрегатов, саги MassTransit, транзакции с Outbox</td><td><strong>EF Core 10</strong></td><td>Единый Unit of Work, трекинг изменений, типизированные миграции, защита инвариантов.</td></tr>
-      <tr><td>Витрина чтения, Keyset-курсоры, <code>SKIP LOCKED</code>, <code>jsonb_to_recordset</code>, отчёты</td><td><strong>Dapper / <code>NpgsqlCommand</code></strong></td><td>Нулевой overhead Change Tracker, полный контроль над SQL-планом, хинтами и CTE.</td></tr>
-      <tr><td>Гибрид в одном сервисе (CQRS)</td><td><strong>EF Core (Write) + Dapper/ReadStore (Read &amp; Outbox)</strong></td><td>Чистый домен на записи + предсказуемый p99 на 20 000 RPS.</td></tr>
+      <tr><td>Запись доменных агрегатов, саги MassTransit, транзакции с Outbox</td><td><strong>EF Core 10</strong></td><td>Даёт единый Unit of Work, трекинг изменений, типизированные миграции и защиту инвариантов.</td></tr>
+      <tr><td>Витрина чтения, Keyset-курсоры, <code>SKIP LOCKED</code>, <code>jsonb_to_recordset</code>, отчёты</td><td><strong>Dapper / <code>NpgsqlCommand</code></strong></td><td>Убирает накладные расходы Change Tracker и даёт полный контроль над SQL-планом, хинтами и CTE.</td></tr>
+      <tr><td>Гибрид в одном сервисе (CQRS)</td><td><strong>EF Core (Write) + Dapper/ReadStore (Read и Outbox)</strong></td><td>Сохраняет чистый домен на записи и предсказуемый p99 при 20 000 RPS.</td></tr>
     </tbody>
   </table>
 </div>
 
 <h2 id="sec-7"><span>7. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
 
-<p>Таблица <code>order_saga.order_saga_states</code> (физически изолированная <code>order-saga-db</code>) и <code>outbox_messages</code> (<code>ILeasedOutbox</code> с <code>lease_id</code> (идентификатор/срок временной аренды — суффикс _until чётко задаёт верхнюю границу времени владения пачкой)):</p>
+<p>Таблица <code>order_saga.order_saga_states</code> (физически изолированная <code>order-saga-db</code>), <code>outbox_messages</code> (<code>ILeasedOutbox</code> с <code>lease_id</code> и сроком аренды <code>lease_until</code>, где суффикс <code>_until</code> задаёт верхнюю границу владения пачкой) и партиция <code>inventory_p0</code>:</p>
 
 <div class="table-wrap">
   <table>
@@ -252,23 +273,23 @@ internal sealed class OrderConfiguration : IEntityTypeConfiguration&lt;OrderRow&
 <h2 id="sec-8"><span>8. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Persistence/OrderDbContext.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Persistence/OrderDbContext.cs</code></a> — Write <code>DbContext</code> с <code>UseQueryLocks()</code> и автоматической загрузкой <code>IEntityTypeConfiguration&lt;T&gt;</code>.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Persistence/Configurations/OrderConfiguration.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Persistence/Configurations/OrderConfiguration.cs</code></a> — явный Fluent API маппинг без загрязнения домена атрибутами EF.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Inject.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Inject.cs</code></a> — физически отдельный <code>OrderSagaDbContext</code> (<code>order-saga-db</code>) с <code>ConcurrencyMode.Pessimistic</code> и MassTransit EF Outbox.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Inject.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Inject.cs</code></a> — <code>AddPooledDbContextFactory&lt;CatalogDbContext&gt;</code> + Scoped-фасад поверх пула контекстов.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Outbox/OutboxPublisher.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Platform/Outbox/OutboxPublisher.cs</code></a> — <code>ILeasedOutbox</code> и частичная фиксация подтверждённого префикса пакета в <code>finally</code>.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Infrastructure/Migrations/003_highload_versions_and_autovacuum.sql" target="_blank" rel="noopener"><code>backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Infrastructure/Migrations/003_highload_versions_and_autovacuum.sql</code></a> — <code>fillfactor = 80</code>, <code>autovacuum_vacuum_scale_factor = 0.02</code> и фильтрованные индексы Outbox.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Hosts/ProductsFlow.Order.Host.Migrator/Program.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Hosts/ProductsFlow.Order.Host.Migrator/Program.cs</code></a> — изолированный PreSync-мигратор (DDL отдельно от DML API).</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Persistence/OrderDbContext.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Persistence/OrderDbContext.cs</code></a>: Write <code>DbContext</code> с <code>UseQueryLocks()</code> и автоматической загрузкой <code>IEntityTypeConfiguration&lt;T&gt;</code>.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Persistence/Configurations/OrderConfiguration.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Infrastructure/Persistence/Configurations/OrderConfiguration.cs</code></a>: явный Fluent API маппинг без загрязнения домена атрибутами EF.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Inject.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Infrastructure/ProductsFlow.Order.Sagas/Inject.cs</code></a>: физически отдельный <code>OrderSagaDbContext</code> (<code>order-saga-db</code>) с <code>ConcurrencyMode.Pessimistic</code> и MassTransit EF Outbox.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Inject.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Inject.cs</code></a>: <code>AddPooledDbContextFactory&lt;CatalogDbContext&gt;</code> и Scoped-фасад поверх пула контекстов.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Outbox/OutboxPublisher.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Platform/Outbox/OutboxPublisher.cs</code></a>: <code>ILeasedOutbox</code> и частичная фиксация подтверждённого префикса пакета в <code>finally</code>.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Infrastructure/Migrations/003_highload_versions_and_autovacuum.sql" target="_blank" rel="noopener"><code>backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Infrastructure/Migrations/003_highload_versions_and_autovacuum.sql</code></a>: <code>fillfactor = 80</code>, <code>autovacuum_vacuum_scale_factor = 0.02</code> и фильтрованные индексы Outbox.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Hosts/ProductsFlow.Order.Host.Migrator/Program.cs" target="_blank" rel="noopener"><code>backend/services/Order/src/Hosts/ProductsFlow.Order.Host.Migrator/Program.cs</code></a>: изолированный PreSync-мигратор (права DDL отделены от DML API).</li>
 </ul>
 
 <h2 id="sec-9"><span>9. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-9" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="kb-summary-box">
-  <p><strong>1. Разделение EF Core 10 (Write) и Dapper (Read) + изоляция БД (~1 мин).</strong> «В нашем проекте CommerceFlow на .NET 10 мы используем EF Core строго по назначению — только для Write-моделей, соблюдения транзакционных инвариантов, миграций и Outbox/Inbox. На горячих чтениях витрины и проекций мы обходим Change Tracker через Dapper, <code>NpgsqlCommand</code> и денормализованные витрины в PostgreSQL, OpenSearch и MongoDB. При этом внутри сервиса заказов мы физически разнесли контексты и базы данных по принципу Bulkhead: <code>OrderDbContext</code> работает с <code>order-db</code>, а <code>OrderSagaDbContext</code> — с отдельной <code>order-saga-db</code>, чтобы поллинг MassTransit-саги не отбирал пул соединений и I/O у клиентского API».</p>
-  <p><strong>2. Инфраструктурный слой, <code>AddPooledDbContextFactory</code> и чистый Domain (~1 мин).</strong> «Доменный слой <code>src/Core</code> не знает про EF Core вообще — все маппинги таблиц, колонок и индексов лежат в <code>src/Infrastructure/Persistence/Configurations</code> через <code>IEntityTypeConfiguration&lt;T&gt;</code>. Для снижения аллокаций в Catalog мы используем <code>AddPooledDbContextFactory</code>, а в Order — <code>AddDbContextFactory</code> поверх общего Singleton <code>NpgsqlDataSource</code>. В фоновых воркерах никогда не инжектим <code>DbContext</code> напрямую в Singleton: открываем явный <code>IServiceScopeFactory.CreateAsyncScope()</code> на пачку, а архитектурные тесты и <code>ValidateOnBuild</code> (проверить зависимости при сборке контейнера — OnBuild фиксирует принцип fail-fast на старте, а не при первом запросе) ловят любые нарушения границ на CI».</p>
-  <p><strong>3. 3-фазный Checkout и <code>Leased Outbox</code> с фиксацией префикса (~1 мин).</strong> «Чтобы не сжигать пул соединений по закону Литтла, при Checkout мы выносим gRPC-запрос цен к Catalog за пределы SQL-транзакции. Транзакция через <code>OrderDbContext</code> держится всего 2–3 мс — ровно чтобы проверить <code>cart_version</code>, сохранить <code>Idempotency-Key</code> с HMAC-отпечатком, записать заказ и положить событие в <code>outbox_messages</code>. Дальше <code>OutboxPublisher</code> по паттерну <code>ILeasedOutbox</code> захватывает пачку через <code>FOR UPDATE SKIP LOCKED</code>, публикует в брокер уже вне транзакции БД, а если брокер оборвался на середине пакета — в блоке <code>finally</code> фиксирует только подтверждённый префикс».</p>
-  <p><strong>4. Highload-тюнинг: <code>Database.Command: Warning</code>, <code>fillfactor = 80</code> и autovacuum (~1 мин).</strong> «Две неочевидные, но мощные оптимизации в проде. Первая — мы жёстко перевели <code>Logging:LogLevel:Microsoft.EntityFrameworkCore.Database.Command</code> в <code>Warning</code> на всех 19 хостах: один только этот флаг срезал 70–85% холостых Gen0-аллокаций и ~90% шума в Grafana Loki. Вторая — на горячих таблицах остатков <code>inventory</code> и витрины каталога мы накатили миграциями <code>fillfactor = 80..85</code> (резерв места на странице под HOT-обновления без перезаписи индексов), агрессивный per-table <code>autovacuum_vacuum_scale_factor = 0.01..0.03</code> и частичные индексы Outbox <code>WHERE published_at IS NULL</code> / <code>IS NOT NULL</code>».</p>
-  <p><strong>5. PreSync-миграторы и запрет <code>EF InMemory</code> (~1 мин).</strong> «Мы принципиально запрещаем <code>Database.Migrate()</code> при старте API-подов: миграции вынесены в отдельные контейнеры <code>*-migrator</code>, которые запускаются как K8s PreSync Jobs с правами DDL, пока сами API работают под урезанными DML-правами. И в тестах мы категорически отказались от <code>EF InMemory</code> — он не проверяет ни реальные транзакции, ни <code>SKIP LOCKED</code>, ни уникальные индексы. Вместо этого интеграционные тесты гоняют настоящие контейнеры PostgreSQL 18 и MS SQL Server 2022 через Testcontainers».</p>
+  <p><strong>1. Разделение EF Core 10 (Write) и Dapper (Read) + изоляция БД (~1 мин).</strong> «В проекте CommerceFlow на .NET 10 мы применяем EF Core строго по назначению: для Write-моделей, транзакционных инвариантов, миграций и Outbox/Inbox. На горячих чтениях витрины и проекций код обходит Change Tracker через Dapper, <code>NpgsqlCommand</code> и денормализованные витрины в PostgreSQL, OpenSearch и MongoDB. Внутри сервиса заказов мы физически разнесли контексты и базы по принципу Bulkhead: <code>OrderDbContext</code> работает с <code>order-db</code>, а <code>OrderSagaDbContext</code> работает с отдельной <code>order-saga-db</code>. Благодаря этому поллинг MassTransit-саги не отбирает пул соединений и дисковый I/O у клиентского API».</p>
+  <p><strong>2. Инфраструктурный слой, <code>AddPooledDbContextFactory</code> и чистый Domain (~1 мин).</strong> «Доменный слой <code>src/Core</code> ничего не знает про EF Core. Все маппинги таблиц, колонок и индексов лежат в <code>src/Infrastructure/Persistence/Configurations</code> через <code>IEntityTypeConfiguration&lt;T&gt;</code>. Для снижения аллокаций в Catalog мы используем <code>AddPooledDbContextFactory</code>, а в Order подключаем <code>AddDbContextFactory</code> поверх общего Singleton <code>NpgsqlDataSource</code>. Фоновые воркеры никогда не принимают <code>DbContext</code> напрямую в Singleton: на каждую пачку они открывают явный <code>IServiceScopeFactory.CreateAsyncScope()</code>. Архитектурные тесты и <code>ValidateOnBuild</code> (проверка зависимостей при сборке контейнера по принципу fail-fast на старте, а не при первом запросе) ловят любые нарушения границ на CI».</p>
+  <p><strong>3. Трёхфазный Checkout и <code>Leased Outbox</code> с фиксацией префикса (~1 мин).</strong> «Чтобы не сжигать пул соединений по закону Литтла, при Checkout мы выносим gRPC-запрос цен к Catalog за пределы SQL-транзакции. Транзакция в <code>OrderDbContext</code> держится ровно 2-3 мс. За это время сервис проверяет <code>cart_version</code>, сохраняет <code>Idempotency-Key</code> с HMAC-отпечатком, записывает заказ и кладёт событие в <code>outbox_messages</code>. Дальше <code>OutboxPublisher</code> по паттерну <code>ILeasedOutbox</code> захватывает пачку через <code>FOR UPDATE SKIP LOCKED</code>, закрывает транзакцию и публикует в брокер. Если брокер оборвался на середине пакета, блок <code>finally</code> фиксирует только подтверждённый префикс».</p>
+  <p><strong>4. Highload-тюнинг: <code>Database.Command: Warning</code>, <code>fillfactor = 80</code> и autovacuum (~1 мин).</strong> «Две неочевидные оптимизации дали огромный эффект в проде. Во-первых, мы перевели <code>Logging:LogLevel:Microsoft.EntityFrameworkCore.Database.Command</code> в <code>Warning</code> на всех 19 хостах. Один этот флаг срезал 70-85% холостых Gen0-аллокаций и около 90% шума в Grafana Loki. Во-вторых, на горячих таблицах остатков <code>inventory</code> и витрины каталога мы накатили миграциями <code>fillfactor = 80..85</code> (резерв места на странице под HOT-обновления без перезаписи индексов), агрессивный per-table <code>autovacuum_vacuum_scale_factor = 0.01..0.03</code> и частичные индексы Outbox с условиями <code>WHERE published_at IS NULL</code> и <code>IS NOT NULL</code>».</p>
+  <p><strong>5. PreSync-миграторы и запрет <code>EF InMemory</code> (~1 мин).</strong> «Мы запрещаем <code>Database.Migrate()</code> при старте API-подов. Миграции вынесены в отдельные контейнеры <code>*-migrator</code>, которые запускаются как Kubernetes PreSync Jobs с правами DDL, пока сами API работают под урезанными DML-правами. В тестах мы полностью отказались от <code>EF InMemory</code>, потому что он не проверяет реальные транзакции, <code>SKIP LOCKED</code> и уникальные индексы. Интеграционные тесты гоняют настоящие контейнеры PostgreSQL 18 и MS SQL Server 2022 через Testcontainers».</p>
 </div>
 
 <h2 id="sec-10"><span>10. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-10" aria-label="Ссылка на раздел">#</a></h2>
@@ -279,11 +300,11 @@ internal sealed class OrderConfiguration : IEntityTypeConfiguration&lt;OrderRow&
       <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>AddPooledDbContextFactory</code></td><td>«Какие скрытые грабли есть у пулирования <code>DbContext</code>?»</td><td>Инстанс переиспользуется между запросами, поэтому нельзя хранить кастомное per-request состояние в полях контекста без гарантированного сброса; конструкторы с дополнительными Scoped-зависимостями тоже запрещены.</td></tr>
-      <tr><td><code>fillfactor = 80</code> (HOT)</td><td>«Когда HOT-обновление в PostgreSQL НЕ сработает, даже если <code>fillfactor = 80</code>?»</td><td>Если <code>UPDATE</code> меняет хотя бы одну колонку, входящую в любой индекс (даже частичный), или если на 8 КБ странице всё же не хватило места.</td></tr>
-      <tr><td><code>Leased Outbox</code> prefix flush</td><td>«Что случится, если воркер упал по OOM после публикации 20 сообщений, но до <code>finally</code>?»</td><td>Истечёт <code>lease_until</code>, другой воркер повторно возьмёт и опубликует эти 20 сообщений — поэтому консьюмеры всё равно обязаны быть идемпотентны (<code>command_inbox</code>), а prefix flush снижает долю дублей при штатных обрывах/shutdown.</td></tr>
-      <tr><td><code>Database.Command: Warning</code></td><td>«Как тогда расследовать медленные SQL-запросы в проде, если EF-логи выключены?»</td><td>Через OpenTelemetry-спаны <code>AddNpgsql()</code> (Tempo/Grafana), <code>pg_stat_statements</code> и <code>log_min_duration_statement</code> в самом PostgreSQL (логирует только реально медленные запросы &gt; 100 мс).</td></tr>
-      <tr><td><code>EF InMemory</code> vs <code>Testcontainers</code></td><td>«Но ведь тесты на Testcontainers медленнее?»</td><td>Один контейнер PostgreSQL поднимается 1 раз на тест-коллекцию (<code>IClassFixture</code>/<code>ICollectionFixture</code>), а между тестами чистится схема или делается rollback; плюс быстрые unit + NetArchTest (&lt; 2 сек) идут отдельным слоем пирамиды.</td></tr>
+      <tr><td><code>AddPooledDbContextFactory</code></td><td>«Какие скрытые грабли есть у пулирования <code>DbContext</code>?»</td><td>Инстанс переиспользуется между запросами, поэтому нельзя хранить кастомное per-request состояние в полях контекста без гарантированного сброса. Конструкторы с дополнительными Scoped-зависимостями также запрещены.</td></tr>
+      <tr><td><code>fillfactor = 80</code> (HOT)</td><td>«Когда HOT-обновление в PostgreSQL НЕ сработает, даже если <code>fillfactor = 80</code>?»</td><td>Если <code>UPDATE</code> меняет хотя бы одну колонку, входящую в любой индекс (даже частичный), либо если на 8 КБ странице всё же не хватило места.</td></tr>
+      <tr><td><code>Leased Outbox</code> prefix flush</td><td>«Что случится, если воркер упал по OOM после публикации 20 сообщений, но до <code>finally</code>?»</td><td>Срок <code>lease_until</code> истечёт, и другой воркер повторно возьмёт и опубликует эти 20 сообщений. Консьюмеры всё равно обязаны быть идемпотентны (<code>command_inbox</code>), а prefix flush снижает долю дублей при штатных обрывах и shutdown.</td></tr>
+      <tr><td><code>Database.Command: Warning</code></td><td>«Как тогда расследовать медленные SQL-запросы в проде, если EF-логи выключены?»</td><td>Через OpenTelemetry-спаны <code>AddNpgsql()</code> (Tempo и Grafana), <code>pg_stat_statements</code> и <code>log_min_duration_statement</code> в самом PostgreSQL, который логирует только реально медленные запросы длиннее 100 мс.</td></tr>
+      <tr><td><code>EF InMemory</code> vs <code>Testcontainers</code></td><td>«Но ведь тесты на Testcontainers медленнее?»</td><td>Один контейнер PostgreSQL поднимается один раз на тест-коллекцию (<code>IClassFixture</code> или <code>ICollectionFixture</code>), а между тестами чистится схема или делается rollback. Быстрые unit-тесты и NetArchTest (&lt; 2 сек) идут отдельным слоем пирамиды.</td></tr>
     </tbody>
   </table>
 </div>
@@ -316,7 +337,7 @@ internal sealed class OrderConfiguration : IEntityTypeConfiguration&lt;OrderRow&
                 <li><a href="#sec-3">3. Физическая изоляция БД и контекстов (Bu…</a></li>
                 <li><a href="#sec-4">4. Highload-тюнинг EF Core, PostgreSQL 18…</a></li>
                 <li><a href="#sec-5">5. N+1, AsSplitQuery, ExecuteUpdate/Execut…</a></li>
-                <li><a href="#sec-6">6. EF Core vs Dapper: практическая матрица…</a></li>
+                <li><a href="#sec-6">6. EF Core против Dapper: практическая мат…</a></li>
                 <li><a href="#sec-7">7. Как это выглядит в БД (пример строк)</a></li>
                 <li><a href="#sec-8">8. Код в проекте ProductsFlow</a></li>
                 <li><a href="#sec-9">9. Развёрнутый рассказ для интервью (~5 ми…</a></li>

@@ -44,7 +44,7 @@
                   <span class="kb-meta-chip">C# Память &amp; Ресурсы</span>
                 </div>
                 <h1>Строки, исключения, <code>IDisposable</code> и основы GC в C#</h1>
-                <p class="hero-lead">Практический конспект уровня <strong>Junior → Middle</strong> о четырёх темах, на которых регулярно сыплются кандидаты на базовом .NET-интервью: устройство <code>string</code> и <code>StringBuilder</code>, правильная работа с исключениями против <code>Result</code>, управление ресурсами через <code>IDisposable</code> (контракт асинхронного освобождения ресурсов — суффикс -able в C# обозначает способность объекта (поддержка await using)) / <code>IAsyncDisposable</code> и базовые поколения сборщика мусора (<code>Gen0 / Gen1 / Gen2 / LOH</code>).</p>
+                <p class="hero-lead">Практический конспект уровня <strong>Junior и Middle</strong> по четырём базовым темам .NET-интервью: устройство <code>string</code> и <code>StringBuilder</code>, исключения против паттерна <code>Result</code>, управление ресурсами через <code>IDisposable</code> (контракт освобождения ресурсов: суффикс <code>-able</code> в C# обозначает способность объекта, а асинхронный вариант с <code>await using</code> задаёт <code>IAsyncDisposable</code>) и поколения сборщика мусора (<code>Gen0</code>, <code>Gen1</code>, <code>Gen2</code> и <code>LOH</code>).</p>
               </header>
 
               <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
@@ -83,10 +83,10 @@
               <h2 id="sec-1"><span>1. Строки в .NET: неизменяемость, интернирование и <code>StringBuilder</code></span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><strong><code>string</code> — неизменяемый ссылочный тип (Immutable Reference Type).</strong> Любая операция (<code>+</code>, <code>.Replace()</code>, <code>.Trim()</code>, <code>.Substring()</code>) создаёт <strong>новый</strong> объект <code>string</code> в управляемой куче. Внутри <code>string</code> хранит длину и массив символов UTF-16 (<code>char</code>, по 2 байта на символ).</li>
-  <li><strong>Конкатенация в цикле:</strong> <code>s += item</code> для <code>N</code> элементов копирует растущую строку каждый раз — сложность по времени и памяти <strong>O(N²)</strong>, что мгновенно забивает <code>Gen0</code> (а при длинных строках &gt; 85 000 байт — <code>LOH</code>). Решение: <code>StringBuilder</code> (хранит связный список чанков <code>char[]</code>), <code>string.Create(...)</code> или <code>ReadOnlySpan&lt;char&gt;</code> (срез памяти только для чтения без копирования — Span означает «окно» поверх существующего буфера без новых аллокаций в куче) для нарезки без аллокаций.</li>
-  <li><strong>String Interning (интернирование):</strong> строковые литералы компилятора (<code>&quot;RUB&quot;</code>, <code>&quot;Confirmed&quot;</code>) CLR складывает в общую таблицу интернирования на уровне процесса — одинаковые литералы ссылаются на один и тот же адрес. Динамически собранные строки автоматически не интернируются; вызов <code>string.Intern(s)</code> опасен утечкой памяти, так как интернированная строка живёт до остановки процесса.</li>
-  <li><strong>Сравнение строк:</strong> для технических идентификаторов, валют, заголовков HTTP и кодов используйте <code>StringComparison.Ordinal</code> / <code>OrdinalIgnoreCase</code> — они сравнивают байты напрямую и не зависят от локали ОС (турецкая буква <code>i/İ</code> — классический баг при <code>ToUpper()</code>).</li>
+  <li>Тип <code>string</code> относится к неизменяемым ссылочным типам (Immutable Reference Type). Любая операция (<code>+</code>, <code>.Replace()</code>, <code>.Trim()</code>, <code>.Substring()</code>) выделяет новый объект <code>string</code> в управляемой куче. Внутри <code>string</code> хранит длину и массив символов UTF-16 (<code>char</code>, по 2 байта на символ).</li>
+  <li>Склейка <code>s += item</code> в цикле для <code>N</code> элементов каждый раз копирует растущую строку целиком. Сложность по времени и памяти вырастает до <code>O(N²)</code>, что быстро забивает <code>Gen0</code>, а строки от 85 000 байт сразу попадают в <code>LOH</code>. Для сборки текста используйте <code>StringBuilder</code> (хранит связный список чанков <code>char[]</code>), <code>string.Create(...)</code> или <code>ReadOnlySpan&lt;char&gt;</code> (срез памяти только для чтения без копирования: <code>Span</code> означает «окно» поверх существующего буфера без новых аллокаций в куче) для разбора подстрок.</li>
+  <li>При интернировании (String Interning) CLR складывает строковые литералы компилятора (<code>&quot;RUB&quot;</code>, <code>&quot;Confirmed&quot;</code>) в общую таблицу процесса, поэтому одинаковые литералы указывают на один адрес. Динамически собранные строки CLR автоматически не интернирует. Ручной вызов <code>string.Intern(s)</code> грозит утечкой памяти, так как интернированная строка живёт до остановки процесса.</li>
+  <li>Для технических идентификаторов, валют, HTTP-заголовков и кодов указывайте <code>StringComparison.Ordinal</code> или <code>OrdinalIgnoreCase</code>. Эти режимы сравнивают байты напрямую и не зависят от локали ОС, защищая от бага с турецкой буквой <code>i/İ</code> при <code>ToUpper()</code>.</li>
 </ul>
 
 <div class="table-wrap">
@@ -97,7 +97,7 @@
     <tbody>
       <tr><td>Сборка строки в цикле</td><td><code>res += row + &quot;\n&quot;;</code></td><td><code>StringBuilder</code> с начальным <code>capacity</code></td></tr>
       <tr><td>Парсинг подстроки <code>key=val</code></td><td><code>s.Split(&#x27;=&#x27;)[1].Trim()</code></td><td><code>ReadOnlySpan&lt;char&gt;</code> + <code>IndexOf(&#x27;=&#x27;)</code> + <code>Slice</code></td></tr>
-      <tr><td>Сравнение кодов/валют</td><td><code>a.ToLower() == b.ToLower()</code></td><td><code>string.Equals(a, b, StringComparison.OrdinalIgnoreCase)</code></td></tr>
+      <tr><td>Сравнение кодов и валют</td><td><code>a.ToLower() == b.ToLower()</code></td><td><code>string.Equals(a, b, StringComparison.OrdinalIgnoreCase)</code></td></tr>
       <tr><td>Форматирование логов</td><td><code>logger.LogInformation($&quot;Deal {id}&quot;)</code></td><td><code>[LoggerMessage]</code> или шаблон <code>logger.LogInformation(&quot;Deal {Id}&quot;, id)</code></td></tr>
     </tbody>
   </table>
@@ -112,39 +112,79 @@
   </div>
   <pre><code>try
 {
+    // Запускаем обработку заказа с передачей токена отмены.
     await ProcessOrderAsync(cmd, ct);
 }
 catch (DbUpdateConcurrencyException)
 {
-    // ПРАВИЛЬНО: сохраняет исходный StackTrace и номер строки, где упало
+    // ПРАВИЛЬНО: пустой throw сохраняет исходный StackTrace и точную строку падения.
     throw;
 }
 catch (Exception ex) when (ex is not OperationCanceledException)
 {
-    // Exception Filter (when): выполняется ДО раскрутки стека, не портит дамп!
+    // Фильтр исключений (when) срабатывает ДО раскрутки стека и сохраняет полный дамп.
+    // Отмену запроса по CancellationToken не логируем как аварию.
     logger.LogError(ex, &quot;Unexpected failure while processing order {OrderId}&quot;, cmd.OrderId);
-    // ПЛОХО: throw ex; — перезатирает StackTrace на текущую строку!
+
+    // ПЛОХО: throw ex; перезатирает исходный StackTrace на текущую строку!
     throw;
 }
 finally
 {
-    // Выполнится почти всегда (даже при return или throw),
-    // КРОМЕ StackOverflowException, OutOfMemory (фатальный), Environment.FailFast и SIGKILL.
+    // Блок выполняется почти всегда, включая return и throw.
+    // Исключения: StackOverflowException, фатальный OutOfMemoryException,
+    // Environment.FailFast и внешний сигнал SIGKILL.
 }</code></pre>
 </div>
 
+<blockquote>
+  <p><strong>Главная ошибка:</strong> бросать исключения на ожидаемых бизнес-отказах и перебрасывать пойманную ошибку через <code>throw ex;</code>. Первый подход сжигает CPU на раскрутку стека под нагрузкой и засоряет 5xx-алерты клиентскими ошибками, а второй стирает исходный <code>StackTrace</code> и скрывает реальную причину сбоя. Возвращайте предсказуемые бизнес-отказы через <code>Result</code> и <code>DomainError</code>, а системные исключения пробрасывайте строго через <code>throw;</code>.</p>
+</blockquote>
+
 <ul>
-  <li><strong>Цена исключений:</strong> блок <code>try</code> без выброса почти бесплатен. Дорого стоит сам <strong><code>throw</code></strong>: CLR собирает стек вызовов, ищет обработчики и раскручивает фреймы (тысячи тактов CPU). Поэтому использовать исключения для ожидаемой бизнес-логики (например, «товар закончился», «неверный промокод», «дубликат заказа») — антипаттерн на нагруженных сервисах.</li>
-  <li><strong>Паттерн <code>Result&lt;T&gt;</code> / <code>DomainError</code> (типизированная ошибка бизнес-домена — возвращается через Result&lt;T, DomainError&gt; вместо дорогого throw Exception):</strong> предсказуемые доменные отказы возвращаются как типизированное значение (<code>Validation</code>, <code>Conflict</code>, <code>NotFound</code>), а исключения остаются строго для исключительных сбоев инфраструктуры (обрыв сети, битый сокет, баг инварианта).</li>
+  <li>Блок <code>try</code> без выброса ошибки почти не стоит ресурсов CPU. Дорого обходится сам оператор <code>throw</code>: CLR собирает стек вызовов, ищет обработчик и раскручивает фреймы, тратя тысячи тактов процессора. Выбрасывать исключения для ожидаемой бизнес-логики («товар закончился», «неверный промокод», «дубликат заказа») вредно на нагруженных сервисах.</li>
+  <li>Паттерн <code>Result&lt;T&gt;</code> с <code>DomainError</code> (типизированная ошибка бизнес-домена, возвращаемая через <code>Result&lt;T, DomainError&gt;</code> вместо дорогого <code>throw Exception</code>) оформляет предсказуемые отказы (<code>Validation</code>, <code>Conflict</code>, <code>NotFound</code>) как обычное возвращаемое значение. Исключения остаются только для нештатных сбоев инфраструктуры: обрыва сети, битого сокета или нарушения системного инварианта.</li>
 </ul>
 
 <h2 id="sec-3"><span>3. <code>IDisposable</code>, <code>IAsyncDisposable</code>, <code>using</code> и финализаторы</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
 
+<div class="code-block">
+  <div class="code-header">
+    <span>csharp</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>// Запечатанный класс держит только управляемый IAsyncDisposable-ресурс,
+// поэтому финализатор (~OutboxScope) и GC.SuppressFinalize здесь не нужны.
+public sealed class OutboxScope(NpgsqlConnection connection) : IAsyncDisposable
+{
+    private NpgsqlTransaction? _tx;
+
+    public async Task BeginAsync(CancellationToken ct)
+    {
+        // Открываем соединение и транзакцию асинхронно без блокировки потока.
+        await connection.OpenAsync(ct);
+        _tx = await connection.BeginTransactionAsync(ct);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        // Освобождаем транзакцию раньше соединения, чтобы корректно закрыть ресурсы на сервере.
+        if (_tx is not null)
+        {
+            await _tx.DisposeAsync();
+        }
+
+        // Возвращаем физическое соединение обратно в пул Npgsql.
+        await connection.DisposeAsync();
+    }
+}</code></pre>
+</div>
+
 <ul>
-  <li><strong>Зачем нужен <code>IDisposable</code>:</strong> сборщик мусора (GC) умеет освобождать только <strong>управляемую память</strong>, но ничего не знает про неуправляемые ресурсы ОС: файловые дескрипторы, TCP-сокеты, подключения к PostgreSQL/SQL Server, буферы <code>ArrayPool</code> (пул массивов — методы Rent/Return (арендовать/вернуть) напоминают, что буфер чужой и его обязан вернуть владелец в finally), <code>CancellationTokenSource</code> (токен отмены — разделение на Source (кто командует отменой) и Token (кто только слушает сигнал) защищает вызывающий код) и <code>SemaphoreSlim</code> (облегчённый семафор — суффикс Slim в .NET означает быструю управляемую реализацию внутри одного процесса с поддержкой WaitAsync).</li>
-  <li><strong>Как работает <code>using</code>:</strong> <code>using var conn = ...;</code> — это синтаксический сахар компилятора для <code>try { ... } finally { conn?.Dispose(); }</code>. Для асинхронного освобождения (например, сброс буфера в сеть <code>Stream.FlushAsync</code>, закрытие <code>NpgsqlTransaction</code>) используется <code>await using var tx = ...;</code> (<code>IAsyncDisposable</code>).</li>
-  <li><strong>Финализатор (<code>~MyClass()</code>) и <code>GC.SuppressFinalize(this)</code>:</strong> если класс держит <em>напрямую</em> неуправляемый <code>IntPtr</code>, реализуют финализатор как страховку (или оборачивают в <code>SafeHandle</code>, что предпочтительнее в современном .NET). Объект с финализатором переживает лишний цикл сборки (попадает в Finalization Queue → <code>f-reachable</code> → промоутится в <code>Gen1</code>), поэтому в <code>Dispose()</code> вызывают <code>GC.SuppressFinalize(this)</code>, чтобы не тормозить GC.</li>
-  <li><strong>Главное правило в бизнес-коде:</strong> если твой класс держит только управляемые <code>IDisposable</code>-объекты (<code>DbContext</code> (пулируемая фабрика DbContext — Pooled переиспользует инстансы контекста на highload, экономя аллокации Gen0), <code>HttpClient</code> НЕ надо диспозить вручную — см. <code>IHttpClientFactory</code> (транспортный пул сокетов для HttpClient — управляет PooledConnectionLifetime, предотвращая TIME_WAIT и устаревший DNS)), финализатор писать <strong>не нужно</strong> — достаточно <code>sealed class</code> + простой <code>Dispose()</code>.</li>
+  <li>Сборщик мусора (GC) освобождает только управляемую память. Он ничего не знает о неуправляемых ресурсах ОС: файловых дескрипторах, TCP-сокетах, подключениях к PostgreSQL и SQL Server, буферах <code>ArrayPool</code> (пул массивов: методы <code>Rent</code> и <code>Return</code> напоминают, что буфер чужой и владелец обязан вернуть его в <code>finally</code>), <code>CancellationTokenSource</code> (источник токена отмены: разделение на <code>Source</code>, который командует отменой, и <code>Token</code>, который только слушает сигнал, защищает вызывающий код) и <code>SemaphoreSlim</code> (облегчённый семафор: суффикс <code>Slim</code> в .NET означает быструю управляемую реализацию внутри одного процесса с поддержкой <code>WaitAsync</code>).</li>
+  <li>Конструкция <code>using var conn = ...;</code> разворачивается компилятором в <code>try { ... } finally { conn?.Dispose(); }</code>. Когда освобождение требует асинхронного ввода-вывода (сброс буфера <code>Stream.FlushAsync</code>, закрытие <code>NpgsqlTransaction</code>), применяют <code>await using var tx = ...;</code> и интерфейс <code>IAsyncDisposable</code>.</li>
+  <li>Финализатор (<code>~MyClass()</code>) и <code>GC.SuppressFinalize(this)</code> нужны только классам, которые напрямую держат сырой неуправляемый <code>IntPtr</code>, хотя в современном .NET его лучше оборачивать в <code>SafeHandle</code>. Объект с финализатором переживает лишний цикл сборки (попадает в Finalization Queue, затем в <code>f-reachable</code> и переходит в <code>Gen1</code>), поэтому в <code>Dispose()</code> вызывают <code>GC.SuppressFinalize(this)</code>.</li>
+  <li>В прикладном коде, где класс хранит только управляемые <code>IDisposable</code>-объекты вроде <code>DbContext</code> (контекст базы данных EF Core, экземпляры которого на высокой нагрузке переиспользуют через пулируемую фабрику <code>Pooled</code> для экономии аллокаций в <code>Gen0</code>), финализатор не пишут. Достаточно <code>sealed class</code> и простого <code>Dispose()</code>. Сам <code>HttpClient</code> вручную на каждый запрос не диспозят, а получают через <code>IHttpClientFactory</code> (фабрику с транспортным пулом сокетов, которая управляет <code>PooledConnectionLifetime</code> и предотвращает <code>TIME_WAIT</code> и устаревший DNS).</li>
 </ul>
 
 <h2 id="sec-4"><span>4. Основы поколений GC: <code>Gen0</code>, <code>Gen1</code>, <code>Gen2</code> и <code>LOH</code></span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
@@ -155,21 +195,19 @@ finally
       <tr><th>Поколение</th><th>Что туда попадает</th><th>Как часто чистится</th><th>Почему это важно на собеседовании</th></tr>
     </thead>
     <tbody>
-      <tr><td><strong>Gen0</strong></td><td>Все новые объекты &lt; 85 000 байт</td><td>Очень часто (миллисекунды, быстро)</td><td>Гипотеза поколений: 90%+ объектов в HTTP-запросе умирают сразу после ответа и дёшево убираются в Gen0.</td></tr>
-      <tr><td><strong>Gen1</strong></td><td>Выжившие после Gen0</td><td>Реже</td><td>Буфер между короткоживущими объектами запроса и долгоживущим кэшем.</td></tr>
-      <tr><td><strong>Gen2</strong></td><td>Выжившие после Gen1 (кэши, синглтоны, застрявшие объекты)</td><td>Редко, но <strong>долго</strong> (Full GC)</td><td>Если кэш течёт или <code>async</code>-запросы висят, объекты утекают в Gen2 → растут паузы Stop-The-World.</td></tr>
-      <tr><td><strong>LOH</strong></td><td>Объекты ≥ 85 000 байт (большие массивы <code>byte[]</code>, длинные строки)</td><td>Только вместе с <strong>Gen2</strong>!</td><td>По умолчанию LOH <strong>не компактифицируется</strong> → фрагментация кучи. Решение: <code>ArrayPool&lt;byte&gt;.Shared</code> и стриминг.</td></tr>
+      <tr><td><strong>Gen0</strong></td><td>Все новые объекты меньше 85 000 байт</td><td>Очень часто (за миллисекунды)</td><td>Гипотеза поколений: более 90% объектов HTTP-запроса умирают сразу после ответа и дёшево собираются в Gen0.</td></tr>
+      <tr><td><strong>Gen1</strong></td><td>Выжившие после сборки Gen0</td><td>Реже</td><td>Работает как буфер между короткоживущими объектами запроса и долгоживущим кэшем.</td></tr>
+      <tr><td><strong>Gen2</strong></td><td>Выжившие после Gen1 (кэши, синглтоны, зависшие объекты)</td><td>Редко, но долго (Full GC)</td><td>Если кэш растёт или <code>async</code>-запросы зависают, объекты уходят в Gen2 и увеличивают паузы Stop-The-World.</td></tr>
+      <tr><td><strong>LOH</strong></td><td>Объекты от 85 000 байт (большие <code>byte[]</code>, длинные строки)</td><td>Только вместе с <strong>Gen2</strong></td><td>По умолчанию LOH не компактифицируется, что ведёт к фрагментации кучи. Решение: <code>ArrayPool&lt;byte&gt;.Shared</code> и стриминг.</td></tr>
     </tbody>
   </table>
 </div>
 
-<ul>
-  <li><strong>Утечка памяти в управляемом .NET существует:</strong> GC не соберёт объект, пока до него есть хотя бы одна достижимая ссылка от корней (<code>GC Roots</code>: стек, <code>static</code>-поля, таймеры, незакрытые подписки на <code>event</code>). Самые частые причины утечек: подписка на событие долгоживущего синглтона без отписки (<code>-=</code>), безразмерный <code>static Dictionary</code>/кэш без TTL и забытый <code>CancellationTokenSource</code> без <code>Dispose()</code>.</li>
-</ul>
+<p>В управляемом .NET утечки памяти тоже случаются. GC не соберёт объект, пока до него ведёт хотя бы одна ссылка от корней (<code>GC Roots</code>: стек, <code>static</code>-поля, таймеры, активные подписки на <code>event</code>). Чаще всего память утекает из-за подписки на событие долгоживущего синглтона без отписки (<code>-=</code>), безразмерного <code>static Dictionary</code> или кэша без TTL, а также из-за забытого <code>CancellationTokenSource</code> без <code>Dispose()</code>.</p>
 
 <h2 id="sec-5"><span>5. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
 
-<p>Таблица <code>domain_error_audit</code> (PostgreSQL — пример фиксации доменных отказов без исключений и технических инцидентов с <code>trace_id</code> (стандартный заголовок W3C для сквозного трейсинга — связывает HTTP, gRPC, SQL, RabbitMQ и Kafka в одно дерево в Tempo/Grafana)):</p>
+<p>Таблица <code>domain_error_audit</code> в PostgreSQL (фиксация доменных отказов без исключений и технических инцидентов с <code>trace_id</code>, стандартным заголовком W3C для сквозного трейсинга, который связывает HTTP, gRPC, SQL, RabbitMQ и Kafka в одно дерево в Tempo и Grafana):</p>
 
 <div class="table-wrap">
   <table>
@@ -187,20 +225,20 @@ finally
 <h2 id="sec-6"><span>6. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Domain/Errors/DomainError.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Domain/Errors/DomainError.cs</code></a> — структурированный объект доменной ошибки вместо выброса исключений на ожидаемых отказах.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Domain/Errors/ErrorType.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Domain/Errors/ErrorType.cs</code></a> — классификация доменных ошибок (<code>Validation</code>, <code>Conflict</code>, <code>NotFound</code>, <code>Unauthorized</code>) для чистого маппинга в HTTP/gRPC.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxTransaction.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxTransaction.cs</code></a> — практический пример <code>IAsyncDisposable</code> и аккуратного закрытия транзакции и подключения к PostgreSQL.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs</code></a> — безопасная обработка контекста запроса и <code>using</code>-скоупов логирования без утечек.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Domain/Errors/DomainError.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Domain/Errors/DomainError.cs</code></a>: структурированный объект доменной ошибки вместо выброса исключений на ожидаемых отказах.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Domain/Errors/ErrorType.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Domain/Errors/ErrorType.cs</code></a>: классификация доменных ошибок (<code>Validation</code>, <code>Conflict</code>, <code>NotFound</code>, <code>Unauthorized</code>) для маппинга в HTTP и gRPC.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxTransaction.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxTransaction.cs</code></a>: реализация <code>IAsyncDisposable</code> для корректного закрытия транзакции и подключения к PostgreSQL.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs</code></a>: обработка контекста запроса и <code>using</code>-скоупов логирования без утечек.</li>
 </ul>
 
 <h2 id="sec-7"><span>7. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="kb-summary-box">
-  <p><strong>1. Строки и память на базовом уровне (~1 мин).</strong> «В .NET строка <code>string</code> — это неизменяемый ссылочный тип поверх UTF-16. Неизменяемость делает строки потокобезопасными и безопасными в качестве ключей <code>Dictionary</code>, но создаёт классическую ловушку: склеивание строк через <code>+</code> в цикле работает за <code>O(N²)</code> и заливает <code>Gen0</code> временными копиями. Поэтому для сборки текста я использую <code>StringBuilder</code> с предварительным размером, а для разбора заголовков, токенов или CSV на горячих путях — <code>ReadOnlySpan&lt;char&gt;</code> со <code>Slice</code>, который вообще не аллоцирует подстроки. При сравнении кодов, валют или URL всегда явно указываю <code>StringComparison.Ordinal</code> или <code>OrdinalIgnoreCase</code>, чтобы не зависеть от локали сервера и не создавать лишние строки через <code>.ToLower()</code>».</p>
-  <p><strong>2. Исключения против <code>Result</code> (~1 мин).</strong> «С исключениями важно помнить две вещи: механику и назначение. По механике — для повторного проброса всегда пишем <code>throw;</code>, а не <code>throw ex;</code>, потому что <code>throw ex;</code> обнуляет исходный <code>StackTrace</code> и прячет место реального падения. Фильтры <code>catch (Exception ex) when (...)</code> ценны тем, что проверяются до раскрутки стека и сохраняют живой контекст для дампов. По назначению — выброс исключения дорог по CPU, поэтому в бизнес-логике ожидаемые отказы вроде конфликта версии, нехватки остатка или ошибки валидации мы в ProductsFlow возвращаем через доменные <code>Result</code> и <code>DomainError</code>. Исключения оставляем для реально нештатных ситуаций — разрыва сети, таймаута БД или нарушенного системного контракта».</p>
-  <p><strong>3. Освобождение ресурсов: <code>IDisposable</code> и <code>IAsyncDisposable</code> (~1 мин).</strong> «Сборщик мусора освобождает только управляемую память, а за сокеты, файлы, подключения к БД, <code>CancellationTokenSource</code> и <code>SemaphoreSlim</code> отвечает программист. Для этого служит <code>IDisposable</code> и конструкция <code>using</code>, которая разворачивается компилятором в <code>try/finally</code>. Когда освобождение включает асинхронный I/O — например, закрытие транзакции PostgreSQL в <code>PostgresOutboxTransaction</code> (публикатор исходящих сообщений — Publisher читает пачку из Outbox и доставляет в брокер; префикс Leased в ILeasedOutbox означает работу по временной аренде без долгой SQL-транзакции) или сброс сетевого буфера — используем <code>IAsyncDisposable</code> и <code>await using</code>. Финализаторы (<code>~Class</code>) в прикладном коде почти никогда не нужны: они лишь продлевают жизнь объекта до следующего поколения GC; если когда-то и нужно держать сырой хэндл ОС, правильнее обернуть его в <code>SafeHandle</code>».</p>
-  <p><strong>4. Как устроен GC и почему в .NET бывают утечки (~1 мин).</strong> «GC в .NET поколенческий и опирается на гипотезу, что большинство объектов умирает молодыми. Свежие объекты до 85 килобайт попадают в <code>Gen0</code>, который чистится за миллисекунды. Выжившие переходят в <code>Gen1</code>, а долгоживущие — в <code>Gen2</code>, сборка которого уже заметна по паузам. Всё, что больше или равно 85 килобайт, сразу попадает в <code>LOH</code> (Large Object Heap) и собирается только вместе с <code>Gen2</code>, создавая риск фрагментации — поэтому для больших буферов мы используем <code>ArrayPool&lt;byte&gt;.Shared</code> и потоковое чтение. И даже с GC в .NET легко устроить утечку памяти: достаточно забыть отписаться от события синглтона, положить объекты в безлимитный <code>static Dictionary</code> или плодить <code>CancellationTokenSource</code> без <code>Dispose()</code>».</p>
-  <p><strong>5. Как это проверяется на практике (~1 мин).</strong> «В ежедневной разработке это даёт простые инженерные привычки: анализаторы кода ловят забытые <code>IDisposable</code> и <code>throw ex</code>, нагрузочные прогоны с <code>dotnet-counters</code> показывают Allocation Rate и количество сборок Gen2, а чёткое разделение <code>DomainError</code> и системных исключений делает логи чистыми — алерты срабатывают только на реальные 5xx-инциденты, а не на бизнес-ошибки клиента».</p>
+  <p><strong>1. Строки и память на базовом уровне (~1 мин).</strong> «В .NET строка <code>string</code> работает как неизменяемый ссылочный тип поверх UTF-16. Неизменяемость делает строки потокобезопасными и пригодными для ключей <code>Dictionary</code>, но создаёт известную ловушку: склеивание через <code>+</code> в цикле работает за <code>O(N²)</code> и заполняет <code>Gen0</code> временными копиями. Поэтому текст я собираю через <code>StringBuilder</code> с начальным размером, а заголовки, токены или CSV на горячих путях разбираю через <code>ReadOnlySpan&lt;char&gt;</code> со <code>Slice</code> без аллокации подстрок. При сравнении кодов, валют и URL я всегда указываю <code>StringComparison.Ordinal</code> или <code>OrdinalIgnoreCase</code>, чтобы не зависеть от локали сервера и не создавать лишние копии через <code>.ToLower()</code>».</p>
+  <p><strong>2. Исключения против <code>Result</code> (~1 мин).</strong> «В работе с исключениями я разделяю механику и назначение. По механике повторный проброс всегда пишется как <code>throw;</code>, потому что <code>throw ex;</code> обнуляет исходный <code>StackTrace</code> и скрывает реальное место сбоя. Фильтры <code>catch (Exception ex) when (...)</code> проверяются до раскрутки стека и сохраняют живой контекст для дампов. По назначению выброс исключения дорог по CPU. Поэтому в ProductsFlow ожидаемые отказы вроде конфликта версии, нехватки остатка или ошибки валидации возвращаются через доменные <code>Result</code> и <code>DomainError</code>. Исключения остаются для нештатных аварий: разрыва сети, таймаута БД или нарушенного системного контракта».</p>
+  <p><strong>3. Освобождение ресурсов: <code>IDisposable</code> и <code>IAsyncDisposable</code> (~1 мин).</strong> «Сборщик мусора освобождает только управляемую память, а за сокеты, файлы, подключения к БД, <code>CancellationTokenSource</code> и <code>SemaphoreSlim</code> отвечает разработчик. Для них нужен <code>IDisposable</code> и блок <code>using</code>, который компилятор разворачивает в <code>try/finally</code>. Когда освобождение включает асинхронный I/O (например, закрытие транзакции PostgreSQL в <code>PostgresOutboxTransaction</code>, транзакционной обёртке для записи в Outbox поверх подключения PostgreSQL, или сброс сетевого буфера), применяют <code>IAsyncDisposable</code> и <code>await using</code>. Финализаторы (<code>~Class</code>) в прикладном коде почти не нужны, потому что они продлевают жизнь объекта до следующего поколения GC. Если требуется хранить сырой хэндл ОС, его оборачивают в <code>SafeHandle</code>».</p>
+  <p><strong>4. Как устроен GC и почему в .NET бывают утечки (~1 мин).</strong> «GC в .NET поколенческий и опирается на гипотезу, что большинство объектов умирают молодыми. Новые объекты меньше 85 килобайт попадают в <code>Gen0</code>, который чистится за миллисекунды. Выжившие переходят в <code>Gen1</code>, а долгоживущие оседают в <code>Gen2</code>, сборка которого даёт заметные паузы. Объекты от 85 килобайт сразу идут в <code>LOH</code> (Large Object Heap) и собираются только вместе с <code>Gen2</code>, создавая риск фрагментации. Поэтому для больших буферов мы применяем <code>ArrayPool&lt;byte&gt;.Shared</code> и потоковое чтение. Даже при наличии GC легко получить утечку памяти: достаточно забыть отписаться от события синглтона, положить данные в безлимитный <code>static Dictionary</code> или создавать <code>CancellationTokenSource</code> без <code>Dispose()</code>».</p>
+  <p><strong>5. Как это проверяется на практике (~1 мин).</strong> «В повседневной работе эти правила поддерживаются инструментами. Анализаторы кода ловят забытые <code>IDisposable</code> и <code>throw ex;</code>. Нагрузочные прогоны с <code>dotnet-counters</code> показывают Allocation Rate и частоту сборок Gen2. Разделение <code>DomainError</code> и системных исключений держит логи чистыми, поэтому алерты срабатывают только на реальные 5xx-инциденты, а не на клиентские бизнес-ошибки».</p>
 </div>
 
 <h2 id="sec-8"><span>8. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h2>
@@ -211,11 +249,11 @@ finally
       <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>LOH</code> и 85 000 байт</td><td>«Как в .NET 8/9 работает Server GC и DATAS в контейнерах?»</td><td>DATAS динамически адаптирует размер кучи под реальную нагрузку, не раздувая RSS контейнера до OOMKill (137). Подробнее → <a href="kb-dotnet-gc-datas-loh-poh-span.html"><code>dotnet-gc-datas-loh-poh-span.md</code></a>.</td></tr>
-      <tr><td><code>IDisposable</code> / <code>using</code></td><td>«Почему нельзя оборачивать <code>new HttpClient()</code> в <code>using</code> на каждый запрос?»</td><td>После <code>Dispose()</code> TCP-сокет остаётся в состоянии <code>TIME_WAIT</code> на 60–240 с → исчерпание эфемерных портов (socket exhaustion). Используем <code>IHttpClientFactory</code> / <code>SocketsHttpHandler</code> с <code>PooledConnectionLifetime</code>.</td></tr>
-      <tr><td><code>Result</code> vs <code>Exception</code></td><td>«Не превращает ли <code>Result</code> код в бесконечные <code>if (res.IsFailure)</code>?»</td><td>В Application-слое проверки линейны и прозрачны, плюс на границе HTTP/gRPC один маппер превращает <code>DomainError</code> в <code>ProblemDetails</code> (400/404/409) или <code>google.rpc.Status</code> без раскрутки стека.</td></tr>
-      <tr><td>Утечки памяти в .NET</td><td>«Как ты найдёшь, какой именно объект утёк на проде в Linux?»</td><td>Снимем два <code>dotnet-gcdump</code> с интервалом 5–10 минут, сравним diff по типам и посмотрим Retention Path до GC Root. Подробнее → <a href="kb-profiling-diagnostics-dotnet-linux-k8s.html"><code>profiling-diagnostics-dotnet-linux-k8s.md</code></a>.</td></tr>
-      <tr><td><code>String.Intern</code></td><td>«Почему <code>string a = &quot;hi&quot;; string b = &quot;hi&quot;; ReferenceEquals(a, b)</code> вернёт <code>true</code>, а для <code>new string(...)</code> — <code>false</code>?»</td><td>Литералы интернируются компилятором и JIT в единый пул, а динамически созданная строка выделяется как новый объект в куче.</td></tr>
+      <tr><td><code>LOH</code> и 85 000 байт</td><td>«Как в .NET 8/9 работает Server GC и DATAS в контейнерах?»</td><td>DATAS динамически подстраивает размер кучи под текущую нагрузку и не раздувает RSS контейнера до OOMKill (137). Подробнее: <a href="kb-dotnet-gc-datas-loh-poh-span.html"><code>dotnet-gc-datas-loh-poh-span.md</code></a>.</td></tr>
+      <tr><td><code>IDisposable</code> / <code>using</code></td><td>«Почему нельзя оборачивать <code>new HttpClient()</code> в <code>using</code> на каждый запрос?»</td><td>После <code>Dispose()</code> TCP-сокет остаётся в состоянии <code>TIME_WAIT</code> на 60-240 секунд, что исчерпывает эфемерные порты (socket exhaustion). Правильное решение: <code>IHttpClientFactory</code> или <code>SocketsHttpHandler</code> с <code>PooledConnectionLifetime</code>.</td></tr>
+      <tr><td><code>Result</code> vs <code>Exception</code></td><td>«Не превращает ли <code>Result</code> код в бесконечные <code>if (res.IsFailure)</code>?»</td><td>В Application-слое проверки остаются линейными и прозрачными. На границе HTTP и gRPC один общий маппер переводит <code>DomainError</code> в <code>ProblemDetails</code> (400, 404, 409) или <code>google.rpc.Status</code> без раскрутки стека.</td></tr>
+      <tr><td>Утечки памяти в .NET</td><td>«Как ты найдёшь, какой именно объект утёк на проде в Linux?»</td><td>Снимаем два <code>dotnet-gcdump</code> с интервалом 5-10 минут, сравниваем diff по типам и проверяем Retention Path до GC Root. Подробнее: <a href="kb-profiling-diagnostics-dotnet-linux-k8s.html"><code>profiling-diagnostics-dotnet-linux-k8s.md</code></a>.</td></tr>
+      <tr><td><code>String.Intern</code></td><td>«Почему <code>string a = &quot;hi&quot;; string b = &quot;hi&quot;; ReferenceEquals(a, b)</code> вернёт <code>true</code>, а для <code>new string(...)</code> вернёт <code>false</code>?»</td><td>Компилятор и JIT интернируют строковые литералы в единый пул, а динамически собранная строка выделяется как новый объект в куче.</td></tr>
     </tbody>
   </table>
 </div>

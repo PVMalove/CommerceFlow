@@ -44,7 +44,7 @@
                   <span class="kb-meta-chip">ASP.NET Core &amp; DI</span>
                 </div>
                 <h1>ASP.NET Core &amp; EF Core база: DI, Middleware, REST/ProblemDetails и трекинг EF Core</h1>
-                <p class="hero-lead">Базовый конспект уровня <strong>Junior → Middle</strong> по веб-фреймворку ASP.NET Core и ORM Entity Framework Core: жизненные циклы DI (<code>Transient</code>, <code>Scoped</code>, <code>Singleton</code>), ловушка Captive Dependency, конвейер Middleware и фильтры, REST-коды и RFC 9457 <code>ProblemDetails</code> (единый стандарт ответа об ошибке (RFC 9457) — машиночитаемый JSON вместо произвольных строк), а также Change Tracker в EF Core (<code>AsNoTracking</code> (в режиме без отслеживания изменений — префикс As в LINQ/EF означает смену способа трактовки запроса без его немедленного выполнения), <code>SaveChanges</code>, миграции).</p>
+                <p class="hero-lead">Базовый конспект уровня <strong>Junior и Middle</strong> по веб-фреймворку ASP.NET Core и ORM Entity Framework Core. Внутри разобраны жизненные циклы DI (<code>Transient</code>, <code>Scoped</code>, <code>Singleton</code>), ловушка Captive Dependency, конвейер Middleware и фильтры, коды REST и RFC 9457 <code>ProblemDetails</code> (единый стандарт ответа об ошибке по RFC 9457: машиночитаемый JSON вместо произвольных строк), а также Change Tracker в EF Core (<code>AsNoTracking</code>, режим без отслеживания изменений, где префикс <code>As</code> в LINQ и EF означает смену способа трактовки запроса без его немедленного выполнения, <code>SaveChanges</code> и миграции).</p>
               </header>
 
               <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
@@ -88,24 +88,59 @@
       <tr><th>Lifetime</th><th>Когда создаётся экземпляр</th><th>Типичные примеры в .NET</th><th>Опасность при неверном выборе</th></tr>
     </thead>
     <tbody>
-      <tr><td><strong><code>Transient</code></strong></td><td>При каждом запросе из контейнера.</td><td>Лёгкие stateless-валидаторы, мапперы без состояния.</td><td>Избыточные аллокации; если реализует <code>IDisposable</code>, контейнер держит ссылку до конца scope (утечка памяти в root scope!).</td></tr>
-      <tr><td><strong><code>Scoped</code></strong></td><td>Один раз на HTTP-запрос (или вручную созданный <code>IServiceScope</code>).</td><td><code>DbContext</code>, Unit of Work, репозитории, контекст текущего пользователя.</td><td>Нельзя инжектить в <code>Singleton</code>!</td></tr>
-      <tr><td><strong><code>Singleton</code></strong></td><td>Один раз на всё время жизни приложения.</td><td>Кэши (<code>IMemoryCache</code>), <code>NpgsqlDataSource</code>, конфиги, <code>IConnectionMultiplexer</code> (Redis), счётчики метрик.</td><td>Должен быть строго потокобезопасен.</td></tr>
+      <tr><td><strong><code>Transient</code></strong></td><td>При каждом запросе из контейнера.</td><td>Лёгкие stateless-валидаторы, мапперы без состояния.</td><td>Избыточные аллокации. Если тип реализует <code>IDisposable</code>, контейнер держит ссылку до конца scope (утечка памяти в root scope).</td></tr>
+      <tr><td><strong><code>Scoped</code></strong></td><td>Один раз на HTTP-запрос (или вручную созданный <code>IServiceScope</code>).</td><td><code>DbContext</code>, Unit of Work, репозитории, контекст текущего пользователя.</td><td>Нельзя инжектить в <code>Singleton</code>.</td></tr>
+      <tr><td><strong><code>Singleton</code></strong></td><td>Один раз на всё время жизни приложения.</td><td>Кэши (<code>IMemoryCache</code>), <code>NpgsqlDataSource</code>, конфиги, <code>IConnectionMultiplexer</code> (Redis), счётчики метрик.</td><td>Должен быть строго потокобезопасным.</td></tr>
     </tbody>
   </table>
 </div>
 
+<div class="code-block">
+  <div class="code-header">
+    <span>csharp</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>// Включаем проверку границ скоупов и графа зависимостей на старте,
+// чтобы ошибка Captive Dependency падала при сборке контейнера, а не в проде.
+builder.Host.UseDefaultServiceProvider(options =&gt;
+{
+    options.ValidateScopes = true;
+    options.ValidateOnBuild = true;
+});
+
+// BackgroundService регистрируется как Singleton, поэтому Scoped-сервис DbContext
+// нельзя принимать в конструктор. Инжектируем IServiceScopeFactory.
+public sealed class OutboxWorker(IServiceScopeFactory scopeFactory) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            // Открываем новый DI-скоуп на каждую итерацию, чтобы DbContext освобождался сразу.
+            await using var scope = scopeFactory.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService&lt;OrderDbContext&gt;();
+
+            await ProcessBatchAsync(db, stoppingToken);
+            await Task.Delay(TimeSpan.FromSeconds(1), stoppingToken);
+        }
+    }
+}</code></pre>
+</div>
+
+<blockquote>
+  <p><strong>Главная ошибка:</strong> внедрить <code>Scoped</code>-зависимость вроде <code>DbContext</code> (контекст EF Core, экземпляры которого на высокой нагрузке переиспользуют через пулируемую фабрику <code>Pooled</code> для экономии аллокаций в <code>Gen0</code>) напрямую в конструктор <code>Singleton</code> или фонового <code>BackgroundService</code>. Такой <code>DbContext</code> перестаёт освобождаться после запроса и делится между параллельными потоками, вызывая гонки, утечку памяти и ошибку <code>A second operation was started on this context</code>. Всегда включайте <code>ValidateScopes</code> и <code>ValidateOnBuild</code> (и проверяйте DI-граф интеграционным тестом), а в фоновых воркерах создавайте scope через <code>IServiceScopeFactory</code>.</p>
+</blockquote>
+
 <ul>
-  <li><strong>Captive Dependency (Захваченная зависимость):</strong> если <code>Singleton</code> получает <code>Scoped</code>-сервис (например, <code>DbContext</code> (пулируемая фабрика DbContext — Pooled переиспользует инстансы контекста на highload, экономя аллокации Gen0)) через конструктор, <code>DbContext</code> перестаёт освобождаться после запроса и начинает использоваться параллельными потоками → гонки, утечка памяти и падение EF Core (<code>A second operation was started on this context</code>).</li>
-  <li><strong>Механическая защита:</strong> в ASP.NET Core в Development по умолчанию (а на проде лучше включать явно или проверять интеграционным тестом DI!) работают <code>ValidateScopes = true</code> и <code>ValidateOnBuild = true</code> — приложение упадёт сразу на старте, а не ночью в проде.</li>
-  <li><strong>Фоновый <code>BackgroundService</code> (<code>Singleton</code>):</strong> чтобы использовать <code>DbContext</code> в воркере, инжектируйте <code>IServiceScopeFactory</code> и открывайте <code>using var scope = _scopeFactory.CreateScope();</code> на каждую итерацию.</li>
+  <li><strong>Captive Dependency (Захваченная зависимость):</strong> возникает, когда долгоживущий <code>Singleton</code> удерживает <code>Scoped</code>-сервис. В Development ASP.NET Core включает <code>ValidateScopes = true</code> и <code>ValidateOnBuild = true</code> по умолчанию, но для продакшена их стоит включать явно или проверять автотестом.</li>
+  <li><strong>Фоновый <code>BackgroundService</code> (<code>Singleton</code>):</strong> для работы с <code>DbContext</code> в воркере инжектируйте <code>IServiceScopeFactory</code> и открывайте <code>using var scope = _scopeFactory.CreateScope();</code> (или <code>await using var scope = _scopeFactory.CreateAsyncScope();</code>) на каждую итерацию.</li>
 </ul>
 
 <h2 id="sec-2"><span>2. Конвейер Middleware vs фильтры и порядок регистрации</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h2>
 
-<p>Запрос проходит Middleware по принципу «матрёшки» (Russian Doll): каждый шаг может выполнить код до <code>await next(context)</code>, после него или сделать <strong>short-circuit</strong> (вернуть ответ сразу, не вызывая следующий шаг).</p>
+<p>Запрос проходит Middleware по принципу «матрёшки» (Russian Doll). Каждый компонент выполняет код до <code>await next(context)</code>, после него или делает <strong>short-circuit</strong> (возвращает ответ сразу, не передавая управление дальше).</p>
 
-<p>Рекомендуемый порядок в продакшене:</p>
+<p>Рекомендуемый порядок регистрации в продакшене:</p>
 
 <div class="code-block">
   <div class="code-header">
@@ -116,16 +151,14 @@
 → Authentication → Authorization → RateLimiter → Endpoints (Minimal API / Controllers)</code></pre>
 </div>
 
-<ul>
-  <li><strong>Middleware vs MVC Filters:</strong> Middleware работает на уровне сырого <code>HttpContext</code> для <strong>всех</strong> запросов (включая статику, healthchecks, Minimal API). Фильтры MVC (<code>Authorization</code>, <code>Resource</code>, <code>Action</code>, <code>Exception</code>, <code>Result</code>) знают про метаданные контроллера, model binding и <code>ActionExecutingContext</code>, но не запускаются для Minimal API (там используются <code>IEndpointFilter</code>).</li>
-</ul>
+<p>Middleware работает на уровне сырого <code>HttpContext</code> для всех запросов, включая статику, healthchecks и Minimal API. Фильтры MVC (<code>Authorization</code>, <code>Resource</code>, <code>Action</code>, <code>Exception</code>, <code>Result</code>) видят метаданные контроллера, model binding и <code>ActionExecutingContext</code>, но не запускаются для Minimal API (там применяют <code>IEndpointFilter</code>).</p>
 
 <h2 id="sec-3"><span>3. REST API, статусы и RFC 9457 <code>ProblemDetails</code></span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><strong>Идемпотентность HTTP-методов:</strong> <code>GET</code>, <code>HEAD</code>, <code>OPTIONS</code> — безопасные и идемпотентные; <code>PUT</code>, <code>DELETE</code> — идемпотентные; <code>POST</code>, <code>PATCH</code> — не идемпотентные по умолчанию (для защиты от дублей нужен <code>Idempotency-Key</code> (ключ идемпотентности — защищает от дублей при ретраях; суффикс _v2 в fingerprint_v2 позволяет бесшовно мигрировать алгоритм хеширования)).</li>
-  <li><strong>Ключевые коды:</strong> <code>200 OK</code>, <code>201 Created</code> (с <code>Location</code>), <code>202 Accepted</code> (асинхронная сага), <code>204 No Content</code>, <code>400</code>/<code>422</code> (ошибка формата / бизнес-валидации), <code>401 Unauthorized</code> (не аутентифицирован), <code>403 Forbidden</code> (нет прав), <code>404 Not Found</code>, <code>409 Conflict</code> (устаревшая версия / дубль), <code>429 Too Many Requests</code>, <code>503 Service Unavailable</code>.</li>
-  <li><strong>RFC 9457 <code>ProblemDetails</code>:</strong> единый машиночитаемый формат ошибок (<code>type</code>, <code>title</code>, <code>status</code>, <code>detail</code>, <code>instance</code>, <code>traceId</code>), без утечки stack trace наружу.</li>
+  <li><strong>Идемпотентность HTTP-методов:</strong> <code>GET</code>, <code>HEAD</code> и <code>OPTIONS</code> безопасны и идемпотентны. <code>PUT</code> и <code>DELETE</code> меняют состояние, но остаются идемпотентными. <code>POST</code> и <code>PATCH</code> по умолчанию не идемпотентны, поэтому для защиты от дублей требуют <code>Idempotency-Key</code> (ключ идемпотентности, защищающий от дублей при ретраях, где суффикс <code>_v2</code> в <code>fingerprint_v2</code> позволяет бесшовно мигрировать алгоритм хеширования).</li>
+  <li><strong>Основные коды ответа:</strong> <code>200 OK</code>, <code>201 Created</code> (с <code>Location</code>), <code>202 Accepted</code> (асинхронная сага), <code>204 No Content</code>, <code>400</code> и <code>422</code> (ошибка формата и бизнес-валидации), <code>401 Unauthorized</code> (не аутентифицирован), <code>403 Forbidden</code> (нет прав), <code>404 Not Found</code>, <code>409 Conflict</code> (устаревшая версия или дубль), <code>429 Too Many Requests</code>, <code>503 Service Unavailable</code>.</li>
+  <li><strong>RFC 9457 <code>ProblemDetails</code>:</strong> единый машиночитаемый формат ошибок (<code>type</code>, <code>title</code>, <code>status</code>, <code>detail</code>, <code>instance</code>, <code>traceId</code>) без утечки stack trace наружу.</li>
 </ul>
 
 <h2 id="sec-4"><span>4. EF Core под капотом: Change Tracker, <code>AsNoTracking</code> и <code>SaveChanges</code></span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
@@ -135,26 +168,31 @@
     <span>csharp</span>
     <button type="button" class="copy-btn">Копировать</button>
   </div>
-  <pre><code>// Чтение без изменения сущностей: выключаем Change Tracker — экономим RAM и CPU
+  <pre><code>// Чтение без изменения сущностей: отключаем Change Tracker ради экономии RAM и CPU.
 var deals = await db.Deals
+    // AsNoTracking() убирает сохранение снимков сущностей в памяти контекста.
     .AsNoTracking()
+    // Фильтрация выполняется на стороне PostgreSQL по индексу branch_id.
     .Where(d =&gt; d.BranchId == branchId)
+    // Сортируем и отсекаем лишние строки на уровне БД (ORDER BY + LIMIT 50).
     .OrderByDescending(d =&gt; d.CreatedAt)
     .Take(50)
+    // Проекция в плоский DTO запрашивает из таблицы только 4 нужные колонки.
     .Select(d =&gt; new DealListItemDto(d.Id, d.DealNo, d.Status, d.TotalAmount))
+    // Материализуем выборку один раз с поддержкой отмены запроса.
     .ToListAsync(ct);</code></pre>
 </div>
 
 <ul>
-  <li><strong>Состояния сущности (<code>EntityState</code>):</strong> <code>Detached</code>, <code>Added</code> (<code>INSERT</code>), <code>Unchanged</code>, <code>Modified</code> (<code>UPDATE</code> только изменённых колонок), <code>Deleted</code> (<code>DELETE</code>).</li>
-  <li><strong><code>AsNoTracking()</code> vs <code>Select(...)</code>:</strong> при проекции в DTO трекер вообще не создаёт снимков сущностей; при загрузке сущностей «только почитать» <code>AsNoTracking()</code> убирает издержки Change Tracker.</li>
-  <li><strong><code>SaveChangesAsync()</code></strong> оборачивает все накопленные изменения в одну транзакцию (если внешняя транзакция не открыта) и отправляет команды батчем.</li>
-  <li><strong>Типичные грабли EF Core:</strong><ul><li><code>N+1</code> из-за ленивой загрузки или запросов в цикле;</li><li><strong>Cartesian Explosion</strong> при нескольких <code>.Include()</code> коллекций <code>1:N</code> → решается <code>.AsSplitQuery()</code>;</li><li>Использование <code>UseInMemoryDatabase()</code> в тестах вместо реальной БД (не проверяет SQL, блокировки и уникальные индексы).</li></ul></li>
+  <li><strong>Состояния сущности (<code>EntityState</code>):</strong> <code>Detached</code>, <code>Added</code> (<code>INSERT</code>), <code>Unchanged</code>, <code>Modified</code> (<code>UPDATE</code> только изменённых колонок) и <code>Deleted</code> (<code>DELETE</code>).</li>
+  <li><strong><code>AsNoTracking()</code> и <code>Select(...)</code>:</strong> при проекции в DTO трекер вообще не создаёт снимков сущностей. При загрузке самих сущностей только для чтения вызов <code>AsNoTracking()</code> убирает накладные расходы Change Tracker.</li>
+  <li><strong><code>SaveChangesAsync()</code>:</strong> оборачивает накопленные изменения в одну транзакцию (если внешняя транзакция не открыта) и отправляет SQL-команды батчем.</li>
+  <li><strong>Частые проблемы EF Core:</strong><ul><li>Запросы <code>N+1</code> из-за ленивой загрузки или запросов в цикле.</li><li><strong>Cartesian Explosion</strong> при нескольких <code>.Include()</code> коллекций <code>1:N</code>, которую устраняют через <code>.AsSplitQuery()</code>.</li><li>Использование <code>UseInMemoryDatabase()</code> в тестах вместо реальной БД: провайдер в памяти не проверяет SQL, блокировки и уникальные индексы.</li></ul></li>
 </ul>
 
 <h2 id="sec-5"><span>5. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
 
-<p>Таблица <code>__EFMigrationsHistory</code> (история применённых миграций) и <code>orders</code> (строки после <code>SaveChangesAsync</code>):</p>
+<p>Таблица <code>__EFMigrationsHistory</code> (история применённых миграций) и таблица <code>orders</code> (строки после <code>SaveChangesAsync</code>):</p>
 
 <div class="table-wrap">
   <table>
@@ -162,8 +200,8 @@ var deals = await db.Deals
       <tr><th>Таблица</th><th>Ключ</th><th>Основные столбцы</th><th>Зачем важно знать</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>__EFMigrationsHistory</code></td><td><code>20261130153000_OrderOutboxLease</code></td><td><code>ProductVersion = &#x27;10.0.0&#x27;</code></td><td>Гарантирует, что миграция применится ровно один раз в <code>Migrator</code>-хосте.</td></tr>
-      <tr><td><code>orders</code></td><td><code>7c1a…01</code></td><td><code>status = &#x27;Pending&#x27;</code>, <code>cart_version = 4</code>, <code>total_amount = 9450000</code></td><td>Обновляется точечным <code>UPDATE</code> только по изменённым колонкам.</td></tr>
+      <tr><td><code>__EFMigrationsHistory</code></td><td><code>20261130153000_OrderOutboxLease</code></td><td><code>ProductVersion = &#x27;10.0.0&#x27;</code></td><td>Гарантирует, что <code>Migrator</code>-хост применит миграцию ровно один раз.</td></tr>
+      <tr><td><code>orders</code></td><td><code>7c1a…01</code></td><td><code>status = &#x27;Pending&#x27;</code>, <code>cart_version = 4</code>, <code>total_amount = 9450000</code></td><td>EF Core формирует точечный <code>UPDATE</code> только по изменённым колонкам.</td></tr>
     </tbody>
   </table>
 </div>
@@ -171,19 +209,19 @@ var deals = await db.Deals
 <h2 id="sec-6"><span>6. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Program.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Program.cs</code></a> — реальная сборка конвейера Middleware и регистрация сервисов Storefront API.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs</code></a> — пример собственного Middleware для корреляции запросов.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Http/ApiErrors.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Platform/Http/ApiErrors.cs</code></a> — единый маппинг доменных ошибок в HTTP-ответы и <code>ProblemDetails</code>.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderDependencyInjectionIntegrationTests.cs" target="_blank" rel="noopener"><code>backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderDependencyInjectionIntegrationTests.cs</code></a> — автотест проверки DI-графа Order на Captive Dependency.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Program.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Program.cs</code></a>: сборка конвейера Middleware и регистрация сервисов Storefront API.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs</code></a>: собственный Middleware для корреляции запросов.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Http/ApiErrors.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Platform/Http/ApiErrors.cs</code></a>: единый маппинг доменных ошибок в HTTP-ответы и <code>ProblemDetails</code>.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderDependencyInjectionIntegrationTests.cs" target="_blank" rel="noopener"><code>backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OrderDependencyInjectionIntegrationTests.cs</code></a>: автотест проверки DI-графа Order на Captive Dependency.</li>
 </ul>
 
 <h2 id="sec-7"><span>7. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="kb-summary-box">
-  <p><strong>1. Жизненные циклы DI и Captive Dependency (~1.5 мин).</strong> «В ASP.NET Core встроенный DI-контейнер управляет тремя временами жизни: <code>Transient</code> создаёт новый объект на каждый запрос из контейнера, <code>Scoped</code> живёт ровно один HTTP-запрос (или ручной scope), а <code>Singleton</code> — один на всё время жизни процесса. Главный баг, который я всегда проверяю на ревью — <strong>Captive Dependency</strong>, когда <code>Singleton</code> захватывает <code>Scoped</code>-сервис вроде <code>DbContext</code>. В итоге один экземпляр <code>DbContext</code> начинает разделяться между параллельными HTTP-запросами, накапливает отслеживаемые сущности до утечки памяти и падает на параллельных операциях. Защищаемся механически: включаем <code>ValidateScopes</code> (проверка границ DI-скоупов — мгновенно бросает исключение при попытке получить Scoped-сервис из Singleton или root-провайдера) и <code>ValidateOnBuild</code> (проверить зависимости при сборке контейнера — OnBuild фиксирует принцип fail-fast на старте, а не при первом запросе), пишем автотест валидации DI-графа (как в <code>OrderDependencyInjectionIntegrationTests</code>), а в фоновых <code>BackgroundService</code> (абстракция времени в .NET 8+ — позволяет подменять реальные часы на FakeTimeProvider в юнит-тестах без Thread.Sleep) всегда открываем явный <code>IServiceScopeFactory.CreateScope()</code> на каждую итерацию».</p>
-  <p><strong>2. Конвейер Middleware (~1 мин).</strong> «HTTP-запрос проходит через конвейер Middleware как через матрёшку: код до <code>next</code> выполняется на входе, код после <code>next</code> — на обратном пути ответа, а любой слой может коротко замкнуть цепочку и сразу вернуть ответ — например, <code>401</code>, <code>403</code> или <code>429</code>. Порядок здесь критичен: <code>ForwardedHeaders</code> обязан стоять до <code>RateLimiter</code>, иначе за Kubernetes Ingress все клиенты поделят один IP балансировщика; обработчик исключений стоит на самом верху, чтобы поймать сбои всех внутренних слоёв; а <code>Authentication</code> идёт строго до <code>Authorization</code>. В отличие от MVC-фильтров, Middleware работает на уровне <code>HttpContext</code> для всех эндпоинтов, включая Minimal API».</p>
-  <p><strong>3. REST и контракты ошибок (~1 мин).</strong> «В проектировании API мы придерживаемся семантики HTTP и формата <strong>RFC 9457 <code>ProblemDetails</code></strong>: вместо голых строк или утечки внутренних исключений возвращаем структурированный ответ с <code>status</code>, <code>title</code>, кодом доменной ошибки и <code>traceId</code>. Чётко различаем <code>401</code> (неизвестно кто) и <code>403</code> (известно кто, но нет прав на этот ресурс), <code>409 Conflict</code> для конфликта версий и <code>422</code> для нарушения бизнес-правил. Для неидемпотентных мутаций (<code>POST /checkout</code>) требуем <code>Idempotency-Key</code>».</p>
-  <p><strong>4. EF Core и производительность (~1.5 мин).</strong> «В EF Core ключевой механизм — <strong>Change Tracker</strong>: он хранит снимки загруженных сущностей, чтобы при <code>SaveChangesAsync()</code> сформировать точечный <code>UPDATE</code> только по изменённым колонкам в одной транзакции. Для запросов записи это удобно, но на чистом чтении трекер тратит лишние RAM и CPU, поэтому на чтении мы используем <code>AsNoTracking()</code> или сразу проецируем данные в DTO через <code>Select(...)</code>, а для тяжёлых отчётов и пакетных выборок переходим на Dapper. При загрузке нескольких дочерних коллекций через <code>Include()</code> следим за Cartesian Explosion и включаем <code>AsSplitQuery()</code> (разделённый SQL-запрос в EF Core — устраняет Cartesian Explosion при нескольких Include, отправляя 2–3 отдельных SELECT). Миграции никогда не запускаем прямо из API-подов при масштабировании — их применяет отдельный <code>Migrator</code>-хост до выкатки новых реплик, чтобы не было гонки DDL между подами».</p>
+  <p><strong>1. Жизненные циклы DI и Captive Dependency (~1.5 мин).</strong> «Встроенный DI-контейнер ASP.NET Core управляет тремя временами жизни. <code>Transient</code> создаёт новый объект на каждый запрос из контейнера, <code>Scoped</code> живёт один HTTP-запрос (или ручной scope), а <code>Singleton</code> создаётся один раз на всё время жизни процесса. На код-ревью я всегда проверяю <strong>Captive Dependency</strong>, когда <code>Singleton</code> захватывает <code>Scoped</code>-сервис вроде <code>DbContext</code>. Тогда один экземпляр <code>DbContext</code> делится между параллельными HTTP-запросами, накапливает отслеживаемые сущности до утечки памяти и падает на конкурентных операциях. Мы защищаемся механически: включаем <code>ValidateScopes</code> (проверка границ DI-скоупов: сразу бросает исключение при попытке получить <code>Scoped</code>-сервис из <code>Singleton</code> или root-провайдера) и <code>ValidateOnBuild</code> (проверка зависимостей при сборке контейнера: суффикс <code>OnBuild</code> фиксирует принцип fail-fast на старте, а не при первом запросе), держим автотест DI-графа (как в <code>OrderDependencyInjectionIntegrationTests</code>), а в фоновых <code>BackgroundService</code> (базовый класс фоновой службы-синглтона в .NET для длительных циклов обработки) открываем явный <code>IServiceScopeFactory.CreateScope()</code> на каждую итерацию».</p>
+  <p><strong>2. Конвейер Middleware (~1 мин).</strong> «HTTP-запрос проходит конвейер Middleware как матрёшку: код до <code>next</code> работает на входе, код после <code>next</code> работает на обратном пути ответа, а любой слой может прервать цепочку и сразу вернуть ответ вроде <code>401</code>, <code>403</code> или <code>429</code>. Порядок регистрации принципиален: <code>ForwardedHeaders</code> обязан стоять до <code>RateLimiter</code>, иначе за Kubernetes Ingress все клиенты поделят один IP балансировщика. Обработчик исключений стоит на самом верху, чтобы перехватывать сбои всех внутренних слоёв, а <code>Authentication</code> всегда идёт до <code>Authorization</code>. В отличие от MVC-фильтров, Middleware работает на уровне <code>HttpContext</code> для всех эндпоинтов, включая Minimal API».</p>
+  <p><strong>3. REST и контракты ошибок (~1 мин).</strong> «В проектировании API мы соблюдаем семантику HTTP и стандарт <strong>RFC 9457 <code>ProblemDetails</code></strong>. Вместо голых строк или утечки внутренних исключений сервис возвращает структурированный ответ с <code>status</code>, <code>title</code>, кодом доменной ошибки и <code>traceId</code>. Мы разделяем <code>401</code> (клиент не аутентифицирован) и <code>403</code> (клиент известен, но прав нет), возвращаем <code>409 Conflict</code> при гонке версий и <code>422</code> при нарушении бизнес-правил. Для неидемпотентных мутаций вроде <code>POST /checkout</code> требуем <code>Idempotency-Key</code>».</p>
+  <p><strong>4. EF Core и производительность (~1.5 мин).</strong> «В EF Core за отслеживание отвечает <strong>Change Tracker</strong>: он хранит снимки загруженных сущностей и при <code>SaveChangesAsync()</code> строит точечный <code>UPDATE</code> только по изменённым колонкам в одной транзакции. Для записи это удобно, но на чистом чтении трекер тратит RAM и CPU. Поэтому на чтении мы добавляем <code>AsNoTracking()</code> или проецируем данные в DTO через <code>Select(...)</code>, а тяжёлые отчёты и пакетные выборки пишем на Dapper. При загрузке нескольких дочерних коллекций через <code>Include()</code> мы следим за Cartesian Explosion и включаем <code>AsSplitQuery()</code> (разделённый SQL-запрос в EF Core, устраняющий Cartesian Explosion при нескольких <code>Include</code> за счёт 2-3 отдельных <code>SELECT</code>). Миграции никогда не запускаем из API-подов при масштабировании: их применяет отдельный <code>Migrator</code>-хост до выкатки новых реплик, чтобы исключить гонку DDL».</p>
 </div>
 
 <h2 id="sec-8"><span>8. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h2>
@@ -194,11 +232,11 @@ var deals = await db.Deals
       <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>ValidateOnBuild</code> / DI</td><td>«Чем <code>IOptions&lt;T&gt;</code>, <code>IOptionsSnapshot&lt;T&gt;</code> и <code>IOptionsMonitor&lt;T&gt;</code> отличаются?»</td><td><code>IOptions</code> — Singleton, читается один раз на старте; <code>IOptionsSnapshot</code> — Scoped, перечитывает конфиг на каждый запрос; <code>IOptionsMonitor</code> — Singleton с <code>CurrentValue</code> и подпиской <code>OnChange</code> (подходит для <code>BackgroundService</code>).</td></tr>
-      <tr><td><code>ForwardedHeaders</code> → <code>RateLimiter</code></td><td>«Как защититься от подделки <code>X-Forwarded-For</code>?»</td><td>Очистить дефолты и явно прописать <code>KnownNetworks</code> (подсеть Ingress) + <code>ForwardLimit = 1</code>. Подробнее → <a href="kb-security-keycloak-token-exchange-middleware.html"><code>security-keycloak-token-exchange-middleware.md</code></a>.</td></tr>
-      <tr><td><code>SaveChangesAsync</code> / трекинг</td><td>«Что такое <code>DbUpdateConcurrencyException</code> и как его настроить?»</td><td>Оптимистическая блокировка через <code>.IsRowVersion()</code> (<code>xmin</code> в PG, <code>rowversion</code> в MS SQL) или <code>.IsConcurrencyToken()</code> на явной колонке <code>version</code>. Подробнее → <a href="kb-saga-checkout-optimistic-concurrency.html"><code>saga-checkout-optimistic-concurrency.md</code></a>.</td></tr>
-      <tr><td><code>AsSplitQuery</code></td><td>«Какой компромисс у <code>AsSplitQuery()</code>?»</td><td>Вместо одного гигантского <code>JOIN</code> база выполняет несколько отдельных <code>SELECT</code>; между ними под <code>Read Committed</code> данные могут успеть измениться (нужна транзакция <code>Repeatable Read</code>, если критична абсолютная согласованность снимка).</td></tr>
-      <tr><td>Миграции EF Core</td><td>«Как переименовать или удалить колонку без даунтайма?»</td><td>Паттерн <strong>Expand &amp; Contract</strong> в 2–3 релиза через отдельный <code>PreSync</code> Migrator Job. Подробнее → <a href="kb-ddd-grpc-redis-testing-cicd.html"><code>ddd-grpc-redis-testing-cicd.md</code></a>.</td></tr>
+      <tr><td><code>ValidateOnBuild</code> / DI</td><td>«Чем <code>IOptions&lt;T&gt;</code>, <code>IOptionsSnapshot&lt;T&gt;</code> и <code>IOptionsMonitor&lt;T&gt;</code> отличаются?»</td><td><code>IOptions</code> регистрируется как Singleton и читается один раз на старте. <code>IOptionsSnapshot</code> работает как Scoped и перечитывает конфиг на каждый запрос. <code>IOptionsMonitor</code> остаётся Singleton с <code>CurrentValue</code> и подпиской <code>OnChange</code>, что подходит для <code>BackgroundService</code>.</td></tr>
+      <tr><td><code>ForwardedHeaders</code> и <code>RateLimiter</code></td><td>«Как защититься от подделки <code>X-Forwarded-For</code>?»</td><td>Очистить настройки по умолчанию и явно указать <code>KnownNetworks</code> (подсеть Ingress) вместе с <code>ForwardLimit = 1</code>. Подробнее: <a href="kb-security-keycloak-token-exchange-middleware.html"><code>security-keycloak-token-exchange-middleware.md</code></a>.</td></tr>
+      <tr><td><code>SaveChangesAsync</code> / трекинг</td><td>«Что такое <code>DbUpdateConcurrencyException</code> и как его настроить?»</td><td>Оптимистическая блокировка через <code>.IsRowVersion()</code> (<code>xmin</code> в PostgreSQL, <code>rowversion</code> в MS SQL) или <code>.IsConcurrencyToken()</code> на явной колонке <code>version</code>. Подробнее: <a href="kb-saga-checkout-optimistic-concurrency.html"><code>saga-checkout-optimistic-concurrency.md</code></a>.</td></tr>
+      <tr><td><code>AsSplitQuery</code></td><td>«Какой компромисс у <code>AsSplitQuery()</code>?»</td><td>Вместо одного крупного <code>JOIN</code> база выполняет несколько отдельных <code>SELECT</code>. Под уровнем изоляции <code>Read Committed</code> данные между ними могут измениться, поэтому для строгого снимка нужна транзакция <code>Repeatable Read</code>.</td></tr>
+      <tr><td>Миграции EF Core</td><td>«Как переименовать или удалить колонку без даунтайма?»</td><td>Применяют паттерн <strong>Expand &amp; Contract</strong> в 2-3 релиза через отдельный <code>PreSync</code> Migrator Job. Подробнее: <a href="kb-ddd-grpc-redis-testing-cicd.html"><code>ddd-grpc-redis-testing-cicd.md</code></a>.</td></tr>
     </tbody>
   </table>
 </div>

@@ -44,7 +44,7 @@
                   <span class="kb-meta-chip">Безопасность &amp; Периметр</span>
                 </div>
                 <h1>Безопасность и периметр API: Keycloak Token Exchange (RFC 8693) и порядок Middleware</h1>
-                <p class="hero-lead">Конспект по защите внешнего и внутреннего периметра микросервисов на ASP.NET Core: обмен токенов по спецификации RFC 8693, изоляция Web-сессий через BFF и Redis (<code>AES-256-GCM</code>), порядок <code>UseForwardedHeaders</code> (встроить в конвейер обработку прокси-заголовков — префикс Use* в ASP.NET Core зарезервирован строго за Middleware) строго до <code>UseRateLimiter</code> и защита от DDoS / IP-спуфинга.</p>
+                <p class="hero-lead">Конспект о защите внешнего и внутреннего периметра микросервисов на ASP.NET Core. Внутри разобраны обмен токенов по спецификации RFC 8693, изоляция Web-сессий через BFF и Redis (<code>AES-256-GCM</code>), порядок <code>UseForwardedHeaders</code> (встраивает обработку прокси-заголовков в конвейер: префикс <code>Use*</code> в ASP.NET Core зарезервирован строго за Middleware) строго до <code>UseRateLimiter</code>, а также защита от DDoS и IP-спуфинга.</p>
               </header>
 
               <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
@@ -76,7 +76,7 @@
                   <li class="kb-toc-sub"><a href="#sec-5">Компромиссы и отказ Keycloak</a></li>
                   <li><a href="#sec-6">2. Порядок Middleware: ForwardedHeaders ст…</a></li>
                   <li class="kb-toc-sub"><a href="#sec-7">Сравнение порядка в конвейере</a></li>
-                  <li class="kb-toc-sub"><a href="#sec-8">Последствия неправильного порядка (Self-in…</a></li>
+                  <li class="kb-toc-sub"><a href="#sec-8">Последствия неправильного порядка (Self-In…</a></li>
                   <li class="kb-toc-sub"><a href="#sec-9">Защита от IP-спуфинга (KnownNetworks и For…</a></li>
                   <li><a href="#sec-10">3. Как это выглядит в БД (пример строк)</a></li>
                   <li><a href="#sec-11">4. Код в проекте ProductsFlow</a></li>
@@ -87,13 +87,13 @@
 
               <h2 id="sec-1"><span>1. Keycloak Token Exchange (RFC 8693)</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
 
-<p><strong>Суть.</strong> <strong>Keycloak Token Exchange (RFC 8693)</strong> — механизм OAuth 2.0, позволяющий микросервису обменять входящий токен клиента на новый токен с сужением целевой аудитории (<code>audience</code>) и скоупа прав на каждом сетевом хопе. Это предотвращает атаку <strong>Confused Deputy</strong>, при которой скомпрометированный внутренний сервис переиспользует «широкий» токен пользователя для вызова других критичных API (например, Payment или Billing).</p>
+<p><strong>Keycloak Token Exchange (RFC 8693)</strong> позволяет микросервису обменять входящий токен клиента на новый токен с узкой целевой аудиторией (<code>audience</code>) и минимальным набором прав на каждом сетевом хопе. Этот механизм предотвращает атаку <strong>Confused Deputy</strong>, при которой скомпрометированный внутренний сервис использует широкий токен пользователя для вызова других критичных API, например Payment или Billing.</p>
 
 <h3 id="sec-2"><span>Почему опасен простой проброс токена (Pass-through)</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h3>
 
 <ul>
-  <li>В исходном токене указан широкий <code>aud</code> (или wildcard) — взлом Catalog API дал бы злоумышленнику доступ к Payment API от имени пользователя.</li>
-  <li>Теряется аудит того, какой именно сервис-посредник совершил вызов.</li>
+  <li>Исходный токен содержит широкий <code>aud</code> или wildcard. При взломе Catalog API злоумышленник сможет вызывать Payment API от имени пользователя.</li>
+  <li>Система теряет аудит того, какой именно сервис-посредник выполнил вызов.</li>
 </ul>
 
 <h3 id="sec-3"><span>Механика протокола RFC 8693</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h3>
@@ -117,31 +117,36 @@ grant_type=urn:ietf:params:oauth:grant-type:token-exchange
 &amp;requested_token_type=urn:ietf:params:oauth:token-type:access_token</code></pre>
 </div>
 
-<ul>
-  <li>Keycloak проверяет политики доверия (Permissions) и выпускает новый JWT, где <code>aud = catalog-service</code> (любой другой сервис вернёт <code>401</code>/<code>403</code>), а в клеймах <code>sub</code> и <code>azp</code> / <code>act</code> зафиксированы и исходный пользователь, и посредник.</li>
-  <li><strong>Разделение AuthN и AuthZ:</strong> валидный JWT подтверждает подлинность субъекта (AuthN), а проверку прав на конкретный <code>DealId</code> (идентификатор сделки/брони — явное имя сущности перед Id предотвращает перепутывание двух Guid-параметров местами) выполняет целевой сервис.</li>
-</ul>
+<p>Keycloak проверяет политики доверия (Permissions) и выпускает новый JWT с <code>aud = catalog-service</code>. Любой другой сервис отклонит этот токен с ошибкой <code>401</code> или <code>403</code>. В клеймах <code>sub</code>, <code>azp</code> и <code>act</code> остаются и исходный пользователь, и сервис-посредник.</p>
+
+<p>Важно разделять AuthN и AuthZ. Валидный JWT подтверждает подлинность субъекта (AuthN), а целевой сервис проверяет права доступа к конкретному <code>DealId</code> (идентификатору сделки или брони: явное имя сущности перед <code>Id</code> не даёт перепутать два <code>Guid</code>-параметра местами).</p>
 
 <h3 id="sec-4"><span>Кейс в лизинговой ERP</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h3>
 
 <ul>
-  <li><strong>Внешний контур (Web BFF):</strong> браузер менеджера авторизовывался через OIDC Authorization Code + PKCE (S256). BFF хранил сессию в Redis в зашифрованном виде (<code>AES-256-GCM</code>) и выдавал браузеру cookie <code>HttpOnly; Secure; SameSite=Lax</code> — токены вообще не попадали в JavaScript.</li>
-  <li><strong>Внутренний контур:</strong> в цепочке <code>BFF → Deal API → Catalog API</code> токены обменивались с сужением <code>aud</code>.</li>
-  <li><strong>Single-Flight кэш токенов:</strong> чтобы не нагружать Keycloak подписью JWT на каждый RPC, обменянные токены кэшировались в памяти сервиса по ключу <code>SHA-256(incoming_token) + target_audience</code> с <code>TTL = token.exp - 60s</code>.</li>
-  <li><strong>Отзыв прав:</strong> при увольнении сотрудника удалялась сессия в Redis, а локальный кэш прав и токенов по подам сбрасывался через PostgreSQL <code>LISTEN/NOTIFY</code>.</li>
+  <li>Во внешнем контуре (Web BFF) браузер менеджера проходит авторизацию через OIDC Authorization Code + PKCE (S256). BFF шифрует сессию алгоритмом <code>AES-256-GCM</code>, сохраняет её в Redis и выдаёт браузеру cookie <code>HttpOnly; Secure; SameSite=Lax</code>. Токены никогда не попадают в JavaScript.</li>
+  <li>Во внутреннем контуре сервисы обменивают токены с сужением <code>aud</code> на каждом шаге цепочки: от BFF к Deal API, а затем к Catalog API.</li>
+  <li>Чтобы не перегружать Keycloak криптографической подписью на каждый RPC, сервис кэширует обменянные токены в памяти (Single-Flight кэш) по ключу <code>SHA-256(incoming_token) + target_audience</code> с <code>TTL = token.exp - 60s</code>.</li>
+  <li>При увольнении сотрудника система удаляет его сессию из Redis и рассылает сброс локального кэша прав и токенов по всем подам через PostgreSQL <code>LISTEN/NOTIFY</code>.</li>
 </ul>
 
 <h3 id="sec-5"><span>Компромиссы и отказ Keycloak</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h3>
 
 <ul>
-  <li><strong>Нагрузка на CPU Keycloak:</strong> каждый обмен — криптографическая подпись нового JWT; без локального Single-Flight кэша Keycloak быстро становится узким местом.</li>
-  <li><strong>Отказ Keycloak:</strong> уже закэшированные токены продолжают работать до истечения TTL, а на вызовы к Keycloak вешается Circuit Breaker.</li>
-  <li><strong>Рост заголовка <code>Authorization</code>:</strong> при длинных цепочках делегирования (<code>A → B → C → D</code>) вложенные структуры <code>act</code> раздувают размер HTTP/gRPC-заголовков.</li>
+  <li>Каждый обмен требует криптографической подписи нового JWT на стороне Keycloak. Без локального Single-Flight кэша Keycloak быстро упрётся в CPU.</li>
+  <li>При отказе Keycloak уже закэшированные токены продолжают работать до истечения TTL, а вызовы к самому Keycloak защищает Circuit Breaker.</li>
+  <li>В длинных цепочках делегирования (A, B, C, D) вложенные структуры <code>act</code> увеличивают размер заголовка <code>Authorization</code> в HTTP и gRPC.</li>
 </ul>
 
 <h2 id="sec-6"><span>2. Порядок Middleware: <code>ForwardedHeaders</code> строго до <code>RateLimiter</code></span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
 
-<p><strong>Суть.</strong> В продакшене перед ASP.NET Core (Kestrel) всегда стоит прокси, балансировщик, Cloudflare или Ingress-контроллер Kubernetes. Прямое TCP-соединение к Kestrel устанавливает именно прокси, поэтому <code>HttpContext.Connection.RemoteIpAddress</code> равен внутреннему IP прокси (например, <code>10.244.0.1</code>), а реальный IP клиента передаётся в заголовке <code>X-Forwarded-For</code> (доверенные подсети прокси — только от них API принимает заголовок X-Forwarded-For, защищаясь от подделки IP и обхода Rate Limiter). <strong><code>UseForwardedHeaders()</code> обязан стоять строго до <code>UseRateLimiter()</code></strong>, иначе лимитер будет считать квоту по IP прокси.</p>
+<p>В продакшене перед ASP.NET Core (Kestrel) всегда стоит прокси, балансировщик, Cloudflare или Ingress-контроллер Kubernetes. Прямое TCP-соединение с Kestrel устанавливает именно прокси. Из-за этого <code>HttpContext.Connection.RemoteIpAddress</code> содержит внутренний IP прокси (например, <code>10.244.0.1</code>), а реальный IP клиента приходит в заголовке <code>X-Forwarded-For</code> (доверенные подсети прокси: только от них API принимает <code>X-Forwarded-For</code>, чтобы защититься от подделки IP и обхода Rate Limiter).</p>
+
+<p><strong><code>UseForwardedHeaders()</code> обязан стоять строго до <code>UseRateLimiter()</code>.</strong> Иначе лимитер начнёт считать квоту по внутреннему IP прокси.</p>
+
+<blockquote>
+  <p><strong>Главная ошибка:</strong> поставить <code>UseRateLimiter()</code> раньше <code>UseForwardedHeaders()</code> в <code>Program.cs</code>. Все пользователи начнут делить один счётчик лимита на IP Ingress-контроллера (<code>10.244.0.1</code>). Один спамер или сканер исчерпает общую квоту, и API вернёт <code>429 Too Many Requests</code> всем легитимным клиентам (Self-Inflicted DoS). Ставьте <code>UseForwardedHeaders()</code> первым в конвейере и явно задавайте доверенные сети Ingress.</p>
+</blockquote>
 
 <h3 id="sec-7"><span>Сравнение порядка в конвейере</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h3>
 
@@ -167,16 +172,16 @@ grant_type=urn:ietf:params:oauth:grant-type:token-exchange
           • Слишком поздно                • Банит только атакующего</code></pre>
 </div>
 
-<h3 id="sec-8"><span>Последствия неправильного порядка (Self-inflicted DoS)</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h3>
+<h3 id="sec-8"><span>Последствия неправильного порядка (Self-Inflicted DoS)</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h3>
 
 <ul>
-  <li>Все пользователи делят один общий счётчик лимита на IP Ingress-контроллера. Один спамер или сканер исчерпывает квоту, и API начинает возвращать <code>429 Too Many Requests</code> абсолютно всем легитимным клиентам.</li>
-  <li>В логах и метриках источником атаки числится внутренний узел кластера, что ломает расследование инцидента.</li>
+  <li>Все пользователи делят один общий счётчик лимита на IP Ingress-контроллера. Один спамер исчерпывает квоту, и API начинает отдавать <code>429 Too Many Requests</code> всем легитимным клиентам.</li>
+  <li>В логах и метриках источником атаки числится внутренний узел кластера, что мешает расследовать инцидент.</li>
 </ul>
 
 <h3 id="sec-9"><span>Защита от IP-спуфинга (<code>KnownNetworks</code> и <code>ForwardLimit</code>)</span><a class="kb-anchor" href="#sec-9" aria-label="Ссылка на раздел">#</a></h3>
 
-<p>Если безоглядно доверять <code>X-Forwarded-For</code>, злоумышленник может подставить <code>X-Forwarded-For: 127.0.0.1</code> и обойти лимиты. По умолчанию <code>ForwardedHeadersMiddleware</code> доверяет только loopback; в Kubernetes нужно явно ограничить доверенную подсеть Ingress:</p>
+<p>Если безоглядно доверять заголовку <code>X-Forwarded-For</code>, злоумышленник подставит <code>X-Forwarded-For: 127.0.0.1</code> и обойдёт лимиты. По умолчанию <code>ForwardedHeadersMiddleware</code> доверяет только loopback. В Kubernetes нужно явно указать доверенную подсеть Ingress:</p>
 
 <div class="code-block">
   <div class="code-header">
@@ -185,22 +190,28 @@ grant_type=urn:ietf:params:oauth:grant-type:token-exchange
   </div>
   <pre><code>builder.Services.Configure&lt;ForwardedHeadersOptions&gt;(options =&gt;
 {
+    // Принимаем от прокси исходный IP клиента (X-Forwarded-For) и исходную схему http/https (X-Forwarded-Proto)
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
 
+    // Очищаем дефолтные списки loopback, чтобы явно контролировать список доверенных узлов
     options.KnownNetworks.Clear();
     options.KnownProxies.Clear();
 
-    // Доверяем строго подсети кластерного Ingress / внутренней сети K8s
+    // Доверяем строго подсети кластерного Ingress / внутренней сети K8s,
+    // чтобы внешний клиент не мог подменить X-Forwarded-For напрямую
     options.KnownNetworks.Add(new IPNetwork(IPAddress.Parse(&quot;10.244.0.0&quot;), 16));
-    options.ForwardLimit = 1; // учитываем только 1 хоп перед доверенным прокси
+
+    // Ограничиваем разбор одним хопом справа в цепочке X-Forwarded-For,
+    // чтобы игнорировать поддельные IP, дописанные клиентом в начало заголовка
+    options.ForwardLimit = 1;
 });</code></pre>
 </div>
 
-<p>Параметр <code>ForwardLimit</code> (по умолчанию <code>1</code>) ограничивает число хопов, учитываемых справа в цепочке <code>X-Forwarded-For: fake_client, real_client, proxy</code>, защищая от подмены IP в начале заголовка.</p>
+<p>Параметр <code>ForwardLimit</code> (по умолчанию <code>1</code>) ограничивает число хопов, которые Middleware читает справа в цепочке <code>X-Forwarded-For: fake_client, real_client, proxy</code>. Это защищает API от подмены IP в начале заголовка.</p>
 
 <h2 id="sec-10"><span>3. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-10" aria-label="Ссылка на раздел">#</a></h2>
 
-<p>Таблица <code>user_permissions</code> (PostgreSQL — источник RBAC и источник событий <code>LISTEN/NOTIFY</code> при отзыве прав сотрудника):</p>
+<p>Таблица <code>user_permissions</code> в PostgreSQL служит источником RBAC и генерирует события <code>LISTEN/NOTIFY</code> при отзыве прав сотрудника:</p>
 
 <div class="table-wrap">
   <table>
@@ -218,21 +229,21 @@ grant_type=urn:ietf:params:oauth:grant-type:token-exchange
 <h2 id="sec-11"><span>4. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-11" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.IdentityClient/KeycloakIdentityTokenExchange.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.IdentityClient/KeycloakIdentityTokenExchange.cs</code></a> — реализация Keycloak Token Exchange (RFC 8693) с кэшированием обменов и изоляцией аудитории.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Security.Identity/Tokens/JwksAccessTokenVerifier.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Security.Identity/Tokens/JwksAccessTokenVerifier.cs</code></a> — строгая проверка JWT-токенов по кэшированным ключам JWKS (<code>iss</code>, <code>aud</code>, <code>alg</code>, <code>exp</code>).</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/BffSessionCipher.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/BffSessionCipher.cs</code></a> — шифрование пользовательских сессий BFF алгоритмом <code>AES-256-GCM</code> перед записью в Redis.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Program.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Program.cs</code></a> — правильный порядок конвейера Middleware: <code>UseForwardedHeaders()</code> строго до <code>UseRateLimiter()</code> и аутентификации.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Identity/src/Infrastructure/ProductsFlow.Identity.Infrastructure/Profile/PostgresIdentityProfileInvalidationListener.cs" target="_blank" rel="noopener"><code>backend/services/Identity/src/Infrastructure/ProductsFlow.Identity.Infrastructure/Profile/PostgresIdentityProfileInvalidationListener.cs</code></a> — мгновенный сброс кэша прав сотрудника при отзыве доступа через PostgreSQL <code>LISTEN/NOTIFY</code>.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.IdentityClient/KeycloakIdentityTokenExchange.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.IdentityClient/KeycloakIdentityTokenExchange.cs</code></a>: реализация Keycloak Token Exchange (RFC 8693) с кэшированием обменов и изоляцией аудитории.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Security.Identity/Tokens/JwksAccessTokenVerifier.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Security.Identity/Tokens/JwksAccessTokenVerifier.cs</code></a>: строгая проверка JWT-токенов по кэшированным ключам JWKS (<code>iss</code>, <code>aud</code>, <code>alg</code>, <code>exp</code>).</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/BffSessionCipher.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Infrastructure/ProductsFlow.Storefront.Infrastructure/Redis/BffSessionCipher.cs</code></a>: шифрование пользовательских сессий BFF алгоритмом <code>AES-256-GCM</code> перед записью в Redis.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Program.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Program.cs</code></a>: правильный порядок конвейера Middleware (<code>UseForwardedHeaders()</code> строго до <code>UseRateLimiter()</code> и аутентификации).</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Identity/src/Infrastructure/ProductsFlow.Identity.Infrastructure/Profile/PostgresIdentityProfileInvalidationListener.cs" target="_blank" rel="noopener"><code>backend/services/Identity/src/Infrastructure/ProductsFlow.Identity.Infrastructure/Profile/PostgresIdentityProfileInvalidationListener.cs</code></a>: мгновенный сброс кэша прав сотрудника при отзыве доступа через PostgreSQL <code>LISTEN/NOTIFY</code>.</li>
 </ul>
 
 <h2 id="sec-12"><span>5. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-12" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="kb-summary-box">
-  <p><strong>1. Внешний периметр: BFF, OIDC PKCE и никаких JWT в браузере (~1 мин).</strong> «Для браузерного кабинета мы принципиально используем паттерн <strong>BFF (Backend for Frontend)</strong> вместо хранения JWT в <code>localStorage</code>. Вход идёт через OIDC Authorization Code + PKCE (<code>S256</code>), полученные от Keycloak access и refresh токены BFF шифрует алгоритмом <code>AES-256-GCM</code> (<code>BffSessionCipher.cs</code>) и складывает в Redis, а браузеру выдаёт только непрозрачную cookie <code>HttpOnly; Secure; SameSite=Lax</code> с защитой от CSRF. Даже при XSS злоумышленник не сможет вытащить токены, а при увольнении сотрудника или выходе удаление ключа в Redis закрывает доступ мгновенно».</p>
-  <p><strong>2. Межсервисный периметр: Keycloak Token Exchange (RFC 8693) (~1 мин).</strong> «Внутри кластера передавать один и тот же широкий JWT-токен сквозь всю цепочку <code>BFF → Deal API → Catalog API</code> небезопасно — это открывает атаку <strong>Confused Deputy</strong>: если скомпрометируют один сервис, его токен подойдёт к другим. Поэтому на каждом хопе работает <strong>Keycloak Token Exchange (RFC 8693)</strong> (<code>KeycloakIdentityTokenExchange.cs</code>): входящий токен обменивается на новый с узкой аудиторией (<code>aud = catalog-api</code>) и минимальным набором scope. А каждый целевой сервис проверяет подпись локально по кэшированным ключам JWKS (<code>JwksAccessTokenVerifier.cs</code>), не дёргая Keycloak на каждую валидацию».</p>
-  <p><strong>3. Производительность Token Exchange и отзыв прав (~1 мин).</strong> «Очевидный вопрос — не ляжет ли Keycloak, если обменивать токен на каждый gRPC-вызов? Чтобы этого не случилось, мы кэшируем обменянные токены локально (Single-Flight по ключу <code>SHA-256(subject_token) + target_audience</code>) с TTL на 30–60 секунд меньше срока жизни токена. А для оперативного отзыва прав (увольнение или смена филиала менеджера) помимо чистки Redis-сессии работает событийный сброс локального кэша прав через PostgreSQL <code>LISTEN/NOTIFY</code> (<code>PostgresIdentityProfileInvalidationListener.cs</code>)».</p>
-  <p><strong>4. Порядок Middleware: <code>UseForwardedHeaders</code> строго до <code>UseRateLimiter</code> (~1 мин).</strong> «На уровне конвейера ASP.NET Core (<code>Storefront Program.cs</code>) есть классический баг продакшена в Kubernetes — поставить <code>UseRateLimiter()</code> <em>раньше</em> <code>UseForwardedHeaders()</code>. В таком случае Rate Limiter видит в <code>RemoteIpAddress</code> не реальный IP клиента, а внутренний IP кластерного Ingress-контроллера (<code>10.244.0.1</code>). Один-единственный бот выедает квоту, и API начинает отдавать <code>429 Too Many Requests</code> вообще всем пользователям — классический Self-Inflicted DoS. Поэтому <code>UseForwardedHeaders()</code> всегда идёт первым в пайплайне».</p>
-  <p><strong>5. Защита от IP-спуфинга и ресурсная авторизация (~1 мин).</strong> «Но просто включить <code>UseForwardedHeaders()</code> недостаточно: злоумышленник может сам прислать поддельный <code>X-Forwarded-For: 127.0.0.1</code>. Поэтому мы явно очищаем <code>KnownNetworks</code>/<code>KnownProxies</code>, добавляем только доверенную подсеть нашего Ingress и фиксируем <code>ForwardLimit = 1</code>, чтобы читать ровно один хоп справа. И последнее: валидный токен доказывает только <em>аутентификацию</em>, а право на конкретную сделку (<code>DealId</code> / филиал) всегда проверяется в целевом сервисе против BOLA/IDOR».</p>
+  <p><strong>1. Внешний периметр: BFF, OIDC PKCE и никаких JWT в браузере (~1 мин).</strong> «Для браузерного кабинета мы используем паттерн <strong>BFF (Backend for Frontend)</strong> вместо хранения JWT в <code>localStorage</code>. Вход идёт через OIDC Authorization Code + PKCE (<code>S256</code>). Полученные от Keycloak access и refresh токены BFF шифрует алгоритмом <code>AES-256-GCM</code> (<code>BffSessionCipher.cs</code>) и сохраняет в Redis. Браузер получает только непрозрачную cookie <code>HttpOnly; Secure; SameSite=Lax</code> с защитой от CSRF. Даже при XSS злоумышленник не вытащит токены. При увольнении сотрудника или выходе удаление ключа в Redis мгновенно закрывает доступ».</p>
+  <p><strong>2. Межсервисный периметр: Keycloak Token Exchange (RFC 8693) (~1 мин).</strong> «Внутри кластера передавать один широкий JWT через всю цепочку (BFF, Deal API, Catalog API) небезопасно. Это открывает атаку <strong>Confused Deputy</strong>: при компрометации одного сервиса его токен подойдёт к другим. Поэтому на каждом хопе работает <strong>Keycloak Token Exchange (RFC 8693)</strong> (<code>KeycloakIdentityTokenExchange.cs</code>). Входящий токен обменивается на новый с узкой аудиторией (<code>aud = catalog-api</code>) и минимальным набором scope. Каждый целевой сервис проверяет подпись локально по кэшированным ключам JWKS (<code>JwksAccessTokenVerifier.cs</code>) и не дёргает Keycloak на каждую валидацию».</p>
+  <p><strong>3. Производительность Token Exchange и отзыв прав (~1 мин).</strong> «Если обменивать токен на каждый gRPC-вызов напрямую, Keycloak быстро ляжет по CPU. Чтобы этого избежать, мы кэшируем обменянные токены локально (Single-Flight по ключу <code>SHA-256(subject_token) + target_audience</code>) с TTL на 30-60 секунд меньше срока жизни токена. Для быстрого отзыва прав при увольнении или смене филиала менеджера мы чистим Redis-сессию и сбрасываем локальный кэш прав по подам через PostgreSQL <code>LISTEN/NOTIFY</code> (<code>PostgresIdentityProfileInvalidationListener.cs</code>)».</p>
+  <p><strong>4. Порядок Middleware: <code>UseForwardedHeaders</code> строго до <code>UseRateLimiter</code> (~1 мин).</strong> «В конвейере ASP.NET Core (<code>Storefront Program.cs</code>) частая ошибка в Kubernetes возникает, когда <code>UseRateLimiter()</code> ставят <em>раньше</em> <code>UseForwardedHeaders()</code>. Тогда Rate Limiter читает в <code>RemoteIpAddress</code> внутренний IP кластерного Ingress-контроллера (<code>10.244.0.1</code>) вместо реального IP клиента. Один бот выедает квоту, и API возвращает <code>429 Too Many Requests</code> всем пользователям (Self-Inflicted DoS). Поэтому <code>UseForwardedHeaders()</code> всегда идёт первым в пайплайне».</p>
+  <p><strong>5. Защита от IP-спуфинга и ресурсная авторизация (~1 мин).</strong> «Просто включить <code>UseForwardedHeaders()</code> недостаточно, потому что злоумышленник может прислать поддельный <code>X-Forwarded-For: 127.0.0.1</code>. Мы явно очищаем <code>KnownNetworks</code> и <code>KnownProxies</code>, добавляем только доверенную подсеть Ingress и фиксируем <code>ForwardLimit = 1</code>, чтобы читать ровно один хоп справа. Наконец, валидный токен подтверждает только <em>аутентификацию</em>. Право на конкретную сделку (<code>DealId</code> и филиал) всегда проверяет целевой сервис для защиты от BOLA/IDOR».</p>
 </div>
 
 <h2 id="sec-13"><span>6. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-13" aria-label="Ссылка на раздел">#</a></h2>
@@ -243,11 +254,11 @@ grant_type=urn:ietf:params:oauth:grant-type:token-exchange
       <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>Token Exchange</code></td><td>«В чём отличие Token Exchange (delegation/impersonation) от обычного Client Credentials?»</td><td>Client Credentials теряет контекст конечного пользователя (<code>sub</code>), а Token Exchange сохраняет субъект пользователя (для аудита и BOLA-проверок), сужая <code>audience</code> и <code>scope</code> под целевой сервис.</td></tr>
-      <tr><td><code>ForwardedHeaders</code></td><td>«Что произойдёт, если перед кластером стоит CDN (Cloudflare) + AWS ALB + Nginx Ingress (3 прокси)?»</td><td>Нужно либо настроить <code>ForwardLimit = 3</code> и добавить все доверенные диапазоны прокси в <code>KnownNetworks</code>, либо читать проверенный CDN-заголовок (например, <code>CF-Connecting-IP</code>) строго с проверкой источника.</td></tr>
-      <tr><td><code>Keycloak</code> недоступен</td><td>«Если Keycloak лёг на 5 минут, встанет ли весь сервис?»</td><td>Уже аутентифицированные запросы продолжают проверяться по кэшированным JWKS-ключам (<code>JwksAccessTokenVerifier</code>) и кэшу обменов до истечения TTL; новые логины и refresh временно деградируют.</td></tr>
-      <tr><td><code>AuthN</code> vs <code>AuthZ</code></td><td>«Почему нельзя зашить все бизнес-права на конкретные договоры прямо внутрь JWT?»</td><td>JWT раздуется до десятков килобайт (превысит лимит HTTP-заголовков 8 КБ) и станет устаревшим сразу после смены прав до истечения <code>exp</code>. В JWT кладём <code>sub</code>/базовые роли, а права на ресурсы проверяем у владельца данных.</td></tr>
-      <tr><td><code>CSRF</code> в BFF</td><td>«Достаточно ли одного <code>SameSite=Lax</code> для защиты BFF от CSRF?»</td><td><code>SameSite=Lax</code> закрывает большинство атак, но для защиты от старых браузеров и атак с соседних поддоменов добавляем Antiforgery-токен или проверку кастомного заголовка (<code>X-CSRF: 1</code>), который браузер не шлёт без CORS preflight.</td></tr>
+      <tr><td><code>Token Exchange</code></td><td>«В чём отличие Token Exchange (delegation/impersonation) от обычного Client Credentials?»</td><td>Client Credentials теряет контекст конечного пользователя (<code>sub</code>). Token Exchange сохраняет субъект пользователя для аудита и BOLA-проверок, одновременно сужая <code>audience</code> и <code>scope</code> под целевой сервис.</td></tr>
+      <tr><td><code>ForwardedHeaders</code></td><td>«Что произойдёт, если перед кластером стоит CDN (Cloudflare) + AWS ALB + Nginx Ingress (3 прокси)?»</td><td>Нужно настроить <code>ForwardLimit = 3</code> и добавить все доверенные диапазоны прокси в <code>KnownNetworks</code>. Альтернатива: читать проверенный CDN-заголовок (например, <code>CF-Connecting-IP</code>) строго с проверкой источника.</td></tr>
+      <tr><td><code>Keycloak</code> недоступен</td><td>«Если Keycloak лёг на 5 минут, встанет ли весь сервис?»</td><td>Уже аутентифицированные запросы продолжают проверяться по кэшированным JWKS-ключам (<code>JwksAccessTokenVerifier</code>) и кэшу обменов до истечения TTL. Временно деградируют только новые логины и refresh.</td></tr>
+      <tr><td><code>AuthN</code> vs <code>AuthZ</code></td><td>«Почему нельзя зашить все бизнес-права на конкретные договоры прямо внутрь JWT?»</td><td>JWT раздуется до десятков килобайт (превысит лимит HTTP-заголовков 8 КБ) и устареет сразу после смены прав до истечения <code>exp</code>. В JWT кладём <code>sub</code> и базовые роли, а права на ресурсы проверяет владелец данных.</td></tr>
+      <tr><td><code>CSRF</code> в BFF</td><td>«Достаточно ли одного <code>SameSite=Lax</code> для защиты BFF от CSRF?»</td><td><code>SameSite=Lax</code> закрывает большинство атак. Для защиты от старых браузеров и атак с соседних поддоменов добавляем Antiforgery-токен или проверку кастомного заголовка (<code>X-CSRF: 1</code>), который браузер не отправляет без CORS preflight.</td></tr>
     </tbody>
   </table>
 </div>
@@ -282,7 +293,7 @@ grant_type=urn:ietf:params:oauth:grant-type:token-exchange
                 <li class="kb-toc-sub"><a href="#sec-5">Компромиссы и отказ Keycloak</a></li>
                 <li><a href="#sec-6">2. Порядок Middleware: ForwardedHeaders ст…</a></li>
                 <li class="kb-toc-sub"><a href="#sec-7">Сравнение порядка в конвейере</a></li>
-                <li class="kb-toc-sub"><a href="#sec-8">Последствия неправильного порядка (Self-in…</a></li>
+                <li class="kb-toc-sub"><a href="#sec-8">Последствия неправильного порядка (Self-In…</a></li>
                 <li class="kb-toc-sub"><a href="#sec-9">Защита от IP-спуфинга (KnownNetworks и For…</a></li>
                 <li><a href="#sec-10">3. Как это выглядит в БД (пример строк)</a></li>
                 <li><a href="#sec-11">4. Код в проекте ProductsFlow</a></li>

@@ -44,7 +44,7 @@
                   <span class="kb-meta-chip">.NET Runtime &amp; Concurrency</span>
                 </div>
                 <h1>Многопоточность в .NET: ThreadPool Starvation, <code>lock</code> vs <code>SemaphoreSlim</code> и <code>Task</code> vs <code>ValueTask</code></h1>
-                <p class="hero-lead">Конспект по внутренностям многопоточности и асинхронности в C#/.NET: голодание пула потоков (Sync-over-Async), дедлоки, диагностика дампов, запрет <code>await</code> внутри <code>lock</code>, асинхронные критические секции на <code>SemaphoreSlim</code> (облегчённый семафор — суффикс Slim в .NET означает быструю управляемую реализацию внутри одного процесса с поддержкой WaitAsync), неблокирующий I/O (IOCP/epoll) и выбор между <code>Task</code> и <code>ValueTask</code> (задача-структура — приставка Value предупреждает, что это struct (нельзя await&#x27;ить дважды!), экономящий аллокацию при быстром синхронном пути).</p>
+                <p class="hero-lead">Конспект по многопоточности и асинхронности в C# и .NET: голодание пула потоков (Sync-over-Async), дедлоки, диагностика дампов, запрет <code>await</code> внутри <code>lock</code>, асинхронные критические секции на <code>SemaphoreSlim</code> (облегчённый семафор: суффикс <code>Slim</code> в .NET означает быструю управляемую реализацию внутри одного процесса с поддержкой <code>WaitAsync</code>), неблокирующий I/O (IOCP и epoll) и выбор между <code>Task</code> и <code>ValueTask</code> (задача-структура: приставка <code>Value</code> предупреждает, что это <code>struct</code>, который нельзя <code>await</code>-ить дважды, но который экономит аллокацию на быстром синхронном пути).</p>
               </header>
 
               <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
@@ -92,15 +92,13 @@
 
               <h2 id="sec-1"><span>1. ThreadPool Starvation и Sync-over-Async</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
 
-<p><strong>Суть.</strong> <strong>ThreadPool Starvation (голодание пула потоков)</strong> — состояние деградации, при котором рабочие потоки пула заблокированы синхронным ожиданием (<code>.Result</code>, <code>.Wait()</code>, <code>.GetAwaiter().GetResult()</code> или тяжёлыми блокировками), а продолжения асинхронных операций и новые входящие запросы выстраиваются в очередь и не могут выполниться. Задержки улетают в бесконечность, запросы падают по таймаутам, хотя загрузка CPU остаётся низкой.</p>
+<p><strong>ThreadPool Starvation (голодание пула потоков)</strong> возникает, когда рабочие потоки пула заблокированы синхронным ожиданием (<code>.Result</code>, <code>.Wait()</code>, <code>.GetAwaiter().GetResult()</code> или долгими блокировками). Продолжения асинхронных операций и новые входящие запросы скапливаются в очереди и не получают поток. Задержки растут до таймаутов, хотя загрузка CPU остаётся низкой.</p>
 
 <h3 id="sec-2"><span>Механика пула потоков и Hill Climbing</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h3>
 
-<ul>
-  <li>В .NET ThreadPool есть глобальная FIFO-очередь (куда попадают входящие запросы Kestrel) и локальные work-stealing очереди рабочих потоков.</li>
-  <li>По умолчанию минимальный размер пула равен числу логических ядер.</li>
-  <li>При исчерпании свободных потоков алгоритм <strong>Hill Climbing</strong> добавляет новые потоки очень медленно — примерно <strong>1–2 потока каждые 500 мс</strong>. Если заблокировались 50 потоков, на добор 50 новых уйдёт 25–50 секунд, за которые сервис успеет полностью захлебнуться.</li>
-</ul>
+<p>В .NET ThreadPool держит глобальную FIFO-очередь (сюда приходят входящие запросы Kestrel) и локальные work-stealing очереди для каждого рабочего потока. По умолчанию минимальный размер пула равен числу логических ядер.</p>
+
+<p>Когда свободные потоки заканчиваются, алгоритм <strong>Hill Climbing</strong> добавляет новые потоки очень медленно, примерно по <strong>1-2 потока каждые 500 мс</strong>. Если синхронный код заблокировал 50 потоков, на добор 50 новых уйдёт 25-50 секунд. За это время сервис успеет полностью захлебнуться.</p>
 
 <h3 id="sec-3"><span>Пошаговый сценарий Sync-over-Async</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h3>
 
@@ -109,66 +107,73 @@
     <span>csharp</span>
     <button type="button" class="copy-btn">Копировать</button>
   </div>
-  <pre><code>// Антипаттерн: синхронная блокировка потока пула над async-операцией
+  <pre><code>// Антипаттерн: синхронная блокировка рабочего потока пула поверх async-метода.
 public IActionResult GetData()
 {
+    // Поток пула засыпает на .Result и ждёт завершения задачи,
+    // хотя продолжению этой же задачи нужен свободный поток из того же пула.
     var data = _service.GetDataAsync().Result; // или .GetAwaiter().GetResult()
     return Ok(data);
 }</code></pre>
 </div>
 
 <ol>
-  <li>HTTP-запрос берёт рабочий Поток #1 и вызывает асинхронный I/O (<code>GetDataAsync()</code>).</li>
-  <li>Поток #1 намертво блокируется на <code>.Result</code>.</li>
-  <li>I/O завершается в ядре ОС (IOCP/epoll), и рантайм ставит продолжение задачи (<code>continuation</code>) в очередь ThreadPool.</li>
-  <li>Чтобы разблокировать Поток #1, нужен свободный поток для выполнения продолжения — но под нагрузкой все потоки пула уже стоят на <code>.Result</code>. Круг замкнулся.</li>
+  <li>HTTP-запрос занимает рабочий Поток #1 и запускает асинхронный I/O (<code>GetDataAsync()</code>).</li>
+  <li>Поток #1 блокируется на <code>.Result</code>.</li>
+  <li>Операция I/O завершается в ядре ОС (IOCP или epoll), и рантайм ставит продолжение (<code>continuation</code>) в очередь ThreadPool.</li>
+  <li>Чтобы разблокировать Поток #1, продолжению нужен свободный поток, но под нагрузкой все потоки пула уже стоят на <code>.Result</code>. Круг замыкается.</li>
 </ol>
 
 <h3 id="sec-4"><span>Классический Deadlock vs пулы ресурсов</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h3>
 
-<ul>
-  <li><strong>Старый .NET Framework / UI (<code>SynchronizationContext</code> (контекст выполнения — «рюкзак» логического потока, который CLR переносит через await (Activity/TraceId, Culture, Principal))).</strong> Однопоточный контекст синхронизации давал мгновенный deadlock даже на одном запросе: <code>.Result</code> держит контекст, а продолжение пытается вернуться в него же. В ASP.NET Core <code>SynchronizationContext == null</code>, поэтому один запрос проходит, а падение наступает под нагрузкой через Starvation.</li>
-  <li><strong>Deadlock на <code>SemaphoreSlim</code> / Bulkhead.</strong> Если внутри захваченного семафора происходит синхронное ожидание или повторный захват того же семафора — слоты исчерпываются и сервис встаёт.</li>
-</ul>
+<p>В старом .NET Framework и UI-приложениях однопоточный <code>SynchronizationContext</code> (контекст синхронизации, возвращающий продолжение в исходный поток) давал мгновенный deadlock даже на одном запросе. Вызов <code>.Result</code> удерживал контекст, а продолжение пыталось вернуться в него же. В ASP.NET Core <code>SynchronizationContext == null</code>, поэтому единичный запрос проходит, а сервис падает под нагрузкой из-за Starvation.</p>
+
+<p>Похожий сбой случается на <code>SemaphoreSlim</code> или Bulkhead. Если код внутри захваченного семафора вызывает синхронное ожидание или повторно захватывает тот же семафор, слоты заканчиваются и сервис останавливается.</p>
 
 <h3 id="sec-5"><span>Кейс из лизинговой ERP и диагностика</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h3>
 
-<p>В адаптере совместимости legacy вызывался <code>.GetAwaiter().GetResult()</code>. При замедлении API поставщика до 10–15 секунд кабинет перестал отвечать даже на главную страницу. Исправление: сквозной <code>async</code>/<code>await</code> с пробросом <code>CancellationToken</code> (токен отмены — разделение на Source (кто командует отменой) и Token (кто только слушает сигнал) защищает вызывающий код), изоляция поставщика через Bulkhead + Circuit Breaker и 5% Retry Budget.</p>
+<p>В адаптере совместимости legacy вызывался <code>.GetAwaiter().GetResult()</code>. Когда API поставщика замедлился до 10-15 секунд, личный кабинет перестал открывать даже главную страницу. Команда перевела цепочку на сквозной <code>async</code>/<code>await</code> с пробросом <code>CancellationToken</code> (токен отмены: разделение на <code>Source</code>, который командует отменой, и <code>Token</code>, который только слушает сигнал, защищает вызывающий код) и изолировала поставщика через Bulkhead, Circuit Breaker и 5% Retry Budget.</p>
 
-<p><strong>Индикаторы на продакшене:</strong></p>
+<p>Признаки Starvation в продакшене:</p>
 
 <ul>
-  <li><strong>CPU:</strong> низкий или средний (потоки спят на блокировках); <strong>RAM:</strong> стабильна.</li>
-  <li><strong><code>dotnet-counters</code>:</strong> растёт <code>ThreadPool Queue Length</code>, а <code>ThreadPool Thread Count</code> медленно ползёт вверх на 1–2 потока/сек.</li>
-  <li><strong>Дамп процесса (<code>dotnet-dump collect</code> / <code>dotnet-dump analyze</code>):</strong> команды <code>clrthreads</code> и <code>dumpasync -stacks</code> показывают десятки потоков на <code>Task.Wait()</code> / <code>GetResult()</code>.</li>
-  <li><code>ThreadPool.SetMinThreads(200, 200)</code> помогает сгладить холодный всплеск, но не лечит блокирующий код.</li>
+  <li>Загрузка CPU остаётся низкой или средней (потоки спят на блокировках), а потребление RAM стабильно.</li>
+  <li>В <code>dotnet-counters</code> растёт <code>ThreadPool Queue Length</code>, а <code>ThreadPool Thread Count</code> медленно ползёт вверх на 1-2 потока в секунду.</li>
+  <li>В дампе процесса (<code>dotnet-dump collect</code> и <code>dotnet-dump analyze</code>) команды <code>clrthreads</code> и <code>dumpasync -stacks</code> показывают десятки потоков, застрявших на <code>Task.Wait()</code> или <code>GetResult()</code>.</li>
+  <li><code>ThreadPool.SetMinThreads(200, 200)</code> сглаживает холодный всплеск, но не устраняет блокирующий код.</li>
 </ul>
 
 <h2 id="sec-6"><span>2. Почему нельзя <code>await</code> внутри <code>lock</code> и как использовать <code>SemaphoreSlim</code></span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
 
-<p><strong>Суть.</strong> Конструкция <code>lock</code> разворачивается в <code>Monitor.Enter</code> / <code>Monitor.Exit</code> и имеет жёсткую привязку к потоку ОС (<strong>Thread Affinity</strong>): освободить монитор обязан ровно тот же поток, который его захватил. После <code>await</code> выполнение часто возобновляется на другом потоке пула, что нарушило бы инвариант владения (<code>SynchronizationLockException</code>). Поэтому компилятор C# запрещает <code>await</code> внутри <code>lock</code> ошибкой <strong><code>CS1996</code></strong>.</p>
+<p>Конструкция <code>lock</code> разворачивается в <code>Monitor.Enter</code> и <code>Monitor.Exit</code> и жёстко привязана к потоку ОС (<strong>Thread Affinity</strong>). Освободить монитор обязан ровно тот же поток, который его захватил. После <code>await</code> выполнение часто продолжается на другом потоке пула, что нарушило бы инвариант владения и вызвало бы <code>SynchronizationLockException</code>. Поэтому компилятор C# запрещает <code>await</code> внутри <code>lock</code> ошибкой <strong><code>CS1996</code></strong>.</p>
 
 <div class="code-block">
   <div class="code-header">
     <span>csharp</span>
     <button type="button" class="copy-btn">Копировать</button>
   </div>
-  <pre><code>// lock (_syncObj) разворачивается компилятором в:
+  <pre><code>// Конструкция lock (_syncObj) разворачивается компилятором в этот блок:
 bool lockTaken = false;
 try
 {
-    Monitor.Enter(_syncObj, ref lockTaken); // записывает ManagedThreadId в SyncBlock
-    // критическая секция
+    // Записывает ManagedThreadId текущего потока в SyncBlock объекта.
+    Monitor.Enter(_syncObj, ref lockTaken);
+
+    // Критическая секция.
 }
 finally
 {
-    if (lockTaken) Monitor.Exit(_syncObj);  // должен вызвать ТОТ ЖЕ поток!
+    // Освободить монитор обязан строго тот же поток ОС, который вызвал Enter.
+    if (lockTaken)
+    {
+        Monitor.Exit(_syncObj);
+    }
 }</code></pre>
 </div>
 
 <h3 id="sec-7"><span>Асинхронная критическая секция на <code>SemaphoreSlim(1, 1)</code></span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h3>
 
-<p>У <code>SemaphoreSlim</code> нет привязки к потоку ОС: счётчик слотов меняется через <code>Interlocked</code>, ожидание через <code>WaitAsync(ct)</code> не блокирует поток пула, а <code>Release()</code> может безопасно вызвать любой поток в <code>finally</code>.</p>
+<p>У <code>SemaphoreSlim</code> нет привязки к потоку ОС. Счётчик слотов меняется через <code>Interlocked</code>, вызов <code>WaitAsync(ct)</code> не блокирует поток пула, а <code>Release()</code> в <code>finally</code> безопасно выполняет любой поток.</p>
 
 <div class="code-block">
   <div class="code-header">
@@ -177,63 +182,75 @@ finally
   </div>
   <pre><code>public class SafeAsyncCache
 {
+    // Счётчик (1, 1) даёт эксклюзивный асинхронный доступ вместо lock.
     private readonly SemaphoreSlim _semaphore = new SemaphoreSlim(initialCount: 1, maxCount: 1);
     private readonly Dictionary&lt;string, string&gt; _cache = new();
 
     public async Task&lt;string&gt; GetOrCreateAsync(string key, CancellationToken ct)
     {
-        // ВАЖНО: WaitAsync стоит ДО try!
+        // Обязательно ждём семафор ДО блока try: если ct отменён, мы не захватили слот
+        // и не вызовем лишний Release() в finally.
         await _semaphore.WaitAsync(ct);
         try
         {
+            // Повторная проверка кэша внутри критической секции (double-check)
+            // защищает от лишнего похода в БД, если предыдущий поток уже заполнил ключ.
             if (_cache.TryGetValue(key, out var value))
+            {
                 return value;
+            }
 
+            // Асинхронный I/O безопасно выполняется внутри семафора без Thread Affinity.
             value = await FetchFromDbAsync(key, ct);
             _cache[key] = value;
             return value;
         }
         finally
         {
+            // Слот освобождает тот поток, на котором завершилось продолжение после await.
             _semaphore.Release();
         }
     }
 }</code></pre>
 </div>
 
+<blockquote>
+  <p><strong>Главная ошибка:</strong> ставить <code>await _semaphore.WaitAsync(ct)</code> внутрь блока <code>try</code> или вызывать сетевой I/O под семафором без таймаута. При отмене <code>ct</code> управление попадёт в <code>finally</code>, и лишний <code>Release()</code> выбросит <code>SemaphoreFullException</code> или сломает эксклюзивность секции. Вложенный повторный вход в тот же <code>SemaphoreSlim(1, 1)</code> даст мгновенный самодедлок, потому что семафор не реентерабелен.</p>
+</blockquote>
+
 <h3 id="sec-8"><span>Подводные камни <code>SemaphoreSlim</code></span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h3>
 
 <ul>
-  <li><strong>Не реентерабелен (Non-Reentrant).</strong> В отличие от <code>lock</code>, повторный вход в тот же <code>SemaphoreSlim(1, 1)</code> из вложенного метода вызывает мгновенный самодедлок.</li>
-  <li><strong>Размещение <code>WaitAsync(ct)</code> строго до <code>try</code>.</strong> Если поставить <code>WaitAsync</code> (асинхронно дождаться задачи с личным CancellationToken — в отличие от синхронного .Wait(), не блокирует поток) внутри <code>try</code>, при отмене токена (<code>OperationCanceledException</code>) сработает <code>finally</code> с лишним <code>Release()</code>, что выбросит <code>SemaphoreFullException</code> или сломает эксклюзивность секции.</li>
-  <li><strong>Таймауты и изоляция.</strong> Глобальный семафор поверх сетевого вызова без таймаута заблокирует всех ожидающих при деградации зависимости.</li>
+  <li>Семафор не реентерабелен (Non-Reentrant). В отличие от <code>lock</code>, повторный захват того же <code>SemaphoreSlim(1, 1)</code> из вложенного метода приводит к самодедлоку.</li>
+  <li>Вызов <code>WaitAsync</code> (асинхронное ожидание семафора с <code>CancellationToken</code>: в отличие от синхронного <code>.Wait()</code>, не блокирует поток) должен стоять строго до <code>try</code>. Иначе при <code>OperationCanceledException</code> блок <code>finally</code> вызовет лишний <code>Release()</code>.</li>
+  <li>Глобальный семафор поверх сетевого вызова без таймаута остановит все ожидающие запросы при деградации внешней зависимости.</li>
 </ul>
 
 <h2 id="sec-9"><span>3. Неблокирующий I/O, контексты и ловушки <code>async</code>/<code>await</code></span><a class="kb-anchor" href="#sec-9" aria-label="Ссылка на раздел">#</a></h2>
 
 <h3 id="sec-10"><span>«Если поток ушёл в пул, кто ждёт ответа от БД?»</span><a class="kb-anchor" href="#sec-10" aria-label="Ссылка на раздел">#</a></h3>
 
-<p>Ни один поток приложения не ждёт! Драйвер ОС инициирует асинхронную операцию на уровне ядра (<strong>IOCP</strong> в Windows, <strong>epoll</strong> в Linux). Когда сетевая карта получает пакет, прерывание будит ядро, событие попадает в очередь завершения, I/O-поток переводит <code>Task</code> в <code>RanToCompletion</code>, и свободный Worker Thread пула запускает <code>MoveNext()</code> продолжения.</p>
+<p>Ни один поток приложения не ждёт ответа. Драйвер ОС запускает асинхронную операцию на уровне ядра (<strong>IOCP</strong> в Windows, <strong>epoll</strong> в Linux). Когда сетевая карта получает пакет, аппаратное прерывание будит ядро, событие попадает в очередь завершения, I/O-поток переводит <code>Task</code> в <code>RanToCompletion</code>, и свободный рабочий поток пула запускает <code>MoveNext()</code> продолжения.</p>
 
 <h3 id="sec-11"><span><code>ExecutionContext</code> vs <code>SynchronizationContext</code> и <code>ConfigureAwait(false)</code></span><a class="kb-anchor" href="#sec-11" aria-label="Ссылка на раздел">#</a></h3>
 
 <ul>
-  <li><strong><code>ExecutionContext</code></strong> переносит логический контекст (<code>AsyncLocal&lt;T&gt;</code>, культуру, W3C <code>traceparent</code> (стандартный заголовок W3C для сквозного трейсинга — связывает HTTP, gRPC, SQL, RabbitMQ и Kafka в одно дерево в Tempo/Grafana)) через все <code>await</code> по умолчанию.</li>
-  <li><strong><code>SynchronizationContext</code></strong> управляет тем, на какой поток вернуть продолжение (UI-поток в WPF/WinForms, <code>HttpContext</code> в старом ASP.NET). В ASP.NET Core <code>SynchronizationContext == null</code>.</li>
-  <li><strong><code>ConfigureAwait(false)</code></strong> обязателен в библиотеках общего назначения (защита от дедлоков у UI-потребителей); в ASP.NET Core не обязателен, но иногда используется на горячих путях ради снижения накладных расходов.</li>
+  <li><strong><code>ExecutionContext</code></strong> («рюкзак» логического потока, который CLR переносит через <code>await</code>) автоматически сохраняет <code>AsyncLocal&lt;T&gt;</code>, культуру и W3C <code>traceparent</code> (стандартный заголовок W3C для сквозного трейсинга: связывает HTTP, gRPC, SQL, RabbitMQ и Kafka в одно дерево в Tempo и Grafana) через все <code>await</code>.</li>
+  <li><strong><code>SynchronizationContext</code></strong> решает, на какой поток вернуть продолжение (UI-поток в WPF и WinForms, <code>HttpContext</code> в старом ASP.NET). В ASP.NET Core <code>SynchronizationContext == null</code>.</li>
+  <li><strong><code>ConfigureAwait(false)</code></strong> обязателен в библиотеках общего назначения для защиты UI-потребителей от дедлоков. В ASP.NET Core он не обязателен, но иногда используется на горячих путях ради небольшого снижения накладных расходов.</li>
 </ul>
 
 <h3 id="sec-12"><span>Частые ошибки в асинхронном коде</span><a class="kb-anchor" href="#sec-12" aria-label="Ссылка на раздел">#</a></h3>
 
 <ul>
-  <li><strong><code>async void</code> (антипаттерн, кроме UI-обработчиков событий).</strong> Нельзя дождаться завершения; необработанное исключение нельзя поймать внешним <code>catch</code> — оно роняет весь процесс.</li>
-  <li><strong>Eliding <code>async</code>/<code>await</code> (<code>return _repo.GetAsync(id);</code>).</strong> Экономит машину состояний, но <strong>опасен при наличии <code>using</code> / <code>try-catch</code></strong> (ресурс закроется <code>Dispose()</code> до фактического завершения задачи, а промежуточный метод пропадёт из stack trace).</li>
-  <li><strong><code>Task.Run</code> поверх I/O.</strong> Бессмысленно тратит поток пула на запуск операции, которая сама по себе потока не требует; <code>Task.Run</code> нужен только для CPU-bound вычислений.</li>
+  <li>Метод <code>async void</code> допустим только в UI-обработчиках событий. Вызывающий код не может дождаться его завершения, а необработанное исключение нельзя поймать внешним <code>catch</code>, поэтому оно роняет весь процесс.</li>
+  <li>Пропуск <code>async</code>/<code>await</code> (eliding вида <code>return _repo.GetAsync(id)</code>) экономит машину состояний, но <strong>опасен при наличии <code>using</code> или <code>try-catch</code></strong>. Ресурс закроется через <code>Dispose()</code> до завершения задачи, а промежуточный метод пропадёт из stack trace.</li>
+  <li>Обёртка <code>Task.Run</code> вокруг I/O впустую тратит поток пула на операцию, которая и так не занимает поток. Применяйте <code>Task.Run</code> только для CPU-bound вычислений.</li>
 </ul>
 
 <h2 id="sec-13"><span>4. <code>Task&lt;T&gt;</code> vs <code>ValueTask&lt;T&gt;</code>: когда оправдан и какие запреты</span><a class="kb-anchor" href="#sec-13" aria-label="Ссылка на раздел">#</a></h2>
 
-<p><strong>Суть.</strong> <code>Task&lt;T&gt;</code> — ссылочный тип (<code>class</code>), аллоцируется в куче (за исключением кэшированных синглтонов вроде <code>Task.CompletedTask</code>, <code>bool</code>, малых <code>int</code>). <code>ValueTask&lt;T&gt;</code> — <code>readonly struct</code>, хранящий либо готовый синхронный результат <code>T</code>, либо ссылку на <code>Task&lt;T&gt;</code> / пулируемый <code>IValueTaskSource&lt;T&gt;</code>.</p>
+<p><code>Task&lt;T&gt;</code> это ссылочный тип (<code>class</code>), который выделяется в куче (за исключением кэшированных синглтонов вроде <code>Task.CompletedTask</code>, <code>bool</code> и малых <code>int</code>). <code>ValueTask&lt;T&gt;</code> это <code>readonly struct</code>, который хранит либо готовый синхронный результат <code>T</code>, либо ссылку на <code>Task&lt;T&gt;</code> или пулируемый <code>IValueTaskSource&lt;T&gt;</code>.</p>
 
 <div class="table-wrap">
   <table>
@@ -241,8 +258,8 @@ finally
       <tr><th>Критерий</th><th>Когда выбирать <code>ValueTask&lt;T&gt;</code></th><th>Когда оставлять <code>Task&lt;T&gt;</code></th></tr>
     </thead>
     <tbody>
-      <tr><td>Характер пути</td><td>Высокая доля синхронных завершений (кэш 95%+, готовый буфер <code>PipeReader</code>/<code>Stream</code>).</td><td>Операция почти всегда асинхронна (SQL, HTTP, брокер).</td></tr>
-      <tr><td>Нагрузка</td><td>Высокий RPS (BFF, прокси, парсеры), где важна экономия Gen0 GC.</td><td>Обычный прикладной бизнес-код и публичные API общего назначения.</td></tr>
+      <tr><td>Характер пути</td><td>Высокая доля синхронных завершений (кэш 95%+, готовый буфер <code>PipeReader</code> или <code>Stream</code>).</td><td>Операция почти всегда асинхронна (SQL, HTTP, брокер).</td></tr>
+      <tr><td>Нагрузка</td><td>Высокий RPS (BFF, прокси, парсеры), где критична экономия Gen0 GC.</td><td>Обычный прикладной бизнес-код и публичные API общего назначения.</td></tr>
       <tr><td>Возврат без результата</td><td>Методы без значения (<code>async Task</code>) уже переиспользуют <code>Task.CompletedTask</code>.</td><td>По умолчанию <code>Task</code> проще и безопаснее.</td></tr>
     </tbody>
   </table>
@@ -251,15 +268,15 @@ finally
 <h3 id="sec-14"><span>Критические запреты для <code>ValueTask&lt;T&gt;</code></span><a class="kb-anchor" href="#sec-14" aria-label="Ссылка на раздел">#</a></h3>
 
 <ol>
-  <li><strong>Запрет двойного <code>await</code>.</strong> После первого <code>await</code> нижележащий <code>IValueTaskSource</code> может сразу вернуться в пул и обслуживать чужой запрос — повторный <code>await</code> даст <code>InvalidOperationException</code> или повреждение данных.</li>
-  <li><strong>Запрет <code>.Result</code> / <code>.GetAwaiter().GetResult()</code> до завершения (<code>!IsCompleted</code>).</strong></li>
-  <li><strong>Нельзя передавать напрямую в <code>Task.WhenAll</code> / <code>Task.WhenAny</code></strong> — требуется явная конвертация через <code>.AsTask()</code> (с аллокацией <code>Task</code>), и после этого исходный <code>ValueTask</code> больше не трогают.</li>
-  <li><strong>Нельзя сохранять в поле класса</strong> для параллельного ожидания несколькими потребителями.</li>
+  <li>Нельзя делать <code>await</code> дважды. После первого <code>await</code> нижележащий <code>IValueTaskSource</code> может сразу вернуться в пул и обслуживать чужой запрос, поэтому повторный <code>await</code> даст <code>InvalidOperationException</code> или повреждение данных.</li>
+  <li>Нельзя вызывать <code>.Result</code> или <code>.GetAwaiter().GetResult()</code> до завершения (<code>!IsCompleted</code>).</li>
+  <li>Нельзя передавать <code>ValueTask&lt;T&gt;</code> напрямую в <code>Task.WhenAll</code> или <code>Task.WhenAny</code>. Сначала конвертируйте его через <code>.AsTask()</code> (с аллокацией <code>Task</code>), а исходный <code>ValueTask</code> больше не используйте.</li>
+  <li>Нельзя сохранять <code>ValueTask&lt;T&gt;</code> в поле класса для параллельного ожидания несколькими потребителями.</li>
 </ol>
 
 <h2 id="sec-15"><span>5. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-15" aria-label="Ссылка на раздел">#</a></h2>
 
-<p>Таблица <code>deal_scoring_requests</code> (PostgreSQL — журнал внешних запросов скоринга, где устраняли <code>.Result</code> и оборачивали вызов в <code>SemaphoreSlim</code> / Single-Flight):</p>
+<p>Таблица <code>deal_scoring_requests</code> в PostgreSQL показывает журнал внешних запросов скоринга, где устраняли <code>.Result</code> и оборачивали вызов в <code>SemaphoreSlim</code> и Single-Flight:</p>
 
 <div class="table-wrap">
   <table>
@@ -277,20 +294,20 @@ finally
 <h2 id="sec-16"><span>6. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-16" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs</code></a> — неблокирующий Single-Flight без <code>lock</code> поверх <code>await</code> и без ThreadPool Starvation.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs</code></a> — асинхронное ограничение параллелизма через <code>ConcurrencyLimiter</code> / <code>ValueTask</code>.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.IdentityClient/KeycloakIdentityTokenExchange.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.IdentityClient/KeycloakIdentityTokenExchange.cs</code></a> — потокобезопасное асинхронное кэширование и обмен токенов с учётом <code>CancellationToken</code>.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs</code></a> — перенос корреляционного контекста через <code>ExecutionContext</code> / <code>AsyncLocal</code> сквозь <code>await</code>.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Search/SearchSingleFlightCoordinator.cs</code></a>: неблокирующий Single-Flight без <code>lock</code> поверх <code>await</code> и без ThreadPool Starvation.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs" target="_blank" rel="noopener"><code>backend/services/Storefront/src/Hosts/ProductsFlow.Storefront.Host.Api/Http/BffConcurrencyLimiter.cs</code></a>: асинхронное ограничение параллелизма через <code>ConcurrencyLimiter</code> и <code>ValueTask</code>.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.IdentityClient/KeycloakIdentityTokenExchange.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.IdentityClient/KeycloakIdentityTokenExchange.cs</code></a>: потокобезопасное асинхронное кэширование и обмен токенов с учётом <code>CancellationToken</code>.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Observability/Middleware/RequestContextMiddleware.cs</code></a>: перенос корреляционного контекста через <code>ExecutionContext</code> и <code>AsyncLocal</code> сквозь <code>await</code>.</li>
 </ul>
 
 <h2 id="sec-17"><span>7. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-17" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="kb-summary-box">
-  <p><strong>1. ThreadPool Starvation и почему <code>.Result</code> убивает сервис (~1 мин).</strong> «Самая разрушительная ошибка в асинхронном ASP.NET Core — Sync-over-Async (<code>.Result</code>, <code>.Wait()</code>, <code>.GetAwaiter().GetResult()</code>). Рабочий поток из <code>ThreadPool</code> засыпает и ничего не делает, ожидая I/O. Когда сетевой ответ приходит из ядра ОС (IOCP в Windows или <code>epoll</code> в Linux), продолжению <code>Task</code> нужен свободный поток из того же пула, а все потоки заняты блокирующим ожиданием. Алгоритм Hill Climbing впрыскивает новые потоки очень медленно — по 1–2 потока в секунду — поэтому сервис зависает при CPU 10–15% и растущей <code>ThreadPool Queue Length</code>».</p>
-  <p><strong>2. Кто ждёт I/O, если поток ушёл в пул (~1 мин).</strong> «Если на интервью спрашивают «а кто же ждёт ответа от PostgreSQL?», точный ответ — <strong>ни один поток .NET не ждёт</strong>. Сетевой вызов регистрируется в ядре ОС (<code>epoll</code>/<code>IOCP</code>), поток возвращается в пул обрабатывать другие HTTP-запросы, а когда сетевая карта получает пакет, аппаратное прерывание будит ядро, I/O-диспетчер завершает <code>Task</code>, и любой свободный рабочий поток пула выполняет следующий шаг <code>MoveNext()</code>».</p>
-  <p><strong>3. Почему нельзя <code>await</code> внутри <code>lock</code> и как правильно брать <code>SemaphoreSlim</code> (~1 мин).</strong> «<code>lock</code> (и новый <code>System.Threading.Lock</code> в .NET 9) обладает <strong>Thread Affinity</strong>: снять блокировку обязан ровно тот же поток ОС, который её взял. После <code>await</code> продолжение почти наверняка окажется на другом потоке пула, поэтому компилятор жёстко запрещает <code>await</code> внутри <code>lock</code> (<code>CS1996</code>). Для асинхронной критической секции я использую <code>SemaphoreSlim(1, 1)</code> с тремя обязательными мерами предосторожности: <code>await _sem.WaitAsync(ct)</code> всегда стоит <strong>до <code>try</code></strong> (чтобы при отмене <code>ct</code> в <code>finally</code> не вылетел лишний <code>Release()</code> и <code>SemaphoreFullException</code>), никогда не вхожу в него повторно из вложенного метода (он не реентерабелен → самодедлок), и всегда ставлю таймаут на сетевые вызовы внутри».</p>
-  <p><strong>4. Контексты и ловушки <code>async void</code> / eliding / <code>Task.Run</code> (~1 мин).</strong> «Важно чётко различать два контекста: <code>ExecutionContext</code> переносит <code>AsyncLocal&lt;T&gt;</code> и <code>traceparent</code> автоматически через все <code>await</code> (и <code>ConfigureAwait(false)</code> его <strong>не ломает</strong>), а <code>SynchronizationContext</code> отвечает за возврат в конкретный поток (в ASP.NET Core его нет, но в общих библиотеках <code>ConfigureAwait(false)</code> страхует UI-потребителей от дедлока). Ещё три антипаттерна, которые всегда ловлю на ревью: <code>async void</code> (непойманное исключение роняет процесс), слепой eliding <code>return repo.GetAsync()</code> внутри <code>using</code>/<code>try-catch</code> (ресурс закроется до конца задачи!) и <code>Task.Run</code> вокруг асинхронного I/O».</p>
-  <p><strong>5. <code>Task&lt;T&gt;</code> vs <code>ValueTask&lt;T&gt;</code> (~1 мин).</strong> «По умолчанию в прикладном коде всегда возвращаю <code>Task&lt;T&gt;</code> — он простой, безопасный и многоразовый. На <strong><code>ValueTask&lt;T&gt;</code></strong> перехожу только после профилирования горячих путей с высокой долей синхронных завершений (95%+ кэш-хит, буферы <code>PipeReader</code>/<code>Channel</code>, <code>BffConcurrencyLimiter.cs</code>), жёстко соблюдая контракт: один <code>await</code>, никакого <code>.Result</code> до завершения и явный <code>.AsTask()</code> перед передачей в <code>Task.WhenAll</code>».</p>
+  <p><strong>1. ThreadPool Starvation и почему <code>.Result</code> убивает сервис (~1 мин).</strong> «Самая опасная ошибка в асинхронном ASP.NET Core называется Sync-over-Async: это вызовы <code>.Result</code>, <code>.Wait()</code> или <code>.GetAwaiter().GetResult()</code>. Рабочий поток из <code>ThreadPool</code> засыпает и простаивает в ожидании I/O. Когда сетевой ответ приходит из ядра ОС (IOCP в Windows или <code>epoll</code> в Linux), продолжению <code>Task</code> нужен свободный поток из того же пула, но все потоки заняты блокирующим ожиданием. Алгоритм Hill Climbing добавляет новые потоки очень медленно, по 1-2 потока в секунду. В итоге сервис зависает при CPU 10-15% и растущей <code>ThreadPool Queue Length</code>».</p>
+  <p><strong>2. Кто ждёт I/O, если поток ушёл в пул (~1 мин).</strong> «Если интервьюер спрашивает, кто ждёт ответа от PostgreSQL, точный ответ простой: <strong>ни один поток .NET не ждёт</strong>. Сетевой вызов регистрируется в ядре ОС (<code>epoll</code> или <code>IOCP</code>), а поток возвращается в пул обрабатывать другие HTTP-запросы. Когда сетевая карта получает пакет, аппаратное прерывание будит ядро, I/O-диспетчер завершает <code>Task</code>, и любой свободный рабочий поток пула выполняет следующий шаг <code>MoveNext()</code>».</p>
+  <p><strong>3. Почему нельзя <code>await</code> внутри <code>lock</code> и как правильно брать <code>SemaphoreSlim</code> (~1 мин).</strong> «Обычный <code>lock</code> и новый <code>System.Threading.Lock</code> в .NET 9 обладают <strong>Thread Affinity</strong>: снять блокировку обязан ровно тот же поток ОС, который её взял. После <code>await</code> продолжение часто оказывается на другом потоке пула, поэтому компилятор запрещает <code>await</code> внутри <code>lock</code> ошибкой <code>CS1996</code>. Для асинхронной критической секции я беру <code>SemaphoreSlim(1, 1)</code> и соблюдаю три правила. Во-первых, <code>await _sem.WaitAsync(ct)</code> всегда стоит <strong>до <code>try</code></strong>, чтобы отмена <code>ct</code> не вызвала лишний <code>Release()</code> и <code>SemaphoreFullException</code> в <code>finally</code>. Во-вторых, я не вхожу в него повторно из вложенных методов, иначе случится самодедлок. В-третьих, я ставлю таймаут на сетевые вызовы внутри».</p>
+  <p><strong>4. Контексты и ловушки <code>async void</code>, eliding и <code>Task.Run</code> (~1 мин).</strong> «Я чётко разделяю два контекста. <code>ExecutionContext</code> автоматически переносит <code>AsyncLocal&lt;T&gt;</code> и <code>traceparent</code> через все <code>await</code>, и <code>ConfigureAwait(false)</code> его <strong>не ломает</strong>. <code>SynchronizationContext</code> отвечает за возврат в конкретный поток: в ASP.NET Core его нет, но в общих библиотеках <code>ConfigureAwait(false)</code> страхует UI-потребителей от дедлока. На ревью я также сразу ловлю три антипаттерна: <code>async void</code> (непойманное исключение роняет процесс), слепой eliding <code>return repo.GetAsync()</code> внутри <code>using</code> или <code>try-catch</code> (ресурс закроется раньше задачи) и <code>Task.Run</code> поверх асинхронного I/O».</p>
+  <p><strong>5. <code>Task&lt;T&gt;</code> vs <code>ValueTask&lt;T&gt;</code> (~1 мин).</strong> «В прикладном коде по умолчанию я возвращаю <code>Task&lt;T&gt;</code>, потому что он простой, безопасный и многоразовый. На <strong><code>ValueTask&lt;T&gt;</code></strong> я перехожу только после профилирования горячих путей с высокой долей синхронных завершений (95%+ кэш-хит, буферы <code>PipeReader</code>, <code>Channel</code>, <code>BffConcurrencyLimiter.cs</code>). При этом строго соблюдаю контракт: ровно один <code>await</code>, никакого <code>.Result</code> до завершения и явный <code>.AsTask()</code> перед <code>Task.WhenAll</code>».</p>
 </div>
 
 <h2 id="sec-18"><span>8. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-18" aria-label="Ссылка на раздел">#</a></h2>
@@ -301,11 +318,11 @@ finally
       <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>ThreadPool.SetMinThreads</code></td><td>«Можно ли просто поднять <code>SetMinThreads(500, 500)</code> и забыть про Starvation?»</td><td>Это костыль: он лишь маскирует проблему ценой сотен лишних стеков потоков (по ~1 МБ), context switching и давления на GC — чинить нужно саму причину (убирать sync-over-async и ставить Bulkhead).</td></tr>
-      <tr><td><code>System.Threading.Lock</code> (.NET 9)</td><td>«Чем новый <code>Lock</code> в .NET 9 лучше <code>lock (new object())</code>?»</td><td>Выделенный тип без оверхеда <code>SyncBlock</code> у <code>object</code>, более быстрый fast-path и удобный <code>using (_lock.EnterScope())</code>, но для <code>await</code> внутри он по-прежнему не подходит.</td></tr>
-      <tr><td><code>SemaphoreSlim</code> vs <code>Single-Flight</code></td><td>«Почему для кэша по ключу один глобальный <code>SemaphoreSlim(1, 1)</code> плох?»</td><td>Он сериализует промахи по <em>разным</em> ключам! Правильнее либо <code>ConcurrentDictionary&lt;TKey, Lazy&lt;Task&lt;T&gt;&gt;&gt;</code> (Single-Flight, как <code>SearchSingleFlightCoordinator.cs</code>), либо полосатый (striped) массив семафоров.</td></tr>
-      <tr><td><code>TaskCreationOptions.RunContinuationsAsynchronously</code></td><td>«Зачем передавать этот флаг в <code>TaskCompletionSource</code>?»</td><td>Без него <code>TrySetResult()</code> может синхронно выполнить тяжёлый код продолжения прямо на потоке, который вызвал <code>TrySetResult()</code> (например, на критичном I/O-потоке или внутри <code>lock</code> → риск дедлока!).</td></tr>
-      <tr><td><code>CancellationToken</code></td><td>«Как проверить, что зависший вызов действительно отменяется по <code>CancellationToken</code>?»</td><td>Передавать <code>ct</code> вплоть до драйвера (<code>Npgsql</code>, <code>HttpClient</code>, <code>gRPC</code>), а в тестах пробрасывать отменённый токен или <code>CancelAfter(50ms)</code> и проверять <code>OperationCanceledException</code>.</td></tr>
+      <tr><td><code>ThreadPool.SetMinThreads</code></td><td>«Можно ли просто поднять <code>SetMinThreads(500, 500)</code> и забыть про Starvation?»</td><td>Это временный костыль. Он маскирует проблему ценой сотен лишних стеков потоков (по ~1 МБ каждый), переключений контекста и давления на GC. Чинить нужно причину: убрать sync-over-async и поставить Bulkhead.</td></tr>
+      <tr><td><code>System.Threading.Lock</code> (.NET 9)</td><td>«Чем новый <code>Lock</code> в .NET 9 лучше <code>lock (new object())</code>?»</td><td>Это выделенный тип без накладных расходов <code>SyncBlock</code> у <code>object</code>, с более быстрым fast-path и удобным <code>using (_lock.EnterScope())</code>. Для <code>await</code> внутри он по-прежнему не подходит.</td></tr>
+      <tr><td><code>SemaphoreSlim</code> vs <code>Single-Flight</code></td><td>«Почему для кэша по ключу один глобальный <code>SemaphoreSlim(1, 1)</code> плох?»</td><td>Он выстраивает в очередь промахи по <em>разным</em> ключам. Правильнее использовать <code>ConcurrentDictionary</code> с ленивой задачей (Single-Flight, как <code>SearchSingleFlightCoordinator.cs</code>) или полосатый (striped) массив семафоров.</td></tr>
+      <tr><td><code>TaskCreationOptions.RunContinuationsAsynchronously</code></td><td>«Зачем передавать этот флаг в <code>TaskCompletionSource</code>?»</td><td>Без него <code>TrySetResult()</code> может синхронно выполнить тяжёлый код продолжения прямо на вызывающем потоке (например, на критичном I/O-потоке или внутри <code>lock</code>), что создаёт риск дедлока.</td></tr>
+      <tr><td><code>CancellationToken</code></td><td>«Как проверить, что зависший вызов действительно отменяется по <code>CancellationToken</code>?»</td><td>Пробрасывать <code>ct</code> до самого драйвера (<code>Npgsql</code>, <code>HttpClient</code>, <code>gRPC</code>), а в тестах передавать отменённый токен или <code>CancelAfter(50ms)</code> и проверять <code>OperationCanceledException</code>.</td></tr>
     </tbody>
   </table>
 </div>

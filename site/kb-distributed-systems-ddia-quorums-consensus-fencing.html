@@ -44,7 +44,7 @@
                   <span class="kb-meta-chip">DDIA &amp; Консенсус</span>
                 </div>
                 <h1>Теория распределённых систем (DDIA): CAP/PACELC, кворумы, Raft, Fencing Token и часы</h1>
-                <p class="hero-lead">Конспект уровня <strong>Senior → Staff</strong> по фундаменту распределённых систем (по мотивам <em>Designing Data-Intensive Applications</em>): честный смысл CAP и PACELC, кворумы <code>W + R &gt; N</code>, консенсус Raft и Split-Brain, почему распределённой блокировки в Redis недостаточно без <strong>Fencing Token</strong>, Consistent Hashing, рассинхронизация часов (NTP/Clock Skew) и модели консистентности.</p>
+                <p class="hero-lead">Конспект уровня Senior и Staff по фундаменту распределённых систем (по мотивам <em>Designing Data-Intensive Applications</em>). Внутри разобраны практический смысл CAP и PACELC, кворумы <code>W + R &gt; N</code>, консенсус Raft и защита от Split-Brain, недостаточность распределённой блокировки в Redis без <strong>Fencing Token</strong>, Consistent Hashing, рассинхронизация часов (NTP и Clock Skew) и модели консистентности.</p>
               </header>
 
               <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
@@ -82,16 +82,35 @@
 
               <h2 id="sec-1"><span>1. CAP и PACELC без мифов</span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
 
+<p>Формулировка «выбери 2 из 3» в CAP неточна. Сетевые разрывы (<strong>P</strong>, Partition) в распределённой системе неизбежны, поэтому отказаться от <code>P</code> нельзя. Реальный выбор происходит <strong>в момент сетевого разделения</strong>:</p>
+
 <ul>
-  <li><strong>Почему «выбери 2 из 3» в CAP — неточная формулировка:</strong> сетевые разрывы (<strong>P</strong>, Partition) в распределённой системе <strong>неизбежны</strong> — от <code>P</code> отказаться нельзя. Реальный выбор происходит <strong>в момент сетевого разделения</strong>:<ul><li><strong>CP (Consistency over Availability):</strong> узел в меньшинстве отказывает в записи/чтении (<code>503</code>), чтобы не отдать устаревшие данные и не допустить Split-Brain (примеры: Raft/etcd, PostgreSQL Sync Quorum, ZooKeeper).</li><li><strong>AP (Availability over Consistency):</strong> обе стороны продолжают принимать запросы, но данные расходятся и требуют последующего слияния (примеры: Cassandra/Dynamo с <code>W=1</code>, DNS, кэш-реплики).</li></ul></li>
-  <li><strong>PACELC (Дэниел Абади) — более точная модель:</strong><ul><li><em>If <strong>P</strong>artition → choose <strong>A</strong> or <strong>C</strong>;</em></li><li><em><strong>E</strong>lse (в нормальном режиме без разрыва!) → choose <strong>L</strong>atency or <strong>C</strong>onsistency.</em></li><li>Пример: PostgreSQL с асинхронной репликацией — это <strong>PC/EL</strong> (низкая задержка записи, но чтение с реплики может увидеть старую версию); синхронная репликация — <strong>PC/EC</strong> (платим сетевым RTT за строгую консистентность на каждой записи).</li></ul></li>
+  <li><strong>CP (Consistency over Availability):</strong> узел в меньшинстве отказывает в записи и чтении (<code>503</code>), чтобы не отдать устаревшие данные и не допустить Split-Brain. Примеры: Raft/etcd, PostgreSQL Sync Quorum, ZooKeeper.</li>
+  <li><strong>AP (Availability over Consistency):</strong> обе стороны продолжают принимать запросы, но данные расходятся и требуют последующего слияния. Примеры: Cassandra и Dynamo с <code>W=1</code>, DNS, кэш-реплики.</li>
 </ul>
+
+<p>Более точную картину даёт модель <strong>PACELC (Дэниел Абади)</strong>:</p>
+
+<ul>
+  <li>Если случился <strong>P</strong>artition, система выбирает <strong>A</strong>vailability или <strong>C</strong>onsistency.</li>
+  <li>Иначе (<strong>E</strong>lse, в нормальном режиме без разрыва сети) система выбирает <strong>L</strong>atency или <strong>C</strong>onsistency.</li>
+</ul>
+
+<p>Например, PostgreSQL с асинхронной репликацией работает в режиме <strong>PC/EL</strong>: запись идёт с низкой задержкой, но чтение с реплики может увидеть старую версию. Синхронная репликация переводит базу в <strong>PC/EC</strong>: система платит сетевым RTT на каждой записи ради строгой консистентности.</p>
 
 <h2 id="sec-2"><span>2. Кворумы (<code>W + R &gt; N</code>), Raft и Split-Brain</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h2>
 
+<p>При <code>N</code> репликах, подтверждении записи от <code>W</code> узлов и чтении с <code>R</code> узлов пересечение наборов гарантировано при условии <strong><code>W + R &gt; N</code></strong> (классическая конфигурация: <code>N=3, W=2, R=2</code>).</p>
+
+<p>Даже при <code>W + R &gt; N</code> без протокола консенсуса возможны краевые сбои: sloppy quorum, конкурентные записи с одинаковым timestamp или откат незавершённой записи. Строгую линеаризуемость гарантирует только консенсус.</p>
+
+<p><strong>Raft</strong> обеспечивает консенсус для реплицированного лога (используется в etcd, Kafka KRaft, CockroachDB):</p>
+
 <ul>
-  <li><strong>Кворумное правило:</strong> при <code>N</code> репликах, подтверждении записи от <code>W</code> узлов и чтении с <code>R</code> узлов пересечение гарантировано, если <strong><code>W + R &gt; N</code></strong> (классика: <code>N=3, W=2, R=2</code>).<ul><li><strong>Тонкость DDIA:</strong> даже при <code>W + R &gt; N</code> возможны краевые случаи без консенсуса (sloppy quorum, конкурентные записи с одинаковым timestamp, откат незавершённой записи) — строгую линеаризуемость даёт только протокол консенсуса.</li></ul></li>
-  <li><strong>Raft (консенсус для реплицированного лога — etcd, Kafka KRaft, CockroachDB):</strong><ul><li>В любой момент есть максимум один <strong>Leader</strong> в текущем <strong>Term</strong> (эпохе).</li><li>Лидер рассылает Heartbeat; если Follower не слышит лидера <code>election_timeout</code>, он увеличивает <code>Term</code> и становится Candidate.</li><li>Лидером становится только узел, собравший <strong>большинство голосов (<code>⌊N/2⌋ + 1</code>)</strong> и имеющий самый свежий лог.</li><li><strong>Почему кластер всегда из нечётного числа узлов (3, 5, 7)?</strong> Для <code>N=3</code> кворум = 2 (переживёт падение 1 узла); для <code>N=4</code> кворум = 3 (всё равно переживёт падение только 1 узла, но при сетевом делении 2-на-2 кластер полностью встанет!).</li></ul></li>
+  <li>В любой момент времени существует максимум один <strong>Leader</strong> в текущем <strong>Term</strong> (эпохе).</li>
+  <li>Лидер регулярно рассылает Heartbeat. Если Follower не слышит лидера в течение <code>election_timeout</code>, он увеличивает <code>Term</code> и становится Candidate.</li>
+  <li>Лидером становится только узел, который собрал <strong>большинство голосов (<code>⌊N/2⌋ + 1</code>)</strong> и имеет самый свежий лог.</li>
+  <li>Кластер всегда строят из нечётного числа узлов (3, 5, 7). Для <code>N=3</code> кворум равен 2, и кластер переживает падение 1 узла. Для <code>N=4</code> кворум равен 3: он по-прежнему переживает падение только 1 узла, но при сетевом разделении 2-на-2 кластер полностью останавливается.</li>
 </ul>
 
 <h2 id="sec-3"><span>3. Почему Distributed Lock (Redlock) опасен и как работает Fencing Token</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
@@ -112,29 +131,54 @@
    |---------------------------- Write(token=33) -------------------&gt;| [REJECTED! 33 &lt; 34]</code></pre>
 </div>
 
-<ul>
-  <li><strong>Критика Мартина Клеппмана:</strong> даже если блокировка в Redis/Redlock идеально выдана, клиент A может встать на <strong>паузу GC</strong>, перегрузиться по CPU (CFS Throttling) или задержать TCP-пакет в сети. Его lease истекает, клиент B получает блокировку и обновляет ресурс, а затем проснувшийся клиент A перезаписывает данные поверх B!</li>
-  <li><strong>Решение — Fencing Token (монотонно растущий номер эпохи):</strong> сервис блокировок (или БД) выдаёт с каждой арендой монотонно растущее число (<code>lease_token</code> / <code>version</code> / <code>epoch</code>). Хранилище (PostgreSQL/SQL Server) проверяет <code>WHERE lease_token = @my_token</code> (или <code>new_token &gt; stored_token</code>) атомарно при записи и <strong>отклоняет</strong> запоздавший запрос от «зомби-клиента».</li>
-</ul>
+<blockquote>
+  <p><strong>Главная ошибка:</strong> полагаться только на распределённую блокировку в Redis (<code>SET NX EX</code> или Redlock) для защиты целостности данных. Как показал Мартин Клеппман, клиент A может замереть на паузе GC, упереться в CPU-троттлинг (CFS Throttling) или потерять время из-за задержки TCP-пакета. Его lease истекает, клиент B получает блокировку и обновляет ресурс, а затем проснувшийся клиент A перезаписывает данные поверх B. Для корректности записи всегда проверяйте <strong>Fencing Token</strong> атомарно на стороне хранилища.</p>
+</blockquote>
+
+<p>Сервис блокировок (или сама БД) выдаёт с каждой арендой монотонно растущее число (<strong>Fencing Token</strong>: <code>lease_token</code>, <code>version</code> или <code>epoch</code>). Хранилище (PostgreSQL или SQL Server) атомарно проверяет токен при записи и отклоняет запоздавший запрос от «зомби-клиента»:</p>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>sql</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>-- Атомарная запись с проверкой Fencing Token (эпохи аренды) на стороне PostgreSQL
+UPDATE outbox_messages
+SET
+    -- Переводим запись в финальный статус только если аренда ещё принадлежит этому воркеру
+    status = &#x27;Published&#x27;,
+    -- Фиксируем номер эпохи победившей операции
+    fencing_epoch = @my_token
+WHERE id = @message_id
+  -- Если воркер замер на GC-паузе и другой экземпляр уже перехватил строку
+  -- (с новым lease_id и более высоким fencing_epoch), условие вернёт 0 обновлённых строк
+  AND lease_id = @my_lease_id
+  AND fencing_epoch &lt; @my_token;</code></pre>
+</div>
 
 <h2 id="sec-4"><span>4. Время (Clock Skew), Consistent Hashing и модели консистентности</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
 
+<p>Часы на серверах ненадёжны: <code>DateTime.UtcNow</code> (Wall Clock, синхронизируемый по NTP) способен <strong>прыгнуть назад</strong> при коррекции времени.</p>
+
 <ul>
-  <li><strong>Часы на серверах врут:</strong> <code>DateTime.UtcNow</code> (Wall Clock, синхронизируется по NTP) может <strong>прыгнуть назад</strong> при коррекции NTP!<ul><li>Для измерения длительностей, таймаутов и lease используйте <strong>монотонные часы</strong> (<code>Stopwatch.GetTimestamp()</code> / <code>TimeProvider.GetTimestamp()</code>), а не разницу <code>DateTime.UtcNow</code>.</li><li>Для порядка событий в распределённой системе нельзя полагаться на «Last-Write-Wins по локальным часам клиента» — используйте версии агрегата, монотонные sequence БД, логические часы (Lamport / HLC) или offset партиции Kafka.</li></ul></li>
-  <li><strong>Consistent Hashing:</strong> размещает шарды и ключи на хеш-кольце (<code>0..2³²-1</code>) с <strong>виртуальными узлами (vnodes)</strong>. При добавлении или падении 1 узла из <code>N</code> переезжает только <strong><code>~1/N</code> ключей</strong>, а не почти 100%, как при <code>hash(key) % N</code>.</li>
-  <li><strong>Иерархия моделей консистентности (от слабой к сильной):</strong></li>
+  <li>Для измерения длительностей, таймаутов и lease используйте <strong>монотонные часы</strong> (<code>Stopwatch.GetTimestamp()</code> или <code>TimeProvider.GetTimestamp()</code>), а не разницу значений <code>DateTime.UtcNow</code>.</li>
+  <li>Для порядка событий в распределённой системе нельзя полагаться на «Last-Write-Wins по локальным часам клиента». Используйте версии агрегата, монотонные sequence БД, логические часы (Lamport или HLC) или offset партиции Kafka.</li>
 </ul>
 
+<p><strong>Consistent Hashing</strong> размещает шарды и ключи на хеш-кольце (<code>0..2³²-1</code>) с <strong>виртуальными узлами (vnodes)</strong>. При добавлении или падении 1 узла из <code>N</code> переезжает только <strong><code>~1/N</code> ключей</strong>, тогда как при <code>hash(key) % N</code> мигрирует почти 100% данных.</p>
+
+<p>Иерархия моделей консистентности (от слабой к сильной):</p>
+
 <ol>
-  <li><strong>Eventual Consistency</strong> — со временем реплики сойдутся (проекции каталога).</li>
-  <li><strong>Read-Your-Own-Writes</strong> — пользователь сразу видит <em>свои</em> правки (роутим его чтения на primary на 5 сек или передаём watermark версии).</li>
-  <li><strong>Monotonic Reads</strong> — время для клиента не идёт «назад» (липкая привязка к одной реплике).</li>
-  <li><strong>Linearizability (Strong Consistency)</strong> — система ведёт себя как единая копия данных (дорого по задержке, нужно для списания баланса и уникального резерва VIN).</li>
+  <li><strong>Eventual Consistency:</strong> со временем реплики сходятся (подходит для проекций каталога).</li>
+  <li><strong>Read-Your-Own-Writes:</strong> пользователь сразу видит <em>свои</em> правки (сервис направляет его чтения на primary на 5 секунд или передаёт watermark версии).</li>
+  <li><strong>Monotonic Reads:</strong> время для клиента не идёт назад (достигается липкой привязкой к одной реплике).</li>
+  <li><strong>Linearizability (Strong Consistency):</strong> система ведёт себя как единая копия данных. Эта гарантия дороже по задержке, но необходима для списания баланса и уникального резерва VIN.</li>
 </ol>
 
 <h2 id="sec-5"><span>5. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
 
-<p>Таблица <code>outbox_messages</code> (PostgreSQL — практический <strong>Fencing</strong> через <code>lease_id</code> (идентификатор/срок временной аренды — суффикс _until чётко задаёт верхнюю границу времени владения пачкой) и <code>leased_until</code> в Leased Outbox: «зомби-воркер» после паузы GC не сможет отметить чужую запись как отправленную):</p>
+<p>Таблица <code>outbox_messages</code> в PostgreSQL показывает практический <strong>Fencing</strong> через <code>lease_id</code> (идентификатор текущей временной аренды) и <code>leased_until</code> (срок временной аренды: суффикс <code>_until</code> явно задаёт верхнюю границу времени владения пачкой) в Leased Outbox. После паузы GC «зомби-воркер» не сможет отметить чужую запись как отправленную:</p>
 
 <div class="table-wrap">
   <table>
@@ -152,20 +196,20 @@
 <h2 id="sec-6"><span>6. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Outbox/ILeasedOutbox.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Platform/Outbox/ILeasedOutbox.cs</code></a> — контракт аренды и fencing-закрытия сообщений Outbox (защита от зомби-воркеров).</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxFactory.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxFactory.cs</code></a> — реализация конкурентного захвата пачек и проверки <code>lease_id</code> при подтверждении.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs" target="_blank" rel="noopener"><code>backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs</code></a> — защита от out-of-order событий в Eventual Consistency Read-Model через monotonic version / watermark upsert.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/EventStoreConcurrencyIntegrationTests.cs" target="_blank" rel="noopener"><code>backend/tests/ProductsFlow.Infrastructure.IntegrationTests/EventStoreConcurrencyIntegrationTests.cs</code></a> — проверка оптимистического fencing по <code>expected_version</code> при параллельной записи в Event Store.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Outbox/ILeasedOutbox.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Platform/Outbox/ILeasedOutbox.cs</code></a>: контракт аренды и fencing-закрытия сообщений Outbox для защиты от зомби-воркеров.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxFactory.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresOutboxFactory.cs</code></a>: реализация конкурентного захвата пачек и проверки <code>lease_id</code> при подтверждении.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs" target="_blank" rel="noopener"><code>backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.ReadModel.MongoDb/MongoInventoryReadModelStore.cs</code></a>: защита от out-of-order событий в Eventual Consistency Read-Model через monotonic version и watermark upsert.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/EventStoreConcurrencyIntegrationTests.cs" target="_blank" rel="noopener"><code>backend/tests/ProductsFlow.Infrastructure.IntegrationTests/EventStoreConcurrencyIntegrationTests.cs</code></a>: проверка оптимистического fencing по <code>expected_version</code> при параллельной записи в Event Store.</li>
 </ul>
 
 <h2 id="sec-7"><span>7. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="kb-summary-box">
-  <p><strong>1. CAP и PACELC в реальной архитектуре (~1 мин).</strong> «В распределённых системах сетевой разрыв (Partition) не является опцией — он рано или поздно случается. Поэтому на практике мы всегда мыслим через PACELC: что делаем при разрыве (CP или AP) и за что платим в нормальном режиме (Latency или Consistency). В наших проектах эти режимы спокойно живут рядом в одной системе: для подтверждения заказа, списания денег и уникального резерва VIN мы выбираем строгую консистентность на primary PostgreSQL (CP), а для публичной витрины каталога и кэша в Redis — доступность и минимальную задержку (AP/EL) с eventual consistency и деградацией Fail-Open».</p>
-  <p><strong>2. Кворумы и Raft (~1 мин).</strong> «Когда нужна отказоустойчивая согласованность без единой точки отказа (etcd, Kafka KRaft, Patroni), работает консенсус вроде Raft и кворум <code>W + R &gt; N</code>. Всегда разворачиваем нечётное число узлов — 3 или 5: 3 узла переживают отказ одного, 5 — двух, а чётные 4 узла не дают лишней отказоустойчивости и создают риск патовой ситуации 2-на-2 при сетевом сплите. Split-Brain предотвращается тем, что меньшая часть кластера не может набрать кворум и перестаёт принимать записи».</p>
-  <p><strong>3. Distributed Locks и Fencing Token (~1 мин).</strong> «Один из самых полезных инсайтов DDIA — почему нельзя слепо доверять распределённой блокировке вроде Redis <code>SET NX EX</code> или Redlock для защиты целостности данных. Любой процесс может замереть на паузе GC или CPU-троттлинге дольше TTL замка; второй воркер перехватит замок и обновит данные, а проснувшийся первый «зомби» перезапишет их поверх. Поэтому замок хорош только для экономии лишней работы (efficiency), а для корректности (correctness) нужен <strong>Fencing Token</strong> — проверка <code>lease_id</code> или монотонной версии прямо на стороне БД. Именно так устроен наш <code>ILeasedOutbox</code> (публикатор исходящих сообщений — Publisher читает пачку из Outbox и доставляет в брокер; префикс Leased в ILeasedOutbox означает работу по временной аренде без долгой SQL-транзакции) и <code>EventStore</code>: при коммите мы проверяем <code>WHERE id = @id AND lease_id = @lease_id</code> или <code>expected_version</code> (версия корзины — монотонный счётчик для оптимистической проверки, что состав корзины не изменился до Checkout)».</p>
-  <p><strong>4. Ненадёжность часов и порядок событий (~1 мин).</strong> «Вторая классическая ловушка — доверять <code>DateTime.UtcNow</code> для таймаутов или разрешения конфликтов. Настенные часы синхронизируются по NTP и могут прыгать как вперёд, так и назад. Поэтому для замера таймаутов, Circuit Breaker и lease-окон используем монотонные часы (<code>Stopwatch.GetTimestamp</code> / <code>TimeProvider</code> (абстракция времени в .NET 8+ — позволяет подменять реальные часы на FakeTimeProvider в юнит-тестах без Thread.Sleep)), а для порядка событий в асинхронной проекции — монотонный номер версии агрегата. Например, в <code>MongoInventoryReadModelStore.cs</code> мы применяем условный upsert по версии: если запоздалое старое событие пришло из Kafka позже нового, MongoDB его просто игнорирует».</p>
-  <p><strong>5. Read-Your-Own-Writes и Consistent Hashing (~1 мин).</strong> «Наконец, при масштабировании шардов и кэша мы используем Consistent Hashing с виртуальными узлами, чтобы при добавлении узла переезжала только <code>1/N</code> ключей, а для комфорта пользователя в системах с read-репликами и CQRS обеспечиваем <strong>Read-Your-Own-Writes</strong> — возвращая клиенту обновлённый объект прямо из ответа команды или кратковременно маршрутизируя его чтения на primary».</p>
+  <p><strong>1. CAP и PACELC в реальной архитектуре (~1 мин).</strong> «В распределённых системах сетевой разрыв (Partition) не является опцией: он рано или поздно случается. Поэтому на практике мы рассуждаем в терминах PACELC. Нужно решить, что делать при разрыве (CP или AP) и за что платить в нормальном режиме (Latency или Consistency). В наших проектах эти режимы работают рядом в одной системе. Для подтверждения заказа, списания денег и уникального резерва VIN мы выбираем строгую консистентность на primary PostgreSQL (CP). Для публичной витрины каталога и кэша в Redis выбираем доступность и минимальную задержку (AP и EL) с eventual consistency и деградацией Fail-Open».</p>
+  <p><strong>2. Кворумы и Raft (~1 мин).</strong> «Когда нужна отказоустойчивая согласованность без единой точки отказа (etcd, Kafka KRaft, Patroni), работает консенсус вроде Raft и кворум <code>W + R &gt; N</code>. Кластер всегда разворачиваем с нечётным числом узлов: 3 или 5. Три узла переживают отказ одного, пять переживают отказ двух. Чётные 4 узла не добавляют отказоустойчивости и создают риск патовой ситуации 2-на-2 при сетевом сплите. Split-Brain не возникает, потому что меньшая часть кластера не набирает кворум и перестаёт принимать записи».</p>
+  <p><strong>3. Distributed Locks и Fencing Token (~1 мин).</strong> «Один из главных выводов DDIA: нельзя доверять распределённой блокировке вроде Redis <code>SET NX EX</code> или Redlock защиту целостности данных. Любой процесс может замереть на паузе GC или CPU-троттлинге дольше TTL замка. Второй воркер перехватит замок и обновит данные, а проснувшийся первый «зомби» перезапишет их поверх. Поэтому замок годится только для экономии лишней работы (efficiency), а для корректности (correctness) нужен <strong>Fencing Token</strong>, то есть проверка <code>lease_id</code> или монотонной версии прямо на стороне БД. Именно так устроены наш <code>ILeasedOutbox</code> (контракт публикатора исходящих сообщений: Publisher читает пачку из Outbox и доставляет в брокер, а префикс Leased означает работу по временной аренде без долгой SQL-транзакции) и <code>EventStore</code>: при коммите мы проверяем <code>WHERE id = @id AND lease_id = @lease_id</code> или <code>expected_version</code> (монотонный счётчик версии для оптимистической проверки, что состояние не изменилось до записи)».</p>
+  <p><strong>4. Ненадёжность часов и порядок событий (~1 мин).</strong> «Вторая частая ошибка связана с доверием к <code>DateTime.UtcNow</code> при расчёте таймаутов или разрешении конфликтов. Настенные часы синхронизируются по NTP и могут прыгать как вперёд, так и назад. Поэтому для таймаутов, Circuit Breaker и lease-окон мы используем монотонные часы (<code>Stopwatch.GetTimestamp</code> или <code>TimeProvider</code>, абстракцию времени в .NET 8+, которая позволяет подменять реальные часы на <code>FakeTimeProvider</code> в юнит-тестах без <code>Thread.Sleep</code>). Для порядка событий в асинхронной проекции используем монотонный номер версии агрегата. В <code>MongoInventoryReadModelStore.cs</code> работает условный upsert по версии: если старое событие пришло из Kafka позже нового, MongoDB его игнорирует».</p>
+  <p><strong>5. Read-Your-Own-Writes и Consistent Hashing (~1 мин).</strong> «При масштабировании шардов и кэша мы применяем Consistent Hashing с виртуальными узлами, чтобы при добавлении узла переезжала только <code>1/N</code> ключей. Для комфорта пользователя в системах с read-репликами и CQRS обеспечиваем <strong>Read-Your-Own-Writes</strong>: возвращаем клиенту обновлённый объект прямо в ответе команды или временно направляем его чтения на primary».</p>
 </div>
 
 <h2 id="sec-8"><span>8. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h2>
@@ -176,11 +220,11 @@
       <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>Fencing Token</code> / Redlock</td><td>«Когда всё-таки допустимо использовать простой Redis <code>SET NX EX</code> без Fencing Token?»</td><td>Только для <strong>efficiency</strong> (чтобы два крон-воркера не делали одну и ту же идемпотентную работу по обновлению кэша), но <strong>никогда</strong> для correctness финансовых списаний.</td></tr>
-      <tr><td><code>Read-Your-Own-Writes</code></td><td>«Как обеспечить Read-Your-Own-Writes, если у тебя CQRS с проекцией в MongoDB/OpenSearch с лагом 300 мс?»</td><td>1) Вернуть свежее состояние/версию прямо в ответе команды; 2) Поллинг/WebSocket по <code>expectedVersion</code>; 3) Временный fallback на Write-store, если <code>user_last_write_version &gt; read_model_version</code>.</td></tr>
-      <tr><td><code>Split-Brain</code> в PostgreSQL</td><td>«Как Patroni защищает PostgreSQL от двух одновременно пишущих primary?»</td><td>Через распределённый консенсус (etcd/Raft): старый primary при потере связи с etcd обязан сам перевести себя в read-only (demote), плюс на уровне сети/STONITH закрывается доступ.</td></tr>
-      <tr><td><code>Consistent Hashing</code></td><td>«Зачем на кольце Consistent Hashing нужны виртуальные узлы (vnodes)?»</td><td>Без vnodes 3–5 физических серверов распределяются по кольцу неравномерно (перекос нагрузки до ×3) и при падении 1 узла вся его нагрузка валится на одного соседа вместо равномерного размазывания по всем.</td></tr>
-      <tr><td><code>2PC</code> vs <code>Saga</code></td><td>«Почему в микросервисах почти не используют двухфазный коммит (2PC / XA)?»</td><td>2PC — блокирующий протокол: при падении координатора после фазы Prepare участники держат блокировки строк БД бесконечно, что убивает доступность и пропускную способность. Подробнее → <a href="kb-saga-checkout-optimistic-concurrency.html"><code>saga-checkout-optimistic-concurrency.md</code></a>.</td></tr>
+      <tr><td><code>Fencing Token</code> / Redlock</td><td>«Когда всё-таки допустимо использовать простой Redis <code>SET NX EX</code> без Fencing Token?»</td><td>Только для <strong>efficiency</strong>, например чтобы два крон-воркера не делали одну и ту же идемпотентную работу по обновлению кэша. Для correctness финансовых списаний простой замок без fencing непригоден.</td></tr>
+      <tr><td><code>Read-Your-Own-Writes</code></td><td>«Как обеспечить Read-Your-Own-Writes, если у тебя CQRS с проекцией в MongoDB или OpenSearch с лагом 300 мс?»</td><td>Есть три варианта: вернуть свежее состояние и версию прямо в ответе команды, ждать нужную версию через поллинг или WebSocket по <code>expectedVersion</code>, либо временно читать из Write-store, пока <code>user_last_write_version &gt; read_model_version</code>.</td></tr>
+      <tr><td><code>Split-Brain</code> в PostgreSQL</td><td>«Как Patroni защищает PostgreSQL от двух одновременно пишущих primary?»</td><td>Через распределённый консенсус (etcd и Raft). При потере связи с etcd старый primary обязан сам перевести себя в read-only (demote), а на уровне сети и STONITH ему дополнительно закрывают доступ.</td></tr>
+      <tr><td><code>Consistent Hashing</code></td><td>«Зачем на кольце Consistent Hashing нужны виртуальные узлы (vnodes)?»</td><td>Без vnodes 3-5 физических серверов распределяются по кольцу неравномерно (перекос нагрузки достигает ×3). Кроме того, при падении одного узла вся его нагрузка ложится на одного соседа вместо равномерного распределения по всем остальным.</td></tr>
+      <tr><td><code>2PC</code> vs <code>Saga</code></td><td>«Почему в микросервисах почти не используют двухфазный коммит (2PC / XA)?»</td><td>2PC работает как блокирующий протокол. При падении координатора после фазы Prepare участники бесконечно держат блокировки строк БД, что останавливает доступность и пропускную способность. Подробнее в конспекте <a href="kb-saga-checkout-optimistic-concurrency.html"><code>saga-checkout-optimistic-concurrency.md</code></a>.</td></tr>
     </tbody>
   </table>
 </div>

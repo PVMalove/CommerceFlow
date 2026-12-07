@@ -44,7 +44,7 @@
                   <span class="kb-meta-chip">Профилирование &amp; Linux</span>
                 </div>
                 <h1>Профилирование и диагностика .NET в Linux и Kubernetes: от CPU Flamegraph до OOMKill 137</h1>
-                <p class="hero-lead">Конспект уровня <strong>Senior</strong> по поиску реальных проблем в продакшене .NET: диагностика CPU, утечек памяти и ThreadPool Starvation с помощью <code>dotnet-counters</code>, <code>dotnet-trace</code>, <code>dotnet-gcdump</code>, <code>dotnet-dump</code>, микробенчмарки <code>BenchmarkDotNet</code>, механика Linux cgroups v2 (CFS CPU Throttling vs OOMKill 137) и расследование инцидентов в Kubernetes.</p>
+                <p class="hero-lead">Конспект уровня <strong>Senior</strong> по расследованию инцидентов производительности в .NET: диагностика CPU, утечек памяти и ThreadPool Starvation через <code>dotnet-counters</code>, <code>dotnet-trace</code>, <code>dotnet-gcdump</code> и <code>dotnet-dump</code>, микробенчмарки <code>BenchmarkDotNet</code>, механика Linux cgroups v2 (CFS CPU Throttling и OOMKill 137) и отладка в Kubernetes.</p>
               </header>
 
               <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
@@ -88,9 +88,9 @@
     </thead>
     <tbody>
       <tr><td>Растёт p99, CPU низкий</td><td><code>dotnet-counters</code> (<code>System.Runtime</code>)</td><td><code>ThreadPool Queue Length</code>, <code>Lock Contention Count</code>, <code>Exception Count</code> (признаки <strong>ThreadPool Starvation</strong> или блокировок).</td></tr>
-      <tr><td>CPU 100%, медленный ответ</td><td><code>dotnet-trace</code> (<code>cpu-sampling</code> → Speedscope / Flamegraph)</td><td>Самые широкие плато на Flamegraph: сериализация, Regex, LINQ, криптография, GC.</td></tr>
-      <tr><td>Медленно растёт RAM → OOMKill 137</td><td><code>dotnet-gcdump</code> (2 снимка с интервалом 10 мин)</td><td>Diff по типам объектов + <strong>Retention Path</strong> к <code>GC Root</code> (кто держит ссылку: <code>static</code>, <code>event</code>, кэш, <code>Timer</code>).</td></tr>
-      <tr><td>Под «завис», запросы не отвечают</td><td><code>dotnet-dump collect</code> → <code>dotnet-dump analyze</code></td><td><code>clrthreads</code>, <code>parallelstacks</code>, <code>syncblk</code> (поиск Deadlock, <code>sync-over-async</code> <code>.Result</code>/<code>.Wait()</code>).</td></tr>
+      <tr><td>CPU 100%, медленный ответ</td><td><code>dotnet-trace</code> (<code>cpu-sampling</code>, Speedscope / Flamegraph)</td><td>Самые широкие плато на Flamegraph: сериализация, Regex, LINQ, криптография, GC.</td></tr>
+      <tr><td>Медленно растёт RAM и происходит OOMKill 137</td><td><code>dotnet-gcdump</code> (2 снимка с интервалом 10 мин)</td><td>Diff по типам объектов и <strong>Retention Path</strong> к <code>GC Root</code> (кто держит ссылку: <code>static</code>, <code>event</code>, кэш, <code>Timer</code>).</td></tr>
+      <tr><td>Под «завис», запросы не отвечают</td><td><code>dotnet-dump collect</code> и <code>dotnet-dump analyze</code></td><td><code>clrthreads</code>, <code>parallelstacks</code>, <code>syncblk</code> (поиск Deadlock и <code>sync-over-async</code> с <code>.Result</code> / <code>.Wait()</code>).</td></tr>
       <tr><td>Споры о скорости кода до релиза</td><td><code>BenchmarkDotNet</code> (<code>[MemoryDiagnoser]</code>)</td><td>Среднее, p95, <code>Allocated</code> байт и сборки <code>Gen0/Gen1/Gen2</code> на операцию.</td></tr>
     </tbody>
   </table>
@@ -101,32 +101,58 @@
     <span>bash</span>
     <button type="button" class="copy-btn">Копировать</button>
   </div>
-  <pre><code># Быстрый чеклист команд диагностики внутри контейнера или через kubectl debug
+  <pre><code># 1. Живые метрики рантайма и Kestrel: сразу видно Starvation, % Time in GC и рост исключений.
 dotnet-counters monitor -p &lt;PID&gt; --counters System.Runtime,Microsoft.AspNetCore.Hosting
+
+# 2. Сэмплирование CPU за 30 секунд в формате Speedscope для анализа Flamegraph.
 dotnet-trace collect -p &lt;PID&gt; --duration 00:00:30 --format Speedscope
+
+# 3. Лёгкий снимок графа объектов (без секретов и строк): снимаем дважды с паузой 10-15 мин для diff.
 dotnet-gcdump collect -p &lt;PID&gt; -o leak-t1.gcdump
+
+# 4. Полный дамп процесса при зависании: разбираем потоки и стеки через dotnet-dump analyze.
 dotnet-dump collect -p &lt;PID&gt; -o hang.dmp</code></pre>
 </div>
 
 <h2 id="sec-2"><span>2. Linux cgroups v2 в Kubernetes: OOMKill (137) и CPU Throttling</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h2>
 
-<ul>
-  <li><strong>OOMKill (Exit Code 137 = 128 + 9 <code>SIGKILL</code>):</strong> ядро Linux убивает процесс, когда его <strong>RSS + Page Cache / Anon memory</strong> превышает <code>limits.memory</code> (<code>memory.max</code> в cgroups v2).<ul><li><strong>Почему падает, хотя <code>GC Heap Size</code> меньше лимита?</strong> Память контейнера = Управляемая куча GC + <strong>Unmanaged/Native память</strong> (JIT-код, потоки, буферы OpenSSL/Npgsql/Kafka <code>librdkafka</code>, <code>Marshal.AllocHGlobal</code>, LOH фрагментация).</li><li>.NET 8/9 читает cgroups автоматически и ограничивает <code>GCHeapHardLimit</code> примерно ~75% от лимита контейнера, а <strong>DATAS</strong> динамически сжимает кучу при спаде нагрузки.</li></ul></li>
-  <li><strong>CPU Throttling (CFS Quota):</strong> если в Kubernetes задан <code>limits.cpu: 1000m</code>, планировщик Linux выдаёт квоту <code>100ms</code> на каждые <code>100ms</code> периода. Если Server GC или 8 потоков приложения разом съели <code>100ms</code> за первые <code>15ms</code> реального времени — ядро <strong>замораживает процесс на оставшиеся <code>85ms</code></strong>! Это создаёт необъяснимые всплески p99 (tail latency) при средней загрузке CPU всего 40%.<ul><li><strong>Инженерный фикс:</strong> смотреть метрику <code>container_cpu_cfs_throttled_periods_total</code>, аккуратно подбирать <code>requests.cpu</code> (и по политике кластера либо поднимать <code>limits.cpu</code>, либо убирать жёсткий CPU limit для latency-critical сервисов, оставляя честные <code>requests</code>).</li></ul></li>
-</ul>
+<p><strong>OOMKill (Exit Code 137 = 128 + 9 <code>SIGKILL</code>)</strong> происходит, когда ядро Linux видит, что сумма <strong>RSS и Page Cache / Anon memory</strong> контейнера превысила <code>limits.memory</code> (<code>memory.max</code> в cgroups v2).</p>
+
+<p>Под часто падает даже тогда, когда <code>GC Heap Size</code> заметно меньше лимита контейнера. Итоговая память контейнера складывается из управляемой кучи GC и <strong>Unmanaged/Native памяти</strong>: JIT-кода, стеков потоков, нативных буферов OpenSSL, Npgsql и Kafka (<code>librdkafka</code>), вызовов <code>Marshal.AllocHGlobal</code> и фрагментации LOH. Рантайм .NET 8 и .NET 9 автоматически читает лимиты cgroups, задаёт <code>GCHeapHardLimit</code> примерно в 75% от лимита контейнера, а <strong>DATAS</strong> динамически сжимает кучу при спаде трафика.</p>
+
+<p><strong>CPU Throttling (CFS Quota)</strong> проявляется иначе. Если в Kubernetes стоит <code>limits.cpu: 1000m</code>, планировщик Linux выдаёт квоту <code>100ms</code> на каждый 100-миллисекундный период. Когда Server GC или 8 рабочих потоков разом сжигают <code>100ms</code> за первые <code>15ms</code> реального времени, ядро <strong>замораживает процесс на оставшиеся <code>85ms</code></strong>. Из-за этого возникают необъяснимые всплески p99 (tail latency) при средней загрузке CPU всего 40%.</p>
+
+<p>Чтобы диагностировать троттлинг, отслеживайте метрику <code>container_cpu_cfs_throttled_periods_total</code>. Подбирайте реалистичные <code>requests.cpu</code> и по политике кластера либо поднимайте <code>limits.cpu</code>, либо убирайте жёсткий CPU limit для latency-critical сервисов, оставляя честные <code>requests</code>.</p>
+
+<blockquote>
+  <p><strong>Главная ошибка:</strong> выставлять тесный <code>limits.cpu</code> (например <code>500m</code> или <code>1000m</code>) на многопоточный .NET-под с Server GC и смотреть только на среднюю загрузку CPU. При средней загрузке 40% планировщик CFS замораживает под на десятки миллисекунд каждый период, и p99 вырастает в 10 раз даже без единого бага в коде приложения.</p>
+</blockquote>
 
 <h2 id="sec-3"><span>3. Типовые сценарии расследования</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
 
 <ol>
-  <li><strong>Утечка управляемой памяти:</strong> два <code>dotnet-gcdump</code> с разницей 15 минут → видим рост <code>Task</code> / <code>CancellationTokenSource</code> (токен отмены — разделение на Source (кто командует отменой) и Token (кто только слушает сигнал) защищает вызывающий код) / <code>byte[]</code> → <code>Retention Path</code> показывает подписку на <code>event</code> синглтона или <code>MemoryCache</code> без <code>SizeLimit</code>.</li>
-  <li><strong>Утечка неуправляемой памяти:</strong> <code>dotnet-gcdump</code> стабилен (150 МБ), а RSS процесса в <code>top</code>/<code>cat /proc/&lt;pid&gt;/status</code> вырос до 1.8 ГБ → виноват нативный драйвер (<code>librdkafka</code>, SkiaSharp, незакрытые <code>SafeHandle</code>, <code>Regex</code> без кэша) → смотрим <code>/proc/&lt;pid&gt;/smaps</code> и <code>dotnet-dump</code> (<code>eeheap</code>, <code>dumpheap</code>).</li>
-  <li><strong>ThreadPool Starvation:</strong> <code>ThreadPool Queue Length &gt; 50</code>, <code>Thread Count</code> медленно ползёт вверх (+1 поток в секунду по Hill-Climbing), CPU низкий → снимаем <code>dotnet-dump</code>, команда <code>parallelstacks</code> мгновенно показывает 60 потоков, застрявших на <code>Task.Wait()</code> или <code>Monitor.Enter</code>.</li>
-  <li><strong>Отладка chiseled/distroless контейнера без shell:</strong> используем <code>kubectl debug -it &lt;pod&gt; --image=mcr.microsoft.com/dotnet/sdk:9.0 --target=&lt;app-container&gt; --share-processes</code> — диагностические утилиты подключаются к сокету <code>/tmp/dotnet-diagnostic-&lt;pid&gt;-*-socket</code> без установки мусора в прод-образ!</li>
+  <li><strong>Утечка управляемой памяти.</strong> Снимаем два <code>dotnet-gcdump</code> с разницей 15 минут и сравниваем diff. Если растут <code>Task</code>, <code>CancellationTokenSource</code> (токен отмены: разделение на <code>Source</code>, который командует отменой, и <code>Token</code>, который только слушает сигнал, защищает вызывающий код) или <code>byte[]</code>, смотрим <code>Retention Path</code>. Обычно ссылку держит забытая подписка на <code>event</code> синглтона или <code>MemoryCache</code> без <code>SizeLimit</code>.</li>
+  <li><strong>Утечка неуправляемой памяти.</strong> Снимок <code>dotnet-gcdump</code> держится на 150 МБ, а RSS процесса в <code>top</code> или <code>cat /proc/&lt;pid&gt;/status</code> вырос до 1.8 ГБ. В этом случае течёт нативный драйвер (<code>librdkafka</code>, SkiaSharp, незакрытые <code>SafeHandle</code> или <code>Regex</code> без кэша). Проверяем <code>/proc/&lt;pid&gt;/smaps</code> и команды <code>eeheap</code> и <code>dumpheap</code> внутри <code>dotnet-dump</code>.</li>
+  <li><strong>ThreadPool Starvation.</strong> Метрика <code>ThreadPool Queue Length</code> поднимается выше 50, <code>Thread Count</code> ползёт вверх примерно на 1 поток в секунду по Hill-Climbing, а CPU остаётся низким. Снимаем <code>dotnet-dump</code> и выполняем <code>parallelstacks</code>: команда сразу показывает десятки потоков (например 60), застрявших на <code>Task.Wait()</code> или <code>Monitor.Enter</code>.</li>
+  <li><strong>Отладка chiseled и distroless контейнера без shell.</strong> В продакшен-образ не нужно устанавливать утилиты диагностики. Подключаем эфемерный контейнер с общим пространством процессов:</li>
 </ol>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>bash</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code># Подключаем SDK-контейнер к пространству процессов рабочего пода (--share-processes),
+# чтобы dotnet-counters/trace/gcdump увидели сокет /tmp/dotnet-diagnostic-&lt;pid&gt;-*-socket.
+kubectl debug -it &lt;pod&gt; \
+  --image=mcr.microsoft.com/dotnet/sdk:9.0 \
+  --target=&lt;app-container&gt; \
+  --share-processes</code></pre>
+</div>
 
 <h2 id="sec-4"><span>4. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
 
-<p>Таблица <code>perf_incident_diagnostics</code> (PostgreSQL — реестр инцидентов производительности и снятых артефактов для Postmortem):</p>
+<p>Таблица <code>perf_incident_diagnostics</code> в PostgreSQL хранит реестр инцидентов производительности и снятых артефактов для Postmortem:</p>
 
 <div class="table-wrap">
   <table>
@@ -144,20 +170,20 @@ dotnet-dump collect -p &lt;PID&gt; -o hang.dmp</code></pre>
 <h2 id="sec-5"><span>5. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/observability/grafana/productsflow-highload-slo-dashboard.json" target="_blank" rel="noopener"><code>backend/observability/grafana/productsflow-highload-slo-dashboard.json</code></a> — дашборд Grafana со SLO, перцентилями p95/p99, метриками GC, ThreadPool и деградациями.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/loadtests/k6/catalog.js" target="_blank" rel="noopener"><code>backend/loadtests/k6/catalog.js</code></a> — воспроизводимый нагрузочный скрипт k6 для снятия профилей и проверки фиксов до выката.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Decorators/MetricsCommandHandlerDecorator.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Decorators/MetricsCommandHandlerDecorator.cs</code></a> — сбор гистограмм длительности выполнения команд для раннего обнаружения деградаций.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.Kafka/Diagnostics/KafkaDiagnostics.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Messaging.Kafka/Diagnostics/KafkaDiagnostics.cs</code></a> — диагностические счётчики и трассировка взаимодействия с Kafka (<code>librdkafka</code>).</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/observability/grafana/productsflow-highload-slo-dashboard.json" target="_blank" rel="noopener"><code>backend/observability/grafana/productsflow-highload-slo-dashboard.json</code></a>: дашборд Grafana со SLO, перцентилями p95 и p99, метриками GC, ThreadPool и деградациями.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/loadtests/k6/catalog.js" target="_blank" rel="noopener"><code>backend/loadtests/k6/catalog.js</code></a>: воспроизводимый нагрузочный скрипт k6 для снятия профилей и проверки исправлений до релиза.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Decorators/MetricsCommandHandlerDecorator.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Decorators/MetricsCommandHandlerDecorator.cs</code></a>: сбор гистограмм длительности выполнения команд для раннего обнаружения деградаций.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Messaging.Kafka/Diagnostics/KafkaDiagnostics.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Messaging.Kafka/Diagnostics/KafkaDiagnostics.cs</code></a>: диагностические счётчики и трассировка взаимодействия с Kafka (<code>librdkafka</code>).</li>
 </ul>
 
 <h2 id="sec-6"><span>6. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="kb-summary-box">
-  <p><strong>1. Принцип «сначала измерь, потом оптимизируй» (~1 мин).</strong> «Когда в продакшене деградирует p99 или падает под, я никогда не гадаю по исходникам — сначала смотрю метрики на дашборде (как наш <code>productsflow-highload-slo-dashboard.json</code>) и разделяю класс проблемы на четыре ветки: CPU, память, ожидания (ThreadPool/блокировки) или внешние I/O-зависимости. Для .NET в Linux у нас есть полный родной стек диагностики — <code>dotnet-counters</code>, <code>dotnet-trace</code>, <code>dotnet-gcdump</code> и <code>dotnet-dump</code> — и его даже не нужно зашивать в прод-образ: в chiseled-контейнере мы подключаемся через <code>kubectl debug</code> с общим process namespace».</p>
-  <p><strong>2. Поиск CPU и аллокационных узких мест (~1 мин).</strong> «Если CPU упирается в потолок или растёт время в GC, я снимаю 30-секундный <code>dotnet-trace</code> в формате Speedscope и открываю Flamegraph. На нём сразу видны самые широкие плато — лишняя сериализация, компиляция Regex, тяжёлый LINQ или частый Gen2 GC. Когда нахожу кандидата на оптимизацию, подтверждаю гипотезу локально в <code>BenchmarkDotNet</code> с <code>[MemoryDiagnoser]</code> и проверяю под нагрузкой через k6-сценарий вроде <code>loadtests/k6/catalog.js</code>, чтобы видеть реальный эффект по p99 и Allocation Rate».</p>
-  <p><strong>3. Расследование утечек памяти и OOMKill 137 (~1 мин).</strong> «Exit code 137 в Kubernetes означает, что ядро Linux убило контейнер по OOMKiller (<code>128 + SIGKILL</code>). Здесь важно разделять управляемую и нативную память. Если растёт управляемая куча — снимаем два <code>dotnet-gcdump</code> с интервалом 10–15 минут, смотрим diff по типам и Retention Path к GC Root (чаще всего это забытая отписка от <code>event</code>, безлимитный кэш или утекающие <code>CancellationTokenSource</code>). Если <code>gcdump</code> маленький, а RSS контейнера упёрся в потолок — значит течёт native-память (например, буферы <code>librdkafka</code> или незакрытые нативные ресурсы), и мы идём в <code>/proc/&lt;pid&gt;/smaps</code> и полный <code>dotnet-dump</code>».</p>
-  <p><strong>4. ThreadPool Starvation и зависания (~1 мин).</strong> «Классический коварный кейс в ASP.NET Core: CPU на уровне 15%, а p99 улетел за 2 секунды. Открываем <code>dotnet-counters</code> и видим растущий <code>ThreadPool Queue Length</code> и ползущее число потоков — это ThreadPool Starvation. Снимаем <code>dotnet-dump</code> и запускаем <code>parallelstacks</code>: через 10 секунд видим десятки потоков, застрявших на одном <code>sync-over-async</code> <code>.Result</code>/<code>.Wait()</code> или длинном <code>lock</code>».</p>
-  <p><strong>5. Коварство Kubernetes CFS CPU Throttling (~1 мин).</strong> «Ещё одна чисто инфраструктурная ловушка Senior-уровня — CFS CPU Throttling в cgroups v2. Если задать жёсткий <code>limits.cpu</code>, многопоточный .NET с Server GC успевает выжечь всю 100-миллисекундную квоту за 15 мс, после чего ядро замораживает под на 85 мс — p99 прыгает на ровном месте. Поэтому на дашбордах всегда держим рядом метрику <code>container_cpu_cfs_throttled_periods_total</code>, настраиваем DATAS в .NET 8/9 и не ставим неадекватно тесные CPU-лимиты на latency-критичные сервисы».</p>
+  <p><strong>1. Принцип «сначала измерь, потом оптимизируй» (~1 мин).</strong> «Когда в продакшене растёт p99 или падает под, я начинаю с метрик на дашборде (вроде нашего <code>productsflow-highload-slo-dashboard.json</code>), а не с догадок по исходному коду. Сначала я отношу сбой к одной из четырёх веток: CPU, память, ожидания (ThreadPool и блокировки) или внешние I/O-зависимости. Для .NET в Linux доступен полный родной стек диагностики (<code>dotnet-counters</code>, <code>dotnet-trace</code>, <code>dotnet-gcdump</code> и <code>dotnet-dump</code>), причём в chiseled-контейнере мы подключаем его через <code>kubectl debug</code> с общим process namespace, не добавляя лишних утилит в прод-образ».</p>
+  <p><strong>2. Поиск узких мест по CPU и аллокациям (~1 мин).</strong> «Если CPU упирается в потолок или растёт время в GC, я снимаю 30-секундный <code>dotnet-trace</code> в формате Speedscope и открываю Flamegraph. Самые широкие плато сразу показывают источник нагрузки: лишнюю сериализацию, компиляцию Regex, тяжёлый LINQ или частый Gen2 GC. Найденную гипотезу я проверяю локально в <code>BenchmarkDotNet</code> с <code>[MemoryDiagnoser]</code>, а затем гоняю под нагрузкой k6-сценарием вроде <code>loadtests/k6/catalog.js</code>, чтобы увидеть реальный эффект по p99 и Allocation Rate».</p>
+  <p><strong>3. Расследование утечек памяти и OOMKill 137 (~1 мин).</strong> «Exit code 137 в Kubernetes означает, что ядро Linux убило контейнер через OOMKiller (<code>128 + SIGKILL</code>). Здесь нужно разделить управляемую и нативную память. Если растёт управляемая куча, мы снимаем два <code>dotnet-gcdump</code> с интервалом 10-15 минут и смотрим diff по типам и Retention Path к GC Root. Чаще всего утечку держит забытая отписка от <code>event</code>, безлимитный кэш или недиспознутые <code>CancellationTokenSource</code>. Если <code>gcdump</code> маленький, а RSS контейнера упёрся в лимит, течёт native-память (например буферы <code>librdkafka</code> или незакрытые нативные ресурсы), и мы разбираем <code>/proc/&lt;pid&gt;/smaps</code> и полный <code>dotnet-dump</code>».</p>
+  <p><strong>4. ThreadPool Starvation и зависания (~1 мин).</strong> «Типичный коварный кейс в ASP.NET Core выглядит так: CPU держится на 15%, а p99 улетает за 2 секунды. Открываем <code>dotnet-counters</code> и видим растущий <code>ThreadPool Queue Length</code> и медленно ползущее число потоков. Это ThreadPool Starvation. Снимаем <code>dotnet-dump</code> и запускаем <code>parallelstacks</code>: через 10 секунд видны десятки потоков, застрявших на <code>sync-over-async</code> <code>.Result</code>, <code>.Wait()</code> или длинном <code>lock</code>».</p>
+  <p><strong>5. Коварство Kubernetes CFS CPU Throttling (~1 мин).</strong> «Частая инфраструктурная ловушка Senior-уровня связана с CFS CPU Throttling в cgroups v2. При жёстком <code>limits.cpu</code> многопоточный .NET с Server GC выжигает всю 100-миллисекундную квоту за 15 мс, после чего ядро замораживает под на оставшиеся 85 мс. Из-за этого p99 подскакивает на ровном месте. Поэтому на дашбордах мы держим рядом метрику <code>container_cpu_cfs_throttled_periods_total</code>, включаем DATAS в .NET 8 и .NET 9 и избегаем тесных CPU-лимитов на latency-критичных сервисах».</p>
 </div>
 
 <h2 id="sec-7"><span>7. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
@@ -168,11 +194,11 @@ dotnet-dump collect -p &lt;PID&gt; -o hang.dmp</code></pre>
       <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>dotnet-gcdump</code> vs <code>dotnet-dump</code></td><td>«Чем <code>gcdump</code> безопаснее полного <code>dump</code> в продакшене?»</td><td><code>gcdump</code> снимает только граф типов и ссылок (десятки мегабайт, без содержимого строк/паролей и с короткой паузой); полный <code>dump</code> копирует всю память (гигабайты, содержит секреты/PII и дольше замораживает процесс).</td></tr>
-      <tr><td><code>BenchmarkDotNet</code></td><td>«Зачем нужен <code>BenchmarkDotNet</code>, если можно просто замерить через <code>Stopwatch</code>?»</td><td><code>Stopwatch</code> врёт из-за JIT warmup (Tiered Compilation), переключений контекста, фонового GC и оптимизаций мёртвого кода (DCE); <code>BenchmarkDotNet</code> делает прогрев, изоляцию процессов, статистику и замер аллокаций.</td></tr>
-      <tr><td><code>Server GC</code> vs <code>Workstation GC</code></td><td>«Когда в контейнере стоит выключить Server GC?»</td><td>На очень маленьких подах (≤ 1–2 vCPU и ≤ 512 МБ RAM), где несколько куч Server GC дают лишний оверхед памяти, хотя в .NET 8/9 DATAS уже во многом решил эту проблему. Подробнее → <a href="kb-dotnet-gc-datas-loh-poh-span.html"><code>dotnet-gc-datas-loh-poh-span.md</code></a>.</td></tr>
-      <tr><td><code>OOMKill 137</code></td><td>«Почему память в <code>top</code> не сразу падает после того, как GC освободил объекты?»</td><td>GC возвращает свободные страницы ОС лениво (кэширует сегменты для будущих аллокаций), а аллокатор <code>glibc</code> (<code>malloc</code>) держит освобождённые арены; в .NET 8+ DATAS помогает отдавать память агрессивнее.</td></tr>
-      <tr><td><code>dotnet-monitor</code></td><td>«Как автоматически снять дамп ровно в момент всплеска p99 ночью?»</td><td>Настроить sidecar <strong><code>dotnet-monitor</code></strong> с egress-правилами (триггер по <code>CPU &gt; 85%</code> или <code>GC Heap &gt; 70%</code> → автоматическая выгрузка trace/gcdump в S3/MinIO).</td></tr>
+      <tr><td><code>dotnet-gcdump</code> vs <code>dotnet-dump</code></td><td>«Чем <code>gcdump</code> безопаснее полного <code>dump</code> в продакшене?»</td><td><code>gcdump</code> снимает только граф типов и ссылок (десятки мегабайт, без содержимого строк и паролей, с короткой паузой). Полный <code>dump</code> копирует всю память процесса (гигабайты, содержит секреты и PII, дольше замораживает под).</td></tr>
+      <tr><td><code>BenchmarkDotNet</code></td><td>«Зачем нужен <code>BenchmarkDotNet</code>, если можно просто замерить через <code>Stopwatch</code>?»</td><td><code>Stopwatch</code> искажает замеры из-за JIT warmup (Tiered Compilation), переключений контекста, фонового GC и удаления мёртвого кода (DCE). <code>BenchmarkDotNet</code> делает прогрев, изоляцию процессов, статистику и точный подсчёт аллокаций.</td></tr>
+      <tr><td><code>Server GC</code> vs <code>Workstation GC</code></td><td>«Когда в контейнере стоит выключить Server GC?»</td><td>На очень маленьких подах (до 1-2 vCPU и до 512 МБ RAM), где несколько куч Server GC создают лишний расход памяти, хотя в .NET 8 и .NET 9 DATAS во многом решил эту задачу. Подробнее в <a href="kb-dotnet-gc-datas-loh-poh-span.html"><code>dotnet-gc-datas-loh-poh-span.md</code></a>.</td></tr>
+      <tr><td><code>OOMKill 137</code></td><td>«Почему память в <code>top</code> не сразу падает после того, как GC освободил объекты?»</td><td>GC возвращает свободные страницы ОС лениво, кэшируя сегменты под будущие аллокации, а аллокатор <code>glibc</code> (<code>malloc</code>) удерживает освобождённые арены. В .NET 8+ DATAS отдаёт память агрессивнее.</td></tr>
+      <tr><td><code>dotnet-monitor</code></td><td>«Как автоматически снять дамп ровно в момент всплеска p99 ночью?»</td><td>Запустить sidecar <strong><code>dotnet-monitor</code></strong> с egress-правилами: триггер по <code>CPU &gt; 85%</code> или <code>GC Heap &gt; 70%</code> автоматически выгрузит trace или gcdump в S3 / MinIO.</td></tr>
     </tbody>
   </table>
 </div>

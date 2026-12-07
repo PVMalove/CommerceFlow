@@ -44,7 +44,7 @@
                   <span class="kb-meta-chip">SQL Фундамент</span>
                 </div>
                 <h1>SQL фундамент: <code>JOIN</code>, оконные функции, B-Tree индексы, Keyset и уровни изоляции</h1>
-                <p class="hero-lead">Конспект уровня <strong>Middle</strong> по SQL и реляционным СУБД (PostgreSQL / MS SQL): типы соединений и группировок, оконные функции (<code>ROW_NUMBER</code>, <code>RANK</code>, <code>SUM OVER</code>), устройство B-Tree индексов (правило левого префикса, покрывающие и частичные индексы), курсорная (Keyset) пагинация против <code>OFFSET</code>, ACID и уровни изоляции транзакций.</p>
+                <p class="hero-lead">Конспект уровня <strong>Middle</strong> по SQL и реляционным СУБД (PostgreSQL и MS SQL). Разбираем порядок выполнения запроса, типы соединений и группировок, оконные функции (<code>ROW_NUMBER</code>, <code>RANK</code>, <code>SUM OVER</code>), устройство B-Tree индексов (правило левого префикса, покрывающие и частичные индексы), курсорную (Keyset) пагинацию против <code>OFFSET</code>, свойства ACID и уровни изоляции транзакций.</p>
               </header>
 
               <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
@@ -72,7 +72,7 @@
                   <li><a href="#sec-1">1. Порядок логического выполнения SQL и ти…</a></li>
                   <li><a href="#sec-2">2. Оконные функции (Window Functions)</a></li>
                   <li><a href="#sec-3">3. Индексы B-Tree: правило левого префикса…</a></li>
-                  <li><a href="#sec-4">4. Keyset (Cursor) Pagination vs OFFSET</a></li>
+                  <li><a href="#sec-4">4. Keyset (Cursor) Pagination против OFFSET</a></li>
                   <li><a href="#sec-5">5. ACID и уровни изоляции транзакций</a></li>
                   <li><a href="#sec-6">6. Как это выглядит в БД (пример строк)</a></li>
                   <li><a href="#sec-7">7. Код в проекте ProductsFlow</a></li>
@@ -83,7 +83,7 @@
 
               <h2 id="sec-1"><span>1. Порядок логического выполнения SQL и типы <code>JOIN</code></span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
 
-<p>Порядок, в котором СУБД логически вычисляет запрос (объясняет, почему алиас из <code>SELECT</code> нельзя использовать в <code>WHERE</code>, но можно в <code>ORDER BY</code>):</p>
+<p>СУБД логически вычисляет SQL-запрос в строгом порядке. Этот порядок объясняет, почему алиас из <code>SELECT</code> нельзя указать в <code>WHERE</code>, но можно использовать в <code>ORDER BY</code>:</p>
 
 <div class="code-block">
   <div class="code-header">
@@ -94,57 +94,53 @@
 </div>
 
 <ul>
-  <li><strong><code>INNER JOIN</code>:</strong> только совпавшие строки с обеих сторон.</li>
-  <li><strong><code>LEFT JOIN</code>:</strong> все строки левой таблицы + совпавшие справа (иначе <code>NULL</code>). <em>Частая ошибка:</em> фильтр по правой таблице в <code>WHERE r.status = &#x27;Active&#x27;</code> превращает <code>LEFT JOIN</code> обратно в <code>INNER JOIN</code> — условие нужно переносить в <code>ON</code>.</li>
-  <li><strong><code>WHERE</code> vs <code>HAVING</code>:</strong> <code>WHERE</code> фильтрует сырые строки <em>до</em> группировки, <code>HAVING</code> фильтрует уже <em>агрегированные группы</em> (<code>HAVING COUNT(*) &gt; 5</code>).</li>
+  <li><code>INNER JOIN</code> возвращает только строки, которые совпали с обеих сторон.</li>
+  <li><code>LEFT JOIN</code> возвращает все строки левой таблицы и совпавшие строки справа (при отсутствии совпадения справа подставляется <code>NULL</code>). Если написать фильтр по правой таблице в <code>WHERE r.status = &#x27;Active&#x27;</code>, СУБД отбросит строки с <code>NULL</code> и молча превратит <code>LEFT JOIN</code> в <code>INNER JOIN</code>. Условие для правой таблицы нужно переносить в блок <code>ON</code>.</li>
+  <li><code>WHERE</code> фильтрует исходные строки до группировки. <code>HAVING</code> отсеивает уже собранные группы после агрегации (например, <code>HAVING COUNT(*) &gt; 5</code>).</li>
 </ul>
 
 <h2 id="sec-2"><span>2. Оконные функции (Window Functions)</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h2>
 
-<p>В отличие от <code>GROUP BY</code>, оконные функции <strong>не схлопывают строки</strong>, а вычисляют агрегат или ранг поверх «окна» (<code>PARTITION BY ... ORDER BY ...</code>).</p>
+<p>В отличие от <code>GROUP BY</code>, оконные функции оставляют исходные строки в результате и считают агрегат или ранг поверх заданного окна (<code>PARTITION BY ... ORDER BY ...</code>).</p>
 
 <div class="code-block">
   <div class="code-header">
     <span>sql</span>
     <button type="button" class="copy-btn">Копировать</button>
   </div>
-  <pre><code>-- Последний актуальный расчёт по каждой сделке без коррелированного подзапроса
+  <pre><code>-- Получаем последний актуальный расчёт по каждой сделке без коррелированного подзапроса.
 WITH ranked AS (
     SELECT
         deal_id,
         deal_no,
         total_amount,
         created_at,
+        -- Разбиваем строки на независимые окна по deal_id и сортируем от свежих к старым:
+        -- самая последняя котировка каждой сделки получает номер rn = 1.
         ROW_NUMBER() OVER (PARTITION BY deal_id ORDER BY created_at DESC) AS rn
     FROM deal_quotes
 )
+-- Оставляем только по одной самой свежей строке из каждого окна.
 SELECT deal_id, deal_no, total_amount, created_at
 FROM ranked
 WHERE rn = 1;</code></pre>
 </div>
 
 <ul>
-  <li><strong><code>ROW_NUMBER()</code>:</strong> строгая нумерация <code>1, 2, 3, 4</code> (даже при равных значениях).</li>
-  <li><strong><code>RANK()</code>:</strong> при равенстве пропускает номера <code>1, 2, 2, 4</code>.</li>
-  <li><strong><code>DENSE_RANK()</code>:</strong> при равенстве без пропусков <code>1, 2, 2, 3</code>.</li>
-  <li><strong><code>LAG()</code> / <code>LEAD()</code>:</strong> доступ к предыдущей / следующей строке окна (например, дельта изменения цены).</li>
+  <li><code>ROW_NUMBER()</code> выдаёт строгую нумерацию <code>1, 2, 3, 4</code> даже при равных значениях в сортировке.</li>
+  <li><code>RANK()</code> при равенстве выдаёт одинаковый ранг и пропускает следующие номера (<code>1, 2, 2, 4</code>).</li>
+  <li><code>DENSE_RANK()</code> при равенстве выдаёт одинаковый ранг без пропусков (<code>1, 2, 2, 3</code>).</li>
+  <li><code>LAG()</code> и <code>LEAD()</code> читают предыдущую или следующую строку внутри окна (например, чтобы посчитать дельту изменения цены).</li>
 </ul>
 
 <h2 id="sec-3"><span>3. Индексы B-Tree: правило левого префикса, покрывающие и частичные</span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><strong>B-Tree</strong> хранит ключи в отсортированном сбалансированном дереве: поиск, диапазон (<code>BETWEEN</code>, <code>&gt;</code>, <code>&lt;</code>) и сортировка (<code>ORDER BY</code>) работают за <code>O(log N)</code>.</li>
-  <li><strong>Правило левого префикса (Leftmost Prefix):</strong> составной индекс <code>(branch_id, status, created_at)</code> ускорит запросы по <code>(branch_id)</code>, <code>(branch_id, status)</code> и <code>(branch_id, status, created_at)</code>, но <strong>не поможет</strong> при поиске только по <code>(status)</code> или <code>(created_at)</code>.</li>
-  <li><strong>Почему индекс не используется:</strong> обёртка колонки в функцию (<code>WHERE LOWER(email) = ...</code> без функционального индекса), ведущий <code>%</code> (<code>LIKE &#x27;%abc&#x27;</code>), низкая селективность (например, boolean-флаг, где 90% строк <code>true</code> — <code>Seq Scan</code> дешевле).</li>
-  <li><strong>Покрывающий индекс (<code>INCLUDE</code>):</strong> кладёт дополнительные колонки в листовые страницы B-Tree → <code>Index-Only Scan</code> (PostgreSQL) / устранение <code>Key Lookup</code> (MS SQL).</li>
-  <li><strong>Частичный индекс (<code>WHERE status = &#x27;Active&#x27;</code>):</strong> индексирует только горячее подмножество строк (например, активные брони VIN) — крошечный размер и высокая скорость записи.</li>
-</ul>
-
-<h2 id="sec-4"><span>4. Keyset (Cursor) Pagination vs <code>OFFSET</code></span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
-
-<ul>
-  <li><strong><code>OFFSET 100000 LIMIT 20</code>:</strong> база вынуждена прочитать, отсортировать и <strong>выбросить</strong> 100 000 строк (<code>O(N)</code>). Кроме того, при вставке новых записей во время листания страницы «плывут» — пользователь видит дубли или пропуски.</li>
-  <li><strong>Keyset (курсорная) пагинация (<code>O(log N)</code> на любой странице):</strong> опирается на составной индекс <code>(created_at DESC, id DESC)</code> с тайбрейкером <code>id</code>:</li>
+  <li>Индекс B-Tree хранит ключи в отсортированном сбалансированном дереве. Поиск по точному значению, диапазоны (<code>BETWEEN</code>, <code>&gt;</code>, <code>&lt;</code>) и сортировка (<code>ORDER BY</code>) работают за <code>O(log N)</code>.</li>
+  <li>Правило левого префикса (Leftmost Prefix) задаёт порядок колонок в составном индексе. Индекс <code>(branch_id, status, created_at)</code> ускоряет запросы по <code>(branch_id)</code>, по <code>(branch_id, status)</code> и по всем трём колонкам. Он бесполезен, если фильтровать только по <code>(status)</code> или только по <code>(created_at)</code>.</li>
+  <li>Планировщик отказывается от индекса в трёх частых случаях: колонка обёрнута в функцию (<code>WHERE LOWER(email) = ...</code> без функционального индекса), шаблон начинается с ведущего <code>%</code> (<code>LIKE &#x27;%abc&#x27;</code>), либо селективность слишком низкая (например, boolean-флаг, где 90% строк равны <code>true</code>, и <code>Seq Scan</code> обходится дешевле).</li>
+  <li>Покрывающий индекс (<code>INCLUDE</code>) кладёт дополнительные колонки прямо в листовые страницы B-Tree. PostgreSQL выполняет <code>Index-Only Scan</code>, а MS SQL избавляется от лишнего <code>Key Lookup</code> в основную таблицу.</li>
+  <li>Частичный индекс (<code>WHERE status = &#x27;Active&#x27;</code>) хранит только горячее подмножество строк (например, активные брони VIN). Такой индекс занимает минимум места и почти не замедляет запись.</li>
 </ul>
 
 <div class="code-block">
@@ -152,14 +148,49 @@ WHERE rn = 1;</code></pre>
     <span>sql</span>
     <button type="button" class="copy-btn">Копировать</button>
   </div>
-  <pre><code>SELECT id, deal_no, status, created_at
+  <pre><code>-- Составной покрывающий индекс: равенства (branch_id, status) стоят слева,
+-- сортировка (created_at DESC) справа, а сумма вынесена в INCLUDE для Index-Only Scan.
+CREATE INDEX ix_deals_branch_status_created
+ON deals (branch_id, status, created_at DESC)
+INCLUDE (deal_no, total_amount);
+
+-- Частичный индекс: индексируем только активные брони VIN.
+-- Завершённые и отменённые записи не раздувают дерево и не замедляют вставку.
+CREATE INDEX ix_asset_reservations_active_vin
+ON asset_reservations (vin)
+WHERE status = &#x27;Active&#x27;;</code></pre>
+</div>
+
+<h2 id="sec-4"><span>4. Keyset (Cursor) Pagination против <code>OFFSET</code></span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
+
+<p>При запросе <code>OFFSET 100000 LIMIT 20</code> СУБД читает, сортирует и выбрасывает первые 100 000 строк (<code>O(N)</code>). Если во время листания в таблицу вставляют новые записи, границы страниц смещаются. Пользователь видит дубли или пропущенные строки.</p>
+
+<p>Keyset-пагинация (курсорная пагинация) работает за <code>O(log N)</code> на любой глубине. Она опирается на составной индекс <code>(created_at DESC, id DESC)</code>, где <code>id</code> выступает уникальным тайбрейкером:</p>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>sql</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>-- Индекс под курсорную пагинацию: порядок колонок и направление DESC
+-- точно совпадают с ORDER BY и условием кортежного сравнения.
+CREATE INDEX ix_deals_cursor
+ON deals (created_at DESC, id DESC);
+
+SELECT id, deal_no, status, created_at
 FROM deals
+-- Сравниваем кортеж (created_at, id) с курсором последней показанной строки.
+-- Тайбрейкер id гарантирует стабильный порядок даже при одинаковом created_at.
 WHERE (created_at, id) &lt; (@cursorCreatedAt, @cursorId)
 ORDER BY created_at DESC, id DESC
 LIMIT 20;</code></pre>
 </div>
 
-<p>Компромисс: стабильные 2–5 мс даже на миллионной строке и нет дублей, но нельзя прыгнуть напрямую на «страницу №42».</p>
+<p>Компромисс очевиден: запрос стабильно укладывается в 2-5 мс даже на миллионной строке и исключает дубли, но пользователь не может прыгнуть напрямую на «страницу №42».</p>
+
+<blockquote>
+  <p><strong>Главная ошибка:</strong> строить курсор только по <code>created_at</code> без уникального тайбрейкера <code>id</code> или оставлять <code>OFFSET</code> на больших списках. Без <code>id</code> строки с одинаковым временем создания теряются на границе страниц. При <code>OFFSET</code> база на глубоких страницах сканирует сотни тысяч строк и роняет p99 всего API.</p>
+</blockquote>
 
 <h2 id="sec-5"><span>5. ACID и уровни изоляции транзакций</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
 
@@ -169,21 +200,19 @@ LIMIT 20;</code></pre>
       <tr><th>Уровень изоляции</th><th>Dirty Read</th><th>Non-Repeatable Read</th><th>Phantom Read</th><th>Write Skew</th><th>Поведение в PostgreSQL</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>Read Uncommitted</code></td><td>Возможен (по стандарту)</td><td>Возможен</td><td>Возможен</td><td>Возможен</td><td>В PostgreSQL работает как <code>Read Committed</code> (грязного чтения нет).</td></tr>
-      <tr><td><strong><code>Read Committed</code></strong> <em>(дефолт PG/MSSQL)</em></td><td>Нет</td><td>Возможен</td><td>Возможен</td><td>Возможен</td><td>Снимок на каждый отдельный SQL-оператор (в MS SQL по умолчанию через S-блокировки, с RCSI — через версии).</td></tr>
-      <tr><td><strong><code>Repeatable Read</code></strong></td><td>Нет</td><td>Нет</td><td>В PG нет (Snapshot Isolation)</td><td><strong>Возможен!</strong></td><td>Снимок на всю транзакцию; при конфликте записи одной строки — ошибка <code>40001</code>.</td></tr>
-      <tr><td><strong><code>Serializable</code></strong></td><td>Нет</td><td>Нет</td><td>Нет</td><td><strong>Нет</strong></td><td>В PG — SSI (Serializable Snapshot Isolation); может откатывать транзакцию (<code>40001</code>), нужен retry в приложении.</td></tr>
+      <tr><td><code>Read Uncommitted</code></td><td>Возможен (по стандарту)</td><td>Возможен</td><td>Возможен</td><td>Возможен</td><td>PostgreSQL исполняет его как <code>Read Committed</code> (грязного чтения нет).</td></tr>
+      <tr><td><code>Read Committed</code> <em>(дефолт PG/MSSQL)</em></td><td>Нет</td><td>Возможен</td><td>Возможен</td><td>Возможен</td><td>Снимок берётся на каждый отдельный SQL-оператор. В MS SQL по умолчанию работают S-блокировки, а при включённом RCSI включаются версии строк.</td></tr>
+      <tr><td><code>Repeatable Read</code></td><td>Нет</td><td>Нет</td><td>В PG нет (Snapshot Isolation)</td><td><strong>Возможен</strong></td><td>Снимок фиксируется на всю транзакцию. При конфликте записи одной строки PostgreSQL возвращает ошибку <code>40001</code>.</td></tr>
+      <tr><td><code>Serializable</code></td><td>Нет</td><td>Нет</td><td>Нет</td><td>Нет</td><td>PostgreSQL использует SSI (Serializable Snapshot Isolation). При конфликте транзакция откатывается с кодом <code>40001</code>, поэтому в приложении нужен retry.</td></tr>
     </tbody>
   </table>
 </div>
 
-<ul>
-  <li><strong>Аномалия Write Skew:</strong> две транзакции под <code>Repeatable Read</code> читают один снимок (например, «у дежурных сейчас 2 врача на смене»), и каждая снимает с дежурства <em>свою</em> строку. Конфликта по одной строке нет — обе коммитятся, но глобальный инвариант («минимум 1 дежурный») сломан. Лечится <code>Serializable</code>, <code>SELECT ... FOR UPDATE</code> или уникальным ограничением БД.</li>
-</ul>
+<p>Аномалия <strong>Write Skew</strong> возникает под <code>Repeatable Read</code>, когда две транзакции читают один и тот же снимок (например, на смене сейчас два дежурных врача). Каждая транзакция снимает с дежурства свою строку. Конфликта по одной строке нет, поэтому обе транзакции успешно коммитятся, но общий инвариант («минимум один дежурный») оказывается сломан. Эту аномалию закрывают уровень <code>Serializable</code>, явная блокировка <code>SELECT ... FOR UPDATE</code> или уникальное ограничение БД.</p>
 
 <h2 id="sec-6"><span>6. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
 
-<p>Таблица <code>deals</code> (PostgreSQL — под индекс <code>CREATE INDEX ix_deals_cursor ON deals (created_at DESC, id DESC)</code> для Keyset-пагинации):</p>
+<p>Таблица <code>deals</code> в PostgreSQL под индекс <code>CREATE INDEX ix_deals_cursor ON deals (created_at DESC, id DESC)</code> для Keyset-пагинации:</p>
 
 <div class="table-wrap">
   <table>
@@ -198,24 +227,24 @@ LIMIT 20;</code></pre>
   </table>
 </div>
 
-<p>Обрати внимание на первые две строки с одинаковым <code>created_at</code>: без тайбрейкера <code>id</code> в курсоре <code>(created_at, id)</code> вторая строка могла бы потеряться на границе страницы.</p>
+<p>Первые две строки имеют одинаковый <code>created_at</code>. Без тайбрейкера <code>id</code> в курсоре <code>(created_at, id)</code> вторая строка могла бы пропасть на границе страницы.</p>
 
 <h2 id="sec-7"><span>7. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Pagination/Cursor.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Platform/Pagination/Cursor.cs</code></a> — реализация курсорной пагинации в платформенной библиотеке.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Pagination/CatalogCursorCodec.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Pagination/CatalogCursorCodec.cs</code></a> — кодирование и валидация курсора каталога.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Repositories/PostgresProductRepository.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Repositories/PostgresProductRepository.cs</code></a> — реальные запросы с фильтрацией и пагинацией в PostgreSQL.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Infrastructure/Repositories/PostgresInventoryRepository.cs" target="_blank" rel="noopener"><code>backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Infrastructure/Repositories/PostgresInventoryRepository.cs</code></a> — транзакционные операции и блокировки в PostgreSQL.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Pagination/Cursor.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Platform/Pagination/Cursor.cs</code></a>: реализация курсорной пагинации в платформенной библиотеке.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Pagination/CatalogCursorCodec.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Pagination/CatalogCursorCodec.cs</code></a>: кодирование и валидация курсора каталога.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Repositories/PostgresProductRepository.cs" target="_blank" rel="noopener"><code>backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Repositories/PostgresProductRepository.cs</code></a>: запросы с фильтрацией и пагинацией в PostgreSQL.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Infrastructure/Repositories/PostgresInventoryRepository.cs" target="_blank" rel="noopener"><code>backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Infrastructure/Repositories/PostgresInventoryRepository.cs</code></a>: транзакционные операции и блокировки в PostgreSQL.</li>
 </ul>
 
 <h2 id="sec-8"><span>8. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="kb-summary-box">
-  <p><strong>1. Как читаем и проектируем SQL (~1 мин).</strong> «Когда на собеседовании или в проде заходит речь про SQL, я отталкиваюсь от логического порядка выполнения запроса: <code>FROM/JOIN → WHERE → GROUP BY → HAVING → SELECT/Window → ORDER BY → LIMIT</code>. Из этого сразу вытекают базовые правила: условие по правой таблице <code>LEFT JOIN</code> нельзя писать в <code>WHERE</code>, иначе джойн молча станет внутренним; а сложные задачи вроде «взять последний статус каждой сделки» мы решаем оконными функциями (<code>ROW_NUMBER() OVER (PARTITION BY deal_id ORDER BY created_at DESC)</code>) вместо медленных коррелированных подзапросов».</p>
-  <p><strong>2. Индексы B-Tree и <code>EXPLAIN ANALYZE</code> (~1.5 мин).</strong> «В основе реляционной производительности лежит B-Tree индекс и чтение реального плана выполнения (<code>EXPLAIN (ANALYZE, BUFFERS)</code> в PostgreSQL или Actual Execution Plan в MS SQL). Составной индекс работает строго по правилу левого префикса: для <code>(branch_id, status, created_at)</code> равенства ставим слева, а диапазон или сортировку — справа. Если обернуть колонку в функцию или поставить ведущий <code>%</code> в <code>LIKE</code>, индекс отвалится в <code>Seq Scan</code>. Чтобы избавиться от лишних чтений самой таблицы (<code>Heap Fetch</code> / <code>Key Lookup</code>), добавляем покрывающие колонки через <code>INCLUDE</code>, а для редких критичных состояний вроде активных броней делаем частичный индекс <code>WHERE status = &#x27;Active&#x27;</code> — он в разы меньше и дешевле при записи».</p>
-  <p><strong>3. Пагинация на больших таблицах (~1 мин).</strong> «На больших списках договоров или каталога классический <code>OFFSET</code> деградирует линейно: чтобы отдать 10 000-ю страницу, база читает и выбрасывает сотни тысяч строк, а при параллельных вставках записи начинают дублироваться или пропадать. Поэтому в ProductsFlow и на доске договоров мы используем <strong>Keyset (курсорную) пагинацию</strong> по составному индексу <code>(created_at DESC, id DESC)</code> с условием <code>(created_at, id) &lt; (@ts, @id)</code>. Вторая колонка <code>id</code> обязательна как уникальный тайбрейкер на случай совпадающих таймстампов. Время ответа держится на уровне 2–5 мс на любой глубине ценой невозможности прыгнуть на произвольный номер страницы».</p>
-  <p><strong>4. Транзакции и уровни изоляции (~1.5 мин).</strong> «На уровне транзакций важно понимать реальную разницу между <code>Read Committed</code>, <code>Repeatable Read</code> и <code>Serializable</code> в конкретной СУБД. В PostgreSQL на <code>Read Committed</code> (дефолт) каждый отдельный <code>SELECT</code> видит свежий снимок коммитов благодаря MVCC — читатели не блокируют писателей, но два <code>SELECT</code> внутри одной транзакции могут увидеть разные данные. <code>Repeatable Read</code> фиксирует снимок на всю транзакцию и спасает от неповторяемого чтения, но всё ещё подвержен аномалии <strong>Write Skew</strong>, когда две транзакции меняют разные строки, нарушая общий инвариант. Закрыть такие инварианты можно либо <code>Serializable</code> (с обязательным retry на код <code>40001</code>), либо условным <code>UPDATE ... WHERE version = @v</code>, либо частичным уникальным индексом, либо явным <code>SELECT ... FOR UPDATE</code> в едином порядке ID, чтобы исключить дедлоки».</p>
+  <p><strong>1. Как читаем и проектируем SQL (~1 мин).</strong> «Когда в проде или на собеседовании речь заходит про SQL, я отталкиваюсь от логического порядка выполнения запроса: сначала <code>FROM</code> и <code>JOIN</code>, затем <code>WHERE</code>, <code>GROUP BY</code>, <code>HAVING</code>, после этого <code>SELECT</code> с оконными функциями, <code>ORDER BY</code> и <code>LIMIT</code>. Отсюда сразу следуют два правила. Условие по правой таблице <code>LEFT JOIN</code> нельзя писать в <code>WHERE</code>, иначе СУБД молча превратит соединение во внутреннее. А задачи вроде «взять последний статус каждой сделки» я решаю оконными функциями (<code>ROW_NUMBER() OVER (PARTITION BY deal_id ORDER BY created_at DESC)</code>) вместо медленных коррелированных подзапросов».</p>
+  <p><strong>2. Индексы B-Tree и <code>EXPLAIN ANALYZE</code> (~1.5 мин).</strong> «Производительность реляционной БД опирается на B-Tree индексы и чтение реального плана выполнения: <code>EXPLAIN (ANALYZE, BUFFERS)</code> в PostgreSQL или Actual Execution Plan в MS SQL. Составной индекс работает строго по правилу левого префикса. Для <code>(branch_id, status, created_at)</code> я ставлю равенства слева, а диапазон или сортировку справа. Если обернуть колонку в функцию или поставить ведущий <code>%</code> в <code>LIKE</code>, планировщик откажется от индекса и уйдёт в <code>Seq Scan</code>. Чтобы убрать лишние походы в основную таблицу (<code>Heap Fetch</code> или <code>Key Lookup</code>), я добавляю покрывающие колонки через <code>INCLUDE</code>. Для редких критичных состояний вроде активных броней завожу частичный индекс <code>WHERE status = &#x27;Active&#x27;</code>, потому что он в разы меньше и дешевле при записи».</p>
+  <p><strong>3. Пагинация на больших таблицах (~1 мин).</strong> «На больших списках договоров или каталога классический <code>OFFSET</code> деградирует линейно. Чтобы отдать 10 000-ю страницу, база читает и выбрасывает сотни тысяч строк, а параллельные вставки рождают дубли и пропуски. В ProductsFlow и на доске договоров мы используем Keyset (курсорную) пагинацию по составному индексу <code>(created_at DESC, id DESC)</code> с условием <code>(created_at, id) &lt; (@ts, @id)</code>. Вторая колонка <code>id</code> обязательна как уникальный тайбрейкер на случай совпадающих таймстампов. Ответ держится в пределах 2-5 мс на любой глубине, а плата за это одна: нельзя прыгнуть на произвольный номер страницы».</p>
+  <p><strong>4. Транзакции и уровни изоляции (~1.5 мин).</strong> «На уровне транзакций я различаю реальное поведение <code>Read Committed</code>, <code>Repeatable Read</code> и <code>Serializable</code> в конкретной СУБД. В PostgreSQL на <code>Read Committed</code> (дефолт) каждый отдельный <code>SELECT</code> видит свежий снимок коммитов благодаря MVCC. Читатели не блокируют писателей, но два <code>SELECT</code> внутри одной транзакции могут прочитать разные данные. <code>Repeatable Read</code> фиксирует снимок на всю транзакцию и защищает от неповторяемого чтения, но оставляет аномалию <strong>Write Skew</strong>, когда две транзакции меняют разные строки и ломают общий инвариант. Закрыть такие инварианты можно четырьмя способами: уровнем <code>Serializable</code> (с обязательным retry на код <code>40001</code>), условным <code>UPDATE ... WHERE version = @v</code>, частичным уникальным индексом или явным <code>SELECT ... FOR UPDATE</code> в едином порядке ID, который исключает дедлоки».</p>
 </div>
 
 <h2 id="sec-9"><span>9. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-9" aria-label="Ссылка на раздел">#</a></h2>
@@ -226,11 +255,11 @@ LIMIT 20;</code></pre>
       <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
     </thead>
     <tbody>
-      <tr><td>MVCC и <code>Read Committed</code></td><td>«Откуда в PostgreSQL берётся bloat и чем <code>VACUUM</code> отличается от <code>VACUUM FULL</code>?»</td><td><code>UPDATE</code>/<code>DELETE</code> оставляют dead tuples; <code>VACUUM</code> обновляет FSM/VM и делает Freeze без блокировки чтения/записи; <code>VACUUM FULL</code> берёт <code>AccessExclusiveLock</code> и запрещён под нагрузкой. Подробнее → <a href="kb-databases-postgresql-vacuum-sharding-mssql.html"><code>databases-postgresql-vacuum-sharding-mssql.md</code></a>.</td></tr>
-      <tr><td><code>SELECT ... FOR UPDATE</code></td><td>«Как избежать дедлоков при блокировке нескольких строк и как сделать очередь на таблице?»</td><td>Блокировать строки строго в детерминированном порядке <code>ORDER BY id</code>, а для воркеров очередей (Outbox) использовать <code>FOR UPDATE SKIP LOCKED</code>. Подробнее → <a href="kb-outbox-inbox-idempotency-brokers.html"><code>outbox-inbox-idempotency-brokers.md</code></a>.</td></tr>
-      <tr><td>Индексы <code>INCLUDE</code></td><td>«Когда добавление индекса делает системе хуже?»</td><td>Каждый лишний индекс ускоряет <code>SELECT</code>, но замедляет <code>INSERT</code>/<code>UPDATE</code>/<code>DELETE</code>, мешает HOT-обновлениям в PostgreSQL, увеличивает WAL и занимает память в <code>shared_buffers</code>.</td></tr>
-      <tr><td><code>Serializable</code> (<code>40001</code>)</td><td>«Чем <code>Read Committed</code> в MS SQL по умолчанию отличается от PostgreSQL?»</td><td>В MS SQL классический <code>Read Committed</code> берёт Shared-блокировки и блокирует читателей на время записи; чтобы получить версионное чтение как в PG, включают <strong>RCSI</strong>. Подробнее → <a href="kb-saga-checkout-optimistic-concurrency.html"><code>saga-checkout-optimistic-concurrency.md</code></a>.</td></tr>
-      <tr><td>Keyset-пагинация</td><td>«А как в ProductsFlow устроен курсор на уровне кода?»</td><td>См. <code>Cursor.cs</code> и <code>CatalogCursorCodec.cs</code>: курсор кодируется в непрозрачный Base64URL-токен с валидацией формата, чтобы клиент не зависел от структуры БД.</td></tr>
+      <tr><td>MVCC и <code>Read Committed</code></td><td>«Откуда в PostgreSQL берётся bloat и чем <code>VACUUM</code> отличается от <code>VACUUM FULL</code>?»</td><td><code>UPDATE</code> и <code>DELETE</code> оставляют dead tuples. Обычный <code>VACUUM</code> обновляет FSM и VM и выполняет Freeze без блокировки чтения и записи. <code>VACUUM FULL</code> берёт <code>AccessExclusiveLock</code> и запрещён под нагрузкой. Подробнее см. <a href="kb-databases-postgresql-vacuum-sharding-mssql.html"><code>databases-postgresql-vacuum-sharding-mssql.md</code></a>.</td></tr>
+      <tr><td><code>SELECT ... FOR UPDATE</code></td><td>«Как избежать дедлоков при блокировке нескольких строк и как сделать очередь на таблице?»</td><td>Блокировать строки строго в детерминированном порядке <code>ORDER BY id</code>. Для воркеров очередей (Outbox) использовать <code>FOR UPDATE SKIP LOCKED</code>. Подробнее см. <a href="kb-outbox-inbox-idempotency-brokers.html"><code>outbox-inbox-idempotency-brokers.md</code></a>.</td></tr>
+      <tr><td>Индексы <code>INCLUDE</code></td><td>«Когда добавление индекса делает системе хуже?»</td><td>Каждый лишний индекс ускоряет <code>SELECT</code>, но замедляет <code>INSERT</code>, <code>UPDATE</code> и <code>DELETE</code>, мешает HOT-обновлениям в PostgreSQL, увеличивает объём WAL и занимает память в <code>shared_buffers</code>.</td></tr>
+      <tr><td><code>Serializable</code> (<code>40001</code>)</td><td>«Чем <code>Read Committed</code> в MS SQL по умолчанию отличается от PostgreSQL?»</td><td>В MS SQL классический <code>Read Committed</code> ставит Shared-блокировки и блокирует читателей на время записи. Чтобы получить версионное чтение как в PostgreSQL, включают <strong>RCSI</strong>. Подробнее см. <a href="kb-saga-checkout-optimistic-concurrency.html"><code>saga-checkout-optimistic-concurrency.md</code></a>.</td></tr>
+      <tr><td>Keyset-пагинация</td><td>«А как в ProductsFlow устроен курсор на уровне кода?»</td><td>См. <code>Cursor.cs</code> и <code>CatalogCursorCodec.cs</code>: сервис кодирует курсор в непрозрачный Base64URL-токен с валидацией формата, чтобы клиент не зависел от структуры БД.</td></tr>
     </tbody>
   </table>
 </div>
@@ -261,7 +290,7 @@ LIMIT 20;</code></pre>
                 <li><a href="#sec-1">1. Порядок логического выполнения SQL и ти…</a></li>
                 <li><a href="#sec-2">2. Оконные функции (Window Functions)</a></li>
                 <li><a href="#sec-3">3. Индексы B-Tree: правило левого префикса…</a></li>
-                <li><a href="#sec-4">4. Keyset (Cursor) Pagination vs OFFSET</a></li>
+                <li><a href="#sec-4">4. Keyset (Cursor) Pagination против OFFSET</a></li>
                 <li><a href="#sec-5">5. ACID и уровни изоляции транзакций</a></li>
                 <li><a href="#sec-6">6. Как это выглядит в БД (пример строк)</a></li>
                 <li><a href="#sec-7">7. Код в проекте ProductsFlow</a></li>

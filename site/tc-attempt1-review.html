@@ -34,15 +34,14 @@
       <div class="content">
         <!-- ==================== HERO ==================== -->
         <section class="hero">
-          <div class="hero-eyebrow">TechCertify.pro · Попытка 1 (Middle · 03.12.2026) · Не хватило 2 балла → Работа над ошибками</div>
-          <h1>Разбор технического интервью: 5 рекомендаций от лизинга + рефакторинг <code>Reserve</code></h1>
+          <div class="hero-eyebrow">TechCertify.pro · Попытка 1 (Middle · 03.12.2026) · Не хватило 2 балла</div>
+          <h1>Разбор технического интервью: 5 рекомендаций от лизинга и рефакторинг <code>Reserve</code></h1>
           <p class="hero-lead">
-            Все 6 блоков на Попытке 1 оценены как <strong>«Нормально»</strong>, до проходного балла не хватило всего <strong>2 балла</strong>.
-            Ниже разобрана каждая рекомендация фидбека строго через <strong>твой реальный опыт в лизинговой ERP</strong> и с опорой на рабочий код <strong>ProductsFlow</strong>,
-            а в финале — пошаговое доведение практической задачи <code>Reserve(int accountId, decimal amount)</code> до компилируемого production-кода с интеграционным тестом и потоком мыслей на каждом шаге.
+            Все 6 блоков Попытки 1 оценены как «Нормально», до проходного балла не хватило 2 балла.
+            Каждая рекомендация разобрана в едином формате: теория, примеры из лизинговой ERP, возможные допвопросы интервьюера и готовый устный ответ на 2–7 минут. В конце страницы метод <code>Reserve(int accountId, decimal amount)</code> по шагам доведён до компилируемого кода с интеграционным тестом.
           </p>
           <div class="hero-actions">
-            <a class="btn btn-primary" href="#practice-reserve">Сразу к практике Reserve →</a>
+            <a class="btn btn-primary" href="#practice-reserve">Перейти к практике Reserve</a>
             <a class="btn" href="#gap-map">Карта 5 рекомендаций</a>
             <a class="btn" href="interview-leasing.html">Мой опыт и лизинг</a>
             <a class="btn" href="techcertify-interview.html">Хаб TechCertify (T0)</a>
@@ -50,12 +49,12 @@
           </div>
           <div class="toc">
             <a href="#gap-map">Карта 5 зон роста</a>
-            <a href="#rec-1-dbcontext">1. ASP.NET Core: Singleton DbContext &amp; IDbContextFactory</a>
-            <a href="#rec-2-outbox">2. Микросервисы: Saga + Transactional Outbox</a>
-            <a href="#rec-3-experience">3. Опыт C#/.NET: Боевой кейс из лизинга</a>
-            <a href="#rec-4-inbox-kafka">4. Брокеры: Inbox + Kafka offset commit</a>
-            <a href="#rec-5-sql">5. PostgreSQL/MySQL: UPDATE, FOR UPDATE, Keyset</a>
-            <a href="#practice-reserve">6. Практика: Рефакторинг Reserve (6 шагов + тест)</a>
+            <a href="#rec-1-dbcontext">1. ASP.NET Core: DbContext и IDbContextFactory</a>
+            <a href="#rec-2-outbox">2. Микросервисы: Saga и Transactional Outbox</a>
+            <a href="#rec-3-experience">3. Опыт C# и .NET: боевой кейс из лизинга</a>
+            <a href="#rec-4-inbox-kafka">4. Брокеры: Kafka и Transactional Inbox</a>
+            <a href="#rec-5-sql">5. PostgreSQL и MySQL: UPDATE, FOR UPDATE, Keyset</a>
+            <a href="#practice-reserve">6. Практика: рефакторинг Reserve и тест</a>
             <a href="#checklist-attempt2">7. Чеклист перед Попыткой 2</a>
           </div>
         </section>
@@ -64,39 +63,39 @@
         <section class="topic" id="gap-map">
           <div class="topic-head">
             <span class="topic-badge">Диагностика</span>
-            <h2>Карта 5 рекомендаций Попытки 1: где потерялись 2 балла и как забираем +10</h2>
+            <h2>Карта 5 рекомендаций Попытки 1</h2>
           </div>
 
           <div class="grid-2">
             <article class="card">
               <span class="pill pill-blue">1. ASP.NET Core Web API</span>
-              <h4><a href="#rec-1-dbcontext"><code>DbContext</code>: Singleton, <code>AsNoTracking</code>, <code>IDbContextFactory</code></a></h4>
-              <p><strong>Сняло баллы:</strong> связали Singleton <code>DbContext</code> с заполнением <code>ThreadPool</code>; не закрепили, почему <code>AsNoTracking()</code> не спасает.</p>
-              <p><strong>Закрываем:</strong> <code>DbContext</code> непотокобезопасен (<code>ConcurrencyDetector</code>, <code>ChangeTracker</code>, один сокет БД). Для HTTP — <code>Scoped</code>, для параллельных веток и воркеров — <code>IDbContextFactory&lt;T&gt;</code>.</p>
+              <h4><a href="#rec-1-dbcontext"><code>DbContext</code>: Singleton, <code>AsNoTracking</code> и <code>IDbContextFactory</code></a></h4>
+              <p>На Попытке 1 проблему <code>Singleton DbContext</code> связали с заполнением <code>ThreadPool</code> и не объяснили, почему <code>AsNoTracking()</code> не спасает.</p>
+              <p>На Попытке 2 фиксируем непотокобезопасность (<code>ConcurrencyDetector</code>, <code>ChangeTracker</code>, одно соединение), выбираем <code>Scoped</code> для HTTP и <code>IDbContextFactory&lt;T&gt;</code> для параллельных задач.</p>
             </article>
             <article class="card">
               <span class="pill pill-purple">2. Микросервисная архитектура</span>
-              <h4><a href="#rec-2-outbox">Saga + Transactional Outbox и сбой после <code>COMMIT</code></a></h4>
-              <p><strong>Сняло баллы:</strong> сагу описали, но не закрыли Dual-Write для уведомления и падение сразу после фиксации перевода.</p>
-              <p><strong>Закрываем:</strong> перевод и событие в <code>outbox_messages</code> в <strong>одной транзакции</strong>; ответ клиенту не зависит от сервиса уведомлений; воркер доставит после сбоя с повторами.</p>
+              <h4><a href="#rec-2-outbox">Saga, Transactional Outbox и сбой после <code>COMMIT</code></a></h4>
+              <p>На Попытке 1 сагу описали без защиты от Dual-Write при отправке уведомления и без разбора падения сразу после перевода.</p>
+              <p>На Попытке 2 сохраняем перевод и событие в <code>outbox_messages</code> в одной транзакции. Ответ клиенту не зависит от сервиса уведомлений, а воркер доставит событие с повторами.</p>
             </article>
             <article class="card">
-              <span class="pill pill-green">3. Коммерческий опыт C# / .NET</span>
-              <h4><a href="#rec-3-experience">Боевой кейс из лизинга + компилируемый <code>Reserve</code></a></h4>
-              <p><strong>Сняло баллы:</strong> не прозвучал один цельный кейс (проблема → решение → альтернативы → проверка); в <code>Reserve</code> были опечатки и несовпадение сигнатуры <code>Result</code>.</p>
-              <p><strong>Закрываем:</strong> кейс миграции расчёта графика VB6 → .NET (Shadow-Run, 0.00 ₽ diff) + компилируемый <code>Reserve</code> на <code>UnitResult&lt;DomainError&gt;</code> и тест в Testcontainers.</p>
+              <span class="pill pill-green">3. Коммерческий опыт C# и .NET</span>
+              <h4><a href="#rec-3-experience">Боевой кейс из лизинга и компилируемый <code>Reserve</code></a></h4>
+              <p>На Попытке 1 не прозвучал один цельный кейс (проблема, решение, альтернативы и проверка), а в коде <code>Reserve</code> были опечатки и неверная сигнатура <code>Result</code>.</p>
+              <p>На Попытке 2 рассказываем миграцию графика лизинга с VB6 на .NET (Shadow-Run с 0.00 ₽ расхождений) и пишем компилируемый <code>Reserve</code> на <code>UnitResult&lt;DomainError&gt;</code> с тестом в Testcontainers.</p>
             </article>
             <article class="card">
               <span class="pill pill-amber">4. Брокеры сообщений</span>
-              <h4><a href="#rec-4-inbox-kafka">Kafka + Transactional Inbox в одной транзакции</a></h4>
-              <p><strong>Сняло баллы:</strong> Inbox описали без точной привязки к одной транзакции PostgreSQL и порядку фиксации offset в Kafka.</p>
-              <p><strong>Закрываем:</strong> <code>EnableAutoCommit = false</code>; <code>INSERT INTO inbox_messages ... ON CONFLICT DO NOTHING</code> + списание в одной транзакции; <code>consumer.Commit</code> строго после <code>COMMIT</code> БД.</p>
+              <h4><a href="#rec-4-inbox-kafka">Kafka и Transactional Inbox в одной транзакции</a></h4>
+              <p>На Попытке 1 Inbox назвали в общих чертах, без привязки к одной транзакции PostgreSQL и порядку фиксации offset в Kafka.</p>
+              <p>На Попытке 2 отключаем автокоммит, пишем Inbox (<code>ON CONFLICT DO NOTHING</code>) и списание в одной транзакции, а <code>consumer.Commit</code> вызываем строго после <code>COMMIT</code> БД.</p>
             </article>
             <article class="card">
-              <span class="pill pill-cyan">5. MySQL / PostgreSQL</span>
+              <span class="pill pill-cyan">5. MySQL и PostgreSQL</span>
               <h4><a href="#rec-5-sql">Условный <code>UPDATE</code>, <code>FOR UPDATE</code> и Keyset <code>(created_at, id)</code></a></h4>
-              <p><strong>Сняло баллы:</strong> для <code>SELECT FOR UPDATE</code> не задали одну явную транзакцию, а в курсорной пагинации не указали условие следующей страницы и лимит.</p>
-              <p><strong>Закрываем:</strong> <code>SELECT FOR UPDATE</code> строго внутри <code>BEGIN ... COMMIT</code>; Keyset — индекс <code>(created_at DESC, id DESC)</code> + <code>WHERE (created_at, id) &lt; (@createdAt, @id)</code> + лимит <code>1..100</code>.</p>
+              <p>На Попытке 1 для <code>SELECT FOR UPDATE</code> не задали одну явную транзакцию, а в курсорной пагинации не указали условие следующей страницы и лимит.</p>
+              <p>На Попытке 2 для <code>SELECT FOR UPDATE</code> явно задаём <code>BEGIN ... COMMIT</code>, а для Keyset используем индекс <code>(created_at DESC, id DESC)</code>, условие <code>WHERE (created_at, id) &lt; (@createdAt, @id)</code> и лимит <code>1..100</code>.</p>
             </article>
           </div>
         </section>
@@ -460,45 +459,72 @@ public sealed class LeaseCardLoader(IDbContextFactory&lt;LeasingDbContext&gt; fa
         <!-- ==================== REC 2: OUTBOX ==================== -->
         <section class="topic" id="rec-2-outbox">
           <div class="topic-head">
-            <span class="topic-badge">Рекомендация 2 · Микросервисная архитектура</span>
-            <h2>Saga + Transactional Outbox: атомарная запись перевода и уведомления, сбой сразу после <code>COMMIT</code></h2>
+            <span class="topic-badge">Тема 2 из 5 · Микросервисная архитектура</span>
+            <h2>Saga и Transactional Outbox: надёжная доставка событий и сбой после <code>COMMIT</code></h2>
           </div>
 
           <div class="callout callout-warn">
-            <strong>Цитата из фидбека:</strong> «Дополните предложенную сагу механизмом Transactional Outbox: сохраняйте перевод и событие для уведомления в одной транзакции, затем публикуйте событие отдельным обработчиком с повторами. Разберите сбой сразу после фиксации перевода: задача на уведомление должна уже находиться в БД, а ответ клиенту не должен зависеть от доступности сервиса уведомлений».
+            <strong>Фидбек Попытки 1:</strong> дополнить сагу механизмом Transactional Outbox (перевод и событие уведомления в одной транзакции, публикация отдельным воркером с повторами) и разобрать сбой сразу после фиксации перевода, чтобы ответ клиенту не зависел от сервиса уведомлений.
           </div>
 
-          <h3>Почему без Outbox сага теряет уведомления (проблема Dual-Write)</h3>
+          <h3>1. Теория: Dual-Write, Saga, Pivot и Transactional Outbox</h3>
+          <p>
+            Микросервисы владеют отдельными базами данных, поэтому распределённую операцию нельзя закрыть одной общей SQL-транзакцией. Для таких процессов применяют паттерн <strong>Saga</strong>: длинную бизнес-операцию разбивают на цепочку коротких локальных транзакций. Если шаг падает до границы необратимости (<strong>Pivot</strong>), сага запускает компенсирующие операции для предыдущих шагов. После Pivot отката нет: оставшиеся шаги (выдача, уведомления, обновление проекций) доводят до конца идемпотентными повторами, а фатальные ошибки отправляют в DLQ.
+          </p>
+          <p>
+            Главная ловушка на стыке БД и брокера сообщений называется <strong>Dual-Write</strong>. Если сервис фиксирует перевод в PostgreSQL и сразу после <code>COMMIT</code> вызывает брокер или Notification Service по сети, между этими двумя действиями остаётся окно отказа. При обрыве сети или рестарте пода перевод уже лежит в БД, а событие потерялось навсегда.
+          </p>
+
+          <div class="grid-2">
+            <article class="card">
+              <span class="pill pill-red">Антипаттерн 1 · Синхронный HTTP/gRPC</span>
+              <h4>Дёргать сервис уведомлений во время перевода</h4>
+              <p>Если Notification Service тормозит или упал, клиент получает ошибку <code>500</code> или <code>504</code>, хотя деньги уже списались. Если вызов идёт внутри SQL-транзакции, открытое соединение быстро исчерпает пул БД.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-red">Антипаттерн 2 · Dual-Write</span>
+              <h4><code>COMMIT</code> в БД, затем сразу <code>Publish</code> в брокер</h4>
+              <p>Если процесс упадёт через миллисекунду после <code>COMMIT</code> или брокер временно недоступен, перевод в БД останется, а событие никогда не дойдёт до получателей. Сага зависнет в промежуточном состоянии.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-green">Решение · Transactional Outbox</span>
+              <h4>Бизнес-запись и событие в одной транзакции</h4>
+              <p>Перевод и строка события в таблице <code>outbox_messages</code> фиксируются в одной локальной транзакции PostgreSQL. Они либо запишутся вместе, либо вместе откатятся. Ответ клиенту уходит сразу после <code>COMMIT</code>.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-blue">Доставка · Leased Outbox Worker</span>
+              <h4>Отдельный фоновый публикатор с арендой</h4>
+              <p>Воркер забирает пачки из <code>outbox_messages</code> через <code>FOR UPDATE SKIP LOCKED</code>, ставит на них аренду (<code>lease_id</code> и <code>lease_expires_at</code>), публикует в брокер вне SQL-транзакции и закрывает строки только при совпадении <code>lease_id</code>.</p>
+            </article>
+          </div>
+
+          <div class="callout">
+            <strong>Главная ошибка при проектировании Outbox:</strong> публиковать в брокер внутри открытой транзакции БД или забывать про идемпотентность на стороне получателя. Outbox гарантирует доставку <strong>at-least-once</strong> (как минимум один раз). Если воркер успел отправить событие в брокер, но упал до обновления <code>published_at</code>, после истечения аренды событие уйдёт повторно. Сервис уведомлений обязан дедуплицировать события по <code>event_id</code>.
+          </div>
+
+          <h3>2. Примеры из лизинговой ERP</h3>
+
+          <h4>Пример А: сбой сразу после фиксации перевода аванса по лизинговому договору</h4>
           <div class="thought-flow">
-            <div class="thought-flow-title">Разбор отказа сразу после фиксации перевода в лизинге</div>
-            <ul>
-              <li><strong>Сценарий в лизинговой ERP:</strong> клиент перевёл аванс по договору лизинга (или сага подтвердила перевод средств со счёта на резерв). Нужно обновить баланс/статус сделки в БД и отправить клиенту и менеджеру уведомление (Email / SMS / Push / WebSocket).</li>
-              <li><strong>Опасный вариант 1 (синхронный HTTP/gRPC в Notification Service):</strong> если Notification Service тормозит или упал — клиент получает <code>500/504</code>, хотя деньги уже списались, либо мы держим БД-транзакцию открытой на время внешнего I/O и убиваем пул соединений.</li>
-              <li><strong>Опасный вариант 2 (<code>COMMIT</code> в БД → сразу <code>Publish</code> в брокер):</strong> классический <strong>Dual-Write</strong>. Если под упал, моргнула сеть или брокер недоступен <em>сразу после <code>COMMIT</code> в БД</em>, перевод зафиксирован, а событие в брокер не ушло — клиент никогда не получит уведомление, и сага зависнет.</li>
-              <li><strong>Надёжное решение (Transactional Outbox):</strong> в <strong>одной локальной ACID-транзакции PostgreSQL</strong> мы сохраняем и запись перевода (<code>transfers</code> / <code>lease_deals</code>), и строку события <code>LeaseTransferCompleted</code> в таблицу <code>outbox_messages</code>. После <code>COMMIT</code> API сразу возвращает клиенту <code>200 OK</code> / <code>202 Accepted</code> — <strong>ответ клиенту вообще не зависит от доступности Notification Service или брокера</strong>.</li>
-            </ul>
+            <div class="thought-flow-title">Хронология шагов от <code>BEGIN</code> до доставки SMS и Email после падения API</div>
+            <ol style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;">
+              <li>На шаге T1 API открывает одну локальную транзакцию PostgreSQL. Внутри неё выполняются перевод средств со счёта на резерв сделки и вставка события <code>LeaseAdvanceReservedEvent</code> в <code>outbox_messages</code> со статусом ожидания (<code>published_at IS NULL</code>).</li>
+              <li>На шаге T2 транзакция завершается <code>COMMIT</code>. Перевод зафиксирован, и задача на уведомление уже надёжно сохранена на диске в <code>outbox_messages</code>. API сразу возвращает клиенту <code>200 OK</code> (или <code>202 Accepted</code>), даже если Notification Service в этот момент полностью недоступен.</li>
+              <li>На шаге T3 через миллисекунду после <code>COMMIT</code> под API падает по OOMKill, а RabbitMQ перезапускается. Запись в <code>outbox_messages</code> остаётся в базе, потерять уведомление невозможно.</li>
+              <li>На шаге T4 отдельный воркер <code>OutboxPublisher</code> забирает пачку готовых строк через <code>FOR UPDATE SKIP LOCKED</code>, выдаёт ей аренду <code>lease_id</code>, закрывает короткую SQL-транзакцию и публикует событие в брокер с экспоненциальными повторами и jitter. После подтверждения от брокера воркер выставляет <code>published_at</code> при условии совпадения <code>lease_id</code>. Notification Service проверяет <code>event_id</code> в своём Inbox и отправляет клиенту ровно одно уведомление.</li>
+            </ol>
           </div>
 
-          <h3>Пошаговый таймлайн: что происходит при сбое сразу после <code>COMMIT</code></h3>
-          <div class="thought-flow">
-            <div class="thought-flow-title">От <code>BEGIN</code> до доставки уведомления даже после падения API</div>
-            <ul>
-              <li><strong>T1. Начало транзакции:</strong> внутри одного <code>BEGIN</code> выполняются и списание/перевод, и <code>INSERT INTO outbox_messages (id, event_type, payload, published_at = NULL)</code> — запишутся либо оба факта, либо ни одного.</li>
-              <li><strong>T2. <code>COMMIT</code> выполнен:</strong> перевод зафиксирован <strong>и задача на уведомление уже на диске в <code>outbox_messages</code></strong>. API немедленно отдаёт клиенту успешный ответ — даже если Notification Service сейчас лежит.</li>
-              <li><strong>T3. Сбой сразу после <code>COMMIT</code>:</strong> API-под упал (OOMKill / рестарт) или RabbitMQ/Kafka временно недоступны. Строка в <code>outbox_messages</code> никуда не делась (<code>published_at IS NULL</code>) — потери события нет.</li>
-              <li><strong>T4. Восстановление:</strong> отдельный воркер <code>OutboxPublisher</code> забирает пачку через <code>FOR UPDATE SKIP LOCKED</code> с арендой <code>lease_id</code>, публикует в брокер с экспоненциальным retry + jitter и проставляет <code>published_at = now()</code>. Notification Service дедуплицирует по <code>event_id</code> в своём Inbox, чтобы не прислать 2 одинаковых SMS.</li>
-            </ul>
-          </div>
-
+          <h4>Пример Б: атомарная запись перевода и Outbox-события в C#</h4>
           <div class="code-block">
             <div class="code-header">
-              <span>csharp · Одна транзакция для перевода и Outbox-события (как в ProductsFlow)</span>
+              <span>csharp · Перевод и событие уведомления в одной локальной транзакции</span>
               <button type="button" class="copy-btn">Копировать</button>
             </div>
-            <pre><code>// Паттерн из backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresTransactionalEventOutbox.cs
+            <pre><code>// Открываем одну локальную транзакцию: бизнес-запись и Outbox либо применятся вместе, либо откатятся вместе
 await using var tx = await db.Database.BeginTransactionAsync(ct);
 
-// 1. Бизнес-изменение (атомарный перевод / резерв аванса по лизинговому договору)
+// 1. Атомарное списание/перевод аванса (проверка остатка внутри SQL)
 var affected = await db.Accounts
     .Where(a =&gt; a.Id == accountId &amp;&amp; a.Balance &gt;= amount)
     .ExecuteUpdateAsync(s =&gt; s.SetProperty(a =&gt; a.Balance, a =&gt; a.Balance - amount), ct);
@@ -509,138 +535,288 @@ if (affected == 0)
     return UnitResult.Failure(DomainError.Conflict("insufficient_funds", "Недостаточно средств для резерва."));
 }
 
-// 2. В ТОЙ ЖЕ транзакции пишем событие для уведомления в outbox_messages
-//    Если Notification Service или брокер сейчас лежат — транзакция всё равно успешно закоммитится!
+// 2. В ТОЙ ЖЕ транзакции записываем событие для Notification Service в outbox_messages.
+//    Недоступность сервиса уведомлений или брокера никак не влияет на этот коммит.
 await outbox.AppendAsync(
     [new LeaseAdvanceReservedEvent(reservationId, accountId, amount, timeProvider.GetUtcNow())],
     traceContext: Activity.Current?.Id,
     cancellationToken: ct);
 
+// 3. Фиксируем оба изменения атомарно
 await tx.CommitAsync(ct);
 
-// 3. Сразу возвращаем ответ клиенту — НЕ ждём отправки SMS/Email/Push.
-//    Отдельный OutboxPublisher (FOR UPDATE SKIP LOCKED + lease_id + retry/backoff)
-//    опубликует событие в брокер и обновит published_at.
+// 4. Сразу отвечаем клиенту. Доставкой с повторами займётся фоновый OutboxPublisher.
 return UnitResult.Success&lt;DomainError&gt;();</code></pre>
           </div>
 
           <p class="muted">
-            Реальный код в ProductsFlow:
+            Ссылки на код и теорию:
             <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/Outbox/PostgresTransactionalEventOutbox.cs" target="_blank" rel="noopener"><code>PostgresTransactionalEventOutbox.cs</code> ↗</a> ·
             <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Outbox/OutboxPublisher.cs" target="_blank" rel="noopener"><code>OutboxPublisher.cs</code> ↗</a> ·
-            <a href="kb-outbox-inbox-idempotency-brokers.html">Конспект K24: Leased Outbox &amp; Inbox →</a>
+            <a href="kb-outbox-inbox-idempotency-brokers.html">Конспект K24: Leased Outbox и Inbox</a>
           </p>
 
+          <h3>3. Возможные вопросы интервьюера в продолжение темы</h3>
+
+          <details class="reveal-box" open>
+            <summary>1. «А если Notification Service вообще лежит два часа, что увидит клиент?»</summary>
+            <p>Клиент сразу получит успешный ответ на перевод, потому что API зависит только от своей БД. Событие уведомления останется в <code>outbox_messages</code> (или в очереди брокера) и будет повторяться с экспоненциальной паузой. Когда Notification Service поднимется, воркер доставит отложенное уведомление. Бизнес-операция не пострадает.</p>
+          </details>
+
+          <details class="reveal-box" open>
+            <summary>2. «Что будет, если запущено три реплики Outbox-воркера? Они не отправят одну строку трижды?»</summary>
+            <p>Нет, если выбирать пачку через <code>FOR UPDATE SKIP LOCKED</code> и сразу переводить строки в статус <code>Processing</code> с уникальным <code>lease_id</code> и временем истечения <code>lease_expires_at</code>. Второй воркер мгновенно пропустит уже заблокированные строки и возьмёт следующие. Повторная отправка возможна только если первый воркер завис дольше срока аренды, и от этого защищает идемпотентность на стороне получателя.</p>
+          </details>
+
+          <details class="reveal-box">
+            <summary>3. «Зачем нужен <code>lease_id</code> (fencing token) при закрытии строки в Outbox?»</summary>
+            <p>Допустим, Воркер 1 взял строку, ушёл в длинную GC-паузу на 30 секунд, и его аренда на 15 секунд истекла. Воркер 2 перехватил эту строку с новым <code>lease_id</code>. Когда Воркер 1 очнётся и попытается закрыть строку с условием <code>WHERE id = @id AND lease_id = @oldLeaseId</code>, обновится 0 строк. Старый воркер не перезатрёт состояние нового.</p>
+          </details>
+
+          <details class="reveal-box">
+            <summary>4. «Что лучше: опрос таблицы (Polling) или CDC через Debezium?»</summary>
+            <p>Polling проще в эксплуатации, отладке и деплое, если допустим лаг доставки 50–200 мс. Не нужно поддерживать Kafka Connect и следить за replication slot в PostgreSQL (который может забить диск WAL-логами при падении коннектора). Debezium CDC оправдан при жёстких требованиях к миллисекундной задержке и очень высоком потоке событий.</p>
+          </details>
+
+          <details class="reveal-box">
+            <summary>5. «Как бороться с разрастанием таблицы <code>outbox_messages</code> (table bloat)?»</summary>
+            <p>Частые <code>UPDATE</code> в PostgreSQL создают мёртвые версии строк (dead tuples). Помогают три меры: компактный частичный индекс только по неопубликованным строкам (<code>WHERE published_at IS NULL</code>), более агрессивный <code>autovacuum</code> на эту таблицу и регулярная очистка старых записей батчами (или партиционирование по дням с быстрым <code>DROP TABLE</code> старых партиций).</p>
+          </details>
+
+          <details class="reveal-box">
+            <summary>6. «Чем оркестрация саги отличается от хореографии?»</summary>
+            <p>В хореографии сервисы общаются только событиями без центрального координатора. Это просто на 2–3 шагах, но на 5+ шагах с компенсациями и таймаутами логика размазывается по всему проекту. В оркестрации (например, MassTransit State Machine) есть единый координатор, который хранит состояние сделки, управляет таймаутами и явно задаёт порядок компенсаций. При этом сам оркестратор тоже пишет исходящие команды через Outbox.</p>
+          </details>
+
+          <h3>4. Готовый устный ответ на 2–7 минут (от первого лица, про лизинг)</h3>
+          <p class="muted">Первых двух блоков хватает на 2-минутный ответ. Блоки 3 и 4 раскрывают детали воркера, аренды и компромиссов.</p>
+
           <div class="interview-answer">
-            <span class="interview-answer-label">Готовый ответ на Попытке 2 (45 секунд)</span>
-            <p>«Чтобы в лизинговой саге не потерять уведомление и не завязать перевод на доступность сервиса уведомлений, я добавляю <strong>Transactional Outbox</strong>. Перевод средств и запись события уведомления сохраняются в <strong>одной локальной транзакции PostgreSQL</strong> — после <code>COMMIT</code> мы сразу отдаём ответ клиенту, даже если сервис уведомлений сейчас недоступен. Если процесс упадёт сразу после фиксации перевода, задача на уведомление уже гарантированно лежит в таблице <code>outbox_messages</code>; отдельный фоновый воркер заберёт её батчем через <code>FOR UPDATE SKIP LOCKED</code>, опубликует в брокер с экспоненциальными повторами и пометит <code>published_at</code>. Поскольку Outbox даёт at-least-once доставку, на стороне сервиса уведомлений ставим идемпотентность по <code>event_id</code> (Inbox), чтобы клиент не получил дубль SMS».</p>
+            <span class="interview-answer-label">0:00 – 1:30 · Ядро: почему саге нужен Transactional Outbox и что происходит при сбое</span>
+            <p>«В нашей лизинговой ERP после подтверждения перевода аванса нужно зафиксировать изменение в базе и отправить уведомление клиенту и менеджеру. Делать это синхронным HTTP-вызовом в сервис уведомлений нельзя: если тот недоступен, клиент получит ошибку на уже прошедший платёж, а открытая транзакция быстро забьёт пул БД. Вариант "сначала <code>COMMIT</code> в базу, потом сразу публикация в брокер" тоже ненадёжен. Это проблема Dual-Write: если под упадёт сразу после коммита, деньги спишутся, а уведомление потеряется навсегда.</p>
+            <p>Поэтому я дополняю сагу паттерном Transactional Outbox. Перевод средств и запись события уведомления в таблицу <code>outbox_messages</code> сохраняются в одной локальной транзакции PostgreSQL. После <code>COMMIT</code> API сразу возвращает клиенту успешный ответ. Доступность сервиса уведомлений или брокера на этот ответ никак не влияет. Даже если процесс упадёт на следующей миллисекунде после коммита, задача на уведомление уже надёжно лежит на диске в БД.»</p>
+          </div>
+
+          <div class="interview-answer">
+            <span class="interview-answer-label">1:30 – 3:30 · Как устроен фоновый публикатор (Leased Outbox)</span>
+            <p>«За доставку отвечает отдельный фоновый воркер <code>OutboxPublisher</code>. Он работает в несколько реплик и забирает неопубликованные записи пачками по 50 штук через <code>FOR UPDATE SKIP LOCKED</code>, чтобы параллельные воркеры не мешали друг другу. В той же короткой транзакции воркер помечает строки как взятые в работу и записывает на них уникальный <code>lease_id</code> со сроком истечения аренды, например на 15 секунд.</p>
+            <p>Дальше транзакция БД сразу закрывается, и соединение возвращается в пул. Публикация в RabbitMQ или Kafka идёт уже вне SQL-транзакции с экспоненциальными повторами и jitter. После подтверждения брокера воркер закрывает строки (выставляет <code>published_at</code>), обязательно проверяя условие совпадения своего <code>lease_id</code>. Это fencing token: если воркер завис в GC-паузе и его аренду перехватил другой экземпляр, старый воркер уже не сможет перезаписать чужой результат.»</p>
+          </div>
+
+          <div class="interview-answer">
+            <span class="interview-answer-label">3:30 – 5:30 · Гарантия доставки, граница Pivot и идемпотентность уведомлений</span>
+            <p>«Важно честно проговорить ограничение: Transactional Outbox даёт доставку at-least-once, а не ровно один раз. Если воркер уже отправил событие в брокер, но упал до пометки <code>published_at</code>, после истечения аренды другой воркер отправит его повторно. Поэтому на стороне сервиса уведомлений мы делаем идемпотентную обработку по уникальному <code>event_id</code> через таблицу Inbox, чтобы клиент не получил два одинаковых SMS.</p>
+            <p>В контексте всей лизинговой саги уведомление всегда находится после границы Pivot (после юридической регистрации договора или подтверждённого списания). Это значит, что если сервис уведомлений временно не отвечает, сага не откатывает сделку. Она дожимает доставку ретраями, а после исчерпания попыток переводит сообщение в DLQ для разбора.»</p>
+          </div>
+
+          <div class="interview-answer">
+            <span class="interview-answer-label">5:30 – 7:00 · Эксплуатационные компромиссы (Polling vs CDC и bloat)</span>
+            <p>«В эксплуатации у Outbox есть две понятные цены. Первая: мы осознанно выбирали SQL-polling вместо Debezium CDC, потому что задержка 50–200 мс для уведомлений и шагов саги полностью устраивала бизнес, а инфраструктура оставалась простой без поддержки Kafka Connect и риска переполнить WAL из-за зависшего replication slot.</p>
+            <p>Вторая цена касается PostgreSQL MVCC: частые обновления статусов в <code>outbox_messages</code> создают dead tuples и раздувают таблицу. Мы решали это тремя шагами: держали частичный индекс только по неопубликованным строкам, подкручивали более агрессивный <code>autovacuum</code> на эту таблицу и удаляли старые опубликованные записи фоновыми батчами по TTL.»</p>
           </div>
         </section>
 
         <!-- ==================== REC 3: COMMERCIAL EXPERIENCE ==================== -->
         <section class="topic" id="rec-3-experience">
           <div class="topic-head">
-            <span class="topic-badge">Рекомендация 3 · Коммерческий опыт C# / .NET</span>
-            <h2>Конкретный инженерный кейс из лизинга: Проблема → Решение на .NET → Альтернативы → Проверка результата</h2>
+            <span class="topic-badge">Тема 3 из 5 · Коммерческий опыт C# и .NET</span>
+            <h2>Боевой инженерный кейс из лизинга: проблема, решение на .NET, альтернативы и проверка результата</h2>
           </div>
 
           <div class="callout callout-warn">
-            <strong>Цитата из фидбека:</strong> «Подготовьте конкретный пример из своего проекта: проблема, принятое вами решение на .NET, альтернативы и способ проверки результата — на интервью такого примера не прозвучало. Доведите показанный Reserve до компилируемого состояния: исправьте сигнатуру Result под используемую библиотеку, опечатки accountId и ExecuteUpdateAsync, затем подтвердите поведение интеграционным тестом».
+            <strong>Фидбек Попытки 1:</strong> подготовить конкретный пример из коммерческого проекта по схеме «проблема, решение на .NET, альтернативы и способ проверки результата», а также довести код <code>Reserve</code> до компилируемого состояния с интеграционным тестом (разбор <code>Reserve</code> ниже в разделе 6).
           </div>
 
+          <h3>1. Теория: как интервьюер оценивает рассказ о коммерческом опыте</h3>
           <p>
-            На собеседовании интервьюер ставит максимальный балл за коммерческий опыт только тогда, когда в рассказе чётко слышны <strong>4 опоры</strong>:
-            <code>1) Конкретная боль бизнеса</code> → <code>2) Твоё решение на C#/.NET</code> → <code>3) Какие альтернативы отбросил и почему</code> → <code>4) Как доказал, что решение сработало</code>.
-            Ниже — два готовых боевых кейса из твоего опыта в лизинговой ERP (основной + запасной).
+            Общее перечисление технологий («писал микросервисы на .NET, PostgreSQL и Kafka») почти не даёт баллов. Интервьюер проверяет, принимал ли разработчик самостоятельные технические решения и умеет ли доказывать их корректность. Сильный рассказ всегда держится на четырёх чётких опорах:
           </p>
 
           <div class="grid-2">
             <article class="card">
-              <span class="pill pill-green">Главный кейс · Миграция VB6 → .NET</span>
-              <h3>Вынос расчёта графика платежей и пеней из VB6 в ASP.NET Core без расхождений до копейки</h3>
+              <span class="pill pill-red">Опора 1 · Проблема</span>
+              <h4>Конкретная боль бизнеса и инженерии</h4>
+              <p>Назови измеримый симптом: правки занимали дни, расхождения всплывали в бухгалтерии, менеджеры перезатирали чужие изменения. Коротко объясни первопричину в старой архитектуре.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-green">Опора 2 · Решение на .NET</span>
+              <h4>Твой конкретный дизайн в коде</h4>
+              <p>Назови паттерн и инструменты .NET: Strangler Fig, Value Objects на <code>decimal</code> с явным <code>MidpointRounding</code>, <code>TimeProvider</code>, <code>Result</code> вместо исключений, версионирование контракта.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-amber">Опора 3 · Альтернативы</span>
+              <h4>Что отбросил и по какой причине</h4>
+              <p>Назови 2–3 реальных варианта, которые ты рассматривал (например, Big-Bang, COM Interop, хранимые процедуры SQL), и конкретный минус каждого. Именно это отличает практику от теории.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-blue">Опора 4 · Проверка результата</span>
+              <h4>Как доказал, что решение сработало</h4>
+              <p>Golden-набор реальных договоров, xUnit-тесты, Shadow-Run (теневая сверка на боевом трафике без побочных эффектов), метрики до и после переключения.</p>
+            </article>
+          </div>
+
+          <h3>2. Примеры из лизинговой ERP (главный и запасной кейсы)</h3>
+
+          <div class="grid-2">
+            <article class="card">
+              <span class="pill pill-green">Главный кейс · Миграция VB6 на .NET</span>
+              <h4>Вынос расчёта графика платежей и пеней в ASP.NET Core без расхождений до копейки</h4>
               <ol>
-                <li><strong>Проблема:</strong> расчёт лизингового графика, аннуитета и пеней жил внутри старого VB6-монолита, склеенного с UI и SQL. Любая правка тарифных правил занимала дни, юнит-тестов не было, а ошибки банковского округления и високосных дат всплывали только в конце месяца в бухгалтерских сверках.</li>
-                <li><strong>Решение на .NET:</strong> применил паттерн <strong>Strangler Fig</strong> — вынес расчётное ядро в отдельный ASP.NET Core Web API (Clean Architecture + DDD Value Objects на <code>decimal</code> с явным <code>MidpointRounding</code>, <code>TimeProvider</code> вместо <code>DateTime.Now</code>, возврат <code>Result&lt;Schedule, DomainError&gt;</code> без исключений на бизнес-правилах).</li>
-                <li><strong>Альтернативы (почему отверг):</strong>
-                  <ul>
-                    <li><em>Big-Bang переписывание всей ERP</em> — высокий риск простоя и невозможность быстро откатиться.</li>
-                    <li><em>COM Interop / обёртка над VB6 DLL</em> — фиксирует Windows x86, не даёт покрыть логику тестами и мешает переезду в контейнеры.</li>
-                    <li><em>Хранимые процедуры SQL</em> — плохо версионируются и тяжело тестируются на сложных тарифных ветках.</li>
-                  </ul>
-                </li>
-                <li><strong>Проверка результата:</strong> собрал базу реальных договоров с краевыми случаями (29 февраля, досрочное погашение, реструктуризация) → покрыл xUnit-тестами + запустил <strong>Shadow-Run (теневую сверку)</strong> на боевом трафике без побочных эффектов. Переключил трафик только после <strong>0.00 ₽ расхождений</strong>. Правки тарифов ускорились с дней до часов, ошибки в сверках ушли.</li>
+                <li>Проблема: расчёт лизингового графика, аннуитета и пеней жил внутри старого VB6-монолита, где UI, SQL и формулы были склеены вместе без тестов. Правка тарифа занимала дни, а баги банковского округления и високосных дат всплывали в конце месяца на бухгалтерских сверках.</li>
+                <li>Решение на .NET: применил паттерн Strangler Fig и вынес расчётное ядро в отдельный ASP.NET Core Web API (Clean Architecture, DDD Value Objects на <code>decimal</code> с явным <code>MidpointRounding</code>, <code>TimeProvider</code> вместо системных часов и возврат <code>Result</code> на бизнес-ошибках).</li>
+                <li>Отброшенные альтернативы: Big-Bang переписывание всей ERP (высокий риск простоя без быстрого отката), обёртка над VB6 DLL через COM Interop (привязка к Windows x86, невозможность тестировать логику и переехать в Linux-контейнеры), перенос формул в хранимые процедуры SQL (сложно версионировать и тестировать тарифные ветки).</li>
+                <li>Проверка результата: собрал базу реальных договоров с краевыми датами (29 февраля, досрочное погашение, реструктуризация), покрыл xUnit-тестами и запустил Shadow-Run (теневую сверку). Старый и новый контур считали параллельно без побочных эффектов. Трафик переключили только после 0.00 ₽ расхождений. Правки тарифов сократились с дней до часов, регрессии в сверках исчезли.</li>
               </ol>
             </article>
 
             <article class="card">
-              <span class="pill pill-blue">Запасной кейс · Конкурентность &amp; БД</span>
-              <h3>Защита доски лизинговых договоров и резерва техники от гонок и тихого перезатирания</h3>
+              <span class="pill pill-blue">Запасной кейс · Конкурентность и БД</span>
+              <h4>Защита доски лизинговых договоров и резерва VIN от гонок и перезатирания</h4>
               <ol>
-                <li><strong>Проблема:</strong> два менеджера одновременно открывали карточку договора, и второе сохранение молча перезатирало статус/условия первого; при параллельном подтверждении заявок существовал риск двойного резерва одной единицы техники (VIN) и дублей при ретрае клиента.</li>
-                <li><strong>Решение на .NET:</strong> добавил оптимистичную блокировку по версии строки (<code>xmin</code> / <code>rowversion</code> → <code>409 Conflict</code> при устаревшей версии), <code>Idempotency-Key</code> на подтверждение сделки, частичный уникальный индекс по активному резерву <code>asset_id</code> и синхронизацию доски через WebSocket поверх Redis Pub/Sub.</li>
-                <li><strong>Альтернативы (почему отверг):</strong>
-                  <ul>
-                    <li><em>Пессимистичная блокировка карточки в БД на время редактирования</em> — менеджер ушёл на обед с открытой формой, и сделка заблокирована на час.</li>
-                    <li><em>Polling браузера каждые 2 секунды</em> — лишняя паразитная нагрузка на БД при росте числа менеджеров.</li>
-                  </ul>
-                </li>
-                <li><strong>Проверка результата:</strong> написал интеграционные тесты конкурентности в xUnit + Testcontainers (параллельные <code>Task.WhenAll</code> на один договор/VIN: ровно 1 успех + 1 контролируемый конфликт) и проверил в Grafana/Tempo отсутствие 500-ошибок и дублей после релиза.</li>
+                <li>Проблема: два менеджера одновременно открывали карточку договора, и второе сохранение молча перезатирало статус первого. При параллельном подтверждении заявок возникал риск двойного резерва одной единицы техники (VIN) и дублей при повторе запроса.</li>
+                <li>Решение на .NET: добавил оптимистичную блокировку по версии строки (<code>xmin</code> или <code>rowversion</code> с ответом <code>409 Conflict</code> при устаревшей версии), заголовок <code>Idempotency-Key</code> на подтверждение, частичный уникальный индекс по активному резерву <code>asset_id</code> и рассылку обновлений доски через WebSocket поверх Redis Pub/Sub.</li>
+                <li>Отброшенные альтернативы: пессимистичная блокировка карточки в БД на время редактирования формы (менеджер ушёл на обед и заблокировал сделку на час), опрос браузером каждые 2 секунды (лишняя нагрузка на БД при росте числа пользователей).</li>
+                <li>Проверка результата: написал интеграционные тесты конкурентности в xUnit и Testcontainers (параллельные <code>Task.WhenAll</code> на один договор и VIN: ровно 1 успех и 1 контролируемый конфликт) и подтвердил по графикам Grafana и Tempo отсутствие 500-ошибок и дублей после релиза.</li>
               </ol>
             </article>
           </div>
 
-          <div class="interview-answer">
-            <span class="interview-answer-label">Готовый ответ на вопрос «Расскажите про сложную задачу из вашего опыта» (60–75 сек)</span>
-            <p>«В лизинговой ERP у нас расчёт графика платежей и пеней жил внутри старого VB6-монолита, где UI, SQL и формулы были склеены вместе без тестов — любая правка тарифа занимала дни, а расхождения по округлению всплывали в бухгалтерских сверках. Я вынес это ядро в отдельный сервис на ASP.NET Core и C# по паттерну <strong>Strangler Fig</strong>: описал денежные расчёты на <code>decimal</code> с явным правилом округления, убрал зависимость от системного времени через <code>TimeProvider</code> и оформил бизнес-ошибки через <code>Result</code>. Мы рассматривали альтернативы — обёртку над VB6 через COM Interop или перенос формул в хранимые процедуры SQL, но COM прибивал нас к Windows x86 без нормальных тестов, а в SQL сложные тарифные ветки тяжело сопровождать и ревьюить. Чтобы доказать корректность до переключения трафика, я собрал набор реальных договоров с краевыми случаями (високосные даты, досрочное погашение), написал xUnit-тесты и прогнал <strong>shadow-сверку</strong> в проде: старый и новый контур считали параллельно, diff-логгер фиксировал отличия без побочных эффектов. Переключились только после нуля расхождений до копейки — в итоге правки тарифов стали занимать часы вместо дней, а регрессии в сверках исчезли».</p>
-          </div>
           <p class="muted">
-            Подробнее: <a href="kb-migration-strangler-fig-shadow-run.html">Конспект K29: Strangler Fig и Shadow-сверка →</a> ·
-            <a href="interview-leasing.html#work-stories">Все 4 истории про опыт работы →</a>
+            Подробнее: <a href="kb-migration-strangler-fig-shadow-run.html">Конспект K29: Strangler Fig и Shadow-сверка</a> ·
+            <a href="interview-leasing.html#work-stories">Все 4 истории про опыт работы</a>
           </p>
+
+          <h3>3. Возможные вопросы интервьюера в продолжение темы</h3>
+
+          <details class="reveal-box" open>
+            <summary>1. «Как в Shadow-Run гарантировали, что новый сервис случайно не создаст побочных эффектов в проде?»</summary>
+            <p>Теневой контур запускался строго в read-only режиме без записи в боевую БД и без отправки событий в брокер или бухгалтерию. Прокси-фасад асинхронно отправлял копию входного запроса в новый .NET-сервис с коротким таймаутом и защитой через try/catch, чтобы сбой нового сервиса никак не влиял на ответ пользователю. Diff Engine сравнивал оба ответа и писал расхождения в лог и метрики.</p>
+          </details>
+
+          <details class="reveal-box" open>
+            <summary>2. «Какие конкретно расхождения выловили на теневой сверке между VB6 и C#?»</summary>
+            <p>Два классических расхождения в финансах. Первое: банковское округление (<code>MidpointRounding.ToEven</code> по умолчанию в VB6 и <code>Math.Round</code> в C# против <code>AwayFromZero</code> в отдельных бухгалтерских формулах) давало разницу в 1 копейку на длинных графиках. Второе: расчёт количества дней в феврале високосного года и смещение даты платежа с выходного дня на рабочий.</p>
+          </details>
+
+          <details class="reveal-box">
+            <summary>3. «Зачем в расчётах <code>TimeProvider</code>, если можно передать <code>DateTime</code> параметром?»</summary>
+            <p>В чистых формулах дату расчёта действительно передают параметром. Но на уровне сервисов (проверка просрочки платежа, TTL резерва техники, генерация дат событий) код обращается к текущему времени. <code>TimeProvider</code> из .NET 8+ позволяет в тестах подменить его на <code>FakeTimeProvider</code> и детерминированно проверить переходы через 29 февраля, конец месяца и истечение срока без <code>Task.Delay</code> и хрупких тестов.</p>
+          </details>
+
+          <details class="reveal-box">
+            <summary>4. «Какой был главный компромисс при использовании Strangler Fig?»</summary>
+            <p>На время миграции пришлось поддерживать два параллельных контура и слой адаптации контрактов, что временно замедлило поставку новых продуктовых фич. Мы осознанно заплатили этой ценой, чтобы полностью исключить простой биллинга и ошибки в бухгалтерских сверках при переключении.</p>
+          </details>
+
+          <details class="reveal-box">
+            <summary>5. «Как быстро вы могли откатиться после переключения трафика на новый .NET-сервис?»</summary>
+            <p>Переключение шло через feature flag на фасаде (сначала 5% договоров, потом 25%, потом 100%). Пока старый контур оставался в тёплом резерве, откат занимал секунды изменением флага конфигурации без редеплоя. Старый VB6-модуль вывели из эксплуатации только после полного расчётного месяца без инцидентов.</p>
+          </details>
+
+          <h3>4. Готовый устный ответ на 2–7 минут (от первого лица, про лизинг)</h3>
+          <p class="muted">Первых двух блоков хватает на чёткий 2-минутный ответ. Третий и четвёртый блоки раскрывают детали Shadow-Run, округления и безопасного переключения.</p>
+
+          <div class="interview-answer">
+            <span class="interview-answer-label">0:00 – 1:30 · Ядро: проблема и моё решение на .NET</span>
+            <p>«Расскажу про вынос расчёта графика лизинговых платежей и пеней из старого VB6-монолита в ASP.NET Core. Проблема была в том, что в VB6 формулы расчёта, SQL-запросы и UI-логика были склеены в одном месте без автотестов. Любая правка тарифного правила занимала дни, а ошибки округления всплывали уже в конце месяца на бухгалтерских сверках.</p>
+            <p>Я предложил поэтапный вынос по паттерну Strangler Fig. Спроектировал отдельный .NET-сервис в Clean Architecture: вынес денежную математику в доменные Value Objects на <code>decimal</code> с явным правилом округления, убрал привязку к системному времени через <code>TimeProvider</code> и оформил бизнес-ошибки через <code>Result</code> вместо исключений.»</p>
+          </div>
+
+          <div class="interview-answer">
+            <span class="interview-answer-label">1:30 – 3:30 · Какие альтернативы рассматривали и почему их отбросили</span>
+            <p>«Перед стартом мы оценили три альтернативы. Первая: переписать всю лизинговую ERP целиком (Big-Bang). Мы отказались из-за огромного риска простоя и невозможности быстро откатиться при ошибке в расчётах. Вторая: оставить VB6-логику как DLL и вызывать её из .NET через COM Interop. Это намертво привязывало сервис к Windows x86, не давало нормально покрыть формулы тестами и блокировало переезд в Linux-контейнеры. Третья: перенести расчёты в хранимые процедуры MS SQL Server. Для сложных тарифных веток и досрочного погашения SQL тяжело версионировать, ревьюить и покрывать быстрыми юнит-тестами. Поэтому изолированный C#-сервис оказался оптимальным вариантом.»</p>
+          </div>
+
+          <div class="interview-answer">
+            <span class="interview-answer-label">3:30 – 5:30 · Как проверили результат до переключения пользователей</span>
+            <p>«В финансовой системе нельзя просто "написать тесты и выкатить". Я проверял корректность в два этапа. Сначала собрал golden-набор из реальных исторических договоров с самыми неприятными краевыми случаями: високосный год с 29 февраля, перенос даты платежа с выходного дня, частичное досрочное погашение и реструктуризация. Покрыл эти сценарии xUnit-тестами с <code>FakeTimeProvider</code>.</p>
+            <p>Затем мы запустили Shadow-Run (теневую сверку) на реальном трафике. Запрос уходил в старый VB6-контур, который отдавал боевой ответ, а копия запроса асинхронно уходила в новый .NET-сервис без каких-либо побочных эффектов. Diff-компонент сравнивал каждый платёж графика до копейки и логировал отличия. Так мы ещё до релиза отловили расхождения в 1 копейку из-за банковского округления (<code>ToEven</code> против <code>AwayFromZero</code>) и поправили их.»</p>
+          </div>
+
+          <div class="interview-answer">
+            <span class="interview-answer-label">5:30 – 7:00 · Переключение, итоги и компромисс</span>
+            <p>«Когда теневая сверка показала ноль расхождений до копейки, мы переключили трафик поэтапно через feature flag на фасаде, оставив возможность мгновенного отката. После закрытия полного расчётного месяца без единого инцидента старый модуль вывели из эксплуатации. В итоге внесение тарифных правок сократилось с нескольких дней до пары часов, а регрессии в бухгалтерских сверках прекратились. Компромиссом стала временная поддержка двух контуров и адаптера контрактов, но для биллинга эта страховка полностью себя оправдала.»</p>
+          </div>
         </section>
 
         <!-- ==================== REC 4: INBOX & KAFKA ==================== -->
         <section class="topic" id="rec-4-inbox-kafka">
           <div class="topic-head">
-            <span class="topic-badge">Рекомендация 4 · Брокеры сообщений</span>
-            <h2>Transactional Inbox + Kafka: одна транзакция PostgreSQL, ручной <code>Commit(offset)</code> и сбой между ними</h2>
+            <span class="topic-badge">Тема 4 из 5 · Брокеры сообщений</span>
+            <h2>Kafka и Transactional Inbox: одна транзакция БД, ручной <code>Commit</code> offset и сбой между ними</h2>
           </div>
 
           <div class="callout callout-warn">
-            <strong>Цитата из фидбека:</strong> «Конкретизируйте предложенный Inbox: уникальный идентификатор сообщения и бизнес-изменение сохраняйте в одной транзакции PostgreSQL, а offset Kafka фиксируйте только после её успешного завершения. Проверьте сценарий сбоя между commit БД и фиксацией offset: повторная доставка должна распознаваться по Inbox и не приводить к повторному списанию».
+            <strong>Фидбек Попытки 1:</strong> сохранять уникальный идентификатор сообщения (Inbox) и бизнес-изменение в одной транзакции PostgreSQL, фиксировать offset Kafka только после её успешного завершения и разобрать сбой между <code>COMMIT</code> БД и фиксацией offset.
           </div>
 
-          <h3>Золотое правило Kafka Consumer + PostgreSQL Inbox</h3>
+          <h3>1. Теория: гарантии доставки Kafka и паттерн Transactional Inbox</h3>
+          <p>
+            Apache Kafka хранит сообщения в партициях как упорядоченный лог и отслеживает прогресс консьюмера через <strong>offset</strong> (номер последнего обработанного сообщения в партиции). По умолчанию клиенты Kafka работают в режиме <strong>at-least-once</strong> (доставка как минимум один раз): одно и то же сообщение может прийти повторно при ребалансировке группы консьюмеров, сетевом сбое или падении пода.
+          </p>
+          <p>
+            Если в консьюмере оставить включённым <code>EnableAutoCommit = true</code>, библиотека может зафиксировать offset по таймеру ещё до того, как обработчик сохранит изменения в PostgreSQL. При падении пода сообщение потеряется (получится <strong>at-most-once</strong>). Чтобы не терять сообщения и не списывать деньги дважды, используют связку ручного коммита offset и таблицы <strong>Transactional Inbox</strong> (получается <strong>effectively-once</strong> поверх at-least-once брокера).
+          </p>
+
+          <div class="grid-2">
+            <article class="card">
+              <span class="pill pill-red">Правило 1 · Отключить автокоммит</span>
+              <h4><code>EnableAutoCommit = false</code> и <code>EnableAutoOffsetStore = false</code></h4>
+              <p>Консьюмер не сдвигает offset в фоне по таймеру. Код вызывает <code>StoreOffset</code> и <code>Commit</code> вручную только после того, как БД подтвердила сохранение или сообщение ушло в DLT.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-green">Правило 2 · Одна транзакция БД</span>
+              <h4>Inbox и списание в одном <code>BEGIN ... COMMIT</code></h4>
+              <p>Запись уникального <code>command_id</code> (или пары <code>message_id, consumer_name</code>) в таблицу <code>inbox_messages</code> и бизнес-изменение выполняются строго в одной транзакции PostgreSQL. Они либо фиксируются вместе, либо вместе откатываются.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-blue">Правило 3 · Атомарная проверка дубля</span>
+              <h4><code>INSERT ... ON CONFLICT DO NOTHING</code> вместо <code>SELECT</code></h4>
+              <p>Если сначала делать <code>SELECT</code>, а потом <code>INSERT</code>, два параллельных консьюмера при ребалансировке оба не увидят строку. Уникальный первичный ключ и <code>ON CONFLICT DO NOTHING</code> пропустят ровно одного победителя.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-amber">Правило 4 · Изоляция битых сообщений</span>
+              <h4>Poison Pill и Dead Letter Topic (DLT)</h4>
+              <p>Если сообщение не парсится или нарушает бизнес-контракт, бесконечный retry заморозит всю партицию. Невосстановимую ошибку отправляют в DLT, после чего фиксируют offset и идут дальше.</p>
+            </article>
+          </div>
+
+          <div class="callout">
+            <strong>Главная ошибка при работе с Kafka и БД:</strong> фиксировать offset до <code>COMMIT</code> в PostgreSQL (теряем деньги и данные при сбое) либо писать в <code>inbox_messages</code> в отдельной транзакции (если сервис упадёт между записью Inbox и списанием, повторное сообщение посчитается дубликатом и списание вообще не произойдёт).
+          </div>
+
+          <h3>2. Примеры из лизинговой ERP</h3>
+
+          <h4>Пример А: сбой ровно между <code>COMMIT</code> PostgreSQL и фиксацией offset в Kafka</h4>
           <div class="thought-flow">
-            <div class="thought-flow-title">Почему порядок операций критичен (сценарий лизингового платежа)</div>
-            <ul>
-              <li><strong>Конфиг Kafka-консьюмера:</strong> обязательно выставляем <code>EnableAutoCommit = false</code> и <code>EnableAutoOffsetStore = false</code>. Иначе клиент Confluent.Kafka может сдвинуть offset по таймеру ДО того, как БД закоммитит списание, и при падении сообщение потеряется навсегда.</li>
-              <li><strong>Одна транзакция PostgreSQL:</strong> внутри одного <code>BEGIN ... COMMIT</code> мы делаем <strong>два действия</strong>: (1) вставляем <code>message_id</code> (уникальный PK/UNIQUE) в <code>inbox_messages</code> через <code>ON CONFLICT (command_id) DO NOTHING</code>, и (2) если вставлена <code>1</code> строка — выполняем списание/зачисление аванса по лизинговому договору.</li>
-              <li><strong>Почему <code>INSERT ... ON CONFLICT DO NOTHING</code> лучше, чем <code>SELECT</code> → <code>INSERT</code>:</strong> если два консьюмера (например, при ребалансировке) одновременно прочитают одно сообщение, <code>SELECT</code> обоим скажет «строки нет», а <code>INSERT ... ON CONFLICT</code> атомарно пропустит ровно одного победителя на уровне уникального индекса PostgreSQL.</li>
-              <li><strong>Сбой между <code>COMMIT</code> БД и <code>consumer.Commit(result)</code>:</strong>
-                <br />1) В PostgreSQL уже зафиксированы и строка в <code>inbox_messages</code>, и списание средств.
-                <br />2) В этот момент под падает / рвётся сеть — offset в Kafka <strong>не зафиксирован</strong>.
-                <br />3) После рестарта Kafka повторно доставляет то же сообщение (at-least-once).
-                <br />4) Консьюмер снова делает <code>INSERT INTO inbox_messages ... ON CONFLICT DO NOTHING</code> → получает <code>0 rows affected</code> → понимает, что это дубль → <strong>пропускает бизнес-списание</strong> → вызывает <code>StoreOffset</code> + <code>Commit</code>, сдвигая партицию вперёд!</li>
-            </ul>
+            <div class="thought-flow-title">Пошаговый разбор окна отказа на команде списания лизингового аванса</div>
+            <ol style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;">
+              <li>Консьюмер читает из Kafka команду списания аванса с уникальным <code>MessageId = 7f2a...</code> и открывает одну транзакцию PostgreSQL.</li>
+              <li>Первым запросом он вставляет <code>7f2a...</code> в <code>inbox_messages</code> через <code>ON CONFLICT (command_id) DO NOTHING</code>. Вставляется 1 строка: сообщение новое.</li>
+              <li>В этой же транзакции выполняется атомарное списание баланса и вызывается <code>COMMIT</code>. Деньги списаны, и запись <code>7f2a...</code> в <code>inbox_messages</code> сохранена на диске.</li>
+              <li>В эту миллисекунду (до вызова <code>consumer.Commit</code>) под падает или рвётся сеть. Offset в Kafka не сдвинулся.</li>
+              <li>После перезапуска Kafka снова доставляет то же сообщение <code>7f2a...</code>. Консьюмер снова запускает <code>INSERT INTO inbox_messages ... ON CONFLICT DO NOTHING</code> и получает <code>0</code> затронутых строк.</li>
+              <li>Дубликат распознан: консьюмер откатывает пустую транзакцию, пропускает бизнес-списание и вызывает <code>StoreOffset</code> и <code>Commit</code>, сдвигая партицию вперёд. Двойного списания нет.</li>
+            </ol>
           </div>
 
+          <h4>Пример Б: реализация консьюмера Kafka с PostgreSQL Inbox</h4>
           <div class="code-block">
             <div class="code-header">
-              <span>csharp · Kafka Consumer + PostgreSQL Inbox (паттерн ProductsFlow OrderKafkaSagaReplyWorker)</span>
+              <span>csharp · Kafka Consumer + PostgreSQL Inbox (ручной Commit после БД)</span>
               <button type="button" class="copy-btn">Копировать</button>
             </div>
-            <pre><code>// 1. Конфигурация консьюмера (как в OrderKafkaConfigFactory.cs):
-//    EnableAutoCommit = false;
-//    EnableAutoOffsetStore = false;
-//    IsolationLevel = IsolationLevel.ReadCommitted;
+            <pre><code>// Конфигурация консьюмера:
+// EnableAutoCommit = false;
+// EnableAutoOffsetStore = false;
+// IsolationLevel = IsolationLevel.ReadCommitted;
 
-// 2. Таблица inbox_messages (CommandInboxRowConfiguration.cs):
-//    CREATE TABLE inbox_messages (
-//        command_id uuid PRIMARY KEY,
-//        command_type text NOT NULL,
-//        processed_at timestamptz NOT NULL DEFAULT now()
-//    );
+// Схема таблицы inbox_messages:
+// CREATE TABLE inbox_messages (
+//     command_id uuid PRIMARY KEY,            -- уникальный ID входящего сообщения
+//     command_type text NOT NULL,             -- тип команды для аудита и отладки
+//     processed_at timestamptz NOT NULL       -- время обработки (нужно для очистки по TTL)
+// );
 
 public async Task ConsumeOneAsync(IConsumer&lt;string, byte[]&gt; consumer, CancellationToken ct)
 {
@@ -650,7 +826,7 @@ public async Task ConsumeOneAsync(IConsumer&lt;string, byte[]&gt; consumer, Canc
     await using var db = await contextFactory.CreateDbContextAsync(ct);
     await using var tx = await db.Database.BeginTransactionAsync(ct);
 
-    // Шаг A: атомарно регистрируем MessageId в ТОЙ ЖЕ транзакции PostgreSQL
+    // Шаг 1: атомарно регистрируем MessageId в ТОЙ ЖЕ транзакции PostgreSQL
     var inserted = await db.Database.ExecuteSqlInterpolatedAsync($"""
         INSERT INTO inbox_messages (command_id, command_type, processed_at)
         VALUES ({msg.MessageId}, {nameof(ReserveLeaseAdvanceCommand)}, {timeProvider.GetUtcNow()})
@@ -659,22 +835,22 @@ public async Task ConsumeOneAsync(IConsumer&lt;string, byte[]&gt; consumer, Canc
 
     if (inserted == 0)
     {
-        // Дубликат (например, после сбоя между COMMIT БД и Commit offset Kafka)!
-        // Повторного списания НЕ делаем — откатываем пустую транзакцию и сдвигаем offset.
+        // Дубликат (например, после сбоя между COMMIT БД и Commit offset Kafka):
+        // повторного списания НЕ делаем, просто сдвигаем offset в Kafka.
         await tx.RollbackAsync(ct);
         consumer.StoreOffset(cr);
         consumer.Commit(cr);
         return;
     }
 
-    // Шаг B: бизнес-списание строго в той же транзакции, что и запись Inbox
+    // Шаг 2: бизнес-списание строго в той же транзакции, что и запись Inbox
     var affected = await db.Accounts
         .Where(a =&gt; a.Id == msg.AccountId &amp;&amp; a.Balance &gt;= msg.Amount)
         .ExecuteUpdateAsync(s =&gt; s.SetProperty(a =&gt; a.Balance, a =&gt; a.Balance - msg.Amount), ct);
 
     if (affected == 0)
     {
-        // Откатываем всю транзакцию (включая запись Inbox!) или уводим в DLT при бизнес-отказе
+        // Бизнес-отказ: откатываем транзакцию (включая запись Inbox), уводим сообщение в DLT и сдвигаем offset
         await tx.RollbackAsync(ct);
         await SendToDeadLetterTopicAsync(cr, "insufficient_funds", ct);
         consumer.StoreOffset(cr);
@@ -682,103 +858,237 @@ public async Task ConsumeOneAsync(IConsumer&lt;string, byte[]&gt; consumer, Canc
         return;
     }
 
-    // Шаг C: сначала COMMIT в PostgreSQL...
+    // Шаг 3: сначала COMMIT в PostgreSQL
     await tx.CommitAsync(ct);
 
-    // ─── ОКНО СБОЯ: если под упадёт здесь, Kafka доставит сообщение повторно,
-    //     но inserted == 0 выше гарантирует, что повторного списания не будет! ───
+    // ─── ОКНО СБОЯ: при падении здесь Kafka доставит сообщение повторно,
+    //     но inserted == 0 выше гарантирует отсутствие повторного списания ───
 
-    // Шаг D: ...и ТОЛЬКО после успешного COMMIT БД фиксируем offset в Kafka
+    // Шаг 4: фиксируем offset в Kafka строго после успешного COMMIT БД
     consumer.StoreOffset(cr);
     consumer.Commit(cr);
 }</code></pre>
           </div>
 
           <p class="muted">
-            Реальный код в ProductsFlow:
+            Ссылки на код и теорию:
             <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Order/src/Hosts/ProductsFlow.Order.Host.SagaWorker/OrderKafkaSagaReplyWorker.cs" target="_blank" rel="noopener"><code>OrderKafkaSagaReplyWorker.cs</code> ↗</a> ·
-            <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/EntityFramework/Configurations/CommandInboxRowConfiguration.cs" target="_blank" rel="noopener"><code>CommandInboxRowConfiguration.cs</code> ↗</a>
+            <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Persistence.Postgres/EntityFramework/Configurations/CommandInboxRowConfiguration.cs" target="_blank" rel="noopener"><code>CommandInboxRowConfiguration.cs</code> ↗</a> ·
+            <a href="kb-outbox-inbox-idempotency-brokers.html">Конспект K24: Kafka, RabbitMQ и Inbox</a>
           </p>
 
+          <h3>3. Возможные вопросы интервьюера в продолжение темы</h3>
+
+          <details class="reveal-box" open>
+            <summary>1. «А если транзакция откатилась из-за временного сбоя БД, что делать с offset?»</summary>
+            <p>Offset фиксировать нельзя. При откате транзакции откатывается и запись в <code>inbox_messages</code>, и бизнес-изменение. Консьюмер делает короткую паузу (backoff) и обрабатывает сообщение заново либо после перезапуска получает его снова с того же offset.</p>
+          </details>
+
+          <details class="reveal-box" open>
+            <summary>2. «Зачем в некоторых схемах Inbox делают составной ключ <code>(message_id, consumer_name)</code>?»</summary>
+            <p>Если одна база данных обслуживает несколько разных обработчиков одного и того же события (например, один обновляет баланс сделки, а второй пишет запись аудита), простой ключ по <code>message_id</code> не даст второму обработчику принять событие. Составной первичный ключ <code>(message_id, consumer_name)</code> гарантирует, что каждый конкретный обработчик выполнит сообщение не более одного раза.</p>
+          </details>
+
+          <details class="reveal-box">
+            <summary>3. «Чем Transactional Inbox отличается от <code>Idempotency-Key</code> в REST API?»</summary>
+            <p>Inbox защищает асинхронного консьюмера брокера: ему обычно достаточно факта «этот <code>message_id</code> уже обработан, пропускаем». HTTP-клиенту нужен ещё и сохранённый ответ (код и тело), а также проверка отпечатка запроса (hash/HMAC payload), чтобы повтор с тем же <code>Idempotency-Key</code>, но с другой суммой вернул <code>409</code> или <code>422</code>, а не старый успешный ответ.</p>
+          </details>
+
+          <details class="reveal-box">
+            <summary>4. «Что будет, если таблица <code>inbox_messages</code> вырастет до сотен миллионов строк?»</summary>
+            <p>Бесконечно хранить историю Inbox не нужно. Достаточно хранить записи дольше максимального окна ретраев и ретеншена топика Kafka (например, 7–30 дней), а старые строки удалять фоновыми батчами по <code>processed_at</code> или сбрасывать партиции по дате через <code>DROP TABLE</code>.</p>
+          </details>
+
+          <details class="reveal-box">
+            <summary>5. «Зачем вызывать <code>consumer.Close()</code> при остановке сервиса?»</summary>
+            <p>При graceful shutdown (получении <code>SIGTERM</code> в Kubernetes) явный вызов <code>consumer.Close()</code> немедленно сообщает координатору Kafka, что этот консьюмер вышел из группы. Координатор сразу передаёт его партиции живым подам, не дожидаясь истечения <code>session.timeout.ms</code> (обычно 30–45 секунд простоя).</p>
+          </details>
+
+          <h3>4. Готовый устный ответ на 2–7 минут (от первого лица, про лизинг)</h3>
+          <p class="muted">Первых двух блоков хватает на 2-минутный ответ. Третий и четвёртый блоки закрывают ребалансировку, DLT и очистку Inbox.</p>
+
           <div class="interview-answer">
-            <span class="interview-answer-label">Готовый ответ на Попытке 2 (45 секунд)</span>
-            <p>«В консьюмере Kafka я отключаю автокоммит (<code>EnableAutoCommit = false</code>, <code>EnableAutoOffsetStore = false</code>). При получении команды списания открываю одну транзакцию PostgreSQL: сначала выполняю <code>INSERT INTO inbox_messages (command_id, ...) ON CONFLICT DO NOTHING</code>, и только если вставилась 1 строка — выполняю само списание в этой же транзакции и делаю <code>COMMIT</code>. Offset в Kafka фиксирую вручную <strong>строго после успешного коммита БД</strong>. Если сервис упадёт ровно в окне между <code>COMMIT</code> БД и <code>consumer.Commit</code>, Kafka доставит сообщение повторно, но <code>INSERT ... ON CONFLICT DO NOTHING</code> вернёт 0 строк: консьюмер распознает дубль, пропустит списание и просто дофиксирует offset — двойного списания не произойдёт».</p>
+            <span class="interview-answer-label">0:00 – 1:30 · Ядро: порядок транзакции PostgreSQL и коммита offset в Kafka</span>
+            <p>«В консьюмере Kafka я в первую очередь отключаю автокоммит (<code>EnableAutoCommit = false</code> и <code>EnableAutoOffsetStore = false</code>), чтобы библиотека не сдвинула offset по таймеру до записи в базу. Когда приходит команда списания аванса по лизинговой сделке, я открываю одну локальную транзакцию PostgreSQL.</p>
+            <p>Внутри этой транзакции делаю два шага. Сначала вставляю уникальный идентификатор сообщения в таблицу <code>inbox_messages</code> через <code>INSERT ... ON CONFLICT DO NOTHING</code>. Если вставилась одна строка, выполняю само списание баланса в этой же транзакции и делаю <code>COMMIT</code>. Только после успешного коммита PostgreSQL я вручную вызываю <code>StoreOffset</code> и <code>Commit</code> в Kafka.»</p>
+          </div>
+
+          <div class="interview-answer">
+            <span class="interview-answer-label">1:30 – 3:30 · Разбор сбоя между COMMIT БД и фиксацией offset</span>
+            <p>«Самый интересный сценарий происходит, если под падает ровно в окне между <code>COMMIT</code> в PostgreSQL и вызовом <code>consumer.Commit</code> в Kafka. В этот момент в базе уже зафиксированы и списание денег, и запись <code>message_id</code> в <code>inbox_messages</code>. Но Kafka не получила подтверждение, поэтому offset не сдвинулся.</p>
+            <p>После перезапуска или ребалансировки Kafka повторно доставит то же самое сообщение. Наш обработчик снова откроет транзакцию, выполнит <code>INSERT INTO inbox_messages ... ON CONFLICT DO NOTHING</code> и получит ноль затронутых строк. Так он поймёт, что это дубль: откатит пустую транзакцию, пропустит бизнес-списание и спокойно зафиксирует offset в Kafka. Повторного списания не произойдёт.»</p>
+          </div>
+
+          <div class="interview-answer">
+            <span class="interview-answer-label">3:30 – 5:30 · Почему INSERT ON CONFLICT лучше SELECT и как обрабатывать Poison Pill</span>
+            <p>«Почему я использую именно оптимистичный <code>INSERT ... ON CONFLICT DO NOTHING</code>, а не пару <code>SELECT</code> плюс <code>INSERT</code>? Во-первых, это на один запрос меньше. Во-вторых, при ребалансировке два консьюмера могут кратковременно получить одно сообщение: <code>SELECT</code> обоим ответит, что записи нет, а уникальный первичный ключ в БД атомарно пропустит ровно одного победителя.</p>
+            <p>Отдельно я развожу временные и невосстановимые ошибки. Если временно недоступна БД, мы не фиксируем offset и повторяем попытку с backoff. А если пришло битое сообщение (Poison Pill, ошибка десериализации или бизнес-контракта), бесконечный retry остановит всю партицию. Такое сообщение я отправляю в Dead Letter Topic с причиной ошибки, и только потом фиксирую offset, чтобы партиция поехала дальше.»</p>
+          </div>
+
+          <div class="interview-answer">
+            <span class="interview-answer-label">5:30 – 7:00 · Составной ключ, TTL и graceful shutdown</span>
+            <p>«На практике важно не забыть три детали эксплуатации. Если в одной БД несколько независимых хендлеров слушают одно событие, первичный ключ в <code>inbox_messages</code> нужно делать составным по паре <code>message_id</code> и <code>consumer_name</code>. Саму таблицу Inbox нельзя растить бесконечно: записи хранят чуть дольше ретеншена топика Kafka (например, 14–30 дней), а старые чистят батчами или удаляют партициями. И при остановке пода в блоке <code>finally</code> обязательно вызывать <code>consumer.Close()</code>, чтобы Kafka сразу отдала партиции соседним экземплярам без 45-секундной паузы.»</p>
           </div>
         </section>
 
         <!-- ==================== REC 5: SQL & KEYSET ==================== -->
         <section class="topic" id="rec-5-sql">
           <div class="topic-head">
-            <span class="topic-badge">Рекомендация 5 · MySQL / PostgreSQL</span>
+            <span class="topic-badge">Тема 5 из 5 · MySQL и PostgreSQL</span>
             <h2>Условный <code>UPDATE</code>, <code>SELECT FOR UPDATE</code> в одной транзакции и курсорная пагинация <code>(created_at, id)</code></h2>
           </div>
 
           <div class="callout callout-warn">
-            <strong>Цитата из фидбека:</strong> «Сохраните удачный подход с условным UPDATE и проверкой числа изменённых строк; для альтернативы с SELECT FOR UPDATE явно задайте одну транзакцию от чтения до списания. Для выбранной курсорной пагинации дополните индекс условием следующей страницы: при ORDER BY created_at DESC, id DESC используйте WHERE (created_at, id) &lt; (@createdAt, @id) и ограничение размера страницы».
+            <strong>Фидбек Попытки 1:</strong> сохранить условный <code>UPDATE</code> с проверкой числа изменённых строк; для <code>SELECT FOR UPDATE</code> явно задать одну транзакцию от чтения до списания; в курсорной пагинации дополнить индекс условием следующей страницы <code>WHERE (created_at, id) &lt; (@createdAt, @id)</code> и ограничением размера страницы.
           </div>
 
-          <h3>Часть А: Условный <code>UPDATE</code> vs <code>SELECT ... FOR UPDATE</code> (когда что выбирать)</h3>
+          <h3>1. Теория: строчные блокировки при списании и Keyset-пагинация</h3>
+          <p>
+            В реляционных БД под нагрузкой часто встречаются две задачи: защитить остаток от параллельного перерасхода и быстро листать большие ленты записей (договоры, платежи, аудит). Обе задачи решаются не в памяти C#, а правильными конструкциями SQL и индексами.
+          </p>
+
           <div class="grid-2">
             <article class="card">
-              <span class="pill pill-green">Условный UPDATE · Удачный базовый выбор</span>
-              <h4>1 SQL-вызов без лишних блокировок</h4>
-              <p><code>UPDATE accounts SET balance = balance - @amount WHERE id = @accountId AND balance &gt;= @amount;</code></p>
-              <p><strong>Правило:</strong> проверяем <code>rowsAffected == 1</code>. Минимальное удержание строчной блокировки; в PostgreSQL (Read Committed) второй конкурирующий поток перепроверит предикат <code>balance &gt;= @amount</code> на свежей версии строки (EPQ).</p>
+              <span class="pill pill-green">1 · Условный UPDATE</span>
+              <h4>Атомарное списание за 1 запрос</h4>
+              <p>Запрос <code>UPDATE accounts SET balance = balance - @amount WHERE id = @accountId AND balance &gt;= @amount</code> берёт строчную блокировку прямо в БД. В PostgreSQL (Read Committed) второй параллельный поток ждёт коммита первого, затем перепроверяет <code>balance &gt;= @amount</code> на новой версии строки (механизм EPQ) и получает <code>0</code> изменённых строк, если денег уже не хватает.</p>
             </article>
             <article class="card">
-              <span class="pill pill-blue">SELECT ... FOR UPDATE · Сложная логика</span>
-              <h4>Когда нужно несколько проверок и записей</h4>
-              <p><code>BEGIN; SELECT balance FROM accounts WHERE id = @id FOR UPDATE; ... UPDATE ...; INSERT reservation ...; COMMIT;</code></p>
-              <p><strong>Правило:</strong> <strong>строго в одной явной транзакции</strong> от чтения до списания! Без <code>BEGIN</code> блокировка снимается сразу после <code>SELECT</code>, и гонка остаётся. При блокировке нескольких строк — сортировать по <code>id ASC</code> против deadlock.</p>
+              <span class="pill pill-blue">2 · SELECT ... FOR UPDATE</span>
+              <h4>Пессимистичная блокировка строго в одной транзакции</h4>
+              <p>Нужна, когда между чтением и списанием есть сложная логика или несколько таблиц (проверка лимита, создание резерва, запись в Outbox). Обязательное условие: <code>BEGIN</code>, затем <code>SELECT ... FOR UPDATE</code>, затем проверки и <code>UPDATE</code>, затем <code>COMMIT</code>. Без явной транзакции (в автокоммите) блокировка снимается сразу после <code>SELECT</code>, и защита не работает.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-red">3 · Почему OFFSET деградирует</span>
+              <h4>Проблема глубоких страниц</h4>
+              <p>При <code>OFFSET 100000 LIMIT 20</code> БД вынуждена прочитать и отбросить 100 000 строк (линейная деградация). Кроме того, если в начало ленты добавится новый договор, строки сдвинутся, и пользователь увидит дубли или пропуски между страницами.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-cyan">4 · Keyset (курсорная) пагинация</span>
+              <h4>Стабильные 2–5 мс на любой странице</h4>
+              <p>Составной индекс <code>(created_at DESC, id DESC)</code> плюс кортежное условие <code>WHERE (created_at, id) &lt; (@createdAt, @id)</code> позволяют БД сразу прыгнуть по B-Tree к нужной позиции (Index Scan). Колонка <code>id</code> нужна как уникальный tie-breaker, если два договора созданы в одну микросекунду.</p>
             </article>
           </div>
 
-          <h3>Часть Б: Курсорная (Keyset) пагинация для ленты лизинговых договоров</h3>
-          <div class="thought-flow">
-            <div class="thought-flow-title">Почему индекс + кортеж <code>(created_at, id)</code> + лимит работают вместе</div>
-            <ul>
-              <li><strong>Почему <code>OFFSET</code> плохо на больших таблицах лизинга:</strong> <code>OFFSET 100000 LIMIT 20</code> заставляет БД прочитать и выбросить 100 000 строк (деградация $O(N)$), плюс при добавлении нового договора в начало списка строки «съезжают» и клиент видит дубли или пропуски.</li>
-              <li><strong>Почему в сортировке и индексе ДВЕ колонки — <code>(created_at DESC, id DESC)</code>:</strong> два договора могут создаться в одну микросекунду. Уникальный <code>id</code> выступает детерминированным tie-breaker — порядок строк становится строго однозначным.</li>
-              <li><strong>Почему кортеж <code>WHERE (created_at, id) &lt; (@createdAt, @id)</code>:</strong> в PostgreSQL и MySQL 8+ это SARGable-условие напрямую использует B-Tree индекс <code>(created_at DESC, id DESC)</code> через Index Scan за стабильные ~2–5 мс хоть на 1-й, хоть на 5000-й странице.</li>
-              <li><strong>Защита размера страницы и определение следующей страницы:</strong> всегда зажимаем лимит на сервере (<code>Math.Clamp(limit, 1, 100)</code> — как <code>DefaultPageLimit = 20</code>, <code>MaxPageLimit = 100</code> в <code>ProductsFlow.Kernel.Platform/Pagination/Pagination.cs</code>) и запрашиваем <code>LIMIT @limit + 1</code>, чтобы узнать <code>hasNextPage</code> без тяжёлого <code>COUNT(*)</code>.</li>
-            </ul>
+          <div class="callout">
+            <strong>Две главные ошибки в SQL на интервью:</strong> (1) написать <code>SELECT ... FOR UPDATE</code> без явной транзакции <code>BEGIN ... COMMIT</code> (блокировка исчезнет мгновенно); (2) в Keyset-пагинации забыть ограничить размер страницы на сервере (клиент передаст <code>limit=1000000</code> и положит API по памяти) либо забыть уникальный <code>id</code> в паре с <code>created_at</code> (пропустятся записи с одинаковым временем).
           </div>
 
+          <h3>2. Примеры из лизинговой ERP</h3>
+
+          <h4>Пример А: лента лизинговых договоров на Keyset-пагинации (индекс, кортеж и лимит <code>1..100</code>)</h4>
           <div class="code-block">
             <div class="code-header">
-              <span>sql · Индекс и запрос следующей страницы в PostgreSQL / MySQL 8+</span>
+              <span>sql · Индекс и запрос следующей страницы (PostgreSQL / MySQL 8+)</span>
               <button type="button" class="copy-btn">Копировать</button>
             </div>
-            <pre><code>-- 1. Составной B-Tree индекс строго под направление ORDER BY
+            <pre><code>-- 1. Составной B-Tree индекс строго под порядок сортировки (created_at DESC, id DESC)
 CREATE INDEX ix_lease_deals_created_at_id_desc
     ON lease_deals (created_at DESC, id DESC);
 
 -- 2. Первая страница (курсор не передан)
+--    На сервере жёстко ограничиваем размер страницы: limit = Math.Clamp(requestedLimit, 1, 100).
+--    Запрашиваем limit + 1 строку, чтобы узнать hasNextPage без тяжёлого COUNT(*).
 SELECT id, contract_number, amount, created_at
 FROM lease_deals
 ORDER BY created_at DESC, id DESC
-LIMIT :limit_plus_one; -- на сервере: limit = Math.Clamp(requestedLimit, 1, 100), берём limit + 1
+LIMIT :limit_plus_one;
 
--- 3. Следующая страница (кортежное условие строго совпадает с индексом и ORDER BY!)
+-- 3. Следующая страница (кортежное условие строго совпадает с индексом и ORDER BY)
 SELECT id, contract_number, amount, created_at
 FROM lease_deals
 WHERE (created_at, id) &lt; (:cursor_created_at, :cursor_id)
 ORDER BY created_at DESC, id DESC
 LIMIT :limit_plus_one;
 
--- Примечание для MS SQL Server (где нет кортежного &lt;):
+-- 4. Эквивалент для MS SQL Server (где нет кортежного оператора &lt;):
 -- WHERE created_at &lt; @cursorCreatedAt
 --    OR (created_at = @cursorCreatedAt AND id &lt; @cursorId)</code></pre>
           </div>
 
+          <h4>Пример Б: явная транзакция <code>SELECT ... FOR UPDATE</code> при блокировке нескольких строк</h4>
+          <div class="code-block">
+            <div class="code-header">
+              <span>sql · Одна транзакция от чтения до списания + защита от deadlock</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>BEGIN;
+
+-- Если блокируем несколько счетов/активов в одной транзакции (например, перевод между счетами),
+-- всегда сортируем по id ASC, чтобы две параллельные транзакции брали блокировки в одном порядке без deadlock.
+SELECT id, balance
+FROM accounts
+WHERE id = :account_id
+FOR UPDATE;
+
+-- После проверки остатка и лимитов в приложении выполняем списание и запись резерва в ЭТОЙ ЖЕ транзакции:
+UPDATE accounts
+SET balance = balance - :amount
+WHERE id = :account_id;
+
+INSERT INTO account_reservations (operation_id, account_id, amount, created_at)
+VALUES (:operation_id, :account_id, :amount, NOW());
+
+COMMIT;</code></pre>
+          </div>
+
           <p class="muted">
-            Реальный код в ProductsFlow:
-            <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Pagination/Pagination.cs" target="_blank" rel="noopener"><code>Pagination.cs</code> (<code>DefaultPageLimit=20</code>, <code>MaxPageLimit=100</code>, Base64URL курсор <code>createdAt|id</code>) ↗</a>
+            Ссылки на код и теорию:
+            <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Pagination/Pagination.cs" target="_blank" rel="noopener"><code>Pagination.cs</code> (<code>DefaultPageLimit = 20</code>, <code>MaxPageLimit = 100</code>, курсор Base64URL) ↗</a> ·
+            <a href="kb-sql-fundamentals-joins-indexes-transactions.html">Конспект K7: SQL, B-Tree и транзакции</a>
           </p>
 
+          <h3>3. Возможные вопросы интервьюера в продолжение темы</h3>
+
+          <details class="reveal-box" open>
+            <summary>1. «Почему в курсорной пагинации мы просим <code>LIMIT @limit + 1</code>?»</summary>
+            <p>Чтобы за один запрос точно узнать, есть ли следующая страница (<code>hasNextPage</code>), без отдельного дорогого <code>SELECT COUNT(*)</code>. Если БД вернула <code>limit + 1</code> строк, значит следующая страница существует: клиенту отдаём первые <code>limit</code> записей, а курсор кодируем из <code>(created_at, id)</code> последнего элемента страницы.</p>
+          </details>
+
+          <details class="reveal-box" open>
+            <summary>2. «Что произойдёт в PostgreSQL, если условный <code>UPDATE</code> запустить на уровне изоляции <code>REPEATABLE READ</code>?»</summary>
+            <p>В <code>READ COMMITTED</code> второй <code>UPDATE</code> дождётся первого и перепроверит <code>WHERE balance &gt;= @amount</code> на обновлённой версии строки. В <code>REPEATABLE READ</code> PostgreSQL не перечитывает свежую версию, а сразу прерывает вторую транзакцию ошибкой сериализации <code>40001 (could not serialize access due to concurrent update)</code>. Тогда приложению нужен ограниченный retry.</p>
+          </details>
+
+          <details class="reveal-box">
+            <summary>3. «Какой главный минус у Keyset-пагинации по сравнению с <code>OFFSET</code>?»</summary>
+            <p>Нельзя мгновенно перепрыгнуть на произвольную страницу номер 42, и сортировка жёстко привязана к индексу. Для лент договоров, истории платежей и бесконечной прокрутки это идеальный компромисс, а для редких админских таблиц с малым числом строк допустим обычный <code>OFFSET</code>.</p>
+          </details>
+
+          <details class="reveal-box">
+            <summary>4. «Зачем кодировать курсор <code>(created_at, id)</code> в Base64URL?»</summary>
+            <p>Чтобы курсор был непрозрачным токеном (opaque token) в query-параметре URL. Клиент не завязывается на внутренние названия колонок БД, а на сервере метод <code>DecodeCursor</code> строго валидирует формат и при подделке возвращает <code>400 Bad Request</code>.</p>
+          </details>
+
+          <details class="reveal-box">
+            <summary>5. «Как избежать deadlock при использовании <code>SELECT ... FOR UPDATE</code>?»</summary>
+            <p>Два правила: держать транзакцию максимально короткой (никаких сетевых вызовов внутри) и при блокировке нескольких строк всегда захватывать их в едином каноническом порядке, например по возрастанию <code>ORDER BY id ASC</code>. Тогда цикл ожидания между двумя транзакциями физически невозможен.</p>
+          </details>
+
+          <h3>4. Готовый устный ответ на 2–7 минут (от первого лица, про лизинг)</h3>
+          <p class="muted">Первых двух блоков хватает на 2-минутный ответ. Третий и четвёртый блоки закрывают детали Keyset, `limit + 1`, `REPEATABLE READ` и deadlock.</p>
+
           <div class="interview-answer">
-            <span class="interview-answer-label">Готовый ответ на Попытке 2 (45 секунд)</span>
-            <p>«Для простого списания/резерва остатка лучший базовый вариант — атомарный условный <code>UPDATE ... WHERE id = @id AND balance &gt;= @amount</code> с проверкой <code>rowsAffected == 1</code>. Если же операция сложнее (например, в лизинге нужно заблокировать счёт, проверить лимит контрагента, создать бронь и записать Outbox), перехожу на <code>SELECT ... FOR UPDATE</code>, но <strong>строго внутри одной явной транзакции</strong> от чтения до списания. А для ленты договоров вместо медленного <code>OFFSET</code> использую Keyset-пагинацию: составной индекс <code>(created_at DESC, id DESC)</code>, сортировка <code>ORDER BY created_at DESC, id DESC</code>, для следующей страницы кортежное условие <code>WHERE (created_at, id) &lt; (@createdAt, @id)</code> и жёсткое ограничение размера страницы на сервере (например <code>1..100</code>) с выборкой <code>limit + 1</code> для определения <code>hasNextPage</code> без <code>COUNT(*)</code>».</p>
+            <span class="interview-answer-label">0:00 – 1:30 · Ядро: условный UPDATE против SELECT FOR UPDATE</span>
+            <p>«Для простого атомарного списания или резерва средств лучший базовый вариант в PostgreSQL и MySQL это условный <code>UPDATE</code> с проверкой остатка прямо в <code>WHERE</code> (<code>balance &gt;= @amount</code>) и последующей проверкой числа изменённых строк. Если вернулась единица, списание прошло. Если ноль, мы уже отдельно проверяем, не найден ли счёт или не хватило средств. Такой запрос идёт за один round-trip и держит строчную блокировку минимальное время.</p>
+            <p>Альтернатива через <code>SELECT ... FOR UPDATE</code> нужна в более сложных сценариях. Например, в лизинговой сделке нам нужно заблокировать счёт, проверить лимит контрагента, вставить запись резерва и положить событие в Outbox. Здесь критично задать одну явную транзакцию от чтения до записи (<code>BEGIN ... COMMIT</code>). Без явной транзакции <code>FOR UPDATE</code> снимет блокировку сразу после <code>SELECT</code>, и гонка никуда не денется.»</p>
+          </div>
+
+          <div class="interview-answer">
+            <span class="interview-answer-label">1:30 – 3:30 · Курсорная (Keyset) пагинация для ленты договоров</span>
+            <p>«Для больших лент вроде списка лизинговых договоров или истории платежей я не использую <code>OFFSET</code>. На сотой тысяче строк БД всё равно сканирует и выбрасывает все предыдущие строки, а при добавлении нового договора строки начинают прыгать между страницами с дублями и пропусками.</p>
+            <p>Вместо этого я использую Keyset-пагинацию. Создаю составной B-Tree индекс по <code>(created_at DESC, id DESC)</code> и сортирую точно так же. Для следующей страницы добавляю кортежное условие <code>WHERE (created_at, id) &lt; (@createdAt, @id)</code>. Уникальный <code>id</code> обязателен в паре с датой: если два договора создались в одну микросекунду, без <code>id</code> часть записей потеряется. Размер страницы всегда зажимаю на сервере (например, от 1 до 100) и запрашиваю <code>limit + 1</code> строку, чтобы узнать флаг следующей страницы без тяжёлого <code>COUNT(*)</code>.»</p>
+          </div>
+
+          <div class="interview-answer">
+            <span class="interview-answer-label">3:30 – 5:30 · Как ведут себя блокировки и почему это работает быстро</span>
+            <p>«В PostgreSQL на стандартном уровне <code>READ COMMITTED</code> условный <code>UPDATE</code> защищён механизмом EvalPlanQual: второй параллельный поток ждёт снятия строчной блокировки от первого, после чего PostgreSQL перечитывает свежую версию строки и повторно проверяет <code>balance &gt;= @amount</code>. А если запускать транзакцию на <code>REPEATABLE READ</code>, второй поток получит ошибку сериализации <code>40001</code>, и его нужно обрабатывать ограниченным повтором.</p>
+            <p>При работе с <code>SELECT ... FOR UPDATE</code> на нескольких строках (например, перевод между двумя счетами или резерв нескольких единиц техники) я всегда сортирую захватываемые идентификаторы в едином порядке по возрастанию <code>id</code>. Это полностью исключает deadlock между конкурирующими транзакциями.»</p>
+          </div>
+
+          <div class="interview-answer">
+            <span class="interview-answer-label">5:30 – 7:00 · Компромиссы Keyset и отличия диалектов SQL</span>
+            <p>«У Keyset-пагинации есть честный компромисс: пользователь не может прыгнуть сразу на сорок вторую страницу, и сортировка жёстко привязана к индексу. Сам курсор <code>created_at|id</code> я кодирую в Base64URL, чтобы не светить внутренние имена колонок наружу и валидировать токен на входе. И если проект работает на MS SQL Server, где нет кортежного сравнения <code>(a, b) &lt; (x, y)</code>, я переписываю условие эквивалентно через <code>created_at &lt; @c OR (created_at = @c AND id &lt; @id)</code>, сохраняя работу по тому же индексу.»</p>
           </div>
         </section>
 
@@ -795,7 +1105,7 @@ LIMIT :limit_plus_one;
           </div>
 
           <!-- STEP 0: ORIGINAL -->
-          <h3 id="reserve-step-0">Шаг 0. Исходный код AI — полный диагноз (что плохо и как сломается в проде)</h3>
+          <h3 id="reserve-step-0">Шаг 0. Исходный код AI: 6 дефектов, которые сломаются в проде</h3>
           <div class="code-block">
             <div class="code-header">
               <span>csharp · Исходный код из задания (НЕБЕЗОПАСЕН!)</span>
@@ -819,42 +1129,39 @@ public sealed class Account
           </div>
 
           <div class="thought-flow">
-            <div class="thought-flow-title">Поток мыслей (Диагноз исходника) — 6 дефектов, которые сразу видит Senior</div>
-            <ul>
-              <li><strong>1. Главный баг — гонка TOCTOU (Time-Of-Check to Time-Of-Use) / Lost Update:</strong> пусть <code>Balance = 100</code>. Запрос T1 и Запрос T2 приходят одновременно и оба резервируют <code>80</code>. Оба делают <code>FindAsync</code> и оба видят <code>100</code>. Оба проходят <code>if (100 &lt; 80)</code>. T1 вычисляет <code>100 - 80 = 20</code> и делает <code>UPDATE Accounts SET Balance = 20 WHERE Id = 1</code>. T2 тоже вычисляет <code>100 - 80 = 20</code> и перезаписывает <code>20</code>! <strong>Итог:</strong> оба запроса вернули успех (зарезервировано <code>160</code> при балансе <code>100</code>), одно списание потеряно.</li>
-              <li><strong>2. Валидация входных данных (<code>amount &lt;= 0</code>):</strong> если передать <code>amount = -500</code>, условие <code>Balance &lt; -500</code> не сработает, а <code>Balance -= -500</code> <strong>начислит клиенту +500</strong>!</li>
-              <li><strong>3. <code>NullReferenceException</code> при несуществующем счёте:</strong> <code>FindAsync</code> вернёт <code>null</code>, и на строке <code>account.Balance</code> упадёт неинформативный NRE вместо <code>NotFound</code>.</li>
-              <li><strong>4. Нет <code>CancellationToken</code>:</strong> при обрыве HTTP-соединения клиента или shutdown пода запрос продолжит висеть в БД.</li>
-              <li><strong>5. Исключение на штатной бизнес-ошибке:</strong> «недостаточно средств» — это ожидаемый бизнес-исход, а не сбой программы; в стиле <code>ProductsFlow</code> возвращаем типизированный <code>UnitResult&lt;DomainError&gt;</code> (<code>CSharpFunctionalExtensions</code>), который на HTTP-слое маппится в <code>400/404/409 ProblemDetails</code>.</li>
-              <li><strong>6. Нет последней линии обороны в БД и нет идемпотентности:</strong> в схеме таблицы отсутствует <code>CHECK (balance &gt;= 0)</code>, а при ретрае по таймауту один и тот же запрос спишет деньги дважды.</li>
-            </ul>
+            <div class="thought-flow-title">Поток мыслей: что плохо в исходнике</div>
+            <ol style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;">
+              <li>Гонка TOCTOU (Time-Of-Check to Time-Of-Use) и Lost Update. Допустим, на счёте <code>100</code>, а два запроса T1 и T2 приходят одновременно и оба резервируют <code>80</code>. Оба вызывают <code>FindAsync</code>, оба видят <code>100</code> и проходят проверку <code>100 &lt; 80</code>. Оба считают <code>100 - 80 = 20</code> и записывают <code>20</code> в БД. В итоге оба запроса вернули успех (зарезервировано <code>160</code> при балансе <code>100</code>), а одно списание потерялось.</li>
+              <li>Нет валидации суммы (<code>amount &lt;= 0</code>). Если передать <code>amount = -500</code>, проверка <code>Balance &lt; -500</code> не сработает, а вычитание <code>Balance -= -500</code> увеличит баланс клиента на 500.</li>
+              <li><code>NullReferenceException</code> при несуществующем счёте. <code>FindAsync</code> вернёт <code>null</code>, и обращение к <code>account.Balance</code> упадёт с неинформативным исключением вместо понятного <code>NotFound</code>.</li>
+              <li>Нет <code>CancellationToken</code>. При обрыве HTTP-соединения клиента или остановке пода запрос продолжит занимать ресурсы БД.</li>
+              <li>Исключение на штатной бизнес-ошибке. Нехватка средств является ожидаемым исходом, поэтому лучше возвращать типизированный <code>UnitResult&lt;DomainError&gt;</code> (<code>CSharpFunctionalExtensions</code>) и маппить его в <code>400</code>, <code>404</code> или <code>409 ProblemDetails</code>.</li>
+              <li>Нет страховки на уровне схемы БД и нет идемпотентности. В таблице отсутствует <code>CHECK (balance &gt;= 0)</code>, а повтор запроса по сетевому таймауту спишет деньги второй раз.</li>
+            </ol>
           </div>
 
           <!-- STEP 1: CONTRACT + RESULT + CHECKLIST OF TYPOS -->
-          <h3 id="reserve-step-1">Шаг 1. Исправляем контракт: <code>UnitResult&lt;DomainError&gt;</code> (CSharpFunctionalExtensions), <code>CancellationToken</code> и валидация</h3>
+          <h3 id="reserve-step-1">Шаг 1. Исправляем контракт: <code>UnitResult&lt;DomainError&gt;</code>, <code>CancellationToken</code> и валидация</h3>
           <div class="thought-flow">
-            <div class="thought-flow-title">Поток мыслей (Шаг 1 — закрываем замечание фидбека по сигнатуре Result и опечаткам)</div>
+            <div class="thought-flow-title">Поток мыслей: закрываем замечания по сигнатуре Result и опечаткам</div>
             <ul>
-              <li><strong>Что было плохо на Попытке 1:</strong> в коде проскочили опечатки в имени параметра (<code>accountId</code>), методе EF Core (<code>ExecuteUpdateAsync</code>) и несоответствие сигнатуры <code>Result</code> библиотеке.</li>
-              <li><strong>Как принято в ProductsFlow:</strong> проект использует пакет <code>CSharpFunctionalExtensions</code> и доменный тип ошибок <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Domain/Errors/DomainError.cs" target="_blank" rel="noopener"><code>DomainError</code> ↗</a>.
-                <br />• Когда метод <strong>не возвращает значение</strong> (как <code>Reserve</code>) — сигнатура <code>Task&lt;UnitResult&lt;DomainError&gt;&gt;</code>, успех: <code>UnitResult.Success&lt;DomainError&gt;()</code>, ошибка: <code>UnitResult.Failure(DomainError.Conflict(...))</code> (точно так же написано в <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Core/ProductsFlow.Inventory.Domain/Aggregates/Inventory.cs" target="_blank" rel="noopener"><code>Inventory.cs</code> ↗</a>).
-                <br />• Когда метод <strong>возвращает значение</strong> (например, новый остаток или ID резерва) — сигнатура <code>Task&lt;Result&lt;decimal, DomainError&gt;&gt;</code>, успех: <code>Result.Success&lt;decimal, DomainError&gt;(newBalance)</code>, ошибка: <code>Result.Failure&lt;decimal, DomainError&gt;(error)</code>.</li>
-              <li><strong>Улучшаем:</strong> сразу отсекаем <code>accountId &lt;= 0</code> и <code>amount &lt;= 0m</code> до похода в БД и пробрасываем <code>CancellationToken ct = default</code>.</li>
+              <li>На Попытке 1 в коде проскочили опечатки в имени параметра (<code>accountId</code>), методе EF Core (<code>ExecuteUpdateAsync</code>) и сигнатуре <code>Result</code>.</li>
+              <li>В пакете <code>CSharpFunctionalExtensions</code> с доменным типом <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Domain/Errors/DomainError.cs" target="_blank" rel="noopener"><code>DomainError</code> ↗</a> действуют два правила. Если метод не возвращает значение (как <code>Reserve</code>), используем <code>Task&lt;UnitResult&lt;DomainError&gt;&gt;</code> (успех через <code>UnitResult.Success&lt;DomainError&gt;()</code>, ошибка через <code>UnitResult.Failure(...)</code>, как в <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Core/ProductsFlow.Inventory.Domain/Aggregates/Inventory.cs" target="_blank" rel="noopener"><code>Inventory.cs</code> ↗</a>). Если метод возвращает значение, используем <code>Task&lt;Result&lt;decimal, DomainError&gt;&gt;</code>.</li>
+              <li>Проверки <code>accountId &lt;= 0</code> и <code>amount &lt;= 0m</code> выполняем до обращения к БД, а <code>CancellationToken ct = default</code> пробрасываем во все асинхронные вызовы.</li>
             </ul>
           </div>
 
           <!-- STEP 2: ATOMIC CONDITIONAL UPDATE -->
-          <h3 id="reserve-step-2">Шаг 2. Основное production-решение: атомарный условный <code>UPDATE</code> через <code>ExecuteUpdateAsync</code> + <code>CHECK (balance &gt;= 0)</code></h3>
+          <h3 id="reserve-step-2">Шаг 2. Основное решение: атомарный условный <code>UPDATE</code> через <code>ExecuteUpdateAsync</code> и <code>CHECK (balance &gt;= 0)</code></h3>
           <div class="thought-flow">
-            <div class="thought-flow-title">Поток мыслей (Шаг 2 — убираем TOCTOU полностью на уровне БД)</div>
+            <div class="thought-flow-title">Поток мыслей: убираем гонку TOCTOU на уровне базы данных</div>
             <ul>
-              <li><strong>Что плохо в <code>FindAsync</code> + <code>SaveChangesAsync</code>:</strong> проверка <code>Balance &gt;= amount</code> и запись <code>Balance -= amount</code> разделены временем и сетевым round-trip — между ними всегда влезет второй запрос.</li>
-              <li><strong>Как улучшаем:</strong> переносим проверку и вычитание в <strong>одну атомарную SQL-команду</strong> через EF Core <code>ExecuteUpdateAsync</code> с условием <code>a.Id == accountId &amp;&amp; a.Balance &gt;= amount</code>.</li>
-              <li><strong>Как это защищает в PostgreSQL и MS SQL Server:</strong>
-                <br />• <strong>PostgreSQL (Read Committed):</strong> первый запрос захватывает эксклюзивную строчную блокировку (row-level lock) на строке <code>id = @accountId</code>. Второй параллельный <code>UPDATE</code> ждёт коммита первого, затем PostgreSQL (механизм <em>EvalPlanQual</em>) перечитывает <strong>уже обновлённую версию строки</strong> (<code>balance = 20</code>), заново проверяет <code>20 &gt;= 80</code> → <code>false</code> → возвращает <strong><code>0 rows affected</code></strong>!
-                <br />• <strong>MS SQL Server (Read Committed / RCSI):</strong> <code>UPDATE</code> берёт <code>U</code>-блокировку (Update lock) при поиске и повышает её до <code>X</code>-блокировки (Exclusive) при изменении. Второй поток ждёт снятия <code>X</code>-лока, перепроверяет предикат на свежем балансе <code>20</code> → <code>0 rows affected</code>.</li>
-              <li><strong>Как различаем <code>NotFound</code> и <code>InsufficientFunds</code> при <code>affected == 0</code>:</strong> только в редкой ветке отказа делаем лёгкий <code>AnyAsync(a =&gt; a.Id == accountId, ct)</code>. Если счёта нет — <code>DomainError.NotFound</code> (HTTP 404); если счёт есть — <code>DomainError.Conflict</code> (HTTP 409). На успешном пути (99% запросов) — ровно <strong>1 SQL-запрос</strong>!</li>
-              <li><strong>Страховка на уровне схемы БД:</strong> добавляем <code>HasCheckConstraint("ck_accounts_balance_non_negative", "balance &gt;= 0")</code> — даже прямой SQL-скрипт или баг другого сервиса физически не сможет загнать баланс в минус.</li>
+              <li>В паре <code>FindAsync</code> плюс <code>SaveChangesAsync</code> проверка и списание разделены временем и сетевым round-trip, поэтому между ними успевает вклиниться второй запрос.</li>
+              <li>Переносим проверку и вычитание в одну атомарную SQL-команду через <code>ExecuteUpdateAsync</code> с условием <code>a.Id == accountId &amp;&amp; a.Balance &gt;= amount</code>.</li>
+              <li>В PostgreSQL (Read Committed) первый <code>UPDATE</code> захватывает строчную блокировку. Второй параллельный <code>UPDATE</code> ждёт коммита первого, затем PostgreSQL (механизм EvalPlanQual) перечитывает уже обновлённую строку (<code>balance = 20</code>), заново проверяет <code>20 &gt;= 80</code> и возвращает <code>0</code> затронутых строк.</li>
+              <li>В MS SQL Server (Read Committed и RCSI) <code>UPDATE</code> берёт блокировку обновления (<code>U</code>) и повышает её до эксклюзивной (<code>X</code>). Второй поток ждёт снятия <code>X</code>-блокировки, перепроверяет предикат на новом остатке и также получает <code>0</code>.</li>
+              <li>Если <code>affected == 0</code>, делаем лёгкий <code>AnyAsync</code> по <code>accountId</code>, чтобы отличить <code>NotFound</code> (HTTP 404) от <code>Conflict</code> (HTTP 409). На успешном пути выполняется ровно один SQL-запрос.</li>
+              <li>В конфигурации EF Core добавляем <code>HasCheckConstraint("ck_accounts_balance_non_negative", "balance &gt;= 0")</code>. Даже прямой SQL-скрипт не сможет увести баланс в минус.</li>
             </ul>
           </div>
 
@@ -946,17 +1253,14 @@ public sealed class AccountReservationService(IDbContextFactory&lt;AccountsDbCon
           <!-- STEP 3: PESSIMISTIC FOR UPDATE + OUTBOX + IDEMPOTENCY -->
           <h3 id="reserve-step-3">Шаг 3. Когда одного <code>UPDATE</code> мало: явная транзакция с <code>SELECT ... FOR UPDATE</code> + идемпотентность (<code>operationId</code>) + Outbox</h3>
           <div class="thought-flow">
-            <div class="thought-flow-title">Поток мыслей (Шаг 3 — объединяем рекомендации 2, 4 и 5 в боевой лизинговый сценарий)</div>
-            <ul>
-              <li><strong>Что плохо в «голом» <code>UPDATE</code> для реальной финансовой системы:</strong> если клиент или брокер сделает ретрай по сетевому таймауту, условный <code>UPDATE</code> без проверки <code>operationId</code> спишет средства <strong>второй раз</strong>! Кроме того, в реальном лизинге вместе со списанием нужно сохранить запись <code>account_reservations</code> (кто, сколько, до какого TTL зарезервировал) и положить событие в <code>outbox_messages</code>.</li>
-              <li><strong>Как улучшаем:</strong>
-                <br />1) Открываем <strong>одну явную транзакцию</strong> от чтения/дедупликации до списания и Outbox (<code>BeginTransactionAsync</code>).
-                <br />2) Первым шагом делаем идемпотентную вставку <code>operationId</code> в <code>account_reservations</code> (<code>UNIQUE (operation_id)</code>) через <code>ON CONFLICT DO NOTHING</code> — повторный ретрай сразу возвращает <code>Success</code> без повторного списания!
-                <br />3) Блокируем строку счёта пессимистичной блокировкой строго внутри этой транзакции:
-                <br />   • В <strong>PostgreSQL</strong>: <code>SELECT id, balance FROM accounts WHERE id = @accountId FOR UPDATE</code>.
-                <br />   • В <strong>MS SQL Server</strong>: <code>SELECT id, balance FROM dbo.accounts WITH (UPDLOCK, ROWLOCK) WHERE id = @accountId</code>.
-                <br />4) Проверяем остаток → списываем → пишем событие <code>AccountFundsReserved</code> в <code>outbox_messages</code> → <code>CommitAsync</code>.</li>
-            </ul>
+            <div class="thought-flow-title">Поток мыслей: объединяем идемпотентность, FOR UPDATE и Outbox в одной транзакции</div>
+            <ol style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;">
+              <li>В обычном <code>UPDATE</code> без проверки <code>operationId</code> сетевой повтор клиента или брокера спишет деньги второй раз. В реальном лизинге вместе со списанием нужно сохранить запись <code>account_reservations</code> (кто, сколько и до какого TTL зарезервировал) и положить событие в <code>outbox_messages</code>.</li>
+              <li>Открываем одну явную транзакцию (<code>BeginTransactionAsync</code>) от дедупликации до списания и Outbox.</li>
+              <li>Первым шагом вставляем <code>operationId</code> в <code>account_reservations</code> (<code>UNIQUE (operation_id)</code>) через <code>ON CONFLICT DO NOTHING</code>. Повторный запрос получит ноль вставленных строк и сразу вернёт успех без второго списания.</li>
+              <li>Блокируем строку счёта пессимистичной блокировкой внутри этой транзакции: в PostgreSQL через <code>SELECT id, balance FROM accounts WHERE id = @accountId FOR UPDATE</code>, в MS SQL Server через <code>WITH (UPDLOCK, ROWLOCK)</code>.</li>
+              <li>Проверяем остаток, списываем сумму, пишем событие <code>AccountFundsReserved</code> в <code>outbox_messages</code> и вызываем <code>CommitAsync</code>.</li>
+            </ol>
           </div>
 
           <div class="code-block">
@@ -1028,48 +1332,46 @@ public sealed class AccountReservationService(IDbContextFactory&lt;AccountsDbCon
           </div>
 
           <!-- STEP 4: COMPARISON WITH OCC -->
-          <h3 id="reserve-step-4">Шаг 4. Третий вариант (Optimistic Concurrency: <code>xmin</code> / <code>rowversion</code>) — и выбор стратегии на интервью</h3>
+          <h3 id="reserve-step-4">Шаг 4. Третий вариант (Optimistic Concurrency: <code>xmin</code> и <code>rowversion</code>) и выбор стратегии</h3>
           <div class="thought-flow">
-            <div class="thought-flow-title">Поток мыслей (Шаг 4 — когда упомянуть OCC и как сравнить все 3 подхода)</div>
+            <div class="thought-flow-title">Поток мыслей: когда нужен OCC и как сравнить три подхода</div>
             <ul>
-              <li><strong>Идея OCC:</strong> добавляем токен конкурентности (в PostgreSQL системная колонка <code>xmin</code> через <code>builder.Property&lt;uint&gt;("xmin").IsRowVersion()</code>; в MS SQL Server — <code>byte[] RowVersion</code> с <code>IsRowVersion()</code>). EF Core добавит в <code>UPDATE</code> условие <code>AND xmin = @originalXmin</code>. Если другой поток успел обновить строку, <code>SaveChangesAsync</code> выбросит <code>DbUpdateConcurrencyException</code> — мы ловим его, перечитываем строку в чистом контексте и делаем ограниченный retry (до 3 раз).</li>
-              <li><strong>Компромисс на горячем счёте:</strong> при высокой конкуренции на <em>одном</em> счёте (например, общий эскроу/касса) OCC уходит в шторм конфликтов и ретраев — там лучше <strong>условный <code>UPDATE</code></strong> или <strong><code>SELECT ... FOR UPDATE</code></strong>. Зато для карточек лизинговых договоров (где конфликты редки, а человек редактирует форму минуты) OCC идеальна.</li>
+              <li>В оптимистичной блокировке добавляем токен конкурентности. В PostgreSQL используют системную колонку <code>xmin</code> (настраивается как <code>IsRowVersion</code>), в MS SQL Server добавляют столбец <code>rowversion</code>. EF Core добавляет проверку версии в <code>WHERE</code>. Если строку уже успел обновить другой поток, <code>SaveChangesAsync</code> бросает <code>DbUpdateConcurrencyException</code>, и код делает ограниченный повтор (до 3 раз) на свежих данных.</li>
+              <li>На горячем счёте (общая касса или эскроу) высокая конкуренция превратит OCC в шторм конфликтов и ретраев. Там лучше условный <code>UPDATE</code> или <code>SELECT ... FOR UPDATE</code>. Зато для карточек лизинговых договоров, где конфликты редки, а менеджер редактирует форму несколько минут, OCC подходит идеально.</li>
             </ul>
           </div>
 
           <div class="grid-2">
             <article class="card">
               <span class="pill pill-green">1. Условный UPDATE · Лучший для Reserve</span>
-              <h4>Атомарное списание за 1 round-trip</h4>
-              <p><strong>PostgreSQL и MS SQL:</strong> <code>UPDATE accounts SET balance = balance - @a WHERE id = @id AND balance &gt;= @a</code> (в MS SQL берёт <code>U</code> → <code>X</code> lock на строке).</p>
-              <p><strong>Когда выбирать:</strong> простое атомарное списание/резерв — ноль лишних ретраев и минимальный lock.</p>
+              <h4>Атомарное списание за 1 запрос</h4>
+              <p>PostgreSQL и MS SQL: <code>UPDATE accounts SET balance = balance - @a WHERE id = @id AND balance &gt;= @a</code> (в MS SQL берёт блокировку обновления <code>U</code> и повышает до <code>X</code>).</p>
+              <p>Выбирайте для простого атомарного списания и резерва: один round-trip, нет лишних повторов, минимальная блокировка.</p>
             </article>
             <article class="card">
               <span class="pill pill-blue">2. Пессимистичная блокировка</span>
-              <h4><code>FOR UPDATE</code> / <code>UPDLOCK, ROWLOCK</code></h4>
-              <p><strong>PostgreSQL:</strong> <code>BEGIN; SELECT ... FOR UPDATE; ... COMMIT;</code><br /><strong>MS SQL:</strong> <code>BEGIN TRAN; SELECT ... WITH (UPDLOCK, ROWLOCK); ... COMMIT;</code></p>
-              <p><strong>Когда выбирать:</strong> сложная транзакция — несколько бизнес-проверок + запись резерва + Outbox.</p>
+              <h4><code>FOR UPDATE</code> или <code>UPDLOCK, ROWLOCK</code></h4>
+              <p>PostgreSQL: <code>BEGIN; SELECT ... FOR UPDATE; ... COMMIT;</code><br />MS SQL: <code>BEGIN TRAN; SELECT ... WITH (UPDLOCK, ROWLOCK); ... COMMIT;</code></p>
+              <p>Выбирайте для сложной транзакции: несколько бизнес-проверок, запись резерва и добавление события в Outbox.</p>
             </article>
             <article class="card">
               <span class="pill pill-purple">3. Оптимистичная блокировка (OCC)</span>
-              <h4><code>xmin</code> / <code>rowversion</code> + retry</h4>
-              <p><strong>PostgreSQL:</strong> <code>xmin</code> + <code>DbUpdateConcurrencyException</code> + retry.<br /><strong>MS SQL:</strong> <code>rowversion</code> (<code>timestamp</code>) + retry.</p>
-              <p><strong>Когда выбирать:</strong> редкие конфликты (редактирование карточки договора менеджерами), долгий read-think-write.</p>
+              <h4><code>xmin</code> или <code>rowversion</code> с повтором</h4>
+              <p>PostgreSQL: <code>xmin</code> и обработка <code>DbUpdateConcurrencyException</code>.<br />MS SQL: <code>rowversion</code> и обработка конфликта.</p>
+              <p>Выбирайте при редких конфликтах (редактирование карточки договора менеджерами) и долгом чтении перед записью.</p>
             </article>
           </div>
 
           <!-- STEP 5: INTEGRATION TEST -->
-          <h3 id="reserve-step-5">Шаг 5. Подтверждение поведения интеграционным тестом (xUnit + Testcontainers PostgreSQL — как в ProductsFlow)</h3>
+          <h3 id="reserve-step-5">Шаг 5. Подтверждение поведения интеграционным тестом (xUnit и Testcontainers PostgreSQL)</h3>
           <div class="thought-flow">
-            <div class="thought-flow-title">Поток мыслей (Шаг 5 — закрываем требование «подтвердите поведение интеграционным тестом»)</div>
-            <ul>
-              <li><strong>Почему юнит-тест / EF InMemory бесполезен для этой задачи:</strong> InMemory-провайдер не поддерживает ни <code>ExecuteUpdateAsync</code>, ни реальные строчные блокировки PostgreSQL/MS SQL, ни <code>CHECK</code> constraints, ни MVCC. Гонку можно честно доказать <strong>только на реальной БД в Testcontainers</strong>!</li>
-              <li><strong>Как строим честный тест конкурентности (как в <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OutboxEndToEndTests.cs" target="_blank" rel="noopener"><code>OutboxEndToEndTests.cs</code> ↗</a>):</strong>
-                <br />1) Поднимаем реальный контейнер <code>PostgreSqlContainer</code> через Testcontainers и применяем схему/миграцию.
-                <br />2) Кладём на счёт <code>Id = 1</code> баланс <code>100m</code>.
-                <br />3) Используем <code>TaskCompletionSource</code> (барьер старта), чтобы два (или 10) параллельных вызова <code>ReserveAsync(1, 80m)</code> через <strong>отдельные контексты из <code>IDbContextFactory</code></strong> ударили в PostgreSQL в одну миллисекунду.
-                <br />4) Проверяем 3 жёстких инварианта: <strong>ровно 1 успех</strong>, <strong>ровно 1 отказ <code>insufficient_funds</code></strong> (никаких необработанных исключений!) и <strong>фактический остаток в БД строго <code>20m</code></strong> (никогда не ушёл в минус и не потерял списание).</li>
-            </ul>
+            <div class="thought-flow-title">Поток мыслей: почему нужен реальный PostgreSQL в Testcontainers</div>
+            <ol style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;">
+              <li>Юнит-тест с моками или EF InMemory не подходит: InMemory не поддерживает <code>ExecuteUpdateAsync</code>, реальные строчные блокировки БД, <code>CHECK</code> constraints и MVCC. Гонку можно проверить только на реальной БД в Testcontainers (по образцу <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OutboxEndToEndTests.cs" target="_blank" rel="noopener"><code>OutboxEndToEndTests.cs</code> ↗</a>).</li>
+              <li>Поднимаем контейнер <code>PostgreSqlContainer</code>, создаём схему и кладём на счёт <code>Id = 1</code> баланс <code>100m</code>.</li>
+              <li>С помощью барьера <code>TaskCompletionSource</code> запускаем два параллельных вызова <code>ReserveAsync(1, 80m)</code> через отдельные контексты из <code>IDbContextFactory</code>, чтобы оба ударили в PostgreSQL одновременно.</li>
+              <li>Проверяем три инварианта: ровно один вызов вернул успех, второй вернул контролируемый отказ <code>insufficient_funds</code> (без необработанных исключений), а итоговый баланс в БД равен ровно <code>20m</code>.</li>
+            </ol>
           </div>
 
           <div class="code-block">
@@ -1151,17 +1453,17 @@ public sealed class AccountReservationConcurrencyTests
         <section class="topic" id="checklist-attempt2">
           <div class="topic-head">
             <span class="topic-badge">Финальный контроль</span>
-            <h2>Чеклист за 10 минут до Попытки 2 (как уверенно забрать недостающие 2+ балла)</h2>
+            <h2>Чеклист за 10 минут до Попытки 2</h2>
           </div>
 
           <div class="card">
             <ul class="checklist" data-checklist="tc-attempt2">
-              <li><label><input type="checkbox" /> <strong>ASP.NET Core / EF Core:</strong> не связываю Singleton <code>DbContext</code> с ThreadPool. Чётко говорю: непотокобезопасен (<code>ConcurrencyDetector</code>, <code>ChangeTracker</code>, один сокет БД) → <code>AsNoTracking</code> не спасает → HTTP = <code>Scoped</code>, параллельные ветки / воркеры = <code>IDbContextFactory&lt;T&gt;</code>.</label></li>
-              <li><label><input type="checkbox" /> <strong>Микросервисы / Сага:</strong> сразу добавляю <strong>Transactional Outbox</strong>: перевод + событие уведомления в одной SQL-транзакции → ответ клиенту не зависит от Notification Service → после сбоя сразу за <code>COMMIT</code> воркер доставит событие с повторами.</label></li>
-              <li><label><input type="checkbox" /> <strong>Коммерческий опыт (лизинг):</strong> рассказываю кейс миграции расчёта графика VB6 → .NET строго по 4 опорам: <em>Проблема → Решение на .NET → Альтернативы (Big-Bang / COM / SQL) → Проверка (Golden-набор + Shadow-Run с 0.00 ₽ diff)</em>.</label></li>
-              <li><label><input type="checkbox" /> <strong>Kafka + Inbox:</strong> <code>EnableAutoCommit = false</code>; в <strong>одной транзакции PostgreSQL</strong> <code>INSERT INTO inbox_messages ... ON CONFLICT DO NOTHING</code> + бизнес-списание; <code>consumer.Commit</code> только после <code>COMMIT</code> БД; проговариваю сбой между ними (дубль распознаётся, списания нет).</label></li>
-              <li><label><input type="checkbox" /> <strong>PostgreSQL / MySQL:</strong> условный <code>UPDATE ... WHERE balance &gt;= @amount</code> + <code>affected == 1</code>; для <code>SELECT FOR UPDATE</code> явно называю <code>BEGIN ... COMMIT</code>; для Keyset называю индекс <code>(created_at DESC, id DESC)</code> + <code>WHERE (created_at, id) &lt; (@createdAt, @id)</code> + лимит страницы <code>1..100</code>.</label></li>
-              <li><label><input type="checkbox" /> <strong>Проверка кода глазами перед «Я ответил»:</strong> сверил имена параметров (<code>accountId</code>), метод EF Core (<code>ExecuteUpdateAsync</code>), точную сигнатуру <code>UnitResult&lt;DomainError&gt;</code> / <code>Result&lt;T, DomainError&gt;</code>, <code>CancellationToken</code> и упомянул проверку интеграционным тестом в Testcontainers.</label></li>
+              <li><label><input type="checkbox" /> ASP.NET Core и EF Core: не связываю <code>Singleton DbContext</code> с <code>ThreadPool</code>. Объясняю непотокобезопасность (<code>ConcurrencyDetector</code>, <code>ChangeTracker</code>, одно соединение), почему <code>AsNoTracking</code> не спасает, и выбираю <code>Scoped</code> для HTTP и <code>IDbContextFactory</code> для параллельных задач.</label></li>
+              <li><label><input type="checkbox" /> Микросервисы и Сага: добавляю Transactional Outbox. Перевод и событие уведомления пишу в одной транзакции БД, ответ клиенту не зависит от сервиса уведомлений, а после сбоя сразу за <code>COMMIT</code> воркер доставит событие с повторами.</label></li>
+              <li><label><input type="checkbox" /> Коммерческий опыт: рассказываю миграцию расчёта графика с VB6 на .NET по четырём опорам (проблема, решение на .NET, отброшенные альтернативы, проверка на golden-наборе и Shadow-Run с 0.00 ₽ расхождений).</label></li>
+              <li><label><input type="checkbox" /> Kafka и Inbox: отключаю автокоммит, сохраняю <code>INSERT INTO inbox_messages ... ON CONFLICT DO NOTHING</code> и списание в одной транзакции PostgreSQL, вызываю <code>consumer.Commit</code> строго после <code>COMMIT</code> БД и разбираю сбой в окне между ними.</label></li>
+              <li><label><input type="checkbox" /> PostgreSQL и MySQL: оставляю условный <code>UPDATE ... WHERE balance &gt;= @amount</code> с проверкой <code>affected</code>, для <code>SELECT FOR UPDATE</code> явно задаю <code>BEGIN ... COMMIT</code>, а в Keyset называю индекс <code>(created_at DESC, id DESC)</code>, условие <code>WHERE (created_at, id) &lt; (@createdAt, @id)</code> и лимит страницы <code>1..100</code>.</label></li>
+              <li><label><input type="checkbox" /> Проверка кода глазами до нажатия «Я ответил»: сверил имя параметра <code>accountId</code>, название метода <code>ExecuteUpdateAsync</code>, сигнатуру <code>UnitResult&lt;DomainError&gt;</code>, наличие <code>CancellationToken</code> и упомянул интеграционный тест в Testcontainers.</label></li>
             </ul>
           </div>
         </section>

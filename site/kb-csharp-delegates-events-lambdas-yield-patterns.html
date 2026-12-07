@@ -44,7 +44,7 @@
                   <span class="kb-meta-chip">C# Идиомы &amp; Язык</span>
                 </div>
                 <h1>Делегаты, <code>event</code>, замыкания, <code>yield return</code>, NRT и Pattern Matching в C#</h1>
-                <p class="hero-lead">Конспект уровня <strong>Junior → Middle</strong> по идиоматическому C#: как под капотом устроены делегаты (<code>Action</code>/<code>Func</code>/<code>Predicate</code>), чем <code>event</code> отличается от публичного поля-делегата, как компилятор превращает замыкания и <code>yield return</code> в классы и конечные автоматы, зачем нужны Nullable Reference Types и как работает современный Pattern Matching в C# 12–14.</p>
+                <p class="hero-lead">Конспект уровня <strong>Junior и Middle</strong> по идиоматическому C#. Внутри разобраны устройство делегатов (<code>Action</code>, <code>Func</code>, <code>Predicate</code>), отличие <code>event</code> от публичного поля-делегата, компиляция замыканий и <code>yield return</code> в классы и конечные автоматы, работа Nullable Reference Types и современный Pattern Matching в C# 12-14.</p>
               </header>
 
               <div class="kb-toolbar" role="region" aria-label="Настройки чтения">
@@ -83,10 +83,15 @@
               <h2 id="sec-1"><span>1. Делегаты (<code>Action</code>, <code>Func</code>) и <code>event</code></span><a class="kb-anchor" href="#sec-1" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><strong>Делегат</strong> — это типобезопасный объект-ссылка на один или несколько методов (наследник <code>MulticastDelegate</code>, хранит <code>Target</code> — экземпляр объекта, и <code>MethodPtr</code> — указатель на метод).</li>
-  <li><strong><code>Action&lt;T&gt;</code></strong> — возвращает <code>void</code>; <strong><code>Func&lt;T, TResult&gt;</code></strong> — возвращает значение; <strong><code>Predicate&lt;T&gt;</code></strong> — частный случай <code>Func&lt;T, bool&gt;</code>.</li>
-  <li><strong>Чем <code>event</code> отличается от поля <code>public Action OnChanged</code>?</strong><ul><li><code>event</code> — это инкапсуляция (как свойство для поля): снаружи класса можно только подписаться (<code>+=</code>) и отписаться (<code>-=</code>), но <strong>нельзя</strong> затереть всех подписчиков через <code>= null</code> и <strong>нельзя</strong> вызвать событие снаружи напрямую.</li><li>Вызов события в многопоточном коде всегда делайте через <code>OnChanged?.Invoke(args)</code> (компилятор копирует ссылку на делегат в локальную переменную, защищая от <code>NullReferenceException</code>, если последний подписчик отписался в момент проверки).</li><li><strong>Главная ловушка <code>event</code>:</strong> издатель держит сильную ссылку на каждого подписчика. Если долгоживущий Singleton хранит <code>event</code>, а короткоживущий объект подписался и не сделал <code>-=</code> в <code>Dispose()</code> — подписчик <strong>никогда не соберётся GC</strong> (классическая утечка памяти).</li></ul></li>
+  <li>Делегат хранит типобезопасную ссылку на один или несколько методов. Он наследует <code>MulticastDelegate</code> и держит поля <code>Target</code> (ссылку на экземпляр объекта) и <code>MethodPtr</code> (указатель на метод).</li>
+  <li>Стандартные обобщённые делегаты покрывают большинство задач: <code>Action&lt;T&gt;</code> возвращает <code>void</code>, <code>Func&lt;T, TResult&gt;</code> возвращает значение, а <code>Predicate&lt;T&gt;</code> работает как частный случай <code>Func&lt;T, bool&gt;</code>.</li>
+  <li>Модификатор <code>event</code> инкапсулирует делегат так же, как свойство инкапсулирует поле. В отличие от открытого поля <code>public Action OnChanged</code>, внешний код может только подписаться на <code>event</code> (<code>+=</code>) и отписаться (<code>-=</code>), но не способен затереть список подписчиков через <code>= null</code> или вызвать событие напрямую.</li>
+  <li>В многопоточном коде событие вызывают через <code>OnChanged?.Invoke(args)</code>. Компилятор копирует ссылку на делегат в локальную переменную и защищает вызов от <code>NullReferenceException</code>, если последний подписчик отписался в момент проверки.</li>
 </ul>
+
+<blockquote>
+  <p><strong>Главная ошибка:</strong> подписывать короткоживущие объекты на <code>event</code> долгоживущего синглтона без отписки (<code>-=</code>) в <code>Dispose()</code>. Издатель удерживает сильную ссылку на каждого подписчика, поэтому GC не сможет собрать его, и объекты будут накапливаться в <code>Gen2</code> до исчерпания памяти. Всегда снимайте подписку при освобождении ресурса.</p>
+</blockquote>
 
 <h2 id="sec-2"><span>2. Замыкания (Closures) и ловушка переменной цикла</span><a class="kb-anchor" href="#sec-2" aria-label="Ссылка на раздел">#</a></h2>
 
@@ -95,24 +100,31 @@
     <span>csharp</span>
     <button type="button" class="copy-btn">Копировать</button>
   </div>
-  <pre><code>// Ловушка: все лямбды захватывают ОДНУ И ТУ ЖЕ переменную i в сгенерированном DisplayClass!
+  <pre><code>// Ловушка: все лямбды захватывают ОДНУ И ТУ ЖЕ переменную i в сгенерированном DisplayClass.
+// После завершения цикла i равна 3, поэтому все делегаты выведут 3, 3, 3.
 var actions = new List&lt;Action&gt;();
 for (int i = 0; i &lt; 3; i++)
 {
-    actions.Add(() =&gt; Console.WriteLine(i)); // Выведет: 3, 3, 3!
+    actions.Add(() =&gt; Console.WriteLine(i));
 }
 
-// Исправление: локальная копия внутри итерации (в foreach начиная с C# 5 компилятор делает это сам)
+// Исправление: локальная копия создаётся заново на каждой итерации,
+// поэтому каждая лямбда получает своё поле. Выведет: 0, 1, 2.
+// В цикле foreach начиная с C# 5 компилятор делает такую копию сам.
 for (int i = 0; i &lt; 3; i++)
 {
     int copy = i;
-    actions.Add(() =&gt; Console.WriteLine(copy)); // Выведет: 0, 1, 2
-}</code></pre>
+    actions.Add(() =&gt; Console.WriteLine(copy));
+}
+
+// Модификатор static запрещает любой захват контекста (this и локальных переменных).
+// Компилятор кэширует делегат в статическом поле, исключая аллокации в Gen0.
+Func&lt;Order, bool&gt; isPositive = static order =&gt; order.TotalAmount &gt; 0m;</code></pre>
 </div>
 
 <ul>
-  <li><strong>Что происходит под капотом:</strong> когда лямбда обращается к локальной переменной внешнего метода, эта переменная больше не может жить на стеке (ведь делегат может пережить метод). Компилятор генерирует скрытый класс <code>&lt;&gt;c__DisplayClass</code> в куче, переносит захваченные переменные в его поля и привязывает лямбду к экземпляру этого класса.</li>
-  <li><strong>Как контролировать аллокации:</strong> если лямбда не должна ничего захватывать, помечайте её ключевым словом <code>static</code> (<code>static x =&gt; x.Amount &gt; 0</code>) — компилятор выдаст ошибку, если кто-то случайно захватит <code>this</code> или локальную переменную.</li>
+  <li>Когда лямбда обращается к локальной переменной внешнего метода, переменная больше не может жить на стеке, так как делегат способен пережить метод. Компилятор генерирует скрытый класс <code>&lt;&gt;c__DisplayClass</code> в куче, переносит захваченные переменные в его поля и привязывает лямбду к экземпляру этого класса.</li>
+  <li>Если лямбда на горячем пути не должна ничего захватывать, ставьте перед ней ключевое слово <code>static</code>. Компилятор остановит сборку ошибкой при случайном захвате <code>this</code> или локальной переменной.</li>
 </ul>
 
 <h2 id="sec-3"><span>3. Итераторы <code>yield return</code> и <code>IAsyncEnumerable&lt;T&gt;</code></span><a class="kb-anchor" href="#sec-3" aria-label="Ссылка на раздел">#</a></h2>
@@ -124,27 +136,50 @@ for (int i = 0; i &lt; 3; i++)
   </div>
   <pre><code>public static async IAsyncEnumerable&lt;OrderRow&gt; StreamOrdersAsync(
     DbConnection conn,
+    // Атрибут связывает токен итератора с WithCancellation(...) в await foreach.
     [EnumeratorCancellation] CancellationToken ct = default)
 {
+    // await using гарантирует закрытие курсора БД даже при отмене или исключении.
     await using var reader = await OpenReaderAsync(conn, ct);
+
     while (await reader.ReadAsync(ct))
     {
-        yield return MapRow(reader); // Отдаём по одной строке без List&lt;T&gt; в памяти!
+        // Отдаём строки по одной: расход памяти остаётся O(1), без List&lt;T&gt; на всю выборку.
+        yield return MapRow(reader);
+    }
+}
+
+// Правильная валидация аргументов для синхронного итератора:
+// проверка выполняется сразу при вызове, а не при первом MoveNext().
+public static IEnumerable&lt;OrderRow&gt; FilterActive(IEnumerable&lt;OrderRow&gt; items)
+{
+    ArgumentNullException.ThrowIfNull(items);
+    return Core(items);
+
+    static IEnumerable&lt;OrderRow&gt; Core(IEnumerable&lt;OrderRow&gt; source)
+    {
+        foreach (var item in source)
+        {
+            if (item.IsActive)
+            {
+                yield return item;
+            }
+        }
     }
 }</code></pre>
 </div>
 
 <ul>
-  <li><strong>Как работает <code>yield return</code>:</strong> компилятор переписывает метод в <strong>конечный автомат (State Machine)</strong>, реализующий <code>IEnumerable&lt;T&gt;</code> и <code>IEnumerator&lt;T&gt;</code>. При вызове метода его тело вообще <strong>не выполняется</strong> — просто создаётся объект автомата. Реальный код начинает крутиться только при первом <code>MoveNext()</code> в <code>foreach</code>.</li>
-  <li><strong>Ловушка валидации аргументов:</strong> если написать <code>if (items is null) throw new ArgumentNullException(...)</code> внутри метода с <code>yield return</code>, исключение бросится не при вызове метода, а гораздо позже — при начале итерации. Правильный паттерн: валидировать аргументы в обычном внешнем методе, а сам <code>yield</code> вынести в локальную функцию.</li>
-  <li><strong><code>IAsyncEnumerable&lt;T&gt;</code> + <code>await foreach</code>:</strong> потоковая асинхронная выгрузка больших выборок (экспорт отчётов, чтение курсора из БД/S3) с постоянным потреблением памяти <code>O(1)</code> вместо загрузки всех 500 000 строк в <code>List&lt;T&gt;</code>.</li>
+  <li>Компилятор переписывает метод с <code>yield return</code> в конечный автомат (State Machine), реализующий <code>IEnumerable&lt;T&gt;</code> и <code>IEnumerator&lt;T&gt;</code>. При вызове метода его тело не выполняется: создаётся только объект автомата, а реальный код запускается при первом <code>MoveNext()</code> в <code>foreach</code>.</li>
+  <li>Если поместить проверку <code>if (items is null) throw new ArgumentNullException(...)</code> прямо внутрь метода с <code>yield return</code>, исключение вылетит только в момент итерации, а не в точке вызова. Выносите валидацию аргументов во внешний обычный метод, а сам <code>yield</code> прячьте в локальную функцию.</li>
+  <li>Связка <code>IAsyncEnumerable&lt;T&gt;</code> и <code>await foreach</code> подходит для потоковой асинхронной выгрузки больших выборок (экспорта отчётов, чтения курсора из БД или S3). Приложение удерживает постоянный объём памяти <code>O(1)</code> вместо загрузки всех 500 000 строк в <code>List&lt;T&gt;</code>.</li>
 </ul>
 
 <h2 id="sec-4"><span>4. Nullable Reference Types (NRT) и Pattern Matching</span><a class="kb-anchor" href="#sec-4" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><strong>NRT (<code>&lt;Nullable&gt;enable&lt;/Nullable&gt;</code>):</strong> это <strong>статический анализ времени компиляции</strong>, а не новый тип в CLR (<code>string?</code> и <code>string</code> в IL-коде — один и тот же <code>System.String</code>, в отличие от <code>int?</code>, который является структурой <code>Nullable&lt;int&gt;</code>). Оператор <code>!</code> (null-forgiving) просто затыкает предупреждение компилятора и не добавляет проверку в рантайме — на публичных границах API всё равно нужны <code>ArgumentNullException.ThrowIfNull(...)</code> и валидация.</li>
-  <li><strong>Современный Pattern Matching (<code>switch</code>-выражения, реляционные, списочные и property-паттерны):</strong></li>
+  <li>Режим NRT (<code>&lt;Nullable&gt;enable&lt;/Nullable&gt;</code>) включает статический анализ времени компиляции, а не создаёт новый тип в CLR. В IL-коде <code>string?</code> и <code>string</code> остаются одним и тем же <code>System.String</code>, в отличие от <code>int?</code>, который компилируется в структуру <code>Nullable&lt;int&gt;</code>. Оператор <code>!</code> (null-forgiving) только глушит предупреждение компилятора без проверки в рантайме, поэтому на публичных границах API сохраняют <code>ArgumentNullException.ThrowIfNull(...)</code> и валидацию.</li>
+  <li>Современный Pattern Matching объединяет <code>switch</code>-выражения, реляционные, списочные и property-паттерны:</li>
 </ul>
 
 <div class="code-block">
@@ -152,23 +187,30 @@ for (int i = 0; i &lt; 3; i++)
     <span>csharp</span>
     <button type="button" class="copy-btn">Копировать</button>
   </div>
-  <pre><code>decimal CalculateDiscount(Order order) =&gt; order switch
+  <pre><code>// switch-выражение проверяет исчерпываемость веток на этапе компиляции
+// и не требует операторов break.
+decimal CalculateDiscount(Order order) =&gt; order switch
 {
+    // Property-паттерн: отменённый заказ всегда получает нулевую скидку.
     { Status: OrderStatus.Cancelled } =&gt; 0m,
+    // Комбинация свойства и реляционного паттерна по сумме.
     { CustomerTier: Tier.Vip, TotalAmount: &gt;= 1_000_000m } =&gt; 0.10m,
-    { Items: [var single] } when single.IsPromo =&gt; 0.05m, // List pattern + guard
-    { Items: [_, _, ..] } =&gt; 0.03m,                      // 2 и более позиций
+    // Списочный паттерн (ровно один элемент) с дополнительным условием when (guard).
+    { Items: [var single] } when single.IsPromo =&gt; 0.05m,
+    // Срез списка: 2 и более позиций в заказе.
+    { Items: [_, _, ..] } =&gt; 0.03m,
+    // Ветка по умолчанию (discard) закрывает оставшиеся случаи.
     _ =&gt; 0m
 };</code></pre>
 </div>
 
 <ul>
-  <li><code>switch</code>-выражение проверяет <strong>исчерпываемость (exhaustiveness)</strong> на этапе компиляции, избавляет от забытых <code>break;</code> и отлично сочетается с неизменяемыми <code>record</code> и доменными ошибками (<code>ErrorType</code> (типизированная ошибка бизнес-домена — возвращается через Result&lt;T, DomainError&gt; вместо дорогого throw Exception)).</li>
+  <li>Выражение <code>switch</code> проверяет исчерпываемость (exhaustiveness) при компиляции, убирает риск забытого <code>break</code> и удобно работает с неизменяемыми <code>record</code> и доменными ошибками (<code>ErrorType</code>, классификатор типизированной ошибки бизнес-домена, возвращаемой через <code>Result&lt;T, DomainError&gt;</code> вместо дорогого <code>throw Exception</code>).</li>
 </ul>
 
 <h2 id="sec-5"><span>5. Как это выглядит в БД (пример строк)</span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h2>
 
-<p>Таблица <code>pricing_rules</code> (PostgreSQL — доменные правила скидок, которые в коде удобно разбирать через <code>switch</code>-выражения и <code>IAsyncEnumerable</code> при пакетном пересчёте):</p>
+<p>Таблица <code>pricing_rules</code> в PostgreSQL (доменные правила скидок, которые в коде удобно разбирать через <code>switch</code>-выражения и <code>IAsyncEnumerable</code> при пакетном пересчёте):</p>
 
 <div class="table-wrap">
   <table>
@@ -186,20 +228,20 @@ for (int i = 0; i &lt; 3; i++)
 <h2 id="sec-6"><span>6. Код в проекте ProductsFlow</span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h2>
 
 <ul>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Validation/FluentValidationResultMapper.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Platform/Validation/FluentValidationResultMapper.cs</code></a> — лаконичный маппинг ошибок валидации с использованием функционального стиля и LINQ.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Contracts.Grpc/GrpcRichStatus.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Contracts.Grpc/GrpcRichStatus.cs</code></a> — <code>switch</code>-выражения и pattern matching для перевода доменных ошибок в богатые статусы gRPC.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Support/src/Core/ProductsFlow.Support.Application/Decorators/SupportCqrsDecorators.cs" target="_blank" rel="noopener"><code>backend/services/Support/src/Core/ProductsFlow.Support.Application/Decorators/SupportCqrsDecorators.cs</code></a> — композиция обработчиков и передача контекста выполнения.</li>
-  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Identity/src/Infrastructure/ProductsFlow.Identity.Infrastructure/Profile/PostgresIdentityProfileInvalidationListener.cs" target="_blank" rel="noopener"><code>backend/services/Identity/src/Infrastructure/ProductsFlow.Identity.Infrastructure/Profile/PostgresIdentityProfileInvalidationListener.cs</code></a> — работа с подпиской на события БД (<code>Notification</code>) и корректная отписка при остановке сервиса.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Kernel.Platform/Validation/FluentValidationResultMapper.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Kernel.Platform/Validation/FluentValidationResultMapper.cs</code></a>: маппинг ошибок валидации в функциональном стиле с использованием LINQ.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/libs/ProductsFlow.Contracts.Grpc/GrpcRichStatus.cs" target="_blank" rel="noopener"><code>backend/libs/ProductsFlow.Contracts.Grpc/GrpcRichStatus.cs</code></a>: <code>switch</code>-выражения и pattern matching для перевода доменных ошибок в богатые статусы gRPC.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Support/src/Core/ProductsFlow.Support.Application/Decorators/SupportCqrsDecorators.cs" target="_blank" rel="noopener"><code>backend/services/Support/src/Core/ProductsFlow.Support.Application/Decorators/SupportCqrsDecorators.cs</code></a>: композиция обработчиков и передача контекста выполнения.</li>
+  <li><a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Identity/src/Infrastructure/ProductsFlow.Identity.Infrastructure/Profile/PostgresIdentityProfileInvalidationListener.cs" target="_blank" rel="noopener"><code>backend/services/Identity/src/Infrastructure/ProductsFlow.Identity.Infrastructure/Profile/PostgresIdentityProfileInvalidationListener.cs</code></a>: подписка на события БД (<code>Notification</code>) и отписка при остановке сервиса.</li>
 </ul>
 
 <h2 id="sec-7"><span>7. Развёрнутый рассказ для интервью (~5 минут)</span><a class="kb-anchor" href="#sec-7" aria-label="Ссылка на раздел">#</a></h2>
 
 <div class="kb-summary-box">
-  <p><strong>1. Делегаты и события в .NET (~1 мин).</strong> «Делегат в C# — это типобезопасный объект-ссылка на метод или цепочку методов (<code>MulticastDelegate</code>), в повседневном коде мы почти всегда используем готовые <code>Action</code> и <code>Func</code>. Ключевое отличие <code>event</code> от обычного поля с типом делегата — инкапсуляция: внешний код может только подписаться через <code>+=</code> или отписаться через <code>-=</code>, но не может перетереть список подписчиков или принудительно дернуть событие. Главная инженерная осторожность с <code>event</code> — память и многопоточность: вызывать событие нужно через <code>?.Invoke(...)</code>, а если короткоживущий объект подписывается на событие долгоживущего синглтона или драйвера БД (как слушатель <code>LISTEN/NOTIFY</code> в <code>PostgresIdentityProfileInvalidationListener</code>), обязательна отписка в <code>Dispose</code>, иначе подписчик утечёт в Gen2».</p>
-  <p><strong>2. Как работают замыкания (~1 мин).</strong> «Когда лямбда использует локальную переменную из внешнего метода, компилятор создаёт скрытый класс <code>DisplayClass</code> в куче и переносит переменную туда. Именно отсюда берётся классическая задача про цикл <code>for</code> с лямбдами: все итерации захватывают одно и то же поле <code>i</code>, и после цикла все лямбды видят финальное значение. В <code>foreach</code> начиная с C# 5 компилятор создаёт переменную заново на каждой итерации, а в <code>for</code> нужно делать локальную копию. На горячих путях, чтобы случайно не выделить лишний <code>DisplayClass</code> в Gen0, я использую <code>static</code>-лямбды, которые запрещают захват контекста на этапе компиляции».</p>
-  <p><strong>3. Ленивые итераторы <code>yield return</code> и <code>IAsyncEnumerable</code> (~1 мин).</strong> «<code>yield return</code> превращает метод в конечный автомат <code>IEnumerator&lt;T&gt;</code>, который вычисляет элементы лениво — ровно по одному на каждый шаг <code>foreach</code>. Это позволяет не собирать огромные промежуточные списки в памяти. Важный нюанс: код внутри метода с <code>yield</code> не стартует до первого <code>MoveNext()</code>, поэтому проверку входных аргументов на <code>null</code> нужно выносить в обёртку до локальной функции с <code>yield</code>. В асинхронном бэкенде мы всё чаще используем <code>IAsyncEnumerable&lt;T&gt;</code> и <code>await foreach</code> — например, при потоковой выгрузке больших отчётов или стриминге записей из БД, держа память константной <code>O(1)</code> и пробрасывая <code>CancellationToken</code> (токен отмены — разделение на Source (кто командует отменой) и Token (кто только слушает сигнал) защищает вызывающий код) через <code>[EnumeratorCancellation]</code>».</p>
-  <p><strong>4. NRT и Pattern Matching в современном C# (~1 мин).</strong> «Включать Nullable Reference Types я считаю обязательным стандартом: они переводят целый класс <code>NullReferenceException</code> из рантайма в предупреждения компилятора. При этом важно помнить, что <code>string?</code> — это только аннотация для компилятора, а не обёртка вроде <code>Nullable&lt;int&gt;</code>, поэтому на внешних границах API мы всё равно проверяем вход через валидаторы и <code>ThrowIfNull</code> и не злоупотребляем оператором <code>!</code>. Вместе с NRT отлично работает современный Pattern Matching: <code>switch</code>-выражения по свойствам, диапазонам и спискам. В ProductsFlow мы используем их, например, в <code>GrpcRichStatus</code> для исчерпывающего маппинга типов доменных ошибок в gRPC-статусы без громоздких цепочек <code>if/else</code>».</p>
-  <p><strong>5. Итог и читаемость (~1 мин).</strong> «Главный критерий для всех этих фич языка — баланс между выразительностью и предсказуемостью по памяти. <code>switch</code>-выражения и NRT делают бизнес-правила прозрачными и проверяемыми компилятором, <code>yield</code> и <code>IAsyncEnumerable</code> экономят RAM на потоках данных, а понимание <code>DisplayClass</code> и подписок на <code>event</code> спасает от скрытых аллокаций и утечек в проде».</p>
+  <p><strong>1. Делегаты и события в .NET (~1 мин).</strong> «Делегат в C# хранит типобезопасную ссылку на метод или цепочку методов (<code>MulticastDelegate</code>). В рабочем коде мы почти всегда используем готовые <code>Action</code> и <code>Func</code>. Модификатор <code>event</code> инкапсулирует делегат: внешний код может только подписаться через <code>+=</code> или отписаться через <code>-=</code>, но не может перетереть список подписчиков или вызвать событие снаружи. При работе с <code>event</code> я контролирую две вещи: потокобезопасность и память. Событие всегда вызывается через <code>?.Invoke(...)</code>. Если короткоживущий объект подписывается на событие синглтона или драйвера БД (как слушатель <code>LISTEN/NOTIFY</code> в <code>PostgresIdentityProfileInvalidationListener</code>), он обязан отписаться в <code>Dispose</code>, иначе подписчик утечёт в <code>Gen2</code>».</p>
+  <p><strong>2. Как работают замыкания (~1 мин).</strong> «Когда лямбда обращается к локальной переменной внешнего метода, компилятор создаёт скрытый класс <code>DisplayClass</code> в куче и переносит переменную туда. Отсюда появляется известная ошибка с циклом <code>for</code> и лямбдами: все итерации захватывают одно поле <code>i</code>, и после цикла все делегаты читают финальное значение. В цикле <code>foreach</code> с C# 5 компилятор пересоздаёт переменную на каждой итерации, а в <code>for</code> нужно завести локальную копию. На горячих путях я ставлю <code>static</code> перед лямбдой, чтобы компилятор запретил захват контекста и не выделял лишний <code>DisplayClass</code> в <code>Gen0</code>».</p>
+  <p><strong>3. Ленивые итераторы <code>yield return</code> и <code>IAsyncEnumerable</code> (~1 мин).</strong> «Оператор <code>yield return</code> переписывает метод в конечный автомат <code>IEnumerator&lt;T&gt;</code>, который отдаёт элементы по одному на каждый шаг <code>foreach</code>. Такой подход избавляет от сборки крупных промежуточных списков в памяти. Код внутри метода с <code>yield</code> стартует только при первом <code>MoveNext()</code>, поэтому проверку входных аргументов на <code>null</code> нужно выносить во внешнюю обёртку до локальной функции с <code>yield</code>. В асинхронном бэкенде мы применяем <code>IAsyncEnumerable&lt;T&gt;</code> и <code>await foreach</code> для выгрузки отчётов или стриминга записей из БД. Память остаётся константной <code>O(1)</code>, а <code>CancellationToken</code> (токен отмены: разделение на <code>Source</code>, который командует отменой, и <code>Token</code>, который только слушает сигнал, защищает вызывающий код) пробрасывается через <code>[EnumeratorCancellation]</code>».</p>
+  <p><strong>4. NRT и Pattern Matching в современном C# (~1 мин).</strong> «Nullable Reference Types я включаю во всех проектах: они переводят целый класс <code>NullReferenceException</code> из рантайма в предупреждения компилятора. При этом <code>string?</code> остаётся аннотацией компилятора, а не обёрткой вроде <code>Nullable&lt;int&gt;</code>, поэтому на внешних границах API мы сохраняем валидаторы и <code>ThrowIfNull</code> и избегаем оператора <code>!</code>. В паре с NRT хорошо работают <code>switch</code>-выражения по свойствам, диапазонам и спискам. В ProductsFlow мы используем их в <code>GrpcRichStatus</code> для исчерпывающего маппинга типов доменных ошибок в gRPC-статусы без длинных цепочек <code>if/else</code>».</p>
+  <p><strong>5. Выбор инструмента и читаемость (~1 мин).</strong> «При выборе языковых конструкций я оцениваю выразительность и цену по памяти. <code>switch</code>-выражения и NRT делают бизнес-правила проверяемыми компилятором, <code>yield</code> и <code>IAsyncEnumerable</code> ограничивают расход RAM на потоках данных, а контроль <code>DisplayClass</code> и отписок от <code>event</code> предотвращает скрытые аллокации и утечки памяти в проде».</p>
 </div>
 
 <h2 id="sec-8"><span>8. Куда может повести разговор интервьюер</span><a class="kb-anchor" href="#sec-8" aria-label="Ссылка на раздел">#</a></h2>
@@ -210,11 +252,11 @@ for (int i = 0; i &lt; 3; i++)
       <tr><th>Если ты упомянул...</th><th>Что может спросить интервьюер</th><th>Вектор сильного ответа</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>MulticastDelegate</code></td><td>«Что будет, если у события 3 подписчика и второй бросит исключение?»</td><td>Выполнение прервётся, третий подписчик не вызовется. Если нужна изоляция, обходим <code>GetInvocationList()</code> вручную с <code>try/catch</code> на каждого.</td></tr>
-      <tr><td><code>yield return</code> State Machine</td><td>«Чем State Machine <code>yield</code> похожа на State Machine <code>async/await</code>?»</td><td>Оба строят конечный автомат с полем <code>&lt;&gt;1__state</code> и сохраняют локальные переменные в полях автомата; но у <code>async</code> автомат <code>struct</code> (для быстрого синхронного пути), а у <code>yield</code> — класс <code>IEnumerator&lt;T&gt;</code>. Подробнее → <a href="kb-async-await-dotnet9.html"><code>async-await-dotnet9.md</code></a>.</td></tr>
-      <tr><td><code>IAsyncEnumerable&lt;T&gt;</code></td><td>«Что будет, если клиент оборвал HTTP-запрос во время стриминга?»</td><td>Через <code>[EnumeratorCancellation]</code> в итератор прилетит отмена <code>HttpContext.RequestAborted</code>, <code>finally</code> внутри итератора закроет <code>DbDataReader</code> и освободит соединение пула.</td></tr>
-      <tr><td>Nullable Reference Types</td><td>«В чём разница между <code>int?</code> и <code>string?</code> на уровне CLR?»</td><td><code>int?</code> — это реальная структура <code>System.Nullable&lt;int&gt;</code> (<code>HasValue</code> + <code>Value</code>), а <code>string?</code> в рантайме остаётся обычным <code>System.String</code> с метаданными-атрибутами для компилятора.</td></tr>
-      <tr><td>Замыкания</td><td>«Захватывает ли <code>static</code> лямбда ссылку на <code>this</code>?»</td><td>Нет, и именно поэтому компилятор кэширует один-единственный экземпляр делегата в статическом поле — 0 аллокаций на каждый вызов.</td></tr>
+      <tr><td><code>MulticastDelegate</code></td><td>«Что будет, если у события 3 подписчика и второй бросит исключение?»</td><td>Выполнение прервётся, и третий подписчик не запустится. Чтобы изолировать подписчиков, обходят <code>GetInvocationList()</code> вручную и оборачивают каждый вызов в <code>try/catch</code>.</td></tr>
+      <tr><td><code>yield return</code> State Machine</td><td>«Чем State Machine <code>yield</code> похожа на State Machine <code>async/await</code>?»</td><td>Оба механизма строят конечный автомат с полем <code>&lt;&gt;1__state</code> и сохраняют локальные переменные в полях. У <code>async</code> автомат сделан структурой <code>struct</code> ради быстрого синхронного пути, а у <code>yield</code> компилятор генерирует класс <code>IEnumerator&lt;T&gt;</code>. Подробнее: <a href="kb-async-await-dotnet9.html"><code>async-await-dotnet9.md</code></a>.</td></tr>
+      <tr><td><code>IAsyncEnumerable&lt;T&gt;</code></td><td>«Что будет, если клиент оборвал HTTP-запрос во время стриминга?»</td><td>Через <code>[EnumeratorCancellation]</code> в итератор придёт отмена <code>HttpContext.RequestAborted</code>. Блок <code>finally</code> внутри итератора закроет <code>DbDataReader</code> и вернёт соединение в пул.</td></tr>
+      <tr><td>Nullable Reference Types</td><td>«В чём разница между <code>int?</code> и <code>string?</code> на уровне CLR?»</td><td>Тип <code>int?</code> компилируется в структуру <code>System.Nullable&lt;int&gt;</code> с полями <code>HasValue</code> и <code>Value</code>. Тип <code>string?</code> в рантайме остаётся обычным <code>System.String</code> с метаданными-атрибутами для компилятора.</td></tr>
+      <tr><td>Замыкания</td><td>«Захватывает ли <code>static</code>-лямбда ссылку на <code>this</code>?»</td><td>Нет. Благодаря этому компилятор кэширует один экземпляр делегата в статическом поле и обходится без аллокаций на каждый вызов.</td></tr>
     </tbody>
   </table>
 </div>
