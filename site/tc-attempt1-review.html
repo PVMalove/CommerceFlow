@@ -1778,214 +1778,227 @@ public sealed class Account
             </ul>
           </div>
 
-          <!-- STEP 2: ATOMIC CONDITIONAL UPDATE -->
-          <h3 id="reserve-step-2">Шаг 2. Основное решение: атомарный условный <code>UPDATE</code> через <code>ExecuteUpdateAsync</code> и <code>CHECK (balance &gt;= 0)</code></h3>
+          <!-- STEP 2: MAIN INTERVIEW TEMPLATE (RICH MODEL + FOR UPDATE + OUTBOX) -->
+          <h3 id="reserve-step-2">Шаг 2. Основной 10-минутный шаблон для интервью: богатая модель <code>Account.Reserve</code>, <code>.ForUpdate()</code> и Outbox</h3>
           <div class="thought-flow">
-            <div class="thought-flow-title">Поток мыслей: убираем гонку TOCTOU на уровне базы данных</div>
-            <ul>
-              <li>В паре <code>FindAsync</code> плюс <code>SaveChangesAsync</code> проверка и списание разделены временем и сетевым round-trip, поэтому между ними успевает вклиниться второй запрос.</li>
-              <li>Переносим проверку и вычитание в одну атомарную SQL-команду через <code>ExecuteUpdateAsync</code> с условием <code>a.Id == accountId &amp;&amp; a.Balance &gt;= amount</code>.</li>
-              <li>В PostgreSQL (Read Committed) первый <code>UPDATE</code> захватывает строчную блокировку. Второй параллельный <code>UPDATE</code> ждёт коммита первого, затем PostgreSQL (механизм EvalPlanQual) перечитывает уже обновлённую строку (<code>balance = 20</code>), заново проверяет <code>20 &gt;= 80</code> и возвращает <code>0</code> затронутых строк.</li>
-              <li>В MS SQL Server (Read Committed и RCSI) <code>UPDATE</code> берёт блокировку обновления (<code>U</code>) и повышает её до эксклюзивной (<code>X</code>). Второй поток ждёт снятия <code>X</code>-блокировки, перепроверяет предикат на новом остатке и также получает <code>0</code>.</li>
-              <li>Если <code>affected == 0</code>, делаем лёгкий <code>AnyAsync</code> по <code>accountId</code>, чтобы отличить <code>NotFound</code> (HTTP 404) от <code>Conflict</code> (HTTP 409). На успешном пути выполняется ровно один SQL-запрос.</li>
-              <li>В конфигурации EF Core добавляем <code>HasCheckConstraint("ck_accounts_balance_non_negative", "balance &gt;= 0")</code>. Даже прямой SQL-скрипт не сможет увести баланс в минус.</li>
-            </ul>
-          </div>
-
-          <div class="code-block">
-            <div class="code-header">
-              <span>csharp · Шаг 2: 100% компилируемый код (ProductsFlow стиль: CSharpFunctionalExtensions + ExecuteUpdateAsync)</span>
-              <button type="button" class="copy-btn">Копировать</button>
-            </div>
-            <pre><code>using CSharpFunctionalExtensions;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Metadata.Builders;
-using ProductsFlow.Kernel.Domain.Errors;
-
-namespace ProductsFlow.Leasing.Accounts;
-
-public sealed class Account
-{
-    public int Id { get; init; }
-    // ПОЧЕМУ private set: защищаем инвариант от случайной мутации баланса в обход доменной/БД логики
-    public decimal Balance { get; private set; }
-
-    public Account(int id, decimal balance)
-    {
-        if (balance &lt; 0m)
-            throw new ArgumentOutOfRangeException(nameof(balance), "Начальный баланс не может быть отрицательным.");
-
-        Id = id;
-        Balance = balance;
-    }
-}
-
-public sealed class AccountConfiguration : IEntityTypeConfiguration&lt;Account&gt;
-{
-    public void Configure(EntityTypeBuilder&lt;Account&gt; builder)
-    {
-        builder.ToTable("accounts", table =&gt;
-            // ПОЧЕМУ CHECK constraint: последняя линия обороны на уровне СУБД — баланс никогда не станет &lt; 0
-            table.HasCheckConstraint("ck_accounts_balance_non_negative", "balance &gt;= 0"));
-
-        builder.HasKey(a =&gt; a.Id);
-        builder.Property(a =&gt; a.Id).HasColumnName("id");
-        // ПОЧЕМУ precision(18, 2): деньги храним строго как exact decimal, без погрешностей float
-        builder.Property(a =&gt; a.Balance).HasColumnName("balance").HasPrecision(18, 2);
-    }
-}
-
-public sealed class AccountReservationService(IDbContextFactory&lt;AccountsDbContext&gt; contextFactory)
-{
-    // ПОЧЕМУ UnitResult&lt;DomainError&gt;: соответствует CSharpFunctionalExtensions в ProductsFlow;
-    // штатные отказы (недостаточно средств / счёт не найден) возвращаются значением, а не дорогим throw.
-    public async Task&lt;UnitResult&lt;DomainError&gt;&gt; ReserveAsync(
-        int accountId,
-        decimal amount,
-        CancellationToken ct = default)
-    {
-        // ПОЧЕМУ валидируем до БД: отрицательный amount иначе увеличил бы баланс вместо списания!
-        if (accountId &lt;= 0)
-            return UnitResult.Failure(DomainError.Validation("invalid_account_id", "Идентификатор счёта должен быть положительным.", nameof(accountId)));
-
-        if (amount &lt;= 0m)
-            return UnitResult.Failure(DomainError.Validation("invalid_amount", "Сумма резерва должна быть больше нуля.", nameof(amount)));
-
-        // ПОЧЕМУ отдельный DbContext из фабрики: сервис безопасно вызывать параллельно (Task.WhenAll / воркеры)
-        await using var db = await contextFactory.CreateDbContextAsync(ct);
-
-        // ПОЧЕМУ ExecuteUpdateAsync с условием a.Balance &gt;= amount:
-        // генерирует ОДИН атомарный SQL-запрос:
-        //   PostgreSQL / MS SQL: UPDATE accounts SET balance = balance - @amount WHERE id = @accountId AND balance &gt;= @amount
-        // Движок БД сам сериализует конкурирующие UPDATE по одной строке, убирая TOCTOU.
-        var affected = await db.Accounts
-            .Where(a =&gt; a.Id == accountId &amp;&amp; a.Balance &gt;= amount)
-            .ExecuteUpdateAsync(
-                setters =&gt; setters.SetProperty(a =&gt; a.Balance, a =&gt; a.Balance - amount),
-                ct);
-
-        if (affected == 1)
-            return UnitResult.Success&lt;DomainError&gt;();
-
-        // ПОЧЕМУ проверяем существование только при affected == 0:
-        // на счастливом пути остаётся 1 SQL-вызов, а в ветке отказа клиент получает точный 404 vs 409.
-        var exists = await db.Accounts.AsNoTracking().AnyAsync(a =&gt; a.Id == accountId, ct);
-        return exists
-            ? UnitResult.Failure(DomainError.Conflict("insufficient_funds", "Недостаточно средств на счёте для резервирования."))
-            : UnitResult.Failure(DomainError.NotFound("account_not_found", $"Счёт {accountId} не найден."));
-    }
-}</code></pre>
-          </div>
-
-          <!-- STEP 3: PESSIMISTIC FOR UPDATE + OUTBOX + IDEMPOTENCY -->
-          <h3 id="reserve-step-3">Шаг 3. Когда одного <code>UPDATE</code> мало: явная транзакция с <code>SELECT ... FOR UPDATE</code> + идемпотентность (<code>operationId</code>) + Outbox</h3>
-          <div class="thought-flow">
-            <div class="thought-flow-title">Поток мыслей: объединяем идемпотентность, FOR UPDATE и Outbox в одной транзакции</div>
+            <div class="thought-flow-title">Поток мыслей: почему для кошелька и счёта выбираем пессимистичную блокировку + богатую сущность</div>
             <ol style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;">
-              <li>В обычном <code>UPDATE</code> без проверки <code>operationId</code> сетевой повтор клиента или брокера спишет деньги второй раз. В реальном лизинге вместе со списанием нужно сохранить запись <code>account_reservations</code> (кто, сколько и до какого TTL зарезервировал) и положить событие в <code>outbox_messages</code>.</li>
-              <li>Открываем одну явную транзакцию (<code>BeginTransactionAsync</code>) от дедупликации до списания и Outbox.</li>
-              <li>Первым шагом вставляем <code>operationId</code> в <code>account_reservations</code> (<code>UNIQUE (operation_id)</code>) через <code>ON CONFLICT DO NOTHING</code>. Повторный запрос получит ноль вставленных строк и сразу вернёт успех без второго списания.</li>
-              <li>Блокируем строку счёта пессимистичной блокировкой внутри этой транзакции: в PostgreSQL через <code>SELECT id, balance FROM accounts WHERE id = @accountId FOR UPDATE</code>, в MS SQL Server через <code>WITH (UPDLOCK, ROWLOCK)</code>.</li>
-              <li>Проверяем остаток, списываем сумму, пишем событие <code>AccountFundsReserved</code> в <code>outbox_messages</code> и вызываем <code>CommitAsync</code>.</li>
+              <li>На счёте и остатке возможна высокая конкуренция нескольких потоков за одну строку. Пессимистичная блокировка (<code>FOR UPDATE</code> в PostgreSQL, <code>WITH (UPDLOCK, ROWLOCK)</code> в MS SQL Server) избавляет от шторма исключений <code>DbUpdateConcurrencyException</code> и лишних циклов retry.</li>
+              <li><code>AppDbContext</code> сам является Unit of Work, поэтому на 30-минутном интервью не городим лишнюю обёртку <code>EfUnitOfWork</code>, а открываем короткую локальную транзакцию <code>BeginTransactionAsync</code>.</li>
+              <li>Через чистый EF Core LINQ (<code>.ForUpdate()</code> из <code>EFCore.PostgresExtensions</code>, как в <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Inventory/src/Infrastructure/ProductsFlow.Inventory.Infrastructure/Repositories/PostgresInventoryRepository.cs" target="_blank" rel="noopener"><code>PostgresInventoryRepository.cs</code> ↗</a>) блокируем <strong>только корень агрегата</strong> <code>Account</code> без <code>Include</code> и <code>LEFT JOIN</code>.</li>
+              <li>Вызываем богатый метод <code>account.Reserve(amount)</code> (все инварианты живут в домене, а не дублируются в SQL), кладём <code>FundsReservedEvent</code> в <code>OutboxMessages</code> в той же транзакции, вызываем <code>SaveChangesAsync</code> и <code>CommitAsync</code>. Внешних сетевых вызовов внутри транзакции нет.</li>
             </ol>
           </div>
 
           <div class="code-block">
             <div class="code-header">
-              <span>csharp · Шаг 3: Идемпотентный резерв + явная транзакция FOR UPDATE + Outbox (PostgreSQL)</span>
+              <span>csharp · Шаг 2: 100% компилируемый шаблон (65 строк: богатая сущность + UnitResult + .ForUpdate() + Outbox)</span>
               <button type="button" class="copy-btn">Копировать</button>
             </div>
-            <pre><code>public async Task&lt;UnitResult&lt;DomainError&gt;&gt; ReserveIdempotentAsync(
-    Guid operationId,
-    int accountId,
-    decimal amount,
-    CancellationToken ct = default)
+            <pre><code>using System.Text.Json;
+using CSharpFunctionalExtensions;
+using EFCore.PostgresExtensions.Extensions;
+using Microsoft.EntityFrameworkCore;
+
+// ============================================================================
+// 1. DOMAIN: Ошибки и богатая сущность Account
+// ============================================================================
+
+public sealed record DomainError(string Code, string Message)
 {
-    if (operationId == Guid.Empty)
-        return UnitResult.Failure(DomainError.Validation("invalid_operation_id", "Требуется уникальный OperationId.", nameof(operationId)));
-    if (accountId &lt;= 0 || amount &lt;= 0m)
-        return UnitResult.Failure(DomainError.Validation("invalid_arguments", "Счёт и сумма должны быть положительными."));
+    public static readonly DomainError InvalidAmount =
+        new("Account.InvalidAmount", "Сумма резервирования должна быть больше нуля.");
 
-    await using var db = await contextFactory.CreateDbContextAsync(ct);
+    public static readonly DomainError NotFound =
+        new("Account.NotFound", "Счёт не найден.");
 
-    // ПОЧЕМУ явная транзакция ОБЯЗАТЕЛЬНА для FOR UPDATE:
-    // без BEGIN..COMMIT строчная блокировка снимается сразу после SELECT, и параллельный поток успеет влезть!
-    await using var tx = await db.Database.BeginTransactionAsync(ct);
+    public static readonly DomainError InsufficientFunds =
+        new("Account.InsufficientFunds", "Недостаточно средств на счёте.");
+}
 
-    // 1. Идемпотентность в ТОЙ ЖЕ транзакции: если этот operationId уже обработан — не списываем повторно.
-    var claimed = await db.Database.ExecuteSqlInterpolatedAsync($"""
-        INSERT INTO account_reservations (operation_id, account_id, amount, created_at)
-        VALUES ({operationId}, {accountId}, {amount}, {timeProvider.GetUtcNow()})
-        ON CONFLICT (operation_id) DO NOTHING
-        """, ct);
+public sealed record FundsReservedEvent(
+    Guid EventId,
+    int AccountId,
+    decimal Amount,
+    DateTimeOffset OccurredAtUtc);
 
-    if (claimed == 0)
+public sealed class Account
+{
+    public int Id { get; private set; }
+    public decimal Balance { get; private set; } // В БД страхуем: CHECK (balance &gt;= 0)
+
+    private Account() { } // Для EF Core
+
+    public Account(int id, decimal balance)
     {
-        await tx.RollbackAsync(ct);
-        return UnitResult.Success&lt;DomainError&gt;(); // Повторная доставка / ретрай — уже зарезервировано ранее
+        if (balance &lt; 0m)
+            throw new ArgumentOutOfRangeException(nameof(balance));
+
+        Id = id;
+        Balance = balance;
     }
 
-    // 2. Пессимистичная блокировка строки счёта до конца транзакции:
-    //    PostgreSQL: FOR UPDATE
-    //    MS SQL Server: SELECT id, balance FROM dbo.accounts WITH (UPDLOCK, ROWLOCK) WHERE id = @accountId
-    var account = await db.Accounts
-        .FromSqlInterpolated($"SELECT id, balance FROM accounts WHERE id = {accountId} FOR UPDATE")
-        .SingleOrDefaultAsync(ct);
-
-    if (account is null)
+    // Богатая модель: все бизнес-инварианты (лимиты, статус, остаток) живут здесь.
+    public UnitResult&lt;DomainError&gt; Reserve(decimal amount)
     {
-        await tx.RollbackAsync(ct); // Откатываем и запись reservation!
-        return UnitResult.Failure(DomainError.NotFound("account_not_found", $"Счёт {accountId} не найден."));
-    }
+        if (amount &lt;= 0m)
+            return UnitResult.Failure(DomainError.InvalidAmount);
 
-    if (account.Balance &lt; amount)
+        if (Balance &lt; amount)
+            return UnitResult.Failure(DomainError.InsufficientFunds);
+
+        Balance -= amount;
+        return UnitResult.Success&lt;DomainError&gt;();
+    }
+}
+
+public sealed class OutboxMessage
+{
+    public Guid Id { get; init; }
+    public string Type { get; init; } = string.Empty;
+    public string Payload { get; init; } = string.Empty;
+    public DateTimeOffset OccurredAtUtc { get; init; }
+    public DateTimeOffset? ProcessedAtUtc { get; set; }
+}
+
+// ============================================================================
+// 2. SERVICE: Пессимистичная блокировка под высокую конкуренцию + Outbox
+// ============================================================================
+
+public sealed class AccountReservationService(AppDbContext db, TimeProvider clock)
+{
+    public async Task&lt;UnitResult&lt;DomainError&gt;&gt; ReserveAsync(
+        int accountId,
+        decimal amount,
+        CancellationToken ct = default)
     {
-        await tx.RollbackAsync(ct);
-        return UnitResult.Failure(DomainError.Conflict("insufficient_funds", "Недостаточно средств на счёте."));
+        // 1. Fail-fast до открытия транзакции и занятия коннекта из пула БД.
+        if (accountId &lt;= 0 || amount &lt;= 0m)
+            return UnitResult.Failure(DomainError.InvalidAmount);
+
+        // 2. Короткая явная транзакция (НИКАКИХ HTTP/gRPC/брокера внутри!):
+        //    от блокирующего чтения до SaveChanges + Outbox.
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+        // 3. Пессимистичная блокировка ТОЛЬКО корня агрегата (без Include / LEFT JOIN):
+        //    • PostgreSQL (EF Core LINQ): .Where(a =&gt; a.Id == accountId).ForUpdate()
+        //    • MS SQL Server (отдельный репозиторий): SELECT ... WITH (UPDLOCK, ROWLOCK) WHERE Id = @accountId
+        //      (по PK гарантирован Index Seek -&gt; нет эскалации блокировки на всю таблицу).
+        //    • Если блокируем несколько счетов сразу -&gt; обязательно .OrderBy(a =&gt; a.Id) перед .ForUpdate()!
+        var account = await db.Accounts
+            .Where(a =&gt; a.Id == accountId)
+            .ForUpdate()
+            .SingleOrDefaultAsync(ct);
+
+        if (account is null)
+        {
+            await tx.RollbackAsync(ct);
+            return UnitResult.Failure(DomainError.NotFound);
+        }
+
+        // 4. Вызываем богатый метод доменной сущности (инварианты не дублируются в SQL).
+        var result = account.Reserve(amount);
+        if (result.IsFailure)
+        {
+            await tx.RollbackAsync(ct);
+            return result;
+        }
+
+        // 5. Кладём событие в Outbox в той же транзакции (внешняя доставка — после Commit отдельным воркером).
+        var now = clock.GetUtcNow();
+        var evt = new FundsReservedEvent(Guid.NewGuid(), account.Id, amount, now);
+        db.OutboxMessages.Add(new OutboxMessage
+        {
+            Id = evt.EventId,
+            Type = nameof(FundsReservedEvent),
+            Payload = JsonSerializer.Serialize(evt),
+            OccurredAtUtc = now
+        });
+
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+
+        return UnitResult.Success&lt;DomainError&gt;();
     }
-
-    // 3. Списание и запись события уведомления в Outbox внутри той же транзакции
-    await db.Accounts
-        .Where(a =&gt; a.Id == accountId)
-        .ExecuteUpdateAsync(s =&gt; s.SetProperty(a =&gt; a.Balance, a =&gt; a.Balance - amount), ct);
-
-    await outbox.AppendAsync(
-        [new AccountFundsReservedEvent(operationId, accountId, amount, timeProvider.GetUtcNow())],
-        cancellationToken: ct);
-
-    await tx.CommitAsync(ct);
-    return UnitResult.Success&lt;DomainError&gt;();
 }</code></pre>
           </div>
 
-          <!-- STEP 4: COMPARISON WITH OCC -->
-          <h3 id="reserve-step-4">Шаг 4. Третий вариант (Optimistic Concurrency: <code>xmin</code> и <code>rowversion</code>) и выбор стратегии</h3>
+          <h4>4 страховки прода при использовании пессимистичной блокировки</h4>
+          <div class="grid-2">
+            <article class="card">
+              <span class="pill pill-red">1 · Порядок блокировки (Deadlock)</span>
+              <h4>Всегда <code>.OrderBy(x =&gt; x.Id)</code> перед <code>.ForUpdate()</code></h4>
+              <p>Если транзакция блокирует сразу несколько строк (например, перевод между двумя счетами или резерв корзины из <code>[A, B]</code> и <code>[B, A]</code>), планировщик БД без сортировки может взять блокировки в разном порядке и поймать deadlock. Сортировка по <code>Id</code> полностью исключает цикл ожидания.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-amber">2 · Без <code>Include</code> / <code>LEFT JOIN</code></span>
+              <h4>Блокируем только корень агрегата</h4>
+              <p>В PostgreSQL <code>.ForUpdate()</code> поверх <code>LEFT JOIN</code> падает с ошибкой <code>FOR UPDATE cannot be applied to the nullable side of an outer join</code>. Под блокировкой грузите только корень <code>Account</code> (либо используйте <code>AsSplitQuery()</code> / явный <code>FOR UPDATE OF</code>).</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-blue">3 · Эскалация блокировок в MS SQL</span>
+              <h4>Проверять строго <code>Index Seek</code></h4>
+              <p>Хинт <code>WITH (UPDLOCK, ROWLOCK)</code> в MS SQL Server это рекомендация. При сканировании таблицы (Clustered Index Scan) или более 5000 затронутых строк SQL Server может заблокировать всю таблицу целиком. Условие по PK <code>WHERE Id = @accountId</code> гарантирует <code>Index Seek</code> по 1 строке.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-green">4 · Длина транзакции</span>
+              <h4>Ноль сетевых вызовов внутри <code>tx</code></h4>
+              <p>Пока открыта транзакция с <code>ForUpdate()</code>, соединение из пула Npgsql или SqlClient занято. Никогда не делайте внутри неё HTTP/gRPC вызовы в платёжный шлюз или брокер: сначала фиксация статуса и Outbox в БД, затем <code>CommitAsync</code>, затем внешний вызов отдельным воркером.</p>
+            </article>
+          </div>
+
+          <!-- STEP 3: ALTERNATIVE CONDITIONAL UPDATE -->
+          <h3 id="reserve-step-3">Шаг 3. Альтернатива на 1 SQL-запрос: условный <code>ExecuteUpdateAsync</code> (когда не нужна богатая модель)</h3>
           <div class="thought-flow">
-            <div class="thought-flow-title">Поток мыслей: когда нужен OCC и как сравнить три подхода</div>
+            <div class="thought-flow-title">Поток мыслей: когда хватит одного условного <code>UPDATE</code></div>
             <ul>
-              <li>В оптимистичной блокировке добавляем токен конкурентности. В PostgreSQL используют системную колонку <code>xmin</code> (настраивается как <code>IsRowVersion</code>), в MS SQL Server добавляют столбец <code>rowversion</code>. EF Core добавляет проверку версии в <code>WHERE</code>. Если строку уже успел обновить другой поток, <code>SaveChangesAsync</code> бросает <code>DbUpdateConcurrencyException</code>, и код делает ограниченный повтор (до 3 раз) на свежих данных.</li>
-              <li>На горячем счёте (общая касса или эскроу) высокая конкуренция превратит OCC в шторм конфликтов и ретраев. Там лучше условный <code>UPDATE</code> или <code>SELECT ... FOR UPDATE</code>. Зато для карточек лизинговых договоров, где конфликты редки, а менеджер редактирует форму несколько минут, OCC подходит идеально.</li>
+              <li>Если задача сводится к одному простому вычитанию <code>Balance</code> без сложной доменной логики в сущности и без аудита, можно сократить число обращений к БД с 2 до 1 через EF Core <code>ExecuteUpdateAsync</code>.</li>
+              <li>Один SQL-запрос <code>UPDATE accounts SET balance = balance - @amount WHERE id = @accountId AND balance &gt;= @amount</code> одинаково работает в PostgreSQL (EPQ в Read Committed) и MS SQL Server (<code>U</code> переходит в <code>X</code> lock), не аллоцирует сущность в <code>ChangeTracker</code> и проверяется через <code>affected == 1</code>.</li>
             </ul>
           </div>
 
+          <div class="code-block">
+            <div class="code-header">
+              <span>csharp · Шаг 3: Короткий вариант на 1 SQL-запрос (ExecuteUpdateAsync)</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>var affected = await db.Accounts
+    .Where(a =&gt; a.Id == accountId &amp;&amp; a.Balance &gt;= amount)
+    .ExecuteUpdateAsync(
+        s =&gt; s.SetProperty(a =&gt; a.Balance, a =&gt; a.Balance - amount),
+        ct);
+
+if (affected == 1)
+    return UnitResult.Success&lt;DomainError&gt;();
+
+var exists = await db.Accounts.AsNoTracking().AnyAsync(a =&gt; a.Id == accountId, ct);
+return exists
+    ? UnitResult.Failure(DomainError.InsufficientFunds)
+    : UnitResult.Failure(DomainError.NotFound);</code></pre>
+          </div>
+
+          <!-- STEP 4: STRATEGY MATRIX BY WORKLOAD -->
+          <h3 id="reserve-step-4">Шаг 4. Матрица выбора стратегии конкурентности под тип нагрузки (как в <code>ProductsFlow</code>)</h3>
           <div class="grid-2">
             <article class="card">
-              <span class="pill pill-green">1. Условный UPDATE · Лучший для Reserve</span>
-              <h4>Атомарное списание за 1 запрос</h4>
-              <p>PostgreSQL и MS SQL: <code>UPDATE accounts SET balance = balance - @a WHERE id = @id AND balance &gt;= @a</code> (в MS SQL берёт блокировку обновления <code>U</code> и повышает до <code>X</code>).</p>
-              <p>Выбирайте для простого атомарного списания и резерва: один round-trip, нет лишних повторов, минимальная блокировка.</p>
+              <span class="pill pill-green">1 · Высокая конкуренция на 1 строку</span>
+              <h4>Пессимистичная: <code>FOR UPDATE</code> / <code>UPDLOCK, ROWLOCK</code></h4>
+              <p>Счета, кошельки, остатки товара, Event Store. Избавляет от шторма <code>DbUpdateConcurrencyException</code> и позволяет честно вызывать богатый метод агрегата <code>account.Reserve(amount)</code>.</p>
             </article>
             <article class="card">
-              <span class="pill pill-blue">2. Пессимистичная блокировка</span>
-              <h4><code>FOR UPDATE</code> или <code>UPDLOCK, ROWLOCK</code></h4>
-              <p>PostgreSQL: <code>BEGIN; SELECT ... FOR UPDATE; ... COMMIT;</code><br />MS SQL: <code>BEGIN TRAN; SELECT ... WITH (UPDLOCK, ROWLOCK); ... COMMIT;</code></p>
-              <p>Выбирайте для сложной транзакции: несколько бизнес-проверок, запись резерва и добавление события в Outbox.</p>
+              <span class="pill pill-cyan">2 · Простое списание 1 поля</span>
+              <h4>Условный <code>UPDATE</code> (<code>ExecuteUpdateAsync</code>)</h4>
+              <p>Один SQL-вызов без загрузки в <code>ChangeTracker</code>. Проверка <code>affected == 1</code> и страховка <code>CHECK (balance &gt;= 0)</code>. Минус 1 round-trip, если богатая доменная модель не требуется.</p>
             </article>
             <article class="card">
-              <span class="pill pill-purple">3. Оптимистичная блокировка (OCC)</span>
-              <h4><code>xmin</code> или <code>rowversion</code> с повтором</h4>
-              <p>PostgreSQL: <code>xmin</code> и обработка <code>DbUpdateConcurrencyException</code>.<br />MS SQL: <code>rowversion</code> и обработка конфликта.</p>
-              <p>Выбирайте при редких конфликтах (редактирование карточки договора менеджерами) и долгом чтении перед записью.</p>
+              <span class="pill pill-blue">3 · Фоновые очереди и воркеры</span>
+              <h4><code>FOR UPDATE SKIP LOCKED</code> / <code>READPAST</code></h4>
+              <p>Outbox, таймауты саг, истечение резервов, вебхуки. Параллельные воркеры мгновенно пропускают занятые строки и разбирают свободные пачки без простоя.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-purple">4 · Редкие конфликты (профиль / карточка)</span>
+              <h4>Оптимистичная (OCC): <code>xmin</code> / <code>rowversion</code></h4>
+              <p>Редактирование профиля или карточки лизингового договора менеджерами. Чтение без блокировок, конфликт ловится по <code>IsRowVersion()</code> / <code>IsConcurrencyToken()</code> и возвращает <code>409 Conflict</code>.</p>
             </article>
           </div>
 
@@ -1994,10 +2007,10 @@ public sealed class AccountReservationService(IDbContextFactory&lt;AccountsDbCon
           <div class="thought-flow">
             <div class="thought-flow-title">Поток мыслей: почему нужен реальный PostgreSQL в Testcontainers</div>
             <ol style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;">
-              <li>Юнит-тест с моками или EF InMemory не подходит: InMemory не поддерживает <code>ExecuteUpdateAsync</code>, реальные строчные блокировки БД, <code>CHECK</code> constraints и MVCC. Гонку можно проверить только на реальной БД в Testcontainers (по образцу <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OutboxEndToEndTests.cs" target="_blank" rel="noopener"><code>OutboxEndToEndTests.cs</code> ↗</a>).</li>
+              <li>Юнит-тест с моками или EF InMemory не подходит: InMemory не поддерживает ни <code>.ForUpdate()</code>, ни <code>ExecuteUpdateAsync</code>, ни реальные строчные блокировки БД, ни <code>CHECK</code> constraints. Гонку проверяем только на реальном PostgreSQL в Testcontainers (по образцу <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/tests/ProductsFlow.Infrastructure.IntegrationTests/OutboxEndToEndTests.cs" target="_blank" rel="noopener"><code>OutboxEndToEndTests.cs</code> ↗</a>).</li>
               <li>Поднимаем контейнер <code>PostgreSqlContainer</code>, создаём схему и кладём на счёт <code>Id = 1</code> баланс <code>100m</code>.</li>
               <li>С помощью барьера <code>TaskCompletionSource</code> запускаем два параллельных вызова <code>ReserveAsync(1, 80m)</code> через отдельные контексты из <code>IDbContextFactory</code>, чтобы оба ударили в PostgreSQL одновременно.</li>
-              <li>Проверяем три инварианта: ровно один вызов вернул успех, второй вернул контролируемый отказ <code>insufficient_funds</code> (без необработанных исключений), а итоговый баланс в БД равен ровно <code>20m</code>.</li>
+              <li>Проверяем четыре инварианта: ровно один вызов вернул успех, второй вернул <code>Account.InsufficientFunds</code> (без необработанных исключений), итоговый баланс в БД равен ровно <code>20m</code>, и в <code>OutboxMessages</code> записано ровно <code>1</code> событие.</li>
             </ol>
           </div>
 
@@ -2006,7 +2019,9 @@ public sealed class AccountReservationService(IDbContextFactory&lt;AccountsDbCon
               <span>csharp · Шаг 5: Интеграционный тест конкурентного резервирования (xUnit + Testcontainers.PostgreSql)</span>
               <button type="button" class="copy-btn">Копировать</button>
             </div>
-            <pre><code>using Microsoft.EntityFrameworkCore;
+            <pre><code>using CSharpFunctionalExtensions;
+using EFCore.PostgresExtensions.Extensions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Testcontainers.PostgreSql;
 using Xunit;
@@ -2026,12 +2041,11 @@ public sealed class AccountReservationConcurrencyTests
 
         var services = new ServiceCollection();
         // ПОЧЕМУ AddPooledDbContextFactory: каждый параллельный поток получит собственный DbContext
-        services.AddPooledDbContextFactory&lt;AccountsDbContext&gt;(o =&gt;
-            o.UseNpgsql(postgres.GetConnectionString()));
-        services.AddSingleton&lt;AccountReservationService&gt;();
+        services.AddPooledDbContextFactory&lt;AppDbContext&gt;(o =&gt;
+            o.UseNpgsql(postgres.GetConnectionString()).UseQueryLocks());
 
         await using var sp = services.BuildServiceProvider();
-        var factory = sp.GetRequiredService&lt;IDbContextFactory&lt;AccountsDbContext&gt;&gt;();
+        var factory = sp.GetRequiredService&lt;IDbContextFactory&lt;AppDbContext&gt;&gt;();
 
         // Подготовка схемы и начального баланса = 100
         await using (var setupDb = await factory.CreateDbContextAsync(deadline.Token))
@@ -2041,14 +2055,14 @@ public sealed class AccountReservationConcurrencyTests
             await setupDb.SaveChangesAsync(deadline.Token);
         }
 
-        var sut = sp.GetRequiredService&lt;AccountReservationService&gt;();
-
         // ПОЧЕМУ TaskCompletionSource-барьер: гарантируем одновременный старт двух гоночных запросов
         var startGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        async Task&lt;CSharpFunctionalExtensions.UnitResult&lt;ProductsFlow.Kernel.Domain.Errors.DomainError&gt;&gt; RunAttemptAsync()
+        async Task&lt;UnitResult&lt;DomainError&gt;&gt; RunAttemptAsync()
         {
             await startGate.Task;
+            await using var db = await factory.CreateDbContextAsync(deadline.Token);
+            var sut = new AccountReservationService(db, TimeProvider.System);
             return await sut.ReserveAsync(accountId: 1, amount: 80m, deadline.Token);
         }
 
@@ -2058,19 +2072,21 @@ public sealed class AccountReservationConcurrencyTests
 
         var results = await Task.WhenAll(t1, t2);
 
-        // 1. Ровно один запрос прошёл, второй получил контролируемый Conflict (insufficient_funds)
+        // 1. Ровно один запрос прошёл, второй получил контролируемый отказ Account.InsufficientFunds
         Assert.Equal(1, results.Count(r =&gt; r.IsSuccess));
-        Assert.Equal(1, results.Count(r =&gt; r.IsFailure &amp;&amp; r.Error.Code == "insufficient_funds"));
+        Assert.Equal(1, results.Count(r =&gt; r.IsFailure &amp;&amp; r.Error == DomainError.InsufficientFunds));
 
-        // 2. В БД остался точный остаток 20m (100 - 80), перерасхода и Lost Update нет
+        // 2. В БД остался точный остаток 20m и ровно 1 событие в OutboxMessages
         await using var verifyDb = await factory.CreateDbContextAsync(deadline.Token);
         var finalBalance = await verifyDb.Accounts
             .AsNoTracking()
             .Where(a =&gt; a.Id == 1)
             .Select(a =&gt; a.Balance)
             .SingleAsync(deadline.Token);
+        var outboxCount = await verifyDb.OutboxMessages.AsNoTracking().CountAsync(deadline.Token);
 
         Assert.Equal(20m, finalBalance);
+        Assert.Equal(1, outboxCount);
     }
 }</code></pre>
           </div>
