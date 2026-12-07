@@ -180,7 +180,7 @@ public static IServiceCollection AddOrderPostgresRepositories(this IServiceColle
 }</code></pre>
 </div>
 
-<h3 id="sec-5"><span>3.2. Highload-пулирование <code>DbContext</code> в <code>Catalog</code></span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h3>
+<h3 id="sec-5"><span>3.2. Highload-пулирование <code>DbContext</code> в <code>Catalog</code>: зачем связка из 2 строк и почему <code>PostgresProductImageReader</code> — <code>Singleton</code></span><a class="kb-anchor" href="#sec-5" aria-label="Ссылка на раздел">#</a></h3>
 
 <div class="code-block">
   <div class="code-header">
@@ -189,20 +189,67 @@ public static IServiceCollection AddOrderPostgresRepositories(this IServiceColle
   </div>
   <pre><code>// Реальный код: backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Inject.cs
 
-// ПОЧЕМУ AddPooledDbContextFactory: на высоком RPS переиспользует инстансы CatalogDbContext
-// со сбросом ChangeTracker (UseQueryLocks вынесен сюда, чтобы контекст не зависел от per-instance настроек).
+// 1. Создаёт единый пул и регистрирует Singleton-фабрику IDbContextFactory&lt;CatalogDbContext&gt;
+//    (UseQueryLocks вынесен сюда, чтобы CatalogDbContext оставался строго stateless).
 services.AddPooledDbContextFactory&lt;CatalogDbContext&gt;(options =&gt;
     options.UseNpgsql(connectionString).UseQueryLocks());
 
-// Scoped-фасад поверх пулируемой фабрики для Migrator и интеграционных тестов:
+// 2. Scoped-фасад поверх ТОГО ЖЕ пула: если Scoped-репозиторий, Outbox или Migrator
+//    просят CatalogDbContext напрямую — берут его на время запроса из той же фабрики!
 services.AddScoped(provider =&gt;
     provider.GetRequiredService&lt;IDbContextFactory&lt;CatalogDbContext&gt;&gt;().CreateDbContext());
+
+// Stateless read-only читатель поверх IDbContextFactory — осознанно Singleton:
+services.AddSingleton&lt;IProductImageReader, PostgresProductImageReader&gt;();
 
 // Stateless кодеки и часы — строго Singleton (нулевые аллокации на каждый запрос):
 services.TryAddSingleton(TimeProvider.System);
 services.TryAddSingleton&lt;ICatalogCursorCodec, CatalogCursorCodec&gt;();
 services.TryAddSingleton(static _ =&gt; new ProductEventCodec());</code></pre>
 </div>
+
+<p><strong>Почему именно связка из двух строк (<code>AddPooledDbContextFactory</code> + <code>AddScoped</code>), а не что-то одно:</strong></p>
+
+<ol>
+  <li><strong>В одном сервисе живут сразу два типа потребителей БД:</strong> - <em><code>Scoped</code>-сервисы с общим Unit of Work</em> (<code>PostgresProductRepository</code>, <code>PostgresEventStore&lt;CatalogDbContext&gt;</code>, <code>PostgresTransactionalEventOutbox&lt;CatalogDbContext&gt;</code>, <code>Host.Migrator</code>) — им всем нужен <strong>один и тот же <code>CatalogDbContext</code> на весь запрос/операцию</strong>, чтобы сохранять товар, события и Outbox в одной SQL-транзакции. - <em><code>Singleton</code>-сервисы и независимые читатели</em> (<code>PostgresProductImageReader</code>) — им нельзя отдавать <code>Scoped CatalogDbContext</code> (получится Captive Dependency), поэтому они берут <code>IDbContextFactory&lt;CatalogDbContext&gt;</code> и создают короткоживущий контекст на каждый вызов.</li>
+  <li><strong><code>AddPooledDbContextFactory&lt;T&gt;</code> сам по себе НЕ регистрирует <code>CatalogDbContext</code>:</strong> - Если оставить только первую строку → любой сервис, просящий <code>CatalogDbContext</code> в конструкторе, упадёт при старте с <code>Unable to resolve service for type &#x27;CatalogDbContext&#x27;</code>. - Если рядом добавить обычный <code>AddDbContext&lt;CatalogDbContext&gt;(...)</code> → настройки подключения придётся дублировать, а <code>Scoped</code>-контексты будут создаваться мимо пула (лишние аллокации в Gen 0).</li>
+  <li><strong>Вторая строка даёт «лучшее из обоих миров» из ОДНОГО пула:</strong> - Первый <code>Scoped</code>-сервис запрашивает <code>CatalogDbContext</code> → DI вызывает фабрику <strong>один раз на этот scope</strong> и достаёт готовый экземпляр из пула. - Все остальные <code>Scoped</code>-сервисы в этом запросе получают <strong>тот же самый экземпляр</strong> → работает единый Unit of Work и одна транзакция. - По завершении HTTP-запроса (или <code>CreateAsyncScope()</code>) DI автоматически вызывает <code>DisposeAsync()</code> — пулируемый контекст не уходит в GC, а сбрасывает <code>ChangeTracker</code> (<code>ResetState</code>) и <strong>возвращается обратно в пул</strong>.</li>
+  <li><strong>Почему <code>CatalogDbContext</code> при этом сделан stateless:</strong> в самом <code>CatalogDbContext.cs</code> нет полей запроса (<code>ActorUserId</code>, <code>TenantId</code>) — всё состояние операции вынесено в отдельный <code>Scoped</code>-сервис <code>CatalogOperationContext</code>, поэтому данные одного пользователя гарантированно не утекут к другому.</li>
+</ol>
+
+<p><strong>Как выбирать Lifetime ради производительности: почему <code>AddSingleton&lt;IProductImageReader, PostgresProductImageReader&gt;()</code> — это правильно</strong></p>
+
+<div class="code-block">
+  <div class="code-header">
+    <span>csharp</span>
+    <button type="button" class="copy-btn">Копировать</button>
+  </div>
+  <pre><code>// Реальный код: backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Repositories/PostgresProductImageReader.cs
+public sealed class PostgresProductImageReader(IDbContextFactory&lt;CatalogDbContext&gt; contextFactory)
+    : IProductImageReader
+{
+    public async Task&lt;ProductImage?&gt; GetProductImageAsync(ProductId productId, CancellationToken ct = default)
+    {
+        // Локальный контекст из пула ровно на 1 быстрый SELECT (2–3 мс) → сразу назад в пул
+        await using var context = await contextFactory.CreateDbContextAsync(ct);
+        var row = await GetByIdCompiled(context, productId.Value, ct);
+        return row is null ? null : ToImage(row);
+    }
+}</code></pre>
+</div>
+
+<p>Ключевой момент: <code>PostgresProductImageReader</code> <strong>не хранит внутри <code>CatalogDbContext</code></strong> — он принимает потокобезопасную <code>Singleton</code>-фабрику <code>IDbContextFactory&lt;CatalogDbContext&gt;</code> и на каждый вызов берёт свой локальный контекст через <code>await using</code>:</p>
+
+<ol>
+  <li><strong>Он полностью stateless — ноль лишних аллокаций на горячем пути:</strong> <code>IProductImageReader</code> вызывается в публичном поиске витрины (<code>SearchProductsQueryHandler.cs</code>). Пересоздавать его как <code>Scoped</code>/<code>Transient</code> на каждой из тысяч RPS бессмысленно.</li>
+  <li><strong>Нет Captive Dependency — безопасно инжектить куда угодно:</strong> <code>Singleton</code>-читатель можно передать в <code>BackgroundService</code>, другой <code>Singleton</code> (координатор кэша), <code>Transient</code> query-handler и вызывать из параллельного <code>Task.WhenAll(...)</code> — каждый поток получит свой <code>CatalogDbContext</code> из пула.</li>
+  <li><strong>Не держит <code>DbContext</code> до конца всего HTTP-запроса:</strong> на <code>Scoped DbContext</code> контекст жил бы до завершения ответа (пока хендлер ходит в OpenSearch и формирует S3 presigned URLs). Через фабрику он живёт ровно <strong>2–3 мс</strong> на один <code>AsNoTracking()</code> + <code>EF.CompileAsyncQuery</code> и сразу возвращается в пул.</li>
+  <li><strong>Изоляция от write-транзакции (<code>UnitOfWork</code>):</strong> <code>Scoped</code> нужен тем, кто делит одну транзакцию и <code>ChangeTracker</code> (<code>PostgresProductRepository</code> + <code>PostgresTransactionalEventOutbox</code>), а чистому read-only читателю общий <code>UnitOfWork</code> не нужен.</li>
+</ol>
+
+<blockquote>
+  <p><strong>Две короткие формулы для интервью:</strong> 1. <em>«<code>AddPooledDbContextFactory</code> + <code>AddScoped(sp =&gt; factory.CreateDbContext())</code> — официальный паттерн EF Core, когда в одном сервисе нужны и <code>Singleton</code>/параллельные потребители через фабрику, и обычные <code>Scoped</code>-репозитории с общим Unit of Work из одного пула без дублирования конфигурации».</em> 2. <em>«<code>DbContext</code> — никогда не <code>Singleton</code>. А вот stateless-сервис-читатель поверх <code>IDbContextFactory&lt;T&gt;</code> — запросто и даже правильно делать <code>Singleton</code>, потому что сам объект не хранит состояния, а каждый вызов метода получает свой изолированный контекст из пула».</em></p>
+</blockquote>
 
 <h3 id="sec-6"><span>3.3. Application-слой <code>Order</code>: Singleton-валидаторы + Transient CQRS-обработчики + <code>Scrutor</code></span><a class="kb-anchor" href="#sec-6" aria-label="Ссылка на раздел">#</a></h3>
 

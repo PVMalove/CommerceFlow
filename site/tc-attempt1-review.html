@@ -67,139 +67,393 @@
             <h2>Карта 5 рекомендаций Попытки 1: где потерялись 2 балла и как забираем +10</h2>
           </div>
 
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Блок интервью</th>
-                  <th>Что именно сняло баллы на Попытке 1</th>
-                  <th>Что говорим и показываем на Попытке 2 (от опыта в лизинге)</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td><strong>1. ASP.NET Core Web API</strong></td>
-                  <td>Проблему Singleton <code>DbContext</code> связали с заполнением <code>ThreadPool</code>; не закрепили, почему <code>AsNoTracking()</code> не делает контекст потокобезопасным.</td>
-                  <td><code>DbContext</code> — stateful и <strong>непотокобезопасен</strong> (<code>ConcurrencyDetector</code>, <code>ChangeTracker</code>, один сокет БД). <code>AsNoTracking</code> не спасает. Для HTTP — <code>Scoped</code>; для параллельных веток в лизинге (<code>Task.WhenAll</code> / воркеры) — <code>IDbContextFactory&lt;T&gt;</code>.</td>
-                </tr>
-                <tr>
-                  <td><strong>2. Микросервисы</strong></td>
-                  <td>Сагу описали, но не закрыли <strong>Dual-Write</strong> при отправке уведомления после перевода и падение сразу после <code>COMMIT</code>.</td>
-                  <td><strong>Transactional Outbox</strong>: перевод/аванс и событие <code>LeaseAdvanceConfirmed</code> в <strong>одной SQL-транзакции</strong>. Ответ клиенту не зависит от Notification Service; отдельный воркер доставит с повторами после рестарта.</td>
-                </tr>
-                <tr>
-                  <td><strong>3. Опыт C# / .NET</strong></td>
-                  <td>Не прозвучал один конкретный боевой кейс (проблема → решение → альтернативы → проверка); в коде <code>Reserve</code> были опечатки и несовпадение сигнатуры <code>Result</code>.</td>
-                  <td>Готовый 90-сек кейс <strong>миграции расчёта графика лизинга с VB6 на .NET (Strangler Fig + Shadow-Run + 0.00 ₽ diff)</strong> + компилируемый <code>Reserve</code> на <code>UnitResult&lt;DomainError&gt;</code> и интеграционный тест в Testcontainers.</td>
-                </tr>
-                <tr>
-                  <td><strong>4. Брокеры сообщений</strong></td>
-                  <td>Inbox назвали в общих чертах, без точной привязки к <strong>одной транзакции БД</strong> и порядку <code>Commit(offset)</code> в Kafka.</td>
-                  <td><code>EnableAutoCommit = false</code>. В <strong>одной транзакции PostgreSQL</strong>: <code>INSERT INTO inbox_messages ... ON CONFLICT DO NOTHING</code> + списание. Только после <code>COMMIT</code> БД — <code>consumer.Commit(result)</code>. Сбой между ними → повтор распознаётся по Inbox, двойного списания нет.</td>
-                </tr>
-                <tr>
-                  <td><strong>5. MySQL / PostgreSQL</strong></td>
-                  <td>Условный <code>UPDATE</code> + проверка <code>affected</code> зачли, но для <code>SELECT FOR UPDATE</code> не зафиксировали одну явную транзакцию, а в Keyset не прописали условие следующей страницы и лимит.</td>
-                  <td>Условный <code>UPDATE ... WHERE balance &gt;= @amount</code> как база; <code>SELECT FOR UPDATE</code> строго внутри <code>BEGIN ... COMMIT</code>. Keyset: индекс <code>(created_at DESC, id DESC)</code> + <code>WHERE (created_at, id) &lt; (@createdAt, @id)</code> + <code>Math.Clamp(limit, 1, 100)</code>.</td>
-                </tr>
-              </tbody>
-            </table>
+          <div class="grid-2">
+            <article class="card">
+              <span class="pill pill-blue">1. ASP.NET Core Web API</span>
+              <h4><a href="#rec-1-dbcontext"><code>DbContext</code>: Singleton, <code>AsNoTracking</code>, <code>IDbContextFactory</code></a></h4>
+              <p><strong>Сняло баллы:</strong> связали Singleton <code>DbContext</code> с заполнением <code>ThreadPool</code>; не закрепили, почему <code>AsNoTracking()</code> не спасает.</p>
+              <p><strong>Закрываем:</strong> <code>DbContext</code> непотокобезопасен (<code>ConcurrencyDetector</code>, <code>ChangeTracker</code>, один сокет БД). Для HTTP — <code>Scoped</code>, для параллельных веток и воркеров — <code>IDbContextFactory&lt;T&gt;</code>.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-purple">2. Микросервисная архитектура</span>
+              <h4><a href="#rec-2-outbox">Saga + Transactional Outbox и сбой после <code>COMMIT</code></a></h4>
+              <p><strong>Сняло баллы:</strong> сагу описали, но не закрыли Dual-Write для уведомления и падение сразу после фиксации перевода.</p>
+              <p><strong>Закрываем:</strong> перевод и событие в <code>outbox_messages</code> в <strong>одной транзакции</strong>; ответ клиенту не зависит от сервиса уведомлений; воркер доставит после сбоя с повторами.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-green">3. Коммерческий опыт C# / .NET</span>
+              <h4><a href="#rec-3-experience">Боевой кейс из лизинга + компилируемый <code>Reserve</code></a></h4>
+              <p><strong>Сняло баллы:</strong> не прозвучал один цельный кейс (проблема → решение → альтернативы → проверка); в <code>Reserve</code> были опечатки и несовпадение сигнатуры <code>Result</code>.</p>
+              <p><strong>Закрываем:</strong> кейс миграции расчёта графика VB6 → .NET (Shadow-Run, 0.00 ₽ diff) + компилируемый <code>Reserve</code> на <code>UnitResult&lt;DomainError&gt;</code> и тест в Testcontainers.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-amber">4. Брокеры сообщений</span>
+              <h4><a href="#rec-4-inbox-kafka">Kafka + Transactional Inbox в одной транзакции</a></h4>
+              <p><strong>Сняло баллы:</strong> Inbox описали без точной привязки к одной транзакции PostgreSQL и порядку фиксации offset в Kafka.</p>
+              <p><strong>Закрываем:</strong> <code>EnableAutoCommit = false</code>; <code>INSERT INTO inbox_messages ... ON CONFLICT DO NOTHING</code> + списание в одной транзакции; <code>consumer.Commit</code> строго после <code>COMMIT</code> БД.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-cyan">5. MySQL / PostgreSQL</span>
+              <h4><a href="#rec-5-sql">Условный <code>UPDATE</code>, <code>FOR UPDATE</code> и Keyset <code>(created_at, id)</code></a></h4>
+              <p><strong>Сняло баллы:</strong> для <code>SELECT FOR UPDATE</code> не задали одну явную транзакцию, а в курсорной пагинации не указали условие следующей страницы и лимит.</p>
+              <p><strong>Закрываем:</strong> <code>SELECT FOR UPDATE</code> строго внутри <code>BEGIN ... COMMIT</code>; Keyset — индекс <code>(created_at DESC, id DESC)</code> + <code>WHERE (created_at, id) &lt; (@createdAt, @id)</code> + лимит <code>1..100</code>.</p>
+            </article>
           </div>
         </section>
 
         <!-- ==================== REC 1: DBCONTEXT ==================== -->
         <section class="topic" id="rec-1-dbcontext">
           <div class="topic-head">
-            <span class="topic-badge">Рекомендация 1 · ASP.NET Core Web API</span>
-            <h2>Почему Singleton <code>DbContext</code> опасен: потокобезопасность ≠ <code>ThreadPool</code>, почему <code>AsNoTracking</code> не спасает и когда нужен <code>IDbContextFactory</code></h2>
+            <span class="topic-badge">Тема 1 из 5 · ASP.NET Core &amp; EF Core</span>
+            <h2><code>DbContext</code>: устройство, жизненные циклы, параллельность и ловушки</h2>
           </div>
 
           <div class="callout callout-warn">
-            <strong>Цитата из фидбека:</strong> «Разберите на примере параллельных запросов, почему singleton DbContext опасен: он не потокобезопасен, а AsNoTracking не предотвращает исключения при одновременных операциях на одном экземпляре. Закрепите выбранный вами scoped: для параллельных операций создавайте отдельные контексты, например через IDbContextFactory, а не связывайте проблему с заполнением ThreadPool».
+            <strong>Фидбек Попытки 1:</strong> вопрос звучал как <em>«Что будет, если зарегистрировать <code>DbContext</code> как <code>Singleton</code>?»</em>. Дальше интервьюер уходил в <code>AsNoTracking</code>, <code>ThreadPool</code>, <code>Scoped</code> и <code>IDbContextFactory</code>.
           </div>
 
-          <h3>Что происходит под капотом при двух параллельных запросах на одном <code>DbContext</code></h3>
-          <div class="thought-flow">
-            <div class="thought-flow-title">Разбор причины без путаницы с ThreadPool</div>
-            <ul>
-              <li><strong>Почему это НЕ про заполнение ThreadPool:</strong> запросы в EF Core асинхронные (<code>ToListAsync</code>, <code>SaveChangesAsync</code>) — они отдают поток обратно в пул на время сетевого I/O. Проблема Singleton <code>DbContext</code> возникает даже при 2 одновременных запросах и 100 свободных потоках в пуле.</li>
-              <li><strong>Настоящая причина — непотокобезопасность (shared mutable state):</strong> один экземпляр <code>DbContext</code> держит: (1) один граф отслеживания <code>ChangeTracker</code>, (2) одно физическое соединение с БД (<code>NpgsqlConnection</code> / <code>SqlConnection</code>, протокол которых строго последовательный — нельзя одновременно читать два result set из одного TCP-сокета), (3) текущую <code>DbTransaction</code> и (4) встроенный <code>ConcurrencyDetector</code>.</li>
-              <li><strong>Почему <code>AsNoTracking()</code> НЕ спасает:</strong> <code>AsNoTracking()</code> отключает только запись сущностей в <code>ChangeTracker</code>, но <strong>не клонирует сокет и не отключает <code>ConcurrencyDetector</code></strong>. Как только Запрос B вызывает <code>await db.Deals.AsNoTracking().ToListAsync()</code>, пока Запрос A ещё читает из того же <code>db</code>, EF Core немедленно бросает <code>InvalidOperationException: A second operation was started on this context instance before a previous operation completed</code> (а при гонке без детектора — <code>NpgsqlOperationInProgressException</code> / повреждение буфера чтения).</li>
-              <li><strong>Вторая скрытая бомба Singleton <code>DbContext</code>:</strong> даже если запросы чудом шли по очереди, отслеживаемые сущности навсегда накапливаются в <code>ChangeTracker</code> → утечка памяти + stale-данные (менеджер Б видит устаревший объект из кэша менеджера А) + чужие несохранённые правки случайно улетят в чужом <code>SaveChangesAsync()</code>.</li>
-            </ul>
+          <!-- ===== 1. ТЕОРИЯ ===== -->
+          <h3>1. Теория: как устроен <code>DbContext</code> под капотом</h3>
+          <p>
+            <code>DbContext</code> представляет собой сессию работы с базой данных для одной бизнес-операции. Он хранит изменяемое состояние и объединяет два паттерна: Unit of Work и Identity Map. Unit of Work накапливает правки и отправляет их в одной транзакции при вызове <code>SaveChangesAsync</code>. Identity Map (кэш <code>ChangeTracker</code>) следит, чтобы строка с <code>Id = 101</code> соответствовала одному C#-объекту внутри сессии.
+          </p>
+
+          <h4>Почему <code>DbContext</code> нельзя делить между потоками</h4>
+          <div class="grid-2">
+            <article class="card">
+              <span class="pill pill-red">1 · ChangeTracker</span>
+              <h4>Хранит снимки и состояния сущностей</h4>
+              <p>Трекер отслеживает исходные значения и статусы (<code>Added</code>, <code>Modified</code>, <code>Deleted</code>, <code>Unchanged</code>). Он не синхронизирован для многопоточной работы. В <code>Singleton</code> он копит объекты до утечки памяти и смешивает незавершённые правки разных пользователей.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-red">2 · DbConnection</span>
+              <h4>Одно физическое TCP-соединение на сессию</h4>
+              <p>Контекст берёт одно соединение из пула (<code>NpgsqlConnection</code> или <code>SqlConnection</code>) на время запроса или транзакции. Протокол одного соединения PostgreSQL и SQL Server работает строго последовательно. Два параллельных <code>DataReader</code> на одном сокете сломают чтение буфера или вызовут ошибку драйвера.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-amber">3 · ConcurrencyDetector</span>
+              <h4>Сторож конкурентного доступа EF Core</h4>
+              <p>Сторож проверяет, завершилась ли предыдущая операция на текущем экземпляре <code>DbContext</code>. Если второй поток вызывает метод раньше, сторож сразу бросает <code>InvalidOperationException</code>. Он не ставит второй поток в очередь.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-purple">4 · DbTransaction</span>
+              <h4>Текущая активная транзакция</h4>
+              <p>Транзакция (явная через <code>BeginTransactionAsync</code> или неявная при <code>SaveChangesAsync</code>) привязана к этому экземпляру. Если два потока используют один контекст, <code>Commit</code> или <code>Rollback</code> одного потока затронет данные другого.</p>
+            </article>
           </div>
 
-          <h3>Как это ложится на опыт в лизинговой ERP</h3>
-          <p>
-            В лизинговой ERP менеджер открывает карточку заявки — фронтенд или BFF одновременно шлёт 3 параллельных запроса: список договоров, историю платежей контрагента и статус резерва VIN.
-            С регистрацией по умолчанию <strong><code>AddDbContext</code> (<code>Scoped</code>)</strong> каждый HTTP-запрос получает свой изолированный <code>LeasingDbContext</code> и спокойно работает параллельно с другими HTTP-запросами (каждый берёт своё соединение из пула Npgsql/SqlClient).
-          </p>
-          <p>
-            Но если <strong>внутри одного HTTP-запроса</strong> мы хотим распараллелить 3 независимых чтения через <code>Task.WhenAll(...)</code>, либо работаем из <strong><code>BackgroundService</code></strong> (который сам Singleton, например воркер пересчёта просрочек/пеней), один <code>Scoped DbContext</code> использовать нельзя — на каждую параллельную ветку нужно создавать <strong>свой короткоживущий <code>DbContext</code> через <code>IDbContextFactory&lt;T&gt;</code></strong> (оптимально <code>AddPooledDbContextFactory</code>, чтобы переиспользовать внутренние метаданные контекста с минимальными аллокациями).
-          </p>
+          <h4>Виды регистрации <code>DbContext</code> в DI ASP.NET Core</h4>
+          <div class="grid-2">
+            <article class="card">
+              <span class="pill pill-red">Singleton · Запрещено</span>
+              <h4><code>AddSingleton&lt;AppDbContext&gt;</code></h4>
+              <p>Использовать нельзя. Первые два параллельных запроса вызовут <code>InvalidOperationException</code>, а <code>ChangeTracker</code> начнёт копить чужие объекты в памяти.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-green">Scoped · Стандарт Web API</span>
+              <h4><code>AddDbContext&lt;T&gt;</code></h4>
+              <p>Один HTTP-запрос получает один <code>DbContext</code> и один Unit of Work. В конце запроса DI-контейнер вызывает <code>DisposeAsync()</code>. Контекст нельзя передавать в параллельные задачи <code>Task.WhenAll</code> и нельзя инжектить в <code>Singleton</code> или <code>BackgroundService</code>.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-cyan">Scoped из пула</span>
+              <h4><code>AddDbContextPool&lt;T&gt;</code></h4>
+              <p>Переиспользует экземпляры контекста между запросами и снижает нагрузку на GC Gen 0. При возврате в пул EF Core вызывает <code>ResetState()</code> и очищает <code>ChangeTracker</code>, но не сбрасывает пользовательские поля. Класс должен оставаться stateless и принимать в конструкторе только <code>DbContextOptions&lt;T&gt;</code>.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-purple">Singleton-фабрика (без пула)</span>
+              <h4><code>AddDbContextFactory&lt;T&gt;</code></h4>
+              <p>Подходит, когда контексты нужно создавать вручную (в <code>Task.WhenAll</code>, Blazor или воркерах), но сам класс нельзя пулить из-за доп. зависимостей в конструкторе. Каждый вызов <code>CreateDbContextAsync</code> создаёт новый объект, поэтому его нужно закрывать через <code>await using</code>.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-blue">Singleton-фабрика из пула</span>
+              <h4><code>AddPooledDbContextFactory&lt;T&gt;</code></h4>
+              <p>Выдаёт изолированные контексты из пула для параллельных веток <code>Task.WhenAll</code>, <code>BackgroundService</code> и консьюмеров Kafka или RabbitMQ. Контекст должен быть stateless, а код обязан освобождать его через <code>await using</code>.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-amber">Transient · Почти не нужен</span>
+              <h4><code>AddDbContext(..., Transient)</code></h4>
+              <p>Два репозитория внутри одного HTTP-запроса получат разные экземпляры <code>DbContext</code>, и общий Unit of Work распадётся. Если нужны отдельные контексты, лучше явно использовать <code>IDbContextFactory&lt;T&gt;</code>.</p>
+            </article>
+          </div>
+
+          <h4>Как мы регистрируем и создаём <code>DbContext</code> в коде</h4>
+          <div class="code-block">
+            <div class="code-header">
+              <span>csharp · 1–4. Регистрация в Program.cs / Inject.cs: Scoped, Pool, Factory и PooledFactory</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>// ── 1. Классический Scoped (1 HTTP-запрос = 1 новый DbContext) ─────────────────────────
+services.AddDbContext&lt;LeasingDbContext&gt;(opt =&gt; opt.UseNpgsql(cs));
+// Как получаем: просто инжектим LeasingDbContext в конструктор контроллера / CQRS-хендлера.
+// DI сам вызовет DisposeAsync() в конце HTTP-запроса.
+
+// ── 2. Scoped с пулингом (переиспользуем экземпляры DbContext между запросами) ─────────
+services.AddDbContextPool&lt;LeasingDbContext&gt;(opt =&gt; opt.UseNpgsql(cs), poolSize: 1024);
+// Как получаем: точно так же — инжектим LeasingDbContext в конструктор.
+// Важно: конструктор DbContext должен принимать ТОЛЬКО DbContextOptions&lt;LeasingDbContext&gt;
+// и не хранить изменяемых полей (TenantId и т.п.), иначе данные утекут в следующий запрос!
+
+// ── 3. Фабрика БЕЗ пулинга (когда контекст нельзя пулить, но нужно создавать вручную) ──
+services.AddDbContextFactory&lt;LeasingDbContext&gt;(opt =&gt; opt.UseNpgsql(cs));
+// Если внутри опций нужен Scoped-сервис (напр. ITenantProvider), меняем lifetime фабрики:
+// services.AddDbContextFactory&lt;LeasingDbContext&gt;((sp, opt) =&gt; ..., ServiceLifetime.Scoped);
+
+// ── 4. Пулируемая фабрика + Scoped из того же пула ─────────────────────────────────────
+services.AddPooledDbContextFactory&lt;LeasingDbContext&gt;(opt =&gt; opt.UseNpgsql(cs), poolSize: 1024);
+services.AddScoped(sp =&gt;
+    sp.GetRequiredService&lt;IDbContextFactory&lt;LeasingDbContext&gt;&gt;().CreateDbContext());
+// Плюс этой связки:
+// • Обычные HTTP-хендлеры получают Scoped LeasingDbContext (1 Unit of Work на запрос).
+// • Параллельные ветки (Task.WhenAll) и воркеры берут IDbContextFactory&lt;LeasingDbContext&gt;
+//   и создают отдельные контексты из того же быстрого пула!</code></pre>
+          </div>
 
           <div class="code-block">
             <div class="code-header">
-              <span>csharp · Лизинговая карточка (Scoped vs IDbContextFactory) — по паттерну ProductsFlow</span>
+              <span>csharp · 5–6. Как создаём контекст в сервисах, BackgroundService и тестах</span>
               <button type="button" class="copy-btn">Копировать</button>
             </div>
-            <pre><code>// Регистрация в DI (как в backend/services/Catalog/.../Inject.cs):
-// 1) Singleton-фабрика с пулингом контекстов — безопасно для BackgroundService и Task.WhenAll
-services.AddPooledDbContextFactory&lt;LeasingDbContext&gt;(options =&gt;
-    options.UseNpgsql(connectionString));
-
-// 2) Обычный Scoped DbContext для стандартных HTTP-запросов (1 запрос = 1 экземпляр)
-services.AddScoped(sp =&gt;
-    sp.GetRequiredService&lt;IDbContextFactory&lt;LeasingDbContext&gt;&gt;().CreateDbContext());
-
-// ❌ ПЛОХО: параллельные запросы на ОДНОМ Scoped DbContext (AsNoTracking НЕ спасёт!)
-// var t1 = _scopedDb.Deals.AsNoTracking().FirstOrDefaultAsync(d =&gt; d.Id == dealId, ct);
-// var t2 = _scopedDb.Payments.AsNoTracking().Where(p =&gt; p.DealId == dealId).ToListAsync(ct);
-// await Task.WhenAll(t1, t2); // → InvalidOperationException: A second operation was started...
-
-// ✅ ХОРОШО: каждая параллельная ветка получает собственный контекст из фабрики и тут же освобождает его
-public sealed class LeaseCardSummaryService(IDbContextFactory&lt;LeasingDbContext&gt; contextFactory)
+            <pre><code>// ── Способ А: через IDbContextFactory (когда нужен только DbContext, например чтение/воркер) ─
+public sealed class OverdueScanner(IDbContextFactory&lt;LeasingDbContext&gt; contextFactory)
 {
-    public async Task&lt;LeaseCardSummary&gt; LoadAsync(Guid dealId, CancellationToken ct)
+    public async Task&lt;int&gt; CountOverdueAsync(CancellationToken ct)
     {
-        var dealTask = LoadDealAsync(dealId, ct);
-        var paymentsTask = LoadPaymentsAsync(dealId, ct);
+        // Обязательно await using: вернёт контекст в пул (или задиспозит) и освободит ресурсы
+        await using var db = await contextFactory.CreateDbContextAsync(ct);
+        return await db.Deals.AsNoTracking().CountAsync(d =&gt; d.Status == "Overdue", ct);
+    }
+}
 
+// ── Способ Б: через IServiceScopeFactory (когда в BackgroundService нужен ВЕСЬ граф Scoped) ─
+// Например, в воркере нужен не только DbContext, но и IUnitOfWork + Репозитории + Outbox
+public sealed class PenaltyCalculationWorker(IServiceScopeFactory scopeFactory) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
+        while (await timer.WaitForNextTickAsync(stoppingToken))
+        {
+            // Открываем новый DI-scope на каждую итерацию → все Scoped-сервисы делят ОДИН DbContext
+            await using var scope = scopeFactory.CreateAsyncScope();
+            var handler = scope.ServiceProvider.GetRequiredService&lt;RecalculatePenaltiesHandler&gt;();
+            await handler.HandleAsync(stoppingToken);
+            // Вышли из блока → scope диспозит DbContext и все Scoped-репозитории автоматически
+        }
+    }
+}
+
+// ── Способ В: прямое new LeasingDbContext(options) — ТОЛЬКО в тестах / CLI-утилитах ────
+var options = new DbContextOptionsBuilder&lt;LeasingDbContext&gt;()
+    .UseNpgsql(postgresContainer.GetConnectionString())
+    .Options;
+await using var testDb = new LeasingDbContext(options);
+// В боевом API так не делаем: мимо DI потеряются пулинг, interceptors, логирование и настройки.</code></pre>
+          </div>
+
+          <h4>Почему используют связку из двух строк (<code>AddPooledDbContextFactory</code> и <code>AddScoped</code>)</h4>
+          <p>
+            В одном сервисе часто работают два разных типа потребителей БД (см. <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Inject.cs" target="_blank" rel="noopener"><code>Catalog.Infrastructure/Inject.cs</code> ↗</a>, строки 40–72).
+            <code>Scoped</code>-репозитории (<code>PostgresProductRepository</code>, <code>PostgresEventStore&lt;CatalogDbContext&gt;</code>, <code>PostgresTransactionalEventOutbox&lt;CatalogDbContext&gt;</code>, <code>Host.Migrator</code>) должны делить один экземпляр <code>CatalogDbContext</code>, чтобы записать данные, события и Outbox в одной транзакции.
+            В то же время <code>Singleton</code>-читатели и фоновые задачи не могут принимать <code>Scoped</code> контекст из-за Captive Dependency и берут контексты через <code>IDbContextFactory&lt;CatalogDbContext&gt;</code>.
+          </p>
+          <p>
+            Сам метод <code>AddPooledDbContextFactory&lt;T&gt;</code> регистрирует только фабрику и пул, но не регистрирует сам тип <code>CatalogDbContext</code>. Если оставить только первую строку, любой <code>Scoped</code>-сервис с <code>CatalogDbContext</code> в конструкторе упадёт при старте с <code>Unable to resolve service</code>. Если добавить рядом обычный <code>AddDbContext&lt;T&gt;</code>, настройки подключения придётся дублировать, а <code>Scoped</code>-контексты будут создаваться мимо пула.
+          </p>
+          <p>
+            Вторая строка регистрирует <code>Scoped</code>-фасад через <code>AddScoped</code> (просит DI-контейнер взять <code>DbContext</code> для обычного HTTP-запроса из той же пулируемой фабрики через вызов <code>CreateDbContext</code>). Она решает обе задачи через один пул:
+          </p>
+          <ol>
+            <li>Первый <code>Scoped</code>-сервис в HTTP-запросе запрашивает <code>CatalogDbContext</code>. DI-контейнер один раз вызывает фабрику и достаёт экземпляр из пула.</li>
+            <li>Все остальные <code>Scoped</code>-сервисы в этом запросе получают тот же экземпляр. Общая транзакция и Unit of Work сохраняются.</li>
+            <li>По завершении запроса DI-контейнер вызывает <code>DisposeAsync()</code>. Пулируемый контекст не уходит в GC: EF Core вызывает <code>ResetState()</code> и возвращает объект в пул.</li>
+          </ol>
+          <p>
+            Чтобы при переиспользовании чужие данные не просочились в следующий запрос, <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Persistence/CatalogDbContext.cs" target="_blank" rel="noopener"><code>CatalogDbContext.cs</code> ↗</a> остаётся без полей запроса. Такие данные, как <code>ActorUserId</code> или <code>TenantId</code>, выносятся в отдельный <code>Scoped</code>-сервис <code>CatalogOperationContext</code>.
+          </p>
+
+          <h4>Как выбирать lifetime ради производительности (<code>Singleton</code>-читатель поверх фабрики)</h4>
+          <p>
+            Запрет на <code>Singleton</code> относится к самому <code>DbContext</code>, но не к stateless-сервису поверх <code>IDbContextFactory&lt;T&gt;</code>. Например, <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Repositories/PostgresProductImageReader.cs" target="_blank" rel="noopener"><code>PostgresProductImageReader.cs</code> ↗</a> зарегистрирован как <code>Singleton</code>, потому что не хранит <code>CatalogDbContext</code> в поле. На каждый вызов он берёт локальный контекст через <code>CreateDbContextAsync</code> в блоке <code>await using</code>, выполняет один скомпилированный запрос <code>AsNoTracking()</code> и сразу возвращает контекст в пул.
+          </p>
+          <div class="code-block">
+            <div class="code-header">
+              <span>csharp · Stateless Singleton-читатель поверх IDbContextFactory</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>public sealed class PostgresProductImageReader(IDbContextFactory&lt;CatalogDbContext&gt; contextFactory)
+    : IProductImageReader
+{
+    public async Task&lt;ProductImage?&gt; GetProductImageAsync(ProductId productId, CancellationToken ct = default)
+    {
+        // Локальный контекст из пула ровно на 1 быстрый SELECT (2–3 мс) → сразу назад в пул
+        await using var context = await contextFactory.CreateDbContextAsync(ct);
+        var row = await GetByIdCompiled(context, productId.Value, ct);
+        return row is null ? null : ToImage(row);
+    }
+}</code></pre>
+          </div>
+
+          <div class="grid-2">
+            <article class="card">
+              <span class="pill pill-green">1 · Без лишних аллокаций</span>
+              <h4>Горячий путь поиска</h4>
+              <p><code>IProductImageReader</code> вызывается в публичном поиске витрины (<a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Core/ProductsFlow.Catalog.Application/Search/Queries/SearchProductsQueryHandler.cs" target="_blank" rel="noopener"><code>SearchProductsQueryHandler.cs</code> ↗</a>). Сам читатель не хранит состояния, поэтому пересоздавать его на каждой из тысяч RPS нет смысла.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-blue">2 · Нет Captive Dependency</span>
+              <h4>Безопасно инжектить куда угодно</h4>
+              <p>Читатель можно передать в <code>BackgroundService</code>, другой <code>Singleton</code>, <code>Transient</code>-хендлер или вызывать из <code>Task.WhenAll</code>. Каждый поток получит собственный <code>CatalogDbContext</code> из пула.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-cyan">3 · Короткое удержание контекста</span>
+              <h4>Живёт 2–3 мс, а не весь HTTP-запрос</h4>
+              <p>На <code>Scoped DbContext</code> контекст удерживался бы до конца HTTP-запроса, пока хендлер обращается к OpenSearch и строит S3 presigned URLs. Через фабрику контекст берётся на один <code>AsNoTracking</code> запрос с <code>EF.CompileAsyncQuery</code> и сразу возвращается в пул.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-purple">4 · Изоляция от Unit of Work</span>
+              <h4>Не зависит от write-транзакции</h4>
+              <p><code>Scoped</code> нужен сервисам, которые делят одну транзакцию и <code>ChangeTracker</code> (<code>PostgresProductRepository</code> и <code>PostgresTransactionalEventOutbox</code>). Чистому read-only читателю общий <code>UnitOfWork</code> не нужен.</p>
+            </article>
+          </div>
+
+          <div class="callout">
+            <strong>Режимы чтения и <code>ThreadPool</code>:</strong>
+            <p style="margin:6px 0 0;">По умолчанию <code>DbContext</code> отслеживает загруженные сущности (<code>Tracking</code>). Этот режим нужен для сценария «прочитал, изменил, вызвал <code>SaveChangesAsync</code>». Метод <code>AsNoTracking()</code> ускоряет чтение и экономит память, но не делает <code>DbContext</code> потокобезопасным. Метод <code>AsNoTrackingWithIdentityResolution()</code> не пишет объекты в <code>ChangeTracker</code>, но в рамках одного запроса убирает дубликаты связанных сущностей в памяти (полезно при <code>Include</code> один-ко-многим).</p>
+            <p style="margin:6px 0 0;">Асинхронные запросы EF Core (<code>await ...Async()</code>) освобождают поток обратно в <code>ThreadPool</code> на время ожидания сети. Проблема <code>Singleton DbContext</code> заключается в непотокобезопасности объекта и общего соединения, а не в заполнении <code>ThreadPool</code>. К <code>ThreadPool Starvation</code> приводят синхронные блокировки вроде <code>.Result</code>, <code>.Wait()</code> или <code>lock</code> вокруг I/O.</p>
+          </div>
+
+          <!-- ===== 2. ПРИМЕРЫ ИЗ ЛИЗИНГА ===== -->
+          <h3>2. Примеры из лизинговой ERP</h3>
+
+          <h4>Пример А: что сломается на доске договоров при <code>Singleton DbContext</code></h4>
+          <div class="thought-flow">
+            <div class="thought-flow-title">Два менеджера открывают карточки одновременно на одном контексте</div>
+            <ol style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;">
+              <li>На отметке 0 мс Менеджер А открывает договор #101 вызовом <code>await db.Deals.FindAsync(101)</code>. <code>ConcurrencyDetector</code> помечает контекст занятым, и запрос уходит в единственное соединение с БД.</li>
+              <li>Через 2 мс, пока БД ещё отвечает Менеджеру А, Менеджер Б открывает договор #202 вызовом <code>await db.Deals.FindAsync(202)</code> на том же <code>db</code>. EF Core сразу выбрасывает <code>InvalidOperationException: A second operation was started on this context instance before a previous operation completed</code>.</li>
+              <li>Даже если запросы не пересеклись по времени, возникает тихий баг в деньгах. Менеджер А поменял в памяти процентную ставку в #101 и не нажал «Сохранить». Через минуту Менеджер Б добавил комментарий в #202 и вызвал <code>await db.SaveChangesAsync()</code>. Из общего <code>ChangeTracker</code> в БД сохранится и чужая незавершённая правка ставки.</li>
+            </ol>
+          </div>
+
+          <h4>Пример Б: как сделано правильно (обычный запрос через <code>Scoped</code>, параллельная карточка через <code>IDbContextFactory</code>)</h4>
+          <p>
+            При сохранении заявки и создании графика платежей работает обычный <code>Scoped</code> контекст, чтобы обе таблицы обновились в одном Unit of Work. Когда внутри одного запроса нужно параллельно через <code>Task.WhenAll</code> загрузить договор, платежи и статус резерва VIN (или обработать пачку просрочек в <code>BackgroundService</code>), каждая ветка берёт свой контекст из <code>IDbContextFactory&lt;LeasingDbContext&gt;</code>.
+          </p>
+          <div class="code-block">
+            <div class="code-header">
+              <span>csharp · Параллельная загрузка карточки лизингового договора</span>
+              <button type="button" class="copy-btn">Копировать</button>
+            </div>
+            <pre><code>// Регистрация: пулируемая фабрика + Scoped-фасад из того же пула
+services.AddPooledDbContextFactory&lt;LeasingDbContext&gt;(o =&gt; o.UseNpgsql(connectionString));
+services.AddScoped(sp =&gt; sp.GetRequiredService&lt;IDbContextFactory&lt;LeasingDbContext&gt;&gt;().CreateDbContext());
+
+// Параллельная загрузка независимых частей карточки договора:
+public sealed class LeaseCardLoader(IDbContextFactory&lt;LeasingDbContext&gt; factory)
+{
+    public async Task&lt;LeaseCardDto&gt; LoadAsync(Guid dealId, CancellationToken ct)
+    {
+        var dealTask = QueryDealAsync(dealId, ct);
+        var paymentsTask = QueryPaymentsAsync(dealId, ct);
         await Task.WhenAll(dealTask, paymentsTask);
-        return new LeaseCardSummary(await dealTask, await paymentsTask);
+        return new LeaseCardDto(await dealTask, await paymentsTask);
     }
 
-    private async Task&lt;LeaseDealDto?&gt; LoadDealAsync(Guid dealId, CancellationToken ct)
+    private async Task&lt;DealHeaderDto?&gt; QueryDealAsync(Guid dealId, CancellationToken ct)
     {
-        await using var db = await contextFactory.CreateDbContextAsync(ct);
+        // Свой короткоживущий DbContext на каждую параллельную ветку
+        await using var db = await factory.CreateDbContextAsync(ct);
         return await db.Deals.AsNoTracking()
             .Where(d =&gt; d.Id == dealId)
-            .Select(d =&gt; new LeaseDealDto(d.Id, d.Status, d.Version))
+            .Select(d =&gt; new DealHeaderDto(d.Id, d.Status, d.Version))
             .SingleOrDefaultAsync(ct);
     }
 
-    private async Task&lt;List&lt;PaymentDto&gt;&gt; LoadPaymentsAsync(Guid dealId, CancellationToken ct)
+    private async Task&lt;List&lt;PaymentItemDto&gt;&gt; QueryPaymentsAsync(Guid dealId, CancellationToken ct)
     {
-        await using var db = await contextFactory.CreateDbContextAsync(ct);
+        await using var db = await factory.CreateDbContextAsync(ct);
         return await db.Payments.AsNoTracking()
             .Where(p =&gt; p.DealId == dealId)
             .OrderByDescending(p =&gt; p.CreatedAt)
-            .Select(p =&gt; new PaymentDto(p.Id, p.Amount, p.CreatedAt))
+            .Select(p =&gt; new PaymentItemDto(p.Id, p.Amount, p.CreatedAt))
             .ToListAsync(ct);
     }
 }</code></pre>
           </div>
 
           <p class="muted">
-            Реальный код в ProductsFlow:
-            <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Inject.cs" target="_blank" rel="noopener"><code>Catalog/Inject.cs</code> (<code>AddPooledDbContextFactory</code>) ↗</a> ·
+            Ссылки на код и теорию:
+            <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Inject.cs" target="_blank" rel="noopener"><code>Catalog/Inject.cs</code> ↗</a> ·
             <a href="https://github.com/PVMalove/CommerceFlow/blob/main/backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Repositories/PostgresProductImageReader.cs" target="_blank" rel="noopener"><code>PostgresProductImageReader.cs</code> ↗</a> ·
-            <a href="kb-dotnet-di-lifetimes-scope-pooling-practice.html">Конспект K9: DI Lifetimes и ScopeFactory →</a>
+            <a href="kb-dotnet-di-lifetimes-scope-pooling-practice.html">Конспект K9: DI Lifetimes и ScopeFactory</a>
           </p>
 
+          <!-- ===== 3. ВОЗМОЖНЫЕ ВОПРОСЫ В ПРОДОЛЖЕНИЕ ТЕМЫ ===== -->
+          <h3>3. Возможные вопросы интервьюера в продолжение темы <code>DbContext</code></h3>
+
+          <details class="reveal-box" open>
+            <summary>1. «А если везде поставить <code>.AsNoTracking()</code>, тогда <code>Singleton DbContext</code> безопасен?»</summary>
+            <p>Нет. <code>AsNoTracking()</code> отключает только запись объектов в <code>ChangeTracker</code> (убирает утечку памяти и смешивание правок), но не делает контекст потокобезопасным. <code>ConcurrencyDetector</code> и одно последовательное TCP-соединение с БД остаются прежними, поэтому два одновременных чтения всё равно упадут с <code>InvalidOperationException</code>.</p>
+          </details>
+
+          <details class="reveal-box" open>
+            <summary>2. «А <code>ThreadPool</code> при <code>Singleton DbContext</code> забьётся или начнёт тормозить?»</summary>
+            <p>Нет. <code>DbContext</code> не ставит параллельные вызовы в блокирующую очередь на <code>lock</code>, а сразу бросает исключение. На <code>await ...Async()</code> поток возвращается в <code>ThreadPool</code> на время ожидания сети. К <code>ThreadPool Starvation</code> приводят синхронные блокировки вроде <code>.Result</code>, <code>.Wait()</code> или <code>lock</code> вокруг I/O.</p>
+          </details>
+
+          <details class="reveal-box">
+            <summary>3. «Что будет, если заинжектить <code>Scoped DbContext</code> в <code>Singleton</code>-сервис или <code>BackgroundService</code>?»</summary>
+            <p>Возникнет Captive Dependency (захваченная зависимость): <code>Scoped</code>-контекст фактически станет <code>Singleton</code> и перестанет освобождаться. В Development (и в проде при <code>ValidateScopes = true</code> и <code>ValidateOnBuild = true</code>) DI-контейнер остановит запуск с ошибкой <em>Cannot consume scoped service from singleton</em>. В <code>BackgroundService</code> нужно инжектить либо <code>IDbContextFactory&lt;T&gt;</code>, либо <code>IServiceScopeFactory</code> (открывать новый асинхронный scope через <code>CreateAsyncScope</code> в блоке <code>await using</code> на каждую итерацию).</p>
+          </details>
+
+          <details class="reveal-box">
+            <summary>4. «Когда соединение с БД реально открывается и возвращается в connection pool?»</summary>
+            <p>Создание <code>DbContext</code> не открывает TCP-сокет сразу. EF Core берёт соединение из пула Npgsql или SqlClient лениво на время SQL-команды и сразу возвращает его обратно. Исключение составляет явная транзакция (<code>BeginTransactionAsync</code>): тогда соединение удерживается до <code>CommitAsync</code>, <code>RollbackAsync</code> или <code>DisposeAsync</code>. Поэтому внешние HTTP и gRPC вызовы (например, запрос цены у поставщика техники) нужно выносить за пределы транзакции.</p>
+          </details>
+
+          <details class="reveal-box">
+            <summary>5. «В чём подвох <code>AddDbContextPool</code> и <code>AddPooledDbContextFactory</code>?»</summary>
+            <p>Пулинг переиспользует созданный экземпляр <code>DbContext</code> между запросами. Перед возвратом в пул EF Core вызывает <code>ResetState()</code> и очищает <code>ChangeTracker</code>, но не сбрасывает пользовательские поля. Если хранить <code>CurrentUserId</code> или <code>TenantId</code> внутри самого <code>DbContext</code>, следующий запрос получит данные чужого пользователя. Поэтому пулируемый контекст держат строго stateless.</p>
+          </details>
+
+          <details class="reveal-box">
+            <summary>6. «Зачем нужен <code>AsNoTrackingWithIdentityResolution()</code> на лизинговых выборках?»</summary>
+            <p>При выборке 500 платежей одного договора с <code>.Include(p =&gt; p.Deal).AsNoTracking()</code> обычный <code>AsNoTracking()</code> создаст в памяти 500 копий одного объекта <code>Deal</code>. Метод <code>AsNoTrackingWithIdentityResolution()</code> создаст временную карту только на время этого запроса: все 500 платежей сошлются на один экземпляр <code>Deal</code>, а в <code>ChangeTracker</code> ничего не останется.</p>
+          </details>
+
+          <details class="reveal-box">
+            <summary>7. «Почему <code>ExecuteUpdateAsync</code> и <code>ExecuteDeleteAsync</code> не взаимодействуют с <code>ChangeTracker</code>?»</summary>
+            <p>Эти методы сразу отправляют прямой SQL (<code>UPDATE</code> или <code>DELETE</code>) на сервер БД в обход <code>ChangeTracker</code> и без загрузки сущностей в память. Если сущность <code>Account</code> уже загружена в тот же <code>DbContext</code> с трекингом, в памяти у неё останется старый <code>Balance</code>, пока её не перечитают или не вызовут <code>ChangeTracker.Clear()</code>. Для атомарного списания (<code>Reserve</code>) такой подход даёт один SQL-запрос без гонки TOCTOU.</p>
+          </details>
+
+          <!-- ===== 4. ОТВЕТ НА 2–7 МИНУТ ===== -->
+          <h3>4. Готовый устный ответ на 2–7 минут (от первого лица, про лизинг)</h3>
+          <p class="muted">Первых двух блоков хватает на уверенный 2-минутный ответ. Если интервьюер слушает дальше, спокойно развивай мысль через блоки 3 и 4.</p>
+
           <div class="interview-answer">
-            <span class="interview-answer-label">Готовый ответ на Попытке 2 (40–50 секунд)</span>
-            <p>«<code>DbContext</code> нельзя регистрировать как Singleton не из-за ThreadPool, а потому что сам объект <strong>не потокобезопасен</strong>: он держит изменяемый <code>ChangeTracker</code>, текущую транзакцию и одно физическое соединение с БД. Если два параллельных HTTP-запроса обратятся к одному экземпляру, EF Core сразу уронит запрос исключением <code>InvalidOperationException</code> от <code>ConcurrencyDetector</code> — причём <code>AsNoTracking()</code> не спасает, потому что отключает только трекинг сущностей, но не убирает гонку за один контекст и один TCP-сокет БД. Поэтому для обычных запросов в лизинговом API мы используем <code>Scoped</code> (один контекст на один HTTP-запрос), а когда нужны параллельные ветки через <code>Task.WhenAll</code> или фоновый <code>BackgroundService</code> — создаём отдельный короткоживущий контекст на каждую операцию через <code>IDbContextFactory&lt;T&gt;</code> с <code>AddPooledDbContextFactory</code>».</p>
+            <span class="interview-answer-label">0:00 – 1:30 · Ядро: почему Singleton DbContext сломается сразу</span>
+            <p>«Если зарегистрировать <code>DbContext</code> как <code>Singleton</code>, сервис начнёт падать уже на первых двух параллельных HTTP-запросах. <code>DbContext</code> хранит состояние одной операции (Unit of Work и Identity Map) и не рассчитан на многопоточный доступ. Внутри одного экземпляра находятся <code>ChangeTracker</code>, активная транзакция, одно физическое соединение к БД и <code>ConcurrencyDetector</code>. Когда второй запрос обращается к тому же <code>DbContext</code> до завершения первого, <code>ConcurrencyDetector</code> сразу выбрасывает <code>InvalidOperationException</code>. По одному TCP-соединению PostgreSQL или SQL Server нельзя одновременно выполнять два запроса.</p>
+            <p>Метод <code>AsNoTracking()</code> здесь не поможет. Он отключает только запись сущностей в <code>ChangeTracker</code>, но не убирает <code>ConcurrencyDetector</code> и не открывает второе соединение. К заполнению <code>ThreadPool</code> эта ошибка тоже не относится. <code>DbContext</code> не ставит потоки в очередь на блокировке, а сразу падает с исключением, причём на <code>await</code> поток возвращается в пул. <code>ThreadPool Starvation</code> возникает от синхронных блокировок вроде <code>.Result</code> или <code>.Wait()</code>.»</p>
+          </div>
+
+          <div class="interview-answer">
+            <span class="interview-answer-label">1:30 – 3:30 · Пример из лизинга и почему стандарт это Scoped</span>
+            <p>«Даже если запросы случайно не пересекутся по времени, <code>Singleton DbContext</code> сломает бизнес-данные. В нашей лизинговой ERP все загруженные договоры и графики платежей копились бы в одном <code>ChangeTracker</code> до утечки памяти, а запросы возвращали бы устаревшие объекты из его кэша. Ещё опаснее сценарий с двумя менеджерами. Первый менеджер поменял в памяти ставку по договору #101 и пока не нажал "Сохранить". Через минуту второй менеджер добавил комментарий в договор #202 и вызвал <code>SaveChangesAsync()</code>. Поскольку <code>ChangeTracker</code> общий, в базу молча сохранится и чужая незавершённая правка ставки.</p>
+            <p>Поэтому для обычных HTTP-запросов в ASP.NET Core я использую <code>Scoped</code> (<code>AddDbContext</code>). Каждый запрос получает изолированный <code>DbContext</code>, чистый <code>ChangeTracker</code> и свой Unit of Work. В конце запроса DI-контейнер сам вызывает <code>DisposeAsync()</code>.»</p>
+          </div>
+
+          <div class="interview-answer">
+            <span class="interview-answer-label">3:30 – 5:30 · Параллельные запросы, воркеры и связка AddPooledDbContextFactory + Scoped</span>
+            <p>«Когда нужно выйти за рамки последовательного HTTP-запроса, одного <code>Scoped</code> не хватает. В лизинговой системе у меня было три таких случая. Первый: карточка договора, где внутри одного запроса нужно параллельно через <code>Task.WhenAll</code> загрузить сам договор, платежи и статус резерва VIN. Второй: фоновые <code>BackgroundService</code> (пересчёт пеней, Outbox-воркер), которые сами <code>Singleton</code>, и инжектить в них <code>Scoped DbContext</code> нельзя из-за Captive Dependency. Третий: горячие read-only читатели, например подгрузка метаданных документов и фото техники в поиске.</p>
+            <p>Я решал это связкой из двух строк. Первая строка регистрирует <code>AddPooledDbContextFactory</code>, а вторая через <code>AddScoped</code> просит DI-контейнер выдавать <code>DbContext</code> на обычный HTTP-запрос из той же пулируемой фабрики (вызовом <code>CreateDbContext</code>). Обычные <code>Scoped</code>-репозитории и Outbox делят один контекст внутри транзакции, а после запроса контекст сбрасывается и возвращается в пул. Параллельные ветки <code>Task.WhenAll</code> и воркеры берут свои контексты из того же пула через <code>IDbContextFactory</code> и закрывают их через <code>await using</code>.</p>
+            <p>При этом сам stateless-читатель поверх <code>IDbContextFactory</code> я регистрировал как <code>Singleton</code>. Он не хранит <code>DbContext</code>, не создаёт лишних аллокаций на горячем поиске, а на каждый вызов берёт контекст из пула на 2–3 мс и сразу возвращает его. Если же в фоновом воркере нужен был весь граф <code>Scoped</code>-сервисов (репозитории, <code>UnitOfWork</code> и <code>Outbox</code>), я инжектил <code>IServiceScopeFactory</code> и на каждую итерацию открывал новый асинхронный scope через <code>CreateAsyncScope</code> в блоке <code>await using</code>.»</p>
+          </div>
+
+          <div class="interview-answer">
+            <span class="interview-answer-label">5:30 – 7:00 · Компромиссы в проде</span>
+            <p>«На практике я следил за тремя ограничениями. Первое касается пулинга (<code>AddDbContextPool</code> и <code>AddPooledDbContextFactory</code>): сам класс <code>DbContext</code> должен оставаться stateless и принимать в конструкторе только <code>DbContextOptions</code>. <code>ResetState()</code> очистит <code>ChangeTracker</code>, но не пользовательские поля, поэтому <code>ActorUserId</code> и <code>TenantId</code> я выносил в отдельный <code>Scoped</code>-контекст операции.</p>
+            <p>Второе касается пула соединений БД. EF Core берёт физическое соединение лениво на время SQL-команды и сразу возвращает его обратно, но при явной транзакции (<code>BeginTransactionAsync</code>) удерживает соединение до самого <code>Commit</code>. Поэтому внешние сетевые вызовы, например запрос цены у поставщика техники, мы всегда выносили за пределы транзакции.</p>
+            <p>Третье касается <code>ExecuteUpdateAsync</code>. Для атомарного списания остатка он удобен тем, что выполняется одним SQL-запросом, но идёт в обход <code>ChangeTracker</code>. Если сущность уже была загружена в память с трекингом, её старые поля в памяти автоматически не обновятся.»</p>
           </div>
         </section>
 
@@ -226,38 +480,14 @@ public sealed class LeaseCardSummaryService(IDbContextFactory&lt;LeasingDbContex
           </div>
 
           <h3>Пошаговый таймлайн: что происходит при сбое сразу после <code>COMMIT</code></h3>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Момент времени</th>
-                  <th>Состояние БД (PostgreSQL)</th>
-                  <th>Что видит клиент / что делает Outbox Worker</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td><strong>T1. Начало транзакции</strong></td>
-                  <td><code>BEGIN</code> → списание/перевод + <code>INSERT INTO outbox_messages (id, event_type, payload, published_at = NULL)</code></td>
-                  <td>Всё внутри одной локальной транзакции: либо запишутся оба факта, либо ни одного.</td>
-                </tr>
-                <tr>
-                  <td><strong>T2. <code>COMMIT</code> выполнен</strong></td>
-                  <td>Перевод зафиксирован <strong>и задача на уведомление уже на диске в <code>outbox_messages</code></strong>.</td>
-                  <td>API немедленно отдаёт клиенту успешный ответ — даже если Notification Service сейчас лежит!</td>
-                </tr>
-                <tr>
-                  <td><strong>T3. Сбой сразу после <code>COMMIT</code></strong></td>
-                  <td>API-под упал (OOMKill / рестарт) или RabbitMQ/Kafka временно недоступны. Строка в <code>outbox_messages</code> никуда не делась (<code>published_at IS NULL</code>).</td>
-                  <td>Потери события нет. Клиенту не нужно повторять перевод, а Notification Service не блокировал сделку.</td>
-                </tr>
-                <tr>
-                  <td><strong>T4. Восстановление</strong></td>
-                  <td><code>OutboxPublisher</code> (отдельный воркер) забирает пачку через <code>FOR UPDATE SKIP LOCKED</code> с арендой <code>lease_id</code>, публикует в брокер с экспоненциальным retry + jitter и проставляет <code>published_at = now()</code>.</td>
-                  <td>Notification Service получает событие (at-least-once) и дедуплицирует по <code>event_id</code> в своём Inbox, чтобы не прислать 2 одинаковых SMS.</td>
-                </tr>
-              </tbody>
-            </table>
+          <div class="thought-flow">
+            <div class="thought-flow-title">От <code>BEGIN</code> до доставки уведомления даже после падения API</div>
+            <ul>
+              <li><strong>T1. Начало транзакции:</strong> внутри одного <code>BEGIN</code> выполняются и списание/перевод, и <code>INSERT INTO outbox_messages (id, event_type, payload, published_at = NULL)</code> — запишутся либо оба факта, либо ни одного.</li>
+              <li><strong>T2. <code>COMMIT</code> выполнен:</strong> перевод зафиксирован <strong>и задача на уведомление уже на диске в <code>outbox_messages</code></strong>. API немедленно отдаёт клиенту успешный ответ — даже если Notification Service сейчас лежит.</li>
+              <li><strong>T3. Сбой сразу после <code>COMMIT</code>:</strong> API-под упал (OOMKill / рестарт) или RabbitMQ/Kafka временно недоступны. Строка в <code>outbox_messages</code> никуда не делась (<code>published_at IS NULL</code>) — потери события нет.</li>
+              <li><strong>T4. Восстановление:</strong> отдельный воркер <code>OutboxPublisher</code> забирает пачку через <code>FOR UPDATE SKIP LOCKED</code> с арендой <code>lease_id</code>, публикует в брокер с экспоненциальным retry + jitter и проставляет <code>published_at = now()</code>. Notification Service дедуплицирует по <code>event_id</code> в своём Inbox, чтобы не прислать 2 одинаковых SMS.</li>
+            </ul>
           </div>
 
           <div class="code-block">
@@ -488,28 +718,19 @@ public async Task ConsumeOneAsync(IConsumer&lt;string, byte[]&gt; consumer, Canc
           </div>
 
           <h3>Часть А: Условный <code>UPDATE</code> vs <code>SELECT ... FOR UPDATE</code> (когда что выбирать)</h3>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Подход</th>
-                  <th>SQL-механика</th>
-                  <th>Главное правило, которое проверяет интервьюер</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td><strong>Условный <code>UPDATE</code></strong><br /><span class="pill pill-green">Удачный базовый выбор</span></td>
-                  <td><code>UPDATE accounts SET balance = balance - @amount WHERE id = @accountId AND balance &gt;= @amount;</code></td>
-                  <td>Проверяем <code>rowsAffected == 1</code>. Один round-trip, минимальное удержание строчной блокировки, в PostgreSQL (Read Committed) при конкуренции второй поток перепроверит предикат <code>balance &gt;= @amount</code> на свежей версии строки (EPQ).</td>
-                </tr>
-                <tr>
-                  <td><strong><code>SELECT ... FOR UPDATE</code></strong><br /><span class="pill pill-blue">Когда нужна сложная логика</span></td>
-                  <td><code>BEGIN; SELECT balance FROM accounts WHERE id = @id FOR UPDATE; ... UPDATE ...; INSERT reservation ...; COMMIT;</code></td>
-                  <td><strong>Строго в одной явной транзакции</strong> от чтения до списания! В автокоммит-режиме (без <code>BEGIN</code>) блокировка снимается сразу после завершения <code>SELECT</code>, и гонка никуда не исчезает. При блокировке нескольких строк — всегда сортировать по <code>id ASC</code>, чтобы избежать deadlock.</td>
-                </tr>
-              </tbody>
-            </table>
+          <div class="grid-2">
+            <article class="card">
+              <span class="pill pill-green">Условный UPDATE · Удачный базовый выбор</span>
+              <h4>1 SQL-вызов без лишних блокировок</h4>
+              <p><code>UPDATE accounts SET balance = balance - @amount WHERE id = @accountId AND balance &gt;= @amount;</code></p>
+              <p><strong>Правило:</strong> проверяем <code>rowsAffected == 1</code>. Минимальное удержание строчной блокировки; в PostgreSQL (Read Committed) второй конкурирующий поток перепроверит предикат <code>balance &gt;= @amount</code> на свежей версии строки (EPQ).</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-blue">SELECT ... FOR UPDATE · Сложная логика</span>
+              <h4>Когда нужно несколько проверок и записей</h4>
+              <p><code>BEGIN; SELECT balance FROM accounts WHERE id = @id FOR UPDATE; ... UPDATE ...; INSERT reservation ...; COMMIT;</code></p>
+              <p><strong>Правило:</strong> <strong>строго в одной явной транзакции</strong> от чтения до списания! Без <code>BEGIN</code> блокировка снимается сразу после <code>SELECT</code>, и гонка остаётся. При блокировке нескольких строк — сортировать по <code>id ASC</code> против deadlock.</p>
+            </article>
           </div>
 
           <h3>Часть Б: Курсорная (Keyset) пагинация для ленты лизинговых договоров</h3>
@@ -816,37 +1037,25 @@ public sealed class AccountReservationService(IDbContextFactory&lt;AccountsDbCon
             </ul>
           </div>
 
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Стратегия</th>
-                  <th>PostgreSQL</th>
-                  <th>MS SQL Server</th>
-                  <th>Когда выбирать</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td><strong>1. Условный <code>UPDATE</code></strong><br /><span class="pill pill-green">Лучший для задачи Reserve</span></td>
-                  <td><code>UPDATE accounts SET balance = balance - @a WHERE id = @id AND balance &gt;= @a</code></td>
-                  <td>Тот же SQL (<code>U</code> → <code>X</code> lock на строке)</td>
-                  <td>Простое атомарное списание/резерв. 1 round-trip, ноль лишних ретраев, минимальный lock.</td>
-                </tr>
-                <tr>
-                  <td><strong>2. Пессимистичная (<code>FOR UPDATE</code>)</strong></td>
-                  <td><code>BEGIN; SELECT ... FOR UPDATE; ... COMMIT;</code></td>
-                  <td><code>BEGIN TRAN; SELECT ... WITH (UPDLOCK, ROWLOCK); ... COMMIT;</code></td>
-                  <td>Сложная транзакция: проверка нескольких правил + запись резерва + Outbox в одной транзакции.</td>
-                </tr>
-                <tr>
-                  <td><strong>3. Оптимистичная (OCC)</strong></td>
-                  <td><code>xmin</code> + <code>DbUpdateConcurrencyException</code> + retry</td>
-                  <td><code>rowversion</code> (<code>timestamp</code>) + retry</td>
-                  <td>Редкие конфликты (редактирование карточки договора менеджерами), долгий read-think-write.</td>
-                </tr>
-              </tbody>
-            </table>
+          <div class="grid-2">
+            <article class="card">
+              <span class="pill pill-green">1. Условный UPDATE · Лучший для Reserve</span>
+              <h4>Атомарное списание за 1 round-trip</h4>
+              <p><strong>PostgreSQL и MS SQL:</strong> <code>UPDATE accounts SET balance = balance - @a WHERE id = @id AND balance &gt;= @a</code> (в MS SQL берёт <code>U</code> → <code>X</code> lock на строке).</p>
+              <p><strong>Когда выбирать:</strong> простое атомарное списание/резерв — ноль лишних ретраев и минимальный lock.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-blue">2. Пессимистичная блокировка</span>
+              <h4><code>FOR UPDATE</code> / <code>UPDLOCK, ROWLOCK</code></h4>
+              <p><strong>PostgreSQL:</strong> <code>BEGIN; SELECT ... FOR UPDATE; ... COMMIT;</code><br /><strong>MS SQL:</strong> <code>BEGIN TRAN; SELECT ... WITH (UPDLOCK, ROWLOCK); ... COMMIT;</code></p>
+              <p><strong>Когда выбирать:</strong> сложная транзакция — несколько бизнес-проверок + запись резерва + Outbox.</p>
+            </article>
+            <article class="card">
+              <span class="pill pill-purple">3. Оптимистичная блокировка (OCC)</span>
+              <h4><code>xmin</code> / <code>rowversion</code> + retry</h4>
+              <p><strong>PostgreSQL:</strong> <code>xmin</code> + <code>DbUpdateConcurrencyException</code> + retry.<br /><strong>MS SQL:</strong> <code>rowversion</code> (<code>timestamp</code>) + retry.</p>
+              <p><strong>Когда выбирать:</strong> редкие конфликты (редактирование карточки договора менеджерами), долгий read-think-write.</p>
+            </article>
           </div>
 
           <!-- STEP 5: INTEGRATION TEST -->

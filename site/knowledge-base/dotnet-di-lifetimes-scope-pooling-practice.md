@@ -78,25 +78,71 @@ public static IServiceCollection AddOrderPostgresRepositories(this IServiceColle
 }
 ```
 
-### 3.2. Highload-пулирование `DbContext` в `Catalog`
+### 3.2. Highload-пулирование `DbContext` в `Catalog`: зачем связка из 2 строк и почему `PostgresProductImageReader` — `Singleton`
 
 ```csharp
 // Реальный код: backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Inject.cs
 
-// ПОЧЕМУ AddPooledDbContextFactory: на высоком RPS переиспользует инстансы CatalogDbContext
-// со сбросом ChangeTracker (UseQueryLocks вынесен сюда, чтобы контекст не зависел от per-instance настроек).
+// 1. Создаёт единый пул и регистрирует Singleton-фабрику IDbContextFactory<CatalogDbContext>
+//    (UseQueryLocks вынесен сюда, чтобы CatalogDbContext оставался строго stateless).
 services.AddPooledDbContextFactory<CatalogDbContext>(options =>
     options.UseNpgsql(connectionString).UseQueryLocks());
 
-// Scoped-фасад поверх пулируемой фабрики для Migrator и интеграционных тестов:
+// 2. Scoped-фасад поверх ТОГО ЖЕ пула: если Scoped-репозиторий, Outbox или Migrator
+//    просят CatalogDbContext напрямую — берут его на время запроса из той же фабрики!
 services.AddScoped(provider =>
     provider.GetRequiredService<IDbContextFactory<CatalogDbContext>>().CreateDbContext());
+
+// Stateless read-only читатель поверх IDbContextFactory — осознанно Singleton:
+services.AddSingleton<IProductImageReader, PostgresProductImageReader>();
 
 // Stateless кодеки и часы — строго Singleton (нулевые аллокации на каждый запрос):
 services.TryAddSingleton(TimeProvider.System);
 services.TryAddSingleton<ICatalogCursorCodec, CatalogCursorCodec>();
 services.TryAddSingleton(static _ => new ProductEventCodec());
 ```
+
+**Почему именно связка из двух строк (`AddPooledDbContextFactory` + `AddScoped`), а не что-то одно:**
+
+1. **В одном сервисе живут сразу два типа потребителей БД:**
+   - *`Scoped`-сервисы с общим Unit of Work* (`PostgresProductRepository`, `PostgresEventStore<CatalogDbContext>`, `PostgresTransactionalEventOutbox<CatalogDbContext>`, `Host.Migrator`) — им всем нужен **один и тот же `CatalogDbContext` на весь запрос/операцию**, чтобы сохранять товар, события и Outbox в одной SQL-транзакции.
+   - *`Singleton`-сервисы и независимые читатели* (`PostgresProductImageReader`) — им нельзя отдавать `Scoped CatalogDbContext` (получится Captive Dependency), поэтому они берут `IDbContextFactory<CatalogDbContext>` и создают короткоживущий контекст на каждый вызов.
+2. **`AddPooledDbContextFactory<T>` сам по себе НЕ регистрирует `CatalogDbContext`:**
+   - Если оставить только первую строку → любой сервис, просящий `CatalogDbContext` в конструкторе, упадёт при старте с `Unable to resolve service for type 'CatalogDbContext'`.
+   - Если рядом добавить обычный `AddDbContext<CatalogDbContext>(...)` → настройки подключения придётся дублировать, а `Scoped`-контексты будут создаваться мимо пула (лишние аллокации в Gen 0).
+3. **Вторая строка даёт «лучшее из обоих миров» из ОДНОГО пула:**
+   - Первый `Scoped`-сервис запрашивает `CatalogDbContext` → DI вызывает фабрику **один раз на этот scope** и достаёт готовый экземпляр из пула.
+   - Все остальные `Scoped`-сервисы в этом запросе получают **тот же самый экземпляр** → работает единый Unit of Work и одна транзакция.
+   - По завершении HTTP-запроса (или `CreateAsyncScope()`) DI автоматически вызывает `DisposeAsync()` — пулируемый контекст не уходит в GC, а сбрасывает `ChangeTracker` (`ResetState`) и **возвращается обратно в пул**.
+4. **Почему `CatalogDbContext` при этом сделан stateless:** в самом `CatalogDbContext.cs` нет полей запроса (`ActorUserId`, `TenantId`) — всё состояние операции вынесено в отдельный `Scoped`-сервис `CatalogOperationContext`, поэтому данные одного пользователя гарантированно не утекут к другому.
+
+**Как выбирать Lifetime ради производительности: почему `AddSingleton<IProductImageReader, PostgresProductImageReader>()` — это правильно**
+
+```csharp
+// Реальный код: backend/services/Catalog/src/Infrastructure/ProductsFlow.Catalog.Infrastructure/Repositories/PostgresProductImageReader.cs
+public sealed class PostgresProductImageReader(IDbContextFactory<CatalogDbContext> contextFactory)
+    : IProductImageReader
+{
+    public async Task<ProductImage?> GetProductImageAsync(ProductId productId, CancellationToken ct = default)
+    {
+        // Локальный контекст из пула ровно на 1 быстрый SELECT (2–3 мс) → сразу назад в пул
+        await using var context = await contextFactory.CreateDbContextAsync(ct);
+        var row = await GetByIdCompiled(context, productId.Value, ct);
+        return row is null ? null : ToImage(row);
+    }
+}
+```
+
+Ключевой момент: `PostgresProductImageReader` **не хранит внутри `CatalogDbContext`** — он принимает потокобезопасную `Singleton`-фабрику `IDbContextFactory<CatalogDbContext>` и на каждый вызов берёт свой локальный контекст через `await using`:
+
+1. **Он полностью stateless — ноль лишних аллокаций на горячем пути:** `IProductImageReader` вызывается в публичном поиске витрины (`SearchProductsQueryHandler.cs`). Пересоздавать его как `Scoped`/`Transient` на каждой из тысяч RPS бессмысленно.
+2. **Нет Captive Dependency — безопасно инжектить куда угодно:** `Singleton`-читатель можно передать в `BackgroundService`, другой `Singleton` (координатор кэша), `Transient` query-handler и вызывать из параллельного `Task.WhenAll(...)` — каждый поток получит свой `CatalogDbContext` из пула.
+3. **Не держит `DbContext` до конца всего HTTP-запроса:** на `Scoped DbContext` контекст жил бы до завершения ответа (пока хендлер ходит в OpenSearch и формирует S3 presigned URLs). Через фабрику он живёт ровно **2–3 мс** на один `AsNoTracking()` + `EF.CompileAsyncQuery` и сразу возвращается в пул.
+4. **Изоляция от write-транзакции (`UnitOfWork`):** `Scoped` нужен тем, кто делит одну транзакцию и `ChangeTracker` (`PostgresProductRepository` + `PostgresTransactionalEventOutbox`), а чистому read-only читателю общий `UnitOfWork` не нужен.
+
+> **Две короткие формулы для интервью:**
+> 1. *«`AddPooledDbContextFactory` + `AddScoped(sp => factory.CreateDbContext())` — официальный паттерн EF Core, когда в одном сервисе нужны и `Singleton`/параллельные потребители через фабрику, и обычные `Scoped`-репозитории с общим Unit of Work из одного пула без дублирования конфигурации».*
+> 2. *«`DbContext` — никогда не `Singleton`. А вот stateless-сервис-читатель поверх `IDbContextFactory<T>` — запросто и даже правильно делать `Singleton`, потому что сам объект не хранит состояния, а каждый вызов метода получает свой изолированный контекст из пула».*
 
 ### 3.3. Application-слой `Order`: Singleton-валидаторы + Transient CQRS-обработчики + `Scrutor`
 
