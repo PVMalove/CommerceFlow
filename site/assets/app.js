@@ -60,7 +60,7 @@
     { id: "interview-cheatsheet", num: "46", href: "interview-cheatsheet.html", group: "interview", title: "Шпаргалка «30 мин» + Печать PDF" },
     { id: "interview-simulator", num: "47", href: "interview-simulator.html", group: "interview", title: "Симулятор 45-мин собеседования" },
 
-    // Group 6: TechCertify.pro Track (T0–T6: сжатый спринт от C# к Ops)
+    // Group 6: TechCertify.pro Track (T0–T7: сжатый спринт от C# к Ops + разбор Попытки 1)
     { id: "techcertify-interview", num: "T0", href: "techcertify-interview.html", group: "techcertify", title: "TechCertify.pro: Хаб и Кейсы" },
     { id: "tc-dotnet-clr", num: "T1", href: "tc-dotnet-clr.html", group: "techcertify", title: "C#, CLR, GC, Коллекции и DI" },
     { id: "tc-async-concurrency", num: "T2", href: "tc-async-concurrency.html", group: "techcertify", title: "Async, Параллелизм + 5 SVG" },
@@ -68,6 +68,7 @@
     { id: "tc-messaging-sagas", num: "T4", href: "tc-messaging-sagas.html", group: "techcertify", title: "Outbox/Inbox, Kafka, Rabbit, Saga" },
     { id: "tc-resilience-security", num: "T5", href: "tc-resilience-security.html", group: "techcertify", title: "Redis, Resilience, gRPC, Security" },
     { id: "tc-ops-testing-project", num: "T6", href: "tc-ops-testing-project.html", group: "techcertify", title: "Тесты, K8s, Big-O и Аудит" },
+    { id: "tc-attempt1-review", num: "T7", href: "tc-attempt1-review.html", group: "techcertify", title: "Разбор Попытки 1 + практика Reserve" },
 
     // Group 7: Knowledge Base (База знаний — 35 конспектов по порядку от лёгкого к сложному K1 → K35)
     { id: "knowledge-base", num: "KB", href: "knowledge-base.html", group: "knowledge", title: "База знаний: маршрут K1 → K35" },
@@ -116,13 +117,14 @@
     { key: "storage", label: "2. БД и Хранилища (09–14)" },
     { key: "arch", label: "3. Архитектура & Messaging (15–23)" },
     { key: "systems", label: "4. Сети, Ops & Highload (24–34)" },
-    { key: "techcertify", label: "5. Спринт TechCertify (T0–T6)" },
+    { key: "techcertify", label: "5. Спринт TechCertify (T0–T7)" },
     { key: "interview", label: "6. Собеседование (35–47)" }
   ];
 
   const SEARCH_INDEX = [
     { title: "База знаний — 35 конспектов по порядку от лёгкого к сложному (K1 → K35)", href: "knowledge-base.html", desc: "Пошаговый маршрут от Junior до System Design & Staff: таблицы БД, реальный код ProductsFlow, 5-минутные ответы и ветки интервью" },
     { title: "LH. LearnHarness: Граф знаний (DAG) и активный тренажёр (Measure → Plan → Teach → Practice)", href: "learn-harness.html", desc: "Интерактивный DAG зависимостей K1–K35, диагностика пробелов пререквизитов, активный разбор (170 шагов), слепая практика, Spaced Repetition, 0 токенов + опциональный Ollama/BYOK" },
+    { title: "T7. Разбор Попытки 1 TechCertify: 5 рекомендаций от лизинга + практика Reserve", href: "tc-attempt1-review.html", desc: "Singleton DbContext vs IDbContextFactory, AsNoTracking, Saga + Transactional Outbox, лизинговый кейс VB6→.NET, Kafka + Inbox, Keyset (created_at, id), рефакторинг Reserve (ExecuteUpdateAsync, FOR UPDATE, UnitResult, Testcontainers)" },
     { title: "NM. Словарь имён и переменных — перевод и «Почему так названо» (76)", href: "naming-glossary.html", desc: "ReleaseAssetReservation, Released, AwaitingCapture, BffSessionCipher, published_at, livenessProbe — разбор по словам, схемы Verb+Noun, Past Participle, DDD и SQL" },
     { title: "K1. C# фундамент: типы, ООП, коллекции, Generics, IEnumerable vs IQueryable и LINQ", href: "kb-csharp-oop-types-collections-linq.html", desc: "Junior → Middle: struct, record, class, boxing, sealed, override vs new, Equals/GetHashCode, List, Dictionary, FrozenDictionary, замыкания" },
     { title: "K2. Строки, исключения, IDisposable и основы GC в C#", href: "kb-csharp-strings-exceptions-idisposable-gc-basics.html", desc: "Junior → Middle: string immutability, StringBuilder, interning, throw vs throw ex, Result, IAsyncDisposable, SafeHandle, Gen0/1/2, LOH" },
@@ -1864,7 +1866,7 @@
 
   function loadYoutubeShorts() {
     const page = document.body.dataset.page;
-    if (!page || page === "404" || page === "knowledge-base" || page === "naming-glossary" || page === "learn-harness") return;
+    if (!page || page === "404" || page === "knowledge-base" || page === "naming-glossary" || page === "learn-harness" || page === "tc-attempt1-review") return;
 
     const script = document.createElement("script");
     script.src = new URL("youtube-shorts.js", siteAssets).href;
